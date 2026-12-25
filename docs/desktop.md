@@ -42,17 +42,44 @@ The app starts `lean --server` with Distill's compiled code as a plugin, where t
 
 ## Files and drafts
 
-Every document that is edited or came from a file is a draft as well. When the app opens again it goes on with the one that was open. The bar shows the name of the file and "Saved" or "Edited", "Not saved" if the file is not there any more, and "Draft" for a document that is in no file.
+Every document that is edited or came from a file is a draft as well. When the app opens again it goes on with the one that was open.
 
-The page keeps drafts as it does in a browser, but each is a file that the main process writes (`desktop/shell/drafts.ts`, in the folder `drafts`). A browser's own storage does not say when the disk is full, and can lose everything then. Here the page hears of it, the older version stays until the new one is there, and the app goes on trying.
+### One owner
 
-Closing the window waits for files and drafts to be written (`desktop/shell/closing.ts`). If a draft cannot be, the person can save the document, stay, or close without it. If a file takes more than ten seconds, they are asked whether to wait. What Distill begins to write to a file is noted before, so if it is ended in the middle, it does not take its own text for another program's.
+The text on the page, the draft, the file and what the bar says can only be right together. So one module in the main process knows all of them, `desktop/shell/documents.ts`. For each document it has the text on the page, the draft on the disk, what Distill last read from the file or wrote to it, what is in the file now, and what is just being written. The page says what it shows, in a pause and otherwise every 0.7 seconds, and shows what it is told.
 
-A file that is opened again, from the menu or by dropping it on the window, is the same document as before. If the author has changes in it that are not in the file, they are shown and not the file, which is one click away. If the file has changed as well, it is the file that opens, and the changes are one click away.
+Each fact has one place:
 
-The page never sees a path. The main process has a record of each document (`desktop/shell/documents.ts`, in `documents.json`): its file, what was in there when they were last the same, and whether its programs may run. The page and its drafts only have the name of the record. So two drafts of one file cannot write over each other, and the app notices when another program has changed the file.
+| What                                              | Where                                          |
+| ------------------------------------------------- | ---------------------------------------------- |
+| The text of a document                            | its draft, one file in `drafts`                |
+| Its file, what was in there, and whose text it is | `documents.json`                               |
+| What is in the file now                           | the file, which is looked at again each second |
 
-A file is saved by putting a new one in its place, so it has the old text or the new one if the disk is full or the computer stops (`desktop/shell/write.ts`). Where that is not possible, the app says so and asks. Byte order marks and line ends that the author did not touch stay as they were. Extended attributes and access lists do not.
+How they are to each other is never written down. The functions in `desktop/shell/state.ts` work it out each time, and everything else follows from them: what the bar says, which notices there are, what a start opens and what closing the window asks.
+
+| The bar      | What is so                                                                    |
+| ------------ | ----------------------------------------------------------------------------- |
+| Saved        | The file has the text that is on the page                                     |
+| Edited       | The file has what Distill last read or saved, and the page has something else |
+| File changed | The file has something that Distill did not write there from this document    |
+| Not saved    | The file is gone, or there is no file, and no draft can be written            |
+| Draft        | The document is in no file                                                    |
+
+If something about documents has to change, it changes there, and not in a component. `state.test.ts` has a table of all states. `sequences.test.ts` plays random sequences of typing, opening, saving, other programs, full disks and crashes, and checks after each step that no text is lost without a question and that the bar is right. It names the seed when it fails: `SEED=12 node --test desktop/shell/sequences.test.ts`, and `SEEDS=10000` tries more of them.
+
+A component sees this as a `Desk` (`src/lib/platform/platform.ts`). The site has another one, `src/lib/platform/tabDesk.ts`, since a browser has several tabs with the same drafts, and no files.
+
+### What it does
+
+- **Opening a file again**, from the menu, by dropping it on the window or by another name of it, gives the same document. If the author has changes that are not in the file, they see those, and the file is one click away. If the file has changed as well, the file opens, and the changes are one click away.
+- **A start** shows the text that was there last. If the author had changed nothing since it was in the file, and the file has something newer, it shows the file. An older text stays in the list, and the author hears of it if it was theirs.
+- **Closing the window** waits until the page has said what it shows, and until files and drafts are written (`desktop/shell/closing.ts`). What is typed meanwhile is written, too. If a draft cannot be, the person can save the document, stay, or close without it, and all documents that this is about are named. If the page is busy for two seconds, or a file takes ten, they are asked whether to wait.
+- **A full disk** is noticed, the older version stays until the new one is there, and the app goes on trying. Deleting drafts makes room at once.
+- **Saving** puts a new file in the place of the old one, so there is the old text or the new one if the disk is full or the computer stops (`desktop/shell/write.ts`). Where that is not possible, the app says so and asks. It is noted before what will be written, so what a crash leaves is cleared away at the next start, or kept if it is the only copy. Byte order marks and line ends that the author did not touch stay as they were. Extended attributes and access lists do not.
+- **A draft that is damaged** is not deleted. The app says so, and shows where it is.
+
+The page never sees a path. It only has a name for each document.
 
 ## Two kinds of protection
 
@@ -155,7 +182,9 @@ Why the Mac build is still signed: on Apple silicon [every program needs a signa
 - A file of a megabyte opens, but typing in it is slow. More than 5 MB is refused.
 - Undo goes back past the opening of a file, to the document before it.
 - In a folder where Distill may write to a file but not make a new one, it asks once for each file and session whether to write over it in place.
-- Drafts from builds before the first beta were in the page's storage, and are not taken over.
+- What was typed in the last second before the computer stops can be missing.
+- If another program writes to a file, the bar can go on saying "Saved" for up to a second.
+- Drafts from builds before the first beta are not taken over.
 
 ### What a tester has to try
 
