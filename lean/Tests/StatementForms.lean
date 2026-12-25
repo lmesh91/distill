@@ -69,6 +69,8 @@ run_cmd below header do
   -- With an empty type, there is only one set of its elements.
   for lines in [["Then there are sets A, B and C such that A ∩ B = A ∩ C and B ≠ C."], ["Let Q be a proposition.", "Then if for all sets A, A = A, then Q."],
       ["Then it is not the case that for all sets A, A = ∅."],
+      ["Then there is a set A such that A = A, and for every set B, B = B."], ["Then (for all sets A, A = ∅) or (for all sets B, B = ∅)."],
+      ["Let P be a proposition.", "Then P or there is a set A such that A = A."],
       ["Let P be a proposition.", "Then if P, then there is a set A such that A = A."]] do
     let errors ← ask lines
     unless errors.any fun e => (e.splitOn "what the sets in it are sets of").length > 1 do throwError "{lines}: {errors}"
@@ -137,11 +139,18 @@ run_cmd do
   isTrue "  Let A be a set of integers.\n  Then if for all sets B, A ⊆ B, then A = ∅." "example : ∀ A : Set Int, (∀ B : Set Int, A ⊆ B) → A = ∅ := @t"
   -- Sets of elements of any type, if that is what the sentence says
   isTrue "  Let P be a proposition.\n  Then if P, then for every set A, A ⊆ A." "example : ∀ P : Prop, P → ∀ A : Set Nat, A ⊆ A := @t Nat"
+  isTrue "  Let P be a proposition.\n  Then if P, then for all sets A and B, if for all x ∈ A, x ∈ B, then A ⊆ B."
+    "example : ∀ P : Prop, P → ∀ A B : Set Nat, (∀ x ∈ A, x ∈ B) → A ⊆ B := @t Nat"
   isTrue "  Then for every set A, A ⊆ A, and for every set B, B ∪ B = B." "example : (∀ A : Set Nat, A ⊆ A) ∧ ∀ B : Set Nat, B ∪ B = B := @t Nat"
   isTrue "  Let P be a proposition.\n  Then P or for all sets A and B, A ∪ B = B ∪ A." "example : ∀ P : Prop, P ∨ ∀ A B : Set Nat, A ∪ B = B ∪ A := @t Nat"
   -- Relations on a set
   isTrue "  Let X be a set.\n  Let R be a relation on X.\n  Suppose that for all x, y ∈ X, if x R y, then y R x.\n  Then for all x, y ∈ X, if x R y, then y R x."
     "example : ∀ (X : Type) (R : X → X → Prop), (∀ x y, R x y → R y x) → ∀ x y, R x y → R y x := @t"
+
+-- A definition can hide sets.
+run_cmd below (header ++ "distill def full\n  Let A be a set.\n  We say that A is full if for all sets C, C ⊆ A.\n") do
+  let (_, messages) ← (← read).check (theoremOf ["Then if ∅ is full, then for every set A, A ⊆ ∅."])
+  unless messages.hasErrors do throwError "for the sets of one type only"
 
 /-! ## "Let x ∈ A."
 
@@ -185,7 +194,9 @@ run_cmd below header do
 -- The same in a proof
 run_cmd below header do
   for (proof, isRight) in [("Let m and n be two integers.\n  Then: m + n = n + m.", true), ("Let m and n be any integers.\n  Hence: m + n = n + m.", true),
-      ("Let m and n be integers.\n  Then:\n    m + n = n + m.", true), ("Let m and n be three integers.\n  Then m + n = n + m.", false)] do
+      ("Let m and n be integers.\n  Then:\n    m + n = n + m.", true), ("Let m and n be three integers.\n  Then m + n = n + m.", false),
+      ("Let m and n be integers.\n  So: m + n = n + m.", true), ("Let m and n be integers.\n  Thus: m + n = n + m.", true), ("Let m and n be integers.\n  Therefore: m + n = n + m.", true),
+      ("Let m and n be integers.\n  Consequently: m + n = n + m.", true)] do
     let (_, messages) ← (← read).check s!"distill theorem t\n  For all integers m and n, m + n = n + m.\nproof\n  {proof}\n"
     unless messages.hasErrors != isRight do throwError "{proof}: {← liftIO <| messages.toList.mapM (·.toString)}"
 
