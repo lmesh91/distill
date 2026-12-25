@@ -60,7 +60,7 @@ static PSID container(void) {
 	return sid;
 }
 
-/* Let the container do `rights` with `path`, and with all that is in there or will be. */
+/* Let the container do `rights` with `path`, and with all that is in there or will be, or nothing any more if there are none. */
 static void allow(const wchar_t *path, PSID sid, DWORD rights) {
 	PACL old = NULL, new = NULL;
 	PSECURITY_DESCRIPTOR descriptor = NULL;
@@ -70,7 +70,7 @@ static void allow(const wchar_t *path, PSID sid, DWORD rights) {
 	EXPLICIT_ACCESS_W access = {
 		.grfAccessPermissions = rights,
 		/* In place of what it was allowed before. */
-		.grfAccessMode = SET_ACCESS,
+		.grfAccessMode = rights ? SET_ACCESS : REVOKE_ACCESS,
 		.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT,
 		.Trustee = { .TrusteeForm = TRUSTEE_IS_SID, .TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP, .ptstrName = (LPWSTR)sid },
 	};
@@ -240,6 +240,8 @@ int wmain(int argc, wchar_t **argv) {
 		PSID sid = container();
 		for (int i = first; i < argc; i++) {
 			if (!is_again && is_done(argv[i], sid)) continue;
+			/* Windows only looks at what is in a folder if something changes for the folder. */
+			if (is_again) allow(argv[i], sid, 0);
 			allow(argv[i], sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE);
 			set_done(argv[i], sid);
 		}

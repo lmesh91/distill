@@ -25,6 +25,7 @@ jobs:
         working-directory: desktop
 
   package:
+    if: "!startsWith(github.ref_name, 'ci/desktop-confine')"
     strategy:
       fail-fast: false
       matrix:

@@ -94,7 +94,10 @@ test('nothing outside can be read, changed or listed, and there is no network', 
 		const [secret, outside, scratch, home, port, program] = process.argv.slice(1);
 		const inner = "require('node:fs').readFileSync(process.argv[1])";
 		// Without pipes of its own, which Node cannot make in there.
-		const start = (...args) => spawnSync(process.execPath, args, { stdio: 'inherit', timeout: 30000 }).status === 0 ? 'done' : 'refused';
+		const start = (...args) => {
+			const { status, signal, error } = spawnSync(process.execPath, args, { stdio: 'inherit', timeout: 30000 });
+			return status === 0 ? 'done' : String(error ?? signal ?? status);
+		};
 		console.log(JSON.stringify({
 			start: start('-e', '0'),
 			own: await result(() => { fs.writeFileSync(scratch + '/own', 'x'); fs.readFileSync(scratch + '/own'); fs.unlinkSync(scratch + '/own'); }),
@@ -131,7 +134,7 @@ test('nothing outside can be read, changed or listed, and there is no network', 
 test('a program and what it has started end with the sandbox', only, async () => {
 	const code = `const { spawn } = require('node:child_process');
 		const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'inherit' });
-		child.unref();
+		child.on('error', console.error).unref();
 		console.log(process.pid, child.pid);
 		setInterval(() => {}, 1000)`;
 	const isThere = (id: number) => {
