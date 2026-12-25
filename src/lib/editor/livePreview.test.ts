@@ -74,7 +74,7 @@ test('findMathSpans handles set-builder notation and escapes braces in unicodeTo
 	const line = '  Let x ∈ {y | y ∈ A}.';
 	const spans = findMathSpans(line).map((s) => s.raw);
 	assert.deepEqual(spans, ['x ∈ {y | y ∈ A}']);
-	assert.equal(unicodeToLatex('x ∈ {y | y ∈ A}'), 'x \\in \\{y | y \\in A\\}');
+	assert.equal(unicodeToLatex('x ∈ {y | y ∈ A}'), 'x \\in \\{y \\mid y \\in A\\}');
 });
 
 test('findMathSpans handles set difference and empty set', () => {
@@ -106,6 +106,25 @@ test('getMathSpansForLine prefers Lean-provided mathSpans and LaTeX over fallbac
 	// Stale span (line edited so raw no longer matches) falls back cleanly instead of misaligning
 	const editedSpans = getMathSpansForLine(6, '  This is a well-known non-empty fact.');
 	assert.deepEqual(editedSpans, []);
+	setActiveMathSpans([]);
+});
+
+test('words between the parts of a formula are typeset as words, with their spaces', () => {
+	const line = '  Let S = {n ∈ ℤ | n is a multiple of 6 and n > 0}.';
+	const span = (raw: string, start = 0) => {
+		const at = line.indexOf(raw, start);
+		return { startLine: 5, startCol: at, endLine: 5, endCol: at + raw.length, raw, latex: raw };
+	};
+	const parts = [span('S'), span('n'), span('n', line.indexOf('n is')), span('6'), span('n > 0')];
+	setActiveMathSpans(parts);
+	const raw = line.trim().slice(4, -1);
+	const [formula] = getMathSpansForLine(6, line, undefined, [
+		{ kind: 'text', text: 'Let ' },
+		{ kind: 'math', text: raw },
+		{ kind: 'text', text: '.' }
+	] as TextPart[]);
+	assert.equal(formula.raw, raw);
+	assert.match(formula.latex!, /\\mid n \\text\{ is a multiple of \} 6 \\text\{ and \} n > 0 \\\}/);
 	setActiveMathSpans([]);
 });
 

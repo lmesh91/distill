@@ -226,12 +226,16 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 		}
 	);
 
-	return out
-		.replace(/\s+/g, ' ')
-		.replace(/(\\mathrm\{[^{}]+\}) (?=\\mathrm\{|[A-Za-z])/g, '$1\\,')
-		.replaceAll('\\{ ', '\\{')
-		.replaceAll(' \\}', '\\}')
-		.trim();
+	return (
+		out
+			.replace(/\s+/g, ' ')
+			// The bar in a set, and the one that says "divides"
+			.replace(/ \| /g, ' \\mid ')
+			.replace(/(\\mathrm\{[^{}]+\}) (?=\\mathrm\{|[A-Za-z])/g, '$1\\,')
+			.replaceAll('\\{ ', '\\{')
+			.replaceAll(' \\}', '\\}')
+			.trim()
+	);
 }
 
 /**
@@ -258,6 +262,20 @@ export function latexToUnicode(src: string, entries: NotationEntry[] = activeNot
 		.replace(/\\\}/g, '}')
 		.replace(/\s+/g, ' ')
 		.trim();
+}
+
+/**
+ * What stands between the parts of a formula that Lean has read. Every variable is one of those parts, so what is left of words is
+ * English, as in `{n ∈ ℤ | n is even and n > 0}`.
+ */
+function betweenParts(text: string, entries?: NotationEntry[]): string {
+	return text
+		.split(/(\s*\b(?=[A-Za-z\s]*[A-Za-z]{2})[A-Za-z]+(?:\s+[A-Za-z]+)*\b\s*)/)
+		.map((piece, i) =>
+			i % 2 === 1 ? `\\text{${piece.replace(/\s+/g, ' ')}}` : unicodeToLatex(piece, entries)
+		)
+		.filter(Boolean)
+		.join(' ');
 }
 
 /** English words that join formulas, and so are never part of one. */
@@ -530,10 +548,10 @@ export function getMathSpansForLine(
 		const out: string[] = [];
 		let at = f.from;
 		for (const sp of parts) {
-			out.push(unicodeToLatex(lineText.slice(at, sp.startCol)), sp.latex);
+			out.push(betweenParts(lineText.slice(at, sp.startCol)), sp.latex);
 			at = sp.endCol;
 		}
-		out.push(unicodeToLatex(lineText.slice(at, f.to)));
+		out.push(betweenParts(lineText.slice(at, f.to)));
 		return out.filter(Boolean).join(' ');
 	};
 
