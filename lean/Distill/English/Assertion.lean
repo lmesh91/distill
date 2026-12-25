@@ -26,6 +26,13 @@ def asserted (place : Syntax) (P : Term) : Term :=
     | some r => .synthetic r.start r.stop
     | none => .none) ``assertionTerm #[P]⟩
 
+/-- Left where a claim has been read, with what was known there. Its parts can be read before the sentence around them, and then they do not
+know that they are in "if n ≥ 1, then …". -/
+structure ClaimRead where
+  claim : Expr
+  lctx : LocalContext
+  deriving TypeName
+
 private def has (cls : Name) (K : Expr) : MetaM Bool := do
   try return (← trySynthInstance (← mkAppM cls #[K])) matches .some _ catch _ => return false
 
@@ -255,6 +262,9 @@ private def placeOf (m : Message) : TermElabM Syntax := do
       return if type.isSort then "a set or a kind of object" else "an object"
     let some what := what? | throw error
     throwErrorAt stx "this is {what}, and a sentence has to say something about it here"
+  if let some r := stx.getRange? then
+    let place := Syntax.atom (.synthetic r.start r.stop (canonical := true)) ""
+    pushInfoLeaf (.ofCustomInfo { stx := place, value := Dynamic.mk ({ claim := e, lctx := ← getLCtx } : ClaimRead) })
   return e
 
 /-- `[v]`: `v`, which a sentence gives a name to -/

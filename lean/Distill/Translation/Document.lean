@@ -293,7 +293,7 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
     | some old, some new => sameObject old.state.env.header new.state.env.header
     | _, _ => pure false
   let facts := if sameImports then base.facts else { base.facts with sound := {} }
-  let (accounting, facts) := (facts.update unchanged toCount).account toCount.back? isFinished
+  let (accounting, facts) := (← facts.update unchanged toCount).account toCount.back? isFinished
   let fileNotations := (base.commands.take unchanged).flatMap (·.notations) ++
     (commands.drop unchanged).flatMap fun c => (c.tree?.map extractFileNotations).getD #[]
   let sameNotations (old : TranslatedCommand) : Bool :=

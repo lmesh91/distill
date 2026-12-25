@@ -517,8 +517,6 @@ private def collectAdmittedDeps (children : PersistentArray InfoTree) : Array Na
     dep.stepIndices.foldl (init := a) fun b n => if b.contains n then b else b.push n
   merged.qsort (· < ·)
 
-private def treeHasCitationWarning (tree : InfoTree) : Bool := (doubtIn? tree).isSome
-
 private def treeHasOpenByGoals (tree : InfoTree) : Bool :=
   let openList := tree.collectNodesBottomUp fun _ info _ acc =>
     match info with
@@ -1181,7 +1179,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   let fm := ctx.fileMap
   let steps := withLaterNames (withTermProofs tree fm (← extractAtomicSteps tree fm))
   let outerOpenGoals := treeHasOpenByGoals tree
-  let outerCitationWarn := treeHasCitationWarning tree
+  let outerCitationWarn := (← doubtIn? tree).isSome
   let declNames := findCommandDeclNames tree env
   let provenHere := steps.filterMap (·.ctx.parentDecl?)
   let distillMetas := collectDistillDeclMetas tree

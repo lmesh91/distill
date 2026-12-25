@@ -150,7 +150,7 @@ private def localConstants (env : Environment) : Array Name :=
 
 /-- What `state` has that is not in `known`. `line` is the first line of the command. -/
 def CommandFacts.of (state : Command.State) (stx : Syntax) (line : Nat) (hasErrors : Bool)
-    (added : Array Name) : CommandFacts := Id.run do
+    (added : Array Name) (doubt? : Option String) : CommandFacts := Id.run do
   let env := state.env
   let trees := state.infoState.substituteLazy.get.trees
   let (_, (seen, _)) := (trees.forM (go none · false)).run ({}, none)
@@ -173,7 +173,6 @@ def CommandFacts.of (state : Command.State) (stx : Syntax) (line : Nat) (hasErro
       unless isThere do
         wrong := wrong.push (unknown ((name?.map (s!"{·}")).getD "a declaration") "Lean did not add it")
   let added := added.filterMap fun n => return (n, usesOf (← env.constants.find? n))
-  let doubt? := trees.toList.findSome? Informalize.doubtIn?
   return { line, hasErrors, doubt?, added, examples := seen.examples, unknown := wrong, hasUnnamed := seen.declared.contains none }
 
 /-! ## The whole document -/
@@ -345,8 +344,7 @@ structure CommandToCount where
   hasErrors : Bool
 
 /-- Count `commands`. The first `same` of them are those that `base` begins with. -/
-def DocumentFacts.update (base : DocumentFacts) (same : Nat) (commands : Array CommandToCount) : DocumentFacts :=
-    Id.run do
+def DocumentFacts.update (base : DocumentFacts) (same : Nat) (commands : Array CommandToCount) : IO DocumentFacts := do
   let kept := (base.commands.take same).zipWith (fun facts c => { facts with line := c.line }) commands
   let some last := commands.back? | return { base with commands := #[] }
   let known : Std.HashSet Name := kept.foldl (init := {}) fun all c => c.added.foldl (·.insert ·.1) all
@@ -360,8 +358,9 @@ def DocumentFacts.update (base : DocumentFacts) (same : Nat) (commands : Array C
       let mid := (low + high) / 2
       if (commands[mid]?.any (·.state.env.constants.contains name)) then high := mid else low := mid + 1
     added := added.modify low (·.push name)
-  let new := (commands.zip added).extract kept.size commands.size |>.map fun (c, added) =>
-    CommandFacts.of c.state c.stx c.line c.hasErrors added
+  let new ← (commands.zip added).extract kept.size commands.size |>.mapM fun (c, added) => do
+    let doubt? ← c.state.infoState.substituteLazy.get.trees.toList.findSomeM? Informalize.doubtIn?
+    return CommandFacts.of c.state c.stx c.line c.hasErrors added doubt?
   return { base with commands := kept ++ new }
 
 /-- The account of a document that these are all the commands of. -/
