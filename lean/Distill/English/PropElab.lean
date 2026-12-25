@@ -1056,8 +1056,8 @@ def chooseReading (p : Syntax) : TermElabM Syntax := do
   return p
 
 /-- The names in a proposition that nothing in context has, in the order in which they occur. -/
-partial def unknownNames (p : Syntax) : TermElabM (Array Name) := do
-  let body ← distillPropToTerm p (autoGeneralize := false)
+def unknownNames (p : Syntax) : TermElabM (Array Name) := do unknownIn (← distillPropToTerm p (autoGeneralize := false))
+where unknownIn (body : Term) : TermElabM (Array Name) :=
   withoutModifyingState do
     try
       withOptions (fun o => relaxedAutoImplicit.set (autoImplicit.set o true) true) <|

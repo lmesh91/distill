@@ -95,6 +95,10 @@ partial def mismatch? (stx : Syntax) : TermElabM (Option (Syntax × MessageData)
   let (some a, some b) := (← meaning? l, ← meaning? r) | return none
   let (some kindA, some kindB) := (← kindOf a, ← kindOf b) | return none
   let mut message := m!"'{shown l}' is {kindA.source} and '{shown r}' is {kindB.source}, so '{shown stx}' does not make sense"
+  -- Two elements of one set are the same kind of thing. Then it is the set that has no such operation.
+  let (K, K') := (← instantiateMVars (← inferType a), ← instantiateMVars (← inferType b))
+  if K.isFVar && K == K' then
+    return some (stx, m!"'{← ppExpr K}' has no '{sign.getAtomVal.trimAscii}' here")
   let sameSign (t : Term) : Bool := (t.raw.getArg 1).getAtomVal.trimAscii == sign.getAtomVal.trimAscii
   let ways ← otherWays ⟨l⟩ ⟨r⟩
   -- With braces around one side, the sign is right. Otherwise, it is the sign that is wrong.

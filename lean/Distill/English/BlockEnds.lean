@@ -26,7 +26,9 @@ reported as verified. -/
 def admitUnfinishedGoals (ref : Syntax) (prefixMsg : String) (errorsBefore : Nat) :
     TacticM Unit := do
   let remGoals ← getGoals
-  if (← getGoalTracking).stepErrors == errorsBefore then
+  -- If the statement is not understood, that has been said, and nobody knows what is left to show.
+  let isUnderstood ← remGoals.allM fun g => return !(← instantiateMVars (← g.getType)).hasSorry
+  if isUnderstood && (← getGoalTracking).stepErrors == errorsBefore then
     logWarningAt ref (← formatRemainingGoals prefixMsg remGoals)
   for rem in remGoals do rem.admit
   setGoals []

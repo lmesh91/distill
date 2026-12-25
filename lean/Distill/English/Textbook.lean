@@ -150,14 +150,14 @@ private def readLaw (known : Array Binder) (set? : Option Ident) (letters : Arra
   runTermElabM fun _ => Term.elabBinders known fun xs => do
     let rec withLetters (K : Expr) (rest : List Ident) (found : Array Expr) : TermElabM Term := match rest with
       | x :: rest => withLocalDeclD x.getId K fun a => do
-        -- They are formulas for the reader.
-        Term.addTermInfo' x a (isBinder := true)
         withLetters K rest (found.push a)
       | [] => do
         let claim ← Term.withoutErrToSorry <| Term.elabTermEnsuringType (← distillPropToTerm claim) (mkSort .zero)
         Term.synthesizeSyntheticMVarsNoPostponing
         let claim := oneByOne (← instantiateMVars claim).consumeMData
         let used := found.filter fun a => claim.containsFVar a.fvarId!
+        -- They are formulas for the reader. For Lean, a binder that nothing uses is a mistake, and a law does not need every letter.
+        for x in letters, a in found do Term.addTermInfo' x a (isBinder := used.contains a)
         -- A reader takes a name for what it was in the lines above. In "there exists b ∈ K such that a + b = 0", nothing else can be `b`.
         let known ← (xs ++ used).mapM fun x => x.fvarId!.getUserName
         if let some x := takenTwice? known.toList claim then

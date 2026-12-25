@@ -840,7 +840,8 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
         for part in ← changedBy convert a do unclear.modify (·.insert part key?)
       let known? := (← unclear.get)[e]?
       let type? ← if known?.isSome then some <$> inferType e else unsaidType? e
-      if let some type := type? then
+      -- If there is a mistake in the formula, it can be that Lean does not know the type.
+      if let some type := type?.filter (!·.hasMVar) then
         unclear.modify (·.erase e)
         return ← withType e (withExplanation known?.join (← go (← instantiateMVars type) 0)) (operationKey? e)
       -- What a function is given has nothing beside it that says which numbers it is among.

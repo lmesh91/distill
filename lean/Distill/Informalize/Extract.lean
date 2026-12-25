@@ -1103,10 +1103,9 @@ private def commentsOfHeader (tree : InfoTree) (fm : FileMap) (span header : Rpc
       let .original _ _ trailing stop := info | continue
       let place := fm.utf8PosToLspPos stop
       if place.line > header.endLine || (place.line == header.endLine && place.character > header.endChar) then continue
-      -- What is in the lines below the declaration is not in it.
-      let text := trailing.toString
-      let isLast := some stop == stop? || (place.line == header.endLine && place.character == header.endChar)
-      found := found ++ (commentsIn (if isLast then (text.splitOn "\n").headD "" else text)).toArray
+      -- What comes after the header is not in it, and the page keeps it.
+      if some stop == stop? || (place.line == header.endLine && place.character == header.endChar) then continue
+      found := found ++ (commentsIn trailing.toString).toArray
     return found
 
 /-- The steps in `span` that can start a line of their own: those of a sequence, and the alternatives of a
@@ -1347,7 +1346,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
    let written? := writtenExample? tree fm
    -- A theorem in English that Lean did not accept, since something in its statement is not understood, is still that theorem.
    let exMeta? := distillMetas.find? (·.declName == `_example) <|>
-     distillMetas.find? fun m => m.role?.any (["theorem", "lemma"].contains ·) && !env.contains m.declName
+      distillMetas.find? (·.role?.any (["theorem", "lemma"].contains ·))
    let isLean := exMeta?.isNone
    let whole? : Option ExtractedStep := do
      let term ← (← written?).2

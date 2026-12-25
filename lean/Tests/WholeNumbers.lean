@@ -31,6 +31,9 @@ run_cmd do
       [n, "Then n - (n + 1) = 0."], [n, "Then n - 1 + 1 = n."], [n, "Then n - 1 < n + 1."], [n, "Then (n - 1) * (n + 1) + 1 = n * n."],
       [n, "Then if n - 1 = 0, then n = 1."], [n, "Suppose that n - 5 = 0.", "Then n = 5."],
       [n, "Then there exists a natural number m such that m - n = 0."], ["Then for every natural number n, n - 1 + 1 = n."],
+      -- Two reasons for each other are none.
+      ["Then for all natural numbers a and b, if a - b + b = a and b + (a - b) = a, then b ≤ a."],
+      ["Then for every natural number n, if 2 * (n / 2) = n and n / 2 * 2 = n, then 2 divides n."],
       -- The assumption comes too late, or is about something else.
       [n, "Suppose that n ≥ 1.", "Then n - 2 + 2 = n."], [n, "Let m be a natural number.", "Suppose that m ≥ 1.", "Then n - 1 + 1 = n."],
       [n, "Then n - 1 = 0 or n ≥ 1."], [n, "Then either n ≥ 1 or n - 1 = 0."],
@@ -41,7 +44,8 @@ run_cmd do
     if (← questionsOf lines).isEmpty then wrong := wrong.push s!"nobody is asked: {lines}"
   for lines in [
       [n, "Suppose that n ≥ 1.", "Then n - 1 + 1 = n."], [n, "Suppose that n > 0.", "Then n - 1 < n."], [n, "Then if n ≥ 3, then n - 2 + 2 = n."],
-      ["Then for every natural number n, if n ≥ 1, then n - 1 + 1 = n."], [n, "Then n - 1 + 1 = n whenever n ≥ 1."],
+      ["Then for every natural number n, if n ≥ 1, then n - 1 + 1 = n."],
+      ["Then for all natural numbers a and b, if a - b + b = a and b ≤ a and b + (a - b) = a, then a = a."], [n, "Then n - 1 + 1 = n whenever n ≥ 1."],
       ["There exists a natural number n such that n ≥ 1 and n - 1 = 0."], [n, "Then n - n = 0."], [n, "Then (n + 3) - 2 = n + 1."],
       [n, "Let m be a natural number.", "Suppose that m ≤ n.", "Then n - m + m = n."], [n, "Then 3 divides 4 ^ n - 1."],
       [n, "Then 2 ^ (n + 1) - 1 = 2 * (2 ^ n - 1) + 1."],

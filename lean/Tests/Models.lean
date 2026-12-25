@@ -242,13 +242,33 @@ attribute [distill_name magma] Comm
   for text in ["distill theorem t\n  Let P be a semigroup.\n  Then ∀ [Comm P] (a b : P), a * b = b * a.\nproof\n  Proof omitted.",
       "distill theorem t\n  Let P be a semigroup.\n  Then there exists x : Comm P such that for every a : P, a * a = a.\nproof\n  Proof omitted.",
       "distill def central (P : Type) [Semi P] [Comm P] (a : P) : Prop := ∀ b : P, a * b = b * a",
-      "distill def later (P : Type) [Semi P] : Prop := ∀ [Comm P] (a : P), a * a = a"] do
+      "distill def later (P : Type) [Semi P] : Prop := ∀ [Comm P] (a : P), a * a = a",
+      -- Wherever it is: in what an assumption says, in a value, in what a function is given, and without a usual symbol
+      "distill def inside (P : Type) [Semi P] : Prop := ∀ (_ : ∀ [Comm P] (a : P), a * a = a), True",
+      "distill def value (P : Type) [Semi P] : Prop := let q : Prop := ∀ [Comm P] (a : P), a * a = a; q",
+      "distill def given (P : Type) [Semi P] : Prop := (fun q : Prop => q) (∀ [Comm P] (a : P), a * a = a)",
+      "distill def functions (P : Type) [Semi P] : Prop := (fun _ : Unit => ∀ [Comm P] (a : P), a * a = a) ()"] do
     let errors ← ask text
     unless errors.any fun e => (e.splitOn "two meanings of '*'").length > 1 do wrong := wrong.push s!"{text}\n{errors}"
   for text in ["distill def central (P : Type) [Semi P] (a : P) : Prop := ∀ b : P, a * b = b * a",
       "distill theorem t\n  Let P be a semigroup.\n  Let Q be a magma.\n  Then P = P.\nproof\n  trivial"] do
     let errors ← ask text
     unless errors.isEmpty do wrong := wrong.push s!"{text}\n{errors}"
+  report wrong
+
+/-! ## The value of a definition
+
+In a ring with two elements, 1 + 1 = 0. So a definition of 1 + 1 in a ring is about the ring. -/
+
+run_cmd do
+  let mut wrong := #[]
+  let ring := "distill def ring\n  A ring is a set R with binary operations + and * and elements 0 and 1 such that for all a ∈ R:\n  - a * 1 = a.\n"
+  let value (v : String) := s!"distill def two of\n  Let R be a ring.\n  We define the two of R to be {v}.\n"
+  for v in ["1 + 1", "1", "(1 + 1) * (1 + 1)"] do
+    let errors ← errorsOf (ring ++ value v ++ "noncomputable example [Ring R] : R := two_of R\n")
+    unless errors.isEmpty do wrong := wrong.push s!"{v}: {errors}"
+  for v in ["2", "1 + 2", "1 - 1"] do
+    if (← errorsOf (ring ++ value v)).isEmpty then wrong := wrong.push s!"nobody is asked: {v}"
   report wrong
 
 /-! ## Numbers of the author's own
@@ -312,6 +332,27 @@ example (P : Type) [Tolerance P] (a : P) : a ≈ a := Tolerance.toleranceLaw1 a\
   let errors ← errorsOf "distill def two\n  A two is a set G with a binary operation * such that for all a ∈ G:\n  - a * a = a.
 distill theorem t\n  Let G be a two.\n  Suppose that for all a ∈ G, a * a = b.\n  Then G = G.\nproof\n  Proof omitted.\n"
   unless errors.contains "nothing above says what 'b' is" do wrong := wrong.push s!"b: {errors}"
+  report wrong
+
+/-! ## A word that is not known is no variable
+
+"The empty set is unique" was read as ∅ = unique, for any set of that name, and with that as an assumption it was proved. -/
+
+run_cmd do
+  let mut wrong := #[]
+  for (lines, word) in [("The empty set is unique.", "unique"), ("The empty set is infinite.", "infinite"), ("Equinumerosity is an equivalence relation.", "Equinumerosity"),
+      ("Suppose the empty set is unique.\n  Then the empty set is unique.", "unique"), 
+      ("Let n be an integer.\n  Suppose that n = answer.\n  Then n = n.", "answer"), ("Then for all sets A of integers, A ∩ nothing = nothing.", "nothing")] do
+    let errors ← errorsOf s!"distill theorem t\n  {lines}\nproof\n  This holds by assumption.\n"
+    unless errors.contains s!"nothing above says what '{word}' is. If it is a word, this sentence cannot be read" do wrong := wrong.push s!"{lines}\n{errors}"
+  let errors ← errorsOf "distill theorem t\n  Let A be a set.\n  Then A = everything.\nproof\n  This holds by assumption.\n"
+  unless errors == #["nothing above says what 'everything' is"] do wrong := wrong.push s!"everything: {errors}"
+  if (← errorsOf "distill def big\n  Let n be an integer.\n  We say that n is big if n > threshold.\n").isEmpty then wrong := wrong.push "in a definition"
+  -- Letters, and names that somebody has introduced
+  for lines in ["Suppose that A ⊆ B.\n  Then A ∩ B = A.", "Let foo be an integer.\n  Then foo = foo.", "Let a and b be integers.\n  Then ab = ba.",
+      "Then for all sets First, First ∩ First = First.", "Suppose that x₁ ∈ A' and A' ⊆ B₂.\n  Then x₁ ∈ B₂."] do
+    let errors ← errorsOf s!"distill theorem t\n  {lines}\nproof\n  Proof omitted.\n"
+    unless errors.isEmpty do wrong := wrong.push s!"{lines}\n{errors}"
   report wrong
 
 /-! ## A full stop is missing

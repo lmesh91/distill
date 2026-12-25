@@ -50,7 +50,7 @@ private def mistakes : List (String × String × List String) := [
   ("no field and a formula", theorem_ ["Let K be a field.", "Let a be an element of K.", "Then a + 0 = a."], ["field"]),
   ("no field", theorem_ ["Let K be a field.", "Then K = K."], ["field"]),
   ("an operation that a structure does not have", "distill def poset\n  A poset is a set P with a relation ≤ such that for all a ∈ P:\n  - a ≤ a.\n" ++
-    theorem_ ["Let P be a poset.", "Let a be an element of P.", "Then a + a = a."], ["does not make sense"]),
+    theorem_ ["Let P be a poset.", "Let a be an element of P.", "Then a + a = a."], ["'P' has no '+'"]),
   ("two rules with one name", rules "tree" ["Leaf is a tree"] ++ rules "shrub" ["Leaf is a shrub"], ["Leaf", "something else"]),
   ("a rule that is called as something of Lean", rules "shape" ["Point is a shape", "If a is a shape, then id(a) is a shape"], ["id", "something else"])]
 

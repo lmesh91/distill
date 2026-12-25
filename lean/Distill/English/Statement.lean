@@ -476,14 +476,46 @@ private def typeOfBinders (binders : Array (TSyntax `Lean.Parser.Term.bracketedB
       let type ← instantiateMVars (← mkForallFVars xs (← instantiateMVars claim) (usedOnly := false))
       instantiateMVars (← Term.levelMVarToParam type)
 
+/-- The names after `∀` and `∃`, and whether they are written without a type. -/
+private partial def introducedNames (stx : Syntax) : Array (Name × Bool) :=
+  let inside := stx.getArgs.flatMap introducedNames
+  let named (names type : Syntax) := names.getArgs.filterMap fun b =>
+    let x? := if b.isIdent then some b.getId.eraseMacroScopes
+      else if b.isOfKind ``Lean.binderIdent && b[0].isIdent then some b[0].getId.eraseMacroScopes else none
+    -- Nothing, or `: _`
+    x?.map (·, type.getNumArgs == 0 || type.getArgs.back?.any (·.isOfKind ``Lean.Parser.Term.hole))
+  if stx.isOfKind ``Lean.Parser.Term.forall then named stx[1] stx[2] ++ inside
+  else if stx.isOfKind ``Lean.Parser.Term.explicitBinder then named stx[1] stx[2] ++ inside
+  else if stx.isOfKind ``Lean.unbracketedExplicitBinders then named stx[0] stx[1] ++ inside
+  else inside
+
+/-- Lean takes a name that it does not know for an object that comes before everything else. For a letter, as in "Suppose that A ⊆ B", that is what
+an author means. A word is no such name: "The empty set is unique" does not say that ∅ = unique. `type` is what Lean made of the text in `places`. -/
+def checkWords (places : Array Syntax) (introduced : Array Name) (type : Expr) : CommandElabM Unit := do
+  let rec added : Expr → List Name
+    | .forallE x _ b _ | .lam x _ b _ => x :: added b
+    | .mdata _ e => added e
+    | _ => []
+  let introduced := introduced ++ places.flatMap fun p => (introducedNames p).map (·.1)
+  for x in added type do
+    let word := x.toString
+    if x.hasMacroScopes || introduced.contains x || word.length < 2 || !word.toList.all Char.isAlpha then continue
+    for place in places do
+      if let some place := place.find? fun | .ident _ _ y _ => y.eraseMacroScopes == x | _ => false then
+        logErrorAt place m!"nothing above says what '{word}' is. If it is a word, this sentence cannot be read"
+        return
+
 /-- If Lean cannot make sense of a statement because of two things that do not fit together, say which, at its first line with that. What Lean
 says about it is not for the author, so there are only the `messages` from before. -/
 private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (claim : Term) (messages : MessageLog) :
-    CommandElabM Unit := do
+    CommandElabM Term := do
   let now := (← get).messages
-  let makesSense ← try discard <| typeOfBinders binders claim; pure true catch _ => pure false
+  let type? ← try some <$> typeOfBinders binders claim catch _ => pure none
   modify ({ · with messages := now })
-  if makesSense then return
+  if let some type := type? then
+    let introduced := binders.flatMap fun b => if b.raw.isOfKind ``Lean.Parser.Term.instBinder then #[] else b.raw[1].getArgs.map (·.getId)
+    checkWords (binders.map (·.raw) |>.push claim) introduced type
+    return claim
   for n in [0:binders.size + 1] do
     let line : Syntax := (binders[n]?.map (·.raw)).getD claim
     let found? ← try
@@ -491,7 +523,21 @@ private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
       catch _ => break
     if let some (place, message) := found? then
       modify ({ · with messages })
-      throwErrorAt place message
+      -- The theorem goes on without this sentence making sense, so that its proof stays where it is.
+      logErrorAt place message
+      return claim
+  -- If only the claim makes no sense, the proof below it is still the proof of this theorem.
+  let isOnlyTheClaim ← try discard <| typeOfBinders binders (← `(True)); pure true catch _ => pure false
+  modify ({ · with messages := now })
+  unless isOnlyTheClaim do return claim
+  let unknown ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => unknownNames.unknownIn claim
+  try discard <| typeOfBinders binders claim catch e =>
+    -- Lean says that `x : ?m` is no element of `G`. That is not what is wrong.
+    let isAboutUnknown := ((← e.toMessageData.toString).splitOn "?m").length > 1
+    match if isAboutUnknown then claim.raw.find? (fun | .ident _ _ x _ => unknown.contains x | _ => false) else none with
+    | some x => logErrorAt x m!"nothing above says what '{x.getId}' is"
+    | none => logException e
+  `((sorry : Prop))
 
 /-- Lower statement lines for a theorem, lemma or example, which must have a conclusion. -/
 private def lowerStatementLines (lines : Array Syntax) :
@@ -500,8 +546,7 @@ private def lowerStatementLines (lines : Array Syntax) :
     | throwError "this statement has no conclusion, such as `Then P.`"
   let messages := (← get).messages
   let (binders, some concl) ← lowerForm setting conclusion | unreachable!
-  checkFits binders concl messages
-  return (binders, concl)
+  return (binders, ← checkFits binders concl messages)
 
 def mkRpcSpan? (fm : FileMap) (startStx endStx : Syntax) : Option RpcSpan := do
   let s ← startStx.getPos? (canonicalOnly := true)
@@ -804,19 +849,6 @@ private def objectsOf : Expr → List (Name × Expr)
 private def hasGuessable (type : Expr) : Bool :=
   (type.find? fun | .forallE _ t _ _ | .lam _ t _ _ => mentionsGuessed t | _ => false).isSome
 
-/-- The names after `∀` and `∃`, and whether they are written without a type. -/
-private partial def introducedNames (stx : Syntax) : Array (Name × Bool) :=
-  let inside := stx.getArgs.flatMap introducedNames
-  let named (names type : Syntax) := names.getArgs.filterMap fun b =>
-    let x? := if b.isIdent then some b.getId.eraseMacroScopes
-      else if b.isOfKind ``Lean.binderIdent && b[0].isIdent then some b[0].getId.eraseMacroScopes else none
-    -- Nothing, or `: _`
-    x?.map (·, type.getNumArgs == 0 || type.getArgs.back?.any (·.isOfKind ``Lean.Parser.Term.hole))
-  if stx.isOfKind ``Lean.Parser.Term.forall then named stx[1] stx[2] ++ inside
-  else if stx.isOfKind ``Lean.Parser.Term.explicitBinder then named stx[1] stx[2] ++ inside
-  else if stx.isOfKind ``Lean.unbracketedExplicitBinders then named stx[0] stx[1] ++ inside
-  else inside
-
 /-- The names that have no type. A sentence can have several readings, and a name that has a type in one of them has
 been given one. -/
 private def untypedNames (stx : Syntax) : Array Name :=
@@ -995,10 +1027,20 @@ private def elabDistillTheoremLike
     withReader ({ · with snap? := none }) <| withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) <|
       elabEnglishProofDecl declTag cmd stx[5]
     -- Lean says once more what is wrong with the statement, and that there is no theorem for that reason.
+    let map := (← read).fileMap
+    let isInStatement (m : Message) : Bool := stx[3].getRange?.any fun r =>
+      let p := map.ofPosition m.pos
+      r.start ≤ p && p < r.stop
+    let known ← said.toList.mapM fun m => return (m.pos, ← m.data.toString)
     let all ← saidOnce
     let mut log : MessageLog := {}
     for m in all.toList do
-      unless (← m.data.toString).startsWith "(kernel) declaration has metavariables" do log := log.add m
+      let text ← m.data.toString
+      if text.startsWith "(kernel) declaration has metavariables" then continue
+      if m.severity == .error && isInStatement m && !known.contains (m.pos, text) then continue
+      -- What cannot be shown because nobody knows what it says is no mistake of its own, and what is unfinished can wait.
+      if !known.contains (m.pos, text) && (m.severity == .warning || (text.splitOn "sorry").length > 1) then continue
+      log := log.add m
     modify ({ · with messages := log })
   if let some info := (← getEnv).find? fullName then
     checkNames stx[3] info.type

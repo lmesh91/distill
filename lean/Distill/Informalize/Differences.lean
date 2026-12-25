@@ -144,9 +144,7 @@ partial def unexpectedIn (e : Expr) : MetaM (Array Unexpected) := do
   | .lam x t b i => withLocalDecl x i t fun a => unexpectedIn (b.instantiate1 a)
   | .letE x t v b _ => return (← unexpectedIn v) ++ (← withLetDecl x t v fun a => unexpectedIn (b.instantiate1 a))
   | .app .. =>
-    if let some (p, q) := e.and? then
-      -- What a sentence says at once is known at once.
-      return (← withLocalDeclD `h q fun _ => unexpectedIn p) ++ (← withLocalDeclD `h p fun _ => unexpectedIn q)
+    if e.isAppOfArity ``And 2 then return ← ofParts (partsOf e) #[]
     let args := e.getAppArgs
     let here ← if args.size == 6 && (← isUnexpected e) then
         let print (e : Expr) : MetaM String := return (← ppExpr e).pretty 1000
@@ -154,5 +152,20 @@ partial def unexpectedIn (e : Expr) : MetaM (Array Unexpected) := do
       else pure #[]
     return here ++ (← args.flatMapM fun a => do if (← isClass? (← inferType a)).isSome then return #[] else unexpectedIn a)
   | _ => return #[]
+where
+  partsOf (e : Expr) : List Expr := match e.consumeMData.and? with
+    | some (p, q) => partsOf p ++ partsOf q
+    | none => [e]
+  /-- What a sentence says at once is known at once. But a part only says something about the others if a reader understands it by itself, or from
+  parts that he understands: "a - b + b = a and b + (a - b) = a" would be two reasons for each other. -/
+  ofParts (left : List Expr) (known : Array Expr) : MetaM (Array Unexpected) := do
+    if left.isEmpty then return #[]
+    let found ← withFacts known.toList <| left.mapM fun p => return (p, ← unexpectedIn p)
+    let (clear, unclear) := found.partition (·.2.isEmpty)
+    if clear.isEmpty then return (unclear.flatMap (·.2.toList)).toArray
+    ofParts (unclear.map (·.1)) (known ++ (clear.map (·.1)).toArray)
+  withFacts {α : Type} (facts : List Expr) (act : MetaM α) : MetaM α := match facts with
+    | [] => act
+    | p :: rest => withLocalDeclD `h p fun _ => withFacts rest act
 
 end Distill.Informalize

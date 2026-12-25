@@ -1,4 +1,5 @@
 import Distill.Core.Context
+import Distill.Core.Phrase
 
 /-!
 # Lean that a person would write
@@ -376,13 +377,43 @@ partial def stripDistillCites (e : Expr) : Expr :=
       | _ => .lam n (stripDistillCites t) b' bi
     | _ => e
 
-/-- Pretty-print an expression on a single collapsed line with Distill's user-facing PP options. -/
+/-- Whether there is a numeral in `e` that Lean would take for a natural number if nothing else says what it is. -/
+private def hasOtherNumbers (e : Expr) : Bool :=
+  (e.find? fun e => e.isAppOfArity ``OfNat.ofNat 3 && !e.appFn!.appFn!.appArg!.isConstOf ``Nat).isSome
+
+/-- Pretty-print an expression on a single collapsed line with Distill's user-facing PP options. A claim about numbers says which numbers they
+are, if Lean would take them for others: `(0 : R) + 0 = 0`. -/
 def ppExprOneLine (e : Expr) : MetaM String := do
   let e ← instantiateMVars e
-  let fmt ← withLCtx (relevantLCtx (← getLCtx) e) #[] do
-    withOptions (fun o => o.setBool `pp.unicode.fun true) (ppExpr e)
-  let parts := (fmt.pretty 1000).replace "\n" " " |>.splitOn " " |>.filter (!·.isEmpty)
-  return String.intercalate " " parts
+  let print (options : Options → Options) : MetaM String := do
+    let fmt ← withLCtx (relevantLCtx (← getLCtx) e) #[] do
+      withOptions (fun o => options (o.setBool `pp.unicode.fun true)) (ppExpr e)
+    let parts := (fmt.pretty 1000).replace "\n" " " |>.splitOn " " |>.filter (!·.isEmpty)
+    return String.intercalate " " parts
+  let plain ← print id
+  if !hasOtherNumbers e || !(← try isProp e catch _ => pure false) then return plain
+  if ← readsAs plain e then return plain
+  for options in moreTypes do
+    let source ← print options
+    if ← readsAs source e then return source
+  return plain
+
+/-- Whether Lean reads `text` as a proof of `claim` where it is. -/
+def provesHere (text : String) (claim : Expr) : MetaM Bool := withoutModifyingState do
+  let .ok stx := Parser.runParserCategory (← getEnv) `term text | return false
+  try
+    (Elab.Term.withoutErrToSorry do
+      let e ← Elab.Term.elabTermEnsuringType stx claim
+      Elab.Term.synthesizeSyntheticMVarsNoPostponing
+      return !(← instantiateMVars e).hasExprMVar).run' {}
+  catch _ => return false
+
+/-- `proof`, as Lean reads it again. -/
+def textOfProof? (proof claim : Expr) : MetaM (Option String) := do
+  for options in [(id : Options → Options), (·.setBool `pp.explicit true)] do
+    let text := (← withOptions (fun o => (options o).setBool `pp.proofs true |>.setBool `pp.fieldNotation.generalized false) (ppExpr proof)).pretty 1000
+    if ← provesHere text claim then return some text
+  return none
 
 partial def formatCleanProofTerm (e : Expr) : MetaM String := do
   let e := stripDistillCites (← instantiateMVars e)
@@ -428,7 +459,8 @@ def isCleanProofExpr (e : Expr) : MetaM Bool := do
     | .fvar fv =>
       match lctx.find? fv with
       | some ld =>
-        !ld.isImplementationDetail && !ld.userName.hasMacroScopes &&
+        -- Lean finds a structure by itself, and it needs no name.
+        !ld.isImplementationDetail && (!ld.userName.hasMacroScopes || ld.binderInfo.isInstImplicit) &&
         !(toString ld.userName).startsWith "_distill_cite"
       | none => false
     | .const c _ =>

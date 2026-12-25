@@ -211,10 +211,10 @@ private def readDefinition? (body : Syntax) (binders : Array Binder) : CommandEl
     return some { name? := name, binders, type? := prop, value := .inl (← proposition) }
   if body.isOfKind ``ddbDefine then
     if let some name := applied? params words then
-      return some { name? := name, binders, value := .inl ⟨said⟩ }
+      return some { name? := name, binders, value := .inl (valued ⟨said⟩) }
     let "the" :: words := words | throwErrorAt body
       "say what is defined, as in 'the square of n' or 'sq n'"
-    return some { form? := some (some WordClass.operation, formOf params words), binders, value := .inl ⟨said⟩ }
+    return some { form? := some (some WordClass.operation, formOf params words), binders, value := .inl (valued ⟨said⟩) }
   if body.isOfKind ``ddbNoun then
     let d ← liftTermElabM (introduced #[] said)
     let some x := d.names[0]?.filter fun x : Ident => d.names.size == 1 && x.getId.isAtomic
@@ -327,6 +327,9 @@ def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onP
   elabCommand cmd
   let some info := (← getEnv).find? fullName | return
   checkSymbols stx (info.value?.getD info.type)
+  unless english?.isNone do
+    let introduced := binders.flatMap fun b => if b.raw.isOfKind ``Lean.Parser.Term.instBinder then #[] else b.raw[1].getArgs.map (·.getId)
+    checkWords #[body] introduced info.type
   if let some (wordClass?, form) := defined.form? then
     withRef body <| liftTermElabM (registerConceptOf wordClass? form fullName)
   -- "even" is already its name, so `Even` is not needed as another one.

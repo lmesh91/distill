@@ -23,18 +23,22 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
+/-- The Lean for a step: a term, or else what tactic found it. A term is only taken if Lean reads it as a proof of the same claim. What is printed
+leaves out what Lean cannot always fill in, such as the element that a theorem was used for. -/
 private def finalizeRecordedProof (pf : Expr) (recordedTac? : Option String) :
     MetaM (Sum String String) := do
   let cleanPf := stripDistillCites (← instantiateMVars pf)
-  if ← isSimpleProofExpr cleanPf then
-    let pfStr ← try formatCleanProofTerm cleanPf catch _ => pure ""
-    if !pfStr.isEmpty then return .inl pfStr
+  let claim ← instantiateMVars (← inferType cleanPf)
+  let written? : MetaM (Option String) := do
+    if cleanPf.isFVar then return some (← ppExprOneLine cleanPf)
+    let short ← try formatCleanProofTerm cleanPf catch _ => pure ""
+    if !short.isEmpty then if ← provesHere short claim then return some short
+    textOfProof? cleanPf claim
+  if ← isSimpleProofExpr cleanPf then if let some text ← written? then return .inl text
   match recordedTac? with
   | some tac => return .inr tac
   | none =>
-    if ← isCleanProofExpr cleanPf then
-      let pfStr ← try formatCleanProofTerm cleanPf catch _ => pure ""
-      if !pfStr.isEmpty then return .inl pfStr
+    if ← isCleanProofExpr cleanPf then if let some text ← written? then return .inl text
     return .inr "assumption"
 
 /-- The variables of the current context that are not facts, such as `x` and `A`. Every
@@ -438,7 +442,8 @@ private partial def applyCitedReason (allFactExprs : Array Expr) (reason : Resol
       let found? ← goal.withContext do
         let target ← instantiateMVars (← goal.getType)
         let some (found, law) ← byLaw? declName target | return none
-        return some (found, law, ← textOfProof found target)
+        let some text ← textOfProof? found target | return none
+        return some (found, law, text)
       if let some (found, law, text) := found? then
         goal.assign found
         replaceMainGoal []
