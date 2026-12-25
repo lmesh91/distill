@@ -1,7 +1,9 @@
 import type {
 	Command,
+	DraftProblem,
 	FileState,
 	GuardState,
+	OpenAtClosing,
 	OpenedFile
 } from '../../src/lib/platform/platform.ts';
 
@@ -14,7 +16,14 @@ export const CHANNELS = {
 	save: 'file:save',
 	export: 'file:export',
 	look: 'file:look',
-	flush: 'storage:flush',
+	readDrafts: 'drafts:read',
+	setDraft: 'drafts:set',
+	removeDraft: 'drafts:remove',
+	/** To the page: drafts cannot be written, or can be again. */
+	draftProblem: 'drafts:problem',
+	/** To the page: the window is about to close. And its answer. */
+	closing: 'window:closing',
+	readyToClose: 'window:ready',
 	/** To the page: something was chosen in the menu. */
 	command: 'command'
 } as const;
@@ -52,8 +61,15 @@ export interface Bridge {
 	): Promise<{ name: string } | Problem | undefined>;
 	exportFile(name: string, text: string): Promise<{ name: string } | Problem | undefined>;
 	lookAtFile(id: string, text: string): Promise<FileState | undefined>;
-	/** Write what the page has stored to the disk now, and not some seconds later. */
-	flush(): void;
+	/** What the page keeps. The program has it in memory at once, and on the disk soon after. */
+	drafts: {
+		all(): [key: string, value: string][];
+		set(key: string, value: string): void;
+		remove(key: string): void;
+		onProblem(run: (problem: DraftProblem | undefined) => void): () => void;
+	};
+	/** Calls `run` before the window closes, which waits for its answer. */
+	onClosing(run: (what: 'keep' | 'save') => Promise<OpenAtClosing>): () => void;
 	/** Calls `run` for what is chosen in the menu, until the function that it returns is called. */
 	onCommand(run: (command: Command) => void): () => void;
 }

@@ -5,7 +5,17 @@
  * folder for pictures.
  */
 import assert from 'node:assert/strict';
-import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import {
+	access,
+	link,
+	mkdir,
+	mkdtemp,
+	readdir,
+	readFile,
+	rename,
+	rm,
+	writeFile
+} from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -468,6 +478,135 @@ test('a document that takes too much memory or time is stopped, and the author g
 	await close();
 });
 
+/** Close the window as a person does, and say whether it went away. */
+async function closeWindow(app: ElectronApplication, wait = 3000) {
+	const ended = new Promise((resolve) => app.process().once('exit', () => resolve(true)));
+	app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close()).catch(() => {});
+	return Promise.race([ended, setTimeout(wait, false)]);
+}
+
+/** Put a file in the place of the folder for drafts, so that nothing can be written there. */
+async function blockDrafts(data: string) {
+	const place = join(folder, data, 'drafts');
+	await rename(place, `${place}-away`);
+	await writeFile(place, '');
+	return async () => {
+		await rm(place);
+		await rename(`${place}-away`, place);
+	};
+}
+
+test('text that cannot be kept is not lost without a word, neither at once nor when the window closes', async (t) => {
+	const first = await start(t, 'blocked');
+	await write(first.page, ['-- old work']);
+	await setTimeout(1500);
+	await write(first.page, proof);
+	await settle(first.page);
+	await first.close();
+
+	const { app, page } = await start(t, 'blocked');
+	await settle(page);
+	const unblock = await blockDrafts('blocked');
+	await page.locator('.english-editor .cm-content').click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.type(' ');
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('-- new');
+	await notice(page, 'Distill cannot keep a draft');
+	// Cancel, and nothing has happened.
+	await answer(app, '', 1);
+	assert.equal(await closeWindow(app), false);
+	assert.deepEqual(await askedOf(app), ['Your last changes are not kept.']);
+	assert.ok((await sourceOf(page)).includes('-- new'));
+	// It is not forgotten because something else is open that nothing is wrong with.
+	await page.locator('select.sample-select').selectOption('term-proof');
+	await answer(app, '', 0);
+	assert.equal(await closeWindow(app), false);
+	assert.deepEqual(await askedOf(app), ['Not all of your drafts are kept.']);
+	await page.getByRole('button', { name: 'File ▾' }).click();
+	await page.locator('.draft button').first().click();
+	await until('it is open again', async () => (await sourceOf(page)).includes('-- new'));
+	// Save, and it is in the file.
+	const path = join(folder, 'rescued.lean');
+	const text = await sourceOf(page);
+	await answer(app, path, 0);
+	assert.equal(await closeWindow(app, 10_000), true);
+	assert.equal(await readFile(path, 'utf8'), text);
+	await unblock();
+
+	// The drafts from before are all there.
+	const later = await start(t, 'blocked');
+	await later.page.getByRole('button', { name: 'File ▾' }).click();
+	await later.page.locator('.draft', { hasText: 'Untitled' }).first().waitFor();
+	await later.page.keyboard.press('Escape');
+	// Whoever does not want the text can leave without it.
+	await blockDrafts('blocked');
+	await toTheEnd(later.page);
+	await later.page.keyboard.type('-- nothing');
+	await notice(later.page, 'Distill cannot keep a draft');
+	await answer(later.app, '', 2);
+	assert.equal(await closeWindow(later.app, 10_000), true);
+	assert.equal(await readFile(path, 'utf8'), text);
+});
+
+test('when there is room again, drafts are kept again', async (t) => {
+	const { page, close } = await start(t, 'room-again');
+	await write(page, proof);
+	await setTimeout(1000);
+	const unblock = await blockDrafts('room-again');
+	await page.keyboard.type(' ');
+	await notice(page, 'Distill cannot keep a draft');
+	await unblock();
+	await until(
+		'the warning is gone',
+		async () => (await page.locator('.notice', { hasText: 'cannot keep' }).count()) === 0,
+		15_000
+	);
+	const text = await sourceOf(page);
+	await close();
+	const later = await start(t, 'room-again');
+	await until('it is open again', async () => (await sourceOf(later.page)) === text);
+	await later.close();
+});
+
+test('a save that takes long is finished before the app ends', async (t) => {
+	for (const isLinked of [false, true]) {
+		const path = join(folder, `slow-${isLinked}.lean`);
+		await writeFile(path, 'import Distill\n\n-- note\n');
+		// With a second name it is written in place, and would be empty for a moment.
+		if (isLinked) await link(path, `${path}.second`);
+		const { app, page } = await start(t, `slow-${isLinked}`);
+		await settle(page);
+		await openFile(app, page, path);
+		await settle(page);
+		await app.evaluate((_electron, own) => {
+			const fs = process.getBuiltinModule('fs').promises;
+			const open = fs.open;
+			fs.open = async (place, ...rest) => {
+				const file = await open(place, ...rest);
+				if (!String(place).includes(own)) return file;
+				const write = file.writeFile.bind(file);
+				file.writeFile = async (...values) => {
+					await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 1500));
+					return write(...values);
+				};
+				return file;
+			};
+		}, `slow-${isLinked}.lean`);
+		await toTheEnd(page);
+		await page.keyboard.type('-- mine');
+		const text = await sourceOf(page);
+		await page.keyboard.press('ControlOrMeta+s');
+		await setTimeout(200);
+		assert.equal(await closeWindow(app, 15_000), true);
+		assert.equal(await readFile(path, 'utf8'), text);
+		const later = await start(t, `slow-${isLinked}`);
+		await later.page.locator('.file-state', { hasText: 'Saved' }).waitFor();
+		assert.equal(await later.page.locator('.notice').count(), 0);
+		await later.close();
+	}
+});
+
 test('opening a file does not hide what the author has changed in it, and does not collect drafts', async (t) => {
 	const path = join(folder, 'mine.lean');
 	const original = 'import Distill\n\n-- lecture\n';
@@ -524,7 +663,11 @@ test('opening a file does not hide what the author has changed in it, and does n
 	await openFile(app, page, path);
 	await page.getByRole('button', { name: 'File ▾' }).click();
 	await page.locator('.draft button', { hasText: 'mine.lean' }).first().waitFor();
-	const kept = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+	const kept = await page.evaluate(() =>
+		JSON.stringify(
+			(globalThis as unknown as { distill: { drafts: { all(): unknown } } }).distill.drafts.all()
+		)
+	);
 	assert.ok(kept.includes('an hour of work'));
 	await page.keyboard.press('Escape');
 
@@ -725,20 +868,7 @@ test('a window that crashed can be opened again', async (t) => {
 	await app.close();
 });
 
-test('if there is no room, or a part of the app is missing, it says so', async (t) => {
-	const { page, close } = await start(t, 'full');
-	await settle(page);
-	await page.evaluate(() => {
-		for (let n = 4_000_000, i = 0; n > 10;)
-			try {
-				localStorage.setItem(`fill${i++}`, 'x'.repeat(n));
-			} catch {
-				n = Math.floor(n / 2);
-			}
-	});
-	await write(page, proof);
-	await notice(page, 'Distill has no more room for drafts');
-	await close();
+test('if a part of the app is missing, it says so', async (t) => {
 	if (process.env.DISTILL_APP) return;
 	const packages = join(desktop, 'dist/lean/packages');
 	await rename(join(packages, 'Distill.olean'), join(packages, 'away'));
@@ -901,9 +1031,10 @@ test('the page can only reach what it is given, and the app asks nothing of the 
 		require: 'undefined',
 		process: 'undefined',
 		bridge: [
+			'drafts',
 			'exportFile',
-			'flush',
 			'lookAtFile',
+			'onClosing',
 			'onCommand',
 			'openFile',
 			'reopenFile',

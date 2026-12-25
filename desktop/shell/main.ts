@@ -12,9 +12,11 @@ import {
 } from 'electron';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Command } from '../../src/lib/platform/platform.ts';
+import type { Command, OpenAtClosing } from '../../src/lib/platform/platform.ts';
 import { CHANNELS } from './bridge.ts';
+import { mayClose } from './closing.ts';
 import { createDocuments } from './documents.ts';
+import { createDrafts } from './drafts.ts';
 import type { LeanInstall } from './lean.ts';
 import { ORIGIN, SCHEME, servePage } from './page.ts';
 import { startSession, type Session } from './session.ts';
@@ -134,8 +136,18 @@ answer(CHANNELS.export, (name, now) => documents.export(text(name), text(now)));
 
 // ── Drafts ──
 
-ipcMain.on(CHANNELS.flush, (event) => {
-	if (isPage(event)) session.defaultSession.flushStorageData();
+const drafts = createDrafts(join(app.getPath('userData'), 'drafts'), (problem) =>
+	window?.webContents.send(CHANNELS.draftProblem, problem)
+);
+ipcMain.on(CHANNELS.readDrafts, (event) => {
+	event.returnValue = isPage(event) ? drafts.all() : [];
+	if (drafts.problem()) event.sender.send(CHANNELS.draftProblem, drafts.problem());
+});
+ipcMain.on(CHANNELS.setDraft, (event, key: unknown, value: unknown) => {
+	if (isPage(event) && typeof key === 'string' && typeof value === 'string') drafts.set(key, value);
+});
+ipcMain.on(CHANNELS.removeDraft, (event, key: unknown) => {
+	if (isPage(event) && typeof key === 'string') drafts.remove(key);
 });
 
 // ── The menu ──
@@ -198,6 +210,69 @@ app.on('web-contents-created', (_event, contents) => {
 	contents.setWindowOpenHandler(() => ({ action: 'deny' }));
 });
 
+/** The page's answer to what it is asked before the window closes. */
+function askPage(what: 'keep' | 'save'): Promise<OpenAtClosing> {
+	return new Promise((resolve) => {
+		const contents = window?.webContents;
+		if (!contents || contents.isCrashed()) return resolve({ draftId: '', isInFile: false });
+		ipcMain.once(CHANNELS.readyToClose, (event, open) => {
+			const isInFile = isPage(event) && open?.isInFile === true;
+			resolve({ draftId: String(open?.draftId ?? ''), isInFile });
+		});
+		contents.send(CHANNELS.closing, what);
+	});
+}
+
+let isQuitting = false;
+let isClosing = false;
+
+async function closeWindow() {
+	if (isClosing) return;
+	isClosing = true;
+	const may = await mayClose({
+		askPage,
+		filesAreSaved: documents.settle,
+		writeDrafts: async () =>
+			(await drafts.settle()).flatMap(
+				(key) => /^distill:draft:[^:]*:(.*)@[^@]*$/.exec(key)?.[1] ?? []
+			),
+		async askAboutLoss(whose) {
+			if (whose === 'others') {
+				const isAgreed = await warn(
+					'Not all of your drafts are kept.',
+					'Distill cannot write to the disk. The document that you see is safe, but the last changes to another one are not. You find it in the File menu, and can save it to a file.',
+					'Close anyway'
+				);
+				return isAgreed ? 'discard' : 'cancel';
+			}
+			const { response } = await dialog.showMessageBox(window!, {
+				type: 'warning',
+				message: 'Your last changes are not kept.',
+				detail:
+					'Distill cannot write to the disk, so there is no draft of them. If you do not save the document to a file, they are lost.',
+				buttons: ['Save…', 'Cancel', 'Close without saving'],
+				defaultId: 0,
+				cancelId: 1
+			});
+			return (['save', 'cancel', 'discard'] as const)[response];
+		},
+		askToWait: async () =>
+			!(await warn(
+				'Distill is still saving.',
+				'The disk or the network is slow. If you close now, the file may not have your last changes.',
+				'Close anyway'
+			))
+	}).catch((error) => {
+		console.error(error);
+		return true;
+	});
+	ipcMain.removeAllListeners(CHANNELS.readyToClose);
+	isClosing = false;
+	if (!may) return void (isQuitting = false);
+	window?.destroy();
+	if (isQuitting) app.quit();
+}
+
 function openWindow() {
 	window = new BrowserWindow({
 		width: 1280,
@@ -214,6 +289,10 @@ function openWindow() {
 		}
 	});
 	window.once('ready-to-show', () => window?.show());
+	window.on('close', (event) => {
+		event.preventDefault();
+		void closeWindow();
+	});
 	window.on('closed', () => {
 		window = undefined;
 	});
@@ -245,6 +324,9 @@ if (!app.requestSingleInstanceLock()) {
 	app.on('window-all-closed', () => {
 		if (!isMac) app.quit();
 	});
+	app.on('before-quit', () => {
+		isQuitting = true;
+	});
 	app.on('will-quit', () => lean?.close());
 	void app.whenReady().then(async () => {
 		const page = session.defaultSession;
@@ -258,6 +340,7 @@ if (!app.requestSingleInstanceLock()) {
 		// What an earlier run could not delete, such as after a crash. There is only one app at a time.
 		await rm(install.work, { recursive: true, force: true }).catch(console.error);
 		await mkdir(install.work, { recursive: true });
+		await drafts.load();
 		openWindow();
 		app.on('activate', () => {
 			if (!window) openWindow();

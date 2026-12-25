@@ -84,19 +84,27 @@ async function orThrow<T extends object>(
 	return value as T | undefined;
 }
 
-/** What the page stores, written to the disk at once, so that a crash takes nothing with it. */
-const lasting = {
-	get length() {
-		return localStorage.length;
-	},
-	key: (index: number) => localStorage.key(index),
-	getItem: (key: string) => localStorage.getItem(key),
-	setItem(key: string, value: string) {
-		localStorage.setItem(key, value);
-		window.distill.flush();
-	},
-	removeItem: (key: string) => localStorage.removeItem(key)
-};
+/** What the page keeps, as a browser would have it. The program around it writes it to files. */
+function createStorage(): ReturnType<Platform['drafts']> {
+	const values = new Map(window.distill.drafts.all());
+	return {
+		get length() {
+			return values.size;
+		},
+		key: (index) => [...values.keys()][index] ?? null,
+		getItem: (key) => values.get(key) ?? null,
+		setItem(key, value) {
+			values.set(key, value);
+			window.distill.drafts.set(key, value);
+		},
+		removeItem(key) {
+			values.delete(key);
+			window.distill.drafts.remove(key);
+		}
+	};
+}
+let storage: ReturnType<typeof createStorage> | undefined;
+const lasting = () => (storage ??= createStorage());
 
 /** The app: Lean runs on this computer, files are the author's own, and there is one window. */
 export const desktop: Platform = {
@@ -116,9 +124,11 @@ export const desktop: Platform = {
 			reopen: (id) => orThrow(window.distill.reopenFile(id))
 		}
 	},
-	drafts: () => lasting,
+	drafts: lasting,
+	onDraftProblem: (run) => window.distill.drafts.onProblem(run),
 	// The app goes on with the same document when it is opened again.
-	openDraft: () => lasting,
+	openDraft: lasting,
 	keeper: { name: 'Distill', where: 'on this computer' },
+	onClosing: (run) => window.distill.onClosing(run),
 	onCommand: (run) => window.distill.onCommand(run)
 };

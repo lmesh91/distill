@@ -1,6 +1,12 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { CHANNELS, type Bridge, type ToPage } from './bridge.ts';
 
+function listen<T>(channel: string, run: (value: T) => void): () => void {
+	const listener = (_event: IpcRendererEvent, value: T) => run(value);
+	ipcRenderer.on(channel, listener);
+	return () => ipcRenderer.off(channel, listener);
+}
+
 const bridge: Bridge = {
 	startLean(onmessage) {
 		// The port belongs to this page. When the page goes, also in a reload, it closes, and its Lean ends.
@@ -17,12 +23,17 @@ const bridge: Bridge = {
 	saveFile: (...file) => ipcRenderer.invoke(CHANNELS.save, ...file),
 	exportFile: (name, text) => ipcRenderer.invoke(CHANNELS.export, name, text),
 	lookAtFile: (id, text) => ipcRenderer.invoke(CHANNELS.look, id, text),
-	flush: () => ipcRenderer.send(CHANNELS.flush),
-	onCommand(run) {
-		const listener = (_event: IpcRendererEvent, command: Parameters<typeof run>[0]) => run(command);
-		ipcRenderer.on(CHANNELS.command, listener);
-		return () => ipcRenderer.off(CHANNELS.command, listener);
-	}
+	drafts: {
+		all: () => ipcRenderer.sendSync(CHANNELS.readDrafts),
+		set: (key, value) => ipcRenderer.send(CHANNELS.setDraft, key, value),
+		remove: (key) => ipcRenderer.send(CHANNELS.removeDraft, key),
+		onProblem: (run) => listen(CHANNELS.draftProblem, run)
+	},
+	onClosing: (run) =>
+		listen<'keep' | 'save'>(CHANNELS.closing, async (what) =>
+			ipcRenderer.send(CHANNELS.readyToClose, await run(what).catch(() => undefined))
+		),
+	onCommand: (run) => listen(CHANNELS.command, run)
 };
 
 contextBridge.exposeInMainWorld('distill', bridge);

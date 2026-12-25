@@ -47,7 +47,12 @@
 	import { createShownTexts } from '$lib/editor/viewText';
 	import { outlinesOf } from '$lib/editor/outline';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
-	import { getPlatform, type Command, type OpenedFile } from '$lib/platform/platform';
+	import {
+		getPlatform,
+		type Command,
+		type DraftProblem,
+		type OpenedFile
+	} from '$lib/platform/platform';
 	import { isDisconnected, reasonIn, STOPPED } from '$lib/document/leanStatus';
 	import type {
 		AtomInfo,
@@ -182,7 +187,11 @@ open Distill Distill.English
 		createDrafts(platform.drafts, platform.openDraft, account ?? 'guest')
 	);
 	let recentDrafts = $state<Draft[]>([]);
-	let draftProblem = $state<'full' | 'unavailable' | undefined>();
+	/** What a draft said when it was written, and what is known of it later. */
+	let problemNow = $state<DraftProblem | undefined>();
+	let problemLater = $state<DraftProblem | undefined>();
+	const draftProblem = $derived(problemNow ?? problemLater);
+	onMount(() => platform.onDraftProblem?.((problem) => (problemLater = problem)));
 	let restored = $state<Draft | null>(null);
 	/** What another tab made of the open document. `isSeparate`: this tab has gone on, so there are two. */
 	let elsewhere = $state<{ draft: Draft; isSeparate: boolean } | null>(null);
@@ -642,7 +651,7 @@ open Distill Distill.English
 		const kept = keepDraft(drafts, openDocument, serializeBlocks(editor.history.present), {
 			isSample: selectedSample !== 'custom'
 		});
-		draftProblem = kept.problem;
+		problemNow = kept.problem;
 		if (kept.document !== openDocument) opened.set(editor.openId, kept.document);
 		if (kept.other) elsewhere = { draft: kept.other, isSeparate: true };
 	}
@@ -974,6 +983,17 @@ open Distill Distill.English
 		restart: startLeanAgain
 	};
 	onMount(() => platform.onCommand?.((command) => commands[command]()));
+	onMount(() =>
+		platform.onClosing?.(async (what) => {
+			if (what === 'save') await save(false);
+			saveDraft();
+			return {
+				draftId: openDocument.draftId,
+				isInFile:
+					(isInFile && !isEdited && !isMissing && !isChangedOutside) || selectedSample !== 'custom'
+			};
+		})
+	);
 
 	function toggleFileMenu() {
 		saveDraft();
