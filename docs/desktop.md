@@ -42,7 +42,13 @@ The app starts `lean --server` with Distill's compiled code as a plugin, where t
 
 ## Files and drafts
 
-Every document that is edited or came from a file is a draft as well, in the page's storage, which is written to the disk at once. When the app opens again it goes on with the one that was open. The bar shows the name of the file and "Saved", "Edited", or "Draft" for a document that is in no file.
+Every document that is edited or came from a file is a draft as well. When the app opens again it goes on with the one that was open. The bar shows the name of the file and "Saved" or "Edited", "Not saved" if the file is not there any more, and "Draft" for a document that is in no file.
+
+The page keeps drafts as it does in a browser, but each is a file that the main process writes (`desktop/shell/drafts.ts`, in the folder `drafts`). A browser's own storage does not say when the disk is full, and can lose everything then. Here the page hears of it, the older version stays until the new one is there, and the app goes on trying.
+
+Closing the window waits for files and drafts to be written (`desktop/shell/closing.ts`). If a draft cannot be, the person can save the document, stay, or close without it. If a file takes more than ten seconds, they are asked whether to wait. What Distill begins to write to a file is noted before, so if it is ended in the middle, it does not take its own text for another program's.
+
+A file that is opened again, from the menu or by dropping it on the window, is the same document as before. If the author has changes in it that are not in the file, they are shown and not the file, which is one click away. If the file has changed as well, it is the file that opens, and the changes are one click away.
 
 The page never sees a path. The main process has a record of each document (`desktop/shell/documents.ts`, in `documents.json`): its file, what was in there when they were last the same, and whether its programs may run. The page and its drafts only have the name of the record. So two drafts of one file cannot write over each other, and the app notices when another program has changed the file.
 
@@ -79,7 +85,7 @@ The main process keeps this for each document, and it holds for its drafts, afte
 - **A document from a file** is not, unless Distill has saved exactly this text for the author, or they have allowed it.
 - **Text that is pasted or dropped into an own document** changes nothing if it cannot run anything: English, and plain definitions and theorems with their proofs. If it can, the document is not the author's own any more. After an undo it is checked again, and after a redo it is not.
 - **Text that was copied in the app** from an own document changes nothing. From somebody else's document it counts as pasted from outside.
-- **Files** that are dropped or pasted into the window are refused, and have to be opened in the File menu.
+- **Files** that are dropped or pasted into the window are opened, as in the File menu. Their text does not go into the document that is open.
 
 What counts as able to run something is in `desktop/shell/programs.ts`. The paste is judged with the command that it stands in, and it counts if there is one of these in it, also in a comment:
 
@@ -143,13 +149,21 @@ On a Mac that a school or company manages, step 3 may not be there. If macOS say
 
 Why the Mac build is still signed: on Apple silicon [every program needs a signature](https://developer.apple.com/documentation/macos-release-notes/macos-big-sur-11_0_1-universal-apps-release-notes), but one that names nobody is enough. electron-builder signs nothing if it finds no certificate, so `electron-builder.yml` asks for this kind (`identity: '-'`), for the app and for each program and library of Lean in it. The workflow checks these signatures, and starts the packed app.
 
+### What is known and left as it is
+
+- A file whose lines all end with a lone carriage return, as on very old Macs, opens, but Lean does not finish with it. It can be stopped, and the file stays as it is.
+- A file of a megabyte opens, but typing in it is slow. More than 5 MB is refused.
+- Undo goes back past the opening of a file, to the document before it.
+- In a folder where Distill may write to a file but not make a new one, it asks once for each file and session whether to write over it in place.
+- Drafts from builds before the first beta were in the page's storage, and are not taken over.
+
 ### What a tester has to try
 
 The workflows have not run yet, and these things need a person in any case:
 
 - **Ubuntu 24.04 and later, from the installed `.deb`:** does the app start, and does the shield say "Programs in documents cannot reach your files"? Ubuntu restricts what Bubblewrap needs. The workflow starts the app with that restriction, and its pictures show the shield, but does not insist on it. If the shield says that they can, the app still works, and only shows what is not the author's own.
 - **macOS:** the steps above, the shield, checking a proof, and saving a file.
-- **Windows:** everything: the start, checking a proof, opening and saving, that a file from somebody else is only shown, that a document with too much memory is stopped, and that no Lean is left when the app is closed.
+- **Windows:** everything: the start, checking a proof, opening and saving, that a file from somebody else is only shown, that a document with too much memory is stopped, that text is not lost when the disk is full, and that no Lean is left when the app is closed.
 
 ### Signing, for later
 

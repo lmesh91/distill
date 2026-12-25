@@ -718,6 +718,45 @@ test('a file that is dropped on the window is opened, as from the menu', async (
 	await close();
 });
 
+test('everything in the File menu can be reached in a small window', async (t) => {
+	const { app, page, close } = await start(t, 'small');
+	await write(page, proof);
+	await setTimeout(800);
+	await choose(app, 'New');
+	for (const [width, height] of [
+		[1280, 500],
+		[640, 480]
+	]) {
+		await app.evaluate(
+			({ BrowserWindow }, size) =>
+				BrowserWindow.getAllWindows()[0].setContentSize(size[0], size[1]),
+			[width, height]
+		);
+		await until('the window has its size', () => page.evaluate((h) => innerHeight === h, height));
+		await page.getByRole('button', { name: 'File ▾' }).click();
+		const menu = page.getByRole('group', { name: 'File' });
+		for (const button of await menu.getByRole('button').all()) {
+			await button.scrollIntoViewIfNeeded();
+			const box = (await button.boundingBox())!;
+			const isInside = box.y >= 0 && box.y + box.height <= height && box.x + box.width <= width;
+			assert.ok(isInside, `${await button.innerText()} at ${width} × ${height}`);
+		}
+		await page.keyboard.press('Escape');
+	}
+	await close();
+});
+
+test('while Lean has not started, the document is not blamed', async (t) => {
+	if (!isLinux) return t.skip('only Linux looks for its sandbox');
+	const bin = join(folder, 'late');
+	await mkdir(bin, { recursive: true });
+	await writeFile(join(bin, 'bwrap'), '#!/bin/sh\nexec cat > /dev/null\n', { mode: 0o755 });
+	const { page, close } = await start(t, 'late', { PATH: `${bin}:${process.env.PATH}` });
+	await notice(page, 'Lean has not started yet');
+	assert.ok((await page.locator('.english-editor').innerText()).includes('intersection'));
+	await close();
+});
+
 /** Shows which files are open in Lean's process, and tries to open its own output again. */
 const descriptors = `import Distill
 

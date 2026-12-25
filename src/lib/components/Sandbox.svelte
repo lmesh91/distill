@@ -957,6 +957,11 @@ open Distill Distill.English
 				close: () => (ownChanges = undefined)
 			};
 		}
+		if (isSlow && leanStatus.startsWith('Connecting'))
+			return {
+				text: 'Lean has not started yet. That can take a while on a slow computer, above all the first time.',
+				action: { label: 'Try again', run: startLeanAgain }
+			};
 		if (isSlow)
 			return {
 				text: 'Lean has not finished with this document yet. Something in it can take very long, or never end.',
@@ -1013,6 +1018,19 @@ open Distill Distill.English
 			};
 		})
 	);
+
+	/** Move the menu to the left, and let it scroll, as far as the window is too small for it. */
+	function keepInWindow(menu: HTMLElement) {
+		const place = () => {
+			menu.style.left = '0';
+			const { top, right } = menu.getBoundingClientRect();
+			menu.style.left = `${Math.min(0, document.documentElement.clientWidth - 16 - right)}px`;
+			menu.style.maxHeight = `calc(100dvh - ${Math.max(0, top)}px - 1rem)`;
+		};
+		place();
+		window.addEventListener('resize', place);
+		return () => window.removeEventListener('resize', place);
+	}
 
 	function toggleFileMenu() {
 		saveDraft();
@@ -1260,7 +1278,7 @@ open Distill Distill.English
 					onclick={toggleFileMenu}>File ▾</button
 				>
 				{#if showFileMenu}
-					<div class="file-popover" role="group" aria-label="File">
+					<div class="file-popover" role="group" aria-label="File" {@attach keepInWindow}>
 						{#if isKept}
 							<button type="button" onclick={newDocument}>
 								New<small>A document with nothing in it yet</small>
@@ -1791,6 +1809,7 @@ open Distill Distill.English
 		border-radius: var(--radius-md);
 		background: var(--color-surface);
 		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+		overflow-y: auto;
 	}
 
 	.file-popover button {
