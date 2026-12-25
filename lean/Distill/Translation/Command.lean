@@ -314,16 +314,23 @@ def translateCommand (cache : RenderCache) (tree : InfoTree) (hasErrors : Bool)
     let isSaid := d.role != "instance" || d.headerOrigin == .english || said.englishHeader?.any (· matches .exact ..)
     return if isSaid then some said else none
   let declarations := declarations ++ (← if extracted.isEmpty then wordsDeclaration? tree hasErrors else pure none).toArray
+  -- What a reader would have to know from above: a name of Lean in the text, or in what it says.
+  let kinds := above.flatMap fun c => if c.stx[1].isOfKind ``Lean.Parser.Command.structure then c.names else #[]
+  let named := if kinds.isEmpty then #[] else
+    let stx := (commandOf? tree).getD .missing
+    kinds.filter fun kind =>
+      (stx.find? fun | .ident _ _ x _ => x.components.contains (.mkSimple kind.getString!) | _ => false).isSome ||
+        extracted.any fun d => (d.declType.find? (·.isConstOf kind)).isSome
   -- With the commands above it, it can be one definition.
   let group? ← do
     let #[d] := extracted | pure none
     if hasErrors || d.headerOrigin == .english then pure none else
-      let some group ← (try d.ctx.runMetaM {} (groupOf? d.declName above environmentAbove?) catch _ => pure none) | pure none
+      let some group ← (try d.ctx.runMetaM {} (groupOf? d.declName ((commandOf? tree).getD .missing) above environmentAbove?) catch _ => pure none) | pure none
       let said ← informalizeDecl d (extraNotations := extraNotations d.declName) (group? := some group)
       let leanHeader? := (commandOf? tree).bind fun stx => Faithful.ofAuthors (group.written.push stx)
-      pure <| if said.englishHeader?.any (· matches .exact ..) then some (group.written.size, { said with leanHeader? }) else none
+      pure <| if said.englishHeader?.any (· matches .exact ..) then some { above := group.written.size, whole := { said with leanHeader? }, hidden := group.operations.name } else none
   let translation : CommandTranslation :=
-    { group?, declarations, semanticTokens, mathSpans, wordSpans, symbolAtoms := symbols.atoms }
+    { group?, named, declarations, semanticTokens, mathSpans, wordSpans, symbolAtoms := symbols.atoms }
   return { translation := translation.shift (-line), extracted, notations }
 
 end Distill

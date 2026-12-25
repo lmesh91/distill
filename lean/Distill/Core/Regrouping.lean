@@ -15,7 +15,7 @@ open Lean
 /-- `(· + ·)`, `a` and `b` for `a + b` -/
 private def operation? (e : Expr) : Option (Expr × Expr × Expr) :=
   match e.consumeMData with
-  | .app (.app f a) b => if f.getAppFn.isConst && !f.getAppArgs.isEmpty then some (f, a, b) else none
+  | .app (.app f a) b => if f.getAppFn.isConst && (!f.getAppArgs.isEmpty || f.isConstOf ``And || f.isConstOf ``Or) then some (f, a, b) else none
   | _ => none
 
 /-- What `f` puts together in `e`, from left to right. -/

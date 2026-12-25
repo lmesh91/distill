@@ -51,7 +51,9 @@ private def classFor (place : Syntax) (symbol : String) (kind : SymbolKind) (kno
   runTermElabM fun _ => Term.elabBinders known fun xs => do
     let some K ← xs.findM? fun x => return (← x.fvarId!.getUserName) == set.getId | throwErrorAt set "this has no name"
     let pending := (← getThe Term.State).pendingMVars
-    let applied ← withTheReader Term.Context ({ · with ignoreTCFailures := true }) (operation K)
+    let applied ← try withTheReader Term.Context ({ · with ignoreTCFailures := true }) (operation K)
+      catch _ => throwErrorAt place "'{symbol}' stands for something else in Lean, so it cannot be used for a set that is being defined. \
+        Use another symbol, such as + or *"
     modifyThe Term.State ({ · with pendingMVars := pending })
     let some cls ← classOfOperation? (← instantiateMVars applied)
       | throwErrorAt place "'{symbol}' cannot be used for a set that is being defined, or it is there twice"
@@ -100,12 +102,17 @@ private def readGiven (set : Ident) (setBinder : Binder) (g : Given) (stx : Synt
   return g
 
 /-- "a, b, c ∈ K" as names. -/
-private def lettersOf (set : Ident) (forAll : Syntax) : CommandElabM (Array Ident) := do
+private def lettersOf (set : Ident) (members : Array Member) (forAll : Syntax) : CommandElabM (Array Ident) := do
   if forAll.isNone then return #[]
   let forAll := forAll[0]
   if let some given := forAll[3].getArgs[1]? then
     recordUse given
     if given.getId != set.getId then throwErrorAt given "the laws are about elements of '{set.getId}'"
+  let mut taken := #[set.getId] ++ members.map (·.name)
+  for a in forAll[2].getArgs do
+    let x := Name.mkSimple a.getAtomVal
+    if taken.contains x then throwErrorAt a "'{x}' stands for something else in this definition already. Use another letter"
+    taken := taken.push x
   return forAll[2].getArgs.map fun a => ⟨.ident a.getHeadInfo a.getAtomVal.toRawSubstring (.mkSimple a.getAtomVal) []⟩
 
 /-- "If P and Q, then R" as `P → Q → R`, which is how a law is used in Lean. -/
@@ -113,15 +120,17 @@ private partial def oneByOne (claim : Expr) : Expr := match claim with
   | .forallE x p q i =>
     match p.consumeMData.and? with
     | some (a, b) => if q.hasLooseBVar 0 then claim else
-        oneByOne (.forallE `a a (.forallE `b (b.liftLooseBVars 0 1) (q.liftLooseBVars 0 1) .default) .default)
+        oneByOne (.forallE unnamed a (.forallE unnamed (b.liftLooseBVars 0 1) (q.liftLooseBVars 0 1) .default) .default)
     | none => .forallE x p (oneByOne q) i
   | e => e
+where unnamed : Name := addMacroScope `Distill `h 0
 
 /-- What the law `claim` says in Lean, below `known`. The `letters` stand for any elements of the set.
 
 A law is only quantified over the letters in it, if that makes no difference. "For all a ∈ K, there exists b ∈ K such that b ≤ b" holds if
 `K` is empty, and without `a` it does not. So `a` can only go if `K` has an element all the same: one that is given, or another letter. -/
 private def readLaw (known : Array Binder) (set? : Option Ident) (letters : Array Ident) (claim : Syntax) : CommandElabM Term :=
+  let place := claim
   runTermElabM fun _ => Term.elabBinders known fun xs => do
     let rec withLetters (K : Expr) (rest : List Ident) (found : Array Expr) : TermElabM Term := match rest with
       | x :: rest => withLocalDeclD x.getId K fun a => do
@@ -133,6 +142,10 @@ private def readLaw (known : Array Binder) (set? : Option Ident) (letters : Arra
         Term.synthesizeSyntheticMVarsNoPostponing
         let claim := oneByOne (← instantiateMVars claim).consumeMData
         let used := found.filter fun a => claim.containsFVar a.fvarId!
+        -- A reader takes a name for what it was in the lines above. In "there exists b ∈ K such that a + b = 0", nothing else can be `b`.
+        let known ← (xs ++ used).mapM fun x => x.fvarId!.getUserName
+        if let some x := takenTwice? known.toList claim then
+          throwErrorAt place "'{x}' stands for two things in this definition. Give one of them another name"
         let hasElement ← if !used.isEmpty then pure true else xs.anyM fun x => do
           let type ← inferType x
           return type == K || type.isAppOf ``Zero || type.isAppOf ``One
@@ -146,13 +159,16 @@ private def readLaw (known : Array Binder) (set? : Option Ident) (letters : Arra
 private def readLaws (known : Array Binder) (set? : Option Ident) (letters : Array Ident) (named : Array Name) (lines : Array Syntax) :
     CommandElabM (Array Member) := do
   let mut heading := "law"
+  let mut counts : NameMap Nat := {}
   let mut count := 0
   let mut laws : Array Member := #[]
   for line in lines do
     if line.isOfKind ``tlHeading then
       recordUse line[0]
+      counts := counts.insert (.mkSimple heading) count
       heading := line[0].getId.toString.toLower
-      count := 0
+      -- The same heading again goes on where it was.
+      count := (counts.find? (.mkSimple heading)).getD 0
     else
       count := count + 1
       laws := laws.push { name := named[laws.size]?.getD (.mkSimple s!"{heading}{count}"), type := ← readLaw known set? letters line[1] }
@@ -212,7 +228,10 @@ private def declareMembers (stx : Syntax) (preface : Preface) (head : String) (m
   let saved ← get
   declareSaid stx preface fullName title .structure_ "definition" ("\n".intercalate (head :: lines.toList)) othersBefore
   if (← get).messages.hasErrors then return
-  try for m in members do checkKept fullName m.name m.type
+  try
+    for m in members do checkKept fullName m.name m.type
+    if let some x := takenTwice? [] (← getConstInfo (getStructureCtor (← getEnv) fullName).name).type then
+      throwErrorAt stx[4] "'{x}' stands for two things in this definition. Give one of them another name"
   catch e => set { saved with infoState := (← get).infoState }; throw e
 
 private def elabSet (stx body : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
@@ -221,7 +240,7 @@ private def elabSet (stx body : Syntax) (preface : Preface) : CommandElabM Unit 
   let setBinder ← `(bracketedBinder| ($set : Type _))
   let mut g : Given := {}
   for given in body[7].getSepArgs do g ← readGiven set setBinder g given
-  let letters ← lettersOf set body[10]
+  let letters ← lettersOf set g.members body[10]
   let distinct := (g.members.filter fun m => m.name.toString.startsWith "distinct").size
   let named := lawNames preface
   let laws ← readLaws (← g.binders setBinder) set letters (named.extract distinct) body[12].getArgs
@@ -262,7 +281,7 @@ private def elabIs (stx body : Syntax) (preface : Preface) : CommandElabM Unit :
   -- Two of them can both have an addition. In Lean they are one only in the class that is being made, so a law could be about either.
   if nouns.size > 1 && (claims?.isSome || g.classes.size > nouns.size) then
     throwErrorAt nouns[1]! "with laws or operations after it, only one kind of structure can be named here. Define what is both of them first"
-  let letters ← match claims? with | some said => lettersOf set said[2] | none => pure #[]
+  let letters ← match claims? with | some said => lettersOf set g.members said[2] | none => pure #[]
   let distinct := (g.members.filter fun m => m.name.toString.startsWith "distinct").size
   let named := lawNames preface
   let laws ← match claims? with
@@ -349,6 +368,9 @@ private def elabRules (stx body : Syntax) (preface : Preface) : CommandElabM Uni
       | throwErrorAt rule[3] "nothing says what kind of objects '{" ".intercalate called}' is about. Start with 'If …'"
     unless arguments.size == objects.size && (arguments.toList.map (·.getAtomVal)).eraseDups.length == objects.size do
       throwErrorAt rule[3] "'{" ".intercalate called}' has to be about every object of this rule, once"
+    -- Below the definition, the name is written without anything before it, so it cannot stand for something else already.
+    if preface.name?.isNone && !(← resolveGlobalName name).isEmpty then
+      throwErrorAt rule[3] "'{" ".intercalate called}' is the name of something else already. Use another name"
     let binders ← inOrder.toList.mapM fun (x, type) => return s!"({x.getAtomVal} : {← textOf type})"
     constructors := constructors.push (" ".intercalate (["  |", toString name] ++ binders))
     if let #[x] := arguments then if rule[2].getNumArgs > 1 then
@@ -365,11 +387,23 @@ private def elabRules (stx body : Syntax) (preface : Preface) : CommandElabM Uni
   if (← get).messages.hasErrors then return
   for (c, form) in words do liftTermElabM (registerConceptOf (some .operation) form c)
 
-private def elabTextbook (stx : Syntax) (preface : Preface) : CommandElabM Unit := do
+private def elabTextbook (stx : Syntax) (preface : Preface) : CommandElabM Unit :=
+    withScope (fun scope => { scope with opts := distill.sayNumbers.set scope.opts true }) do
   let body := stx[4]
   -- What is written above has to become a part of it, or be refused.
   if let some line := stx[3].getArgs[0]? then
     throwErrorAt line "a definition like this cannot depend on anything yet, so there is nothing to do with this line"
+  -- "An integer is a set K with …" would give a word a second meaning, and "Let n be an integer" could be about either.
+  if body.isOfKind ``tbSet || body.isOfKind ``tbIs then
+    let title := extractTitlePhrase stx[2]
+    let key := (title.splitOn " ").foldl nextWord WordClass.noun.key
+    if (conceptsSaid (← getEnv) key).any (·.sense != .ofType) then
+      throwErrorAt stx[2] "'{title}' is a word for something else already, so nobody could tell which one is meant. Use another word"
+  -- "Definition (order). A preorder is …" would define an order for Lean, and a preorder for a reader.
+  unless body.isOfKind ``tbRules do
+    let title := (extractTitlePhrase stx[2]).toLower
+    unless (" ".intercalate (writtenWords body[1])).toLower == title do
+      throwErrorAt body[1] "this has to be the same as in the title: '{title}'"
   if body.isOfKind ``tbSet then elabSet stx body preface
   else if body.isOfKind ``tbIs then elabIs stx body preface
   else if body.isOfKind ``tbConsists then elabConsists stx body preface

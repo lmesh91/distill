@@ -51,17 +51,32 @@ structure Group where
   /-- The commands, as they are written. -/
   written : Array Syntax
 
+/-- Whether there is only space between the words of `stx`, and no comment, which would be lost. -/
+private partial def hasNoComment : Syntax → Bool
+  | .node _ _ args => args.all hasNoComment
+  | .atom info _ | .ident info .. => match info with
+    | .original _ _ after _ => after.all Char.isWhitespace
+    | _ => true
+  | .missing => true
+
 private def isPlain (stx : Syntax) (kind : SyntaxNodeKind) : Bool :=
-  stx.isOfKind ``Parser.Command.declaration && stx[1].isOfKind kind && stx[0].getArgs.all (·.getNumArgs == 0) &&
-    -- Between two of them there is only space. A comment would be lost.
-    (stx.getTrailing?.all (·.all Char.isWhitespace))
+  stx.isOfKind ``Parser.Command.declaration && stx[1].isOfKind kind && stx[0].getArgs.all (·.getNumArgs == 0) && hasNoComment stx
+
+/-- Whether `next` begins where the space after `stx` ends. Text that Lean could not read would be there otherwise, and it would be lost. -/
+def isRightAbove (stx next : Syntax) : Bool := (do
+  let after ← stx.getTrailing?
+  let start ← next.getPos?
+  return after.stopPos == start).getD false
 
 /-- How many commands at the end of `above` can belong to a class that comes next: a class, and instances after it. This only looks at
 how they are written. -/
-def groupAbove? (above : Array Syntax) : Option Nat := Id.run do
+def groupAbove? (above : Array Syntax) (next? : Option Syntax := none) : Option Nat := Id.run do
   let mut count := 0
+  let mut next? := next?
   for stx in above.reverse do
     count := count + 1
+    if let some next := next? then unless isRightAbove stx next do return none
+    next? := some stx
     -- With a priority, or only in some places, it is another instance.
     if isPlain stx ``Parser.Command.instance then
       unless stx[1][0].getNumArgs == 0 || stx[1][0].getArgs.all (·.getNumArgs == 0) do return none
@@ -102,10 +117,10 @@ private def operationClass? (name : Name) (instances : Array Name) : MetaM (Opti
 
 /-- What belongs to the definition of the class `name`, which comes after `above`. `before?` is the environment without the
 first `n` of them. -/
-def groupOf? (name : Name) (above : Array CommandAbove) (before? : Nat → Option Environment) : MetaM (Option Group) := do
+def groupOf? (name : Name) (stx : Syntax) (above : Array CommandAbove) (before? : Nat → Option Environment) : MetaM (Option Group) := do
   let env ← getEnv
   unless isClass env name do return none
-  let some count := groupAbove? (above.map (·.stx)) | return none
+  let some count := groupAbove? (above.map (·.stx)) stx | return none
   let start := above.size - count
   let commands := above.extract start above.size
   let some before := before? start | return none

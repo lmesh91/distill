@@ -361,7 +361,8 @@ def assembleInspection (commands : Array (CommandTranslation × Nat)) (env? : Op
       wordSpans := t.wordSpans.map fun w => { w with atom := numbers[w.atom]! } }
   -- One definition can be made by several commands. It begins where the first of them does.
   for i in [0:translations.size] do
-    let some (count, whole) := translations[i]!.group? | continue
+    let some { above := count, whole, hidden } := translations[i]!.group? | continue
+    if translations.any (start := i + 1) (·.named.contains hidden) then continue
     let some first := translations[i - count]?.bind (·.declarations[0]?) | continue
     if count > i then continue
     let start (s : RpcSpan) : RpcSpan := { s with startLine := first.span.startLine, startChar := first.span.startChar }

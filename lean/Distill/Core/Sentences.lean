@@ -1,3 +1,4 @@
+import Distill.Core.InFull
 import Distill.Core.Concepts
 import Distill.Core.Hover
 import Distill.Core.SomeNumber
@@ -690,8 +691,11 @@ def explain (kind : AtomKind) (title : String) (name : Name) : MetaM Explanation
   let info ← match conceptById? (← getEnv) name with
     | some c => c.hoverInfo title
     | none => constHoverInfo kind title name
-  let meaning? ← try sayMeaning? name catch _ => pure none
-  return { info with kind, meaning? := meaning?.map (·.text), sourceLine? := sourceLineOf? (← getEnv) name }
+  -- What somebody wrote says it better.
+  let env ← getEnv
+  let written? := writtenDefinition? env (((conceptById? env name).bind (·.decl?)).getD name)
+  let meaning? ← if written?.isSome then pure written? else try (·.map (·.text)) <$> sayMeaning? name catch _ => pure none
+  return { info with kind, meaning?, sourceLine? := sourceLineOf? (← getEnv) name }
 
 /-- A claim in the words of the author's subject, for what Distill tells the author: "'n' is even", and not `Even n`. The
 formulas are in quotes, as in every message of Lean, and the page shows them as mathematics. -/

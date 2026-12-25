@@ -31,7 +31,7 @@ def TextbookText.signature (t : TextbookText) : String :=
 private def titleOf (env : Environment) (name : Name) : String :=
   ((findByDecl? env name).map (·.phrase)).getD (wordsOfName name)
 
-private def articleFor (words : String) : String := if "aeiou".contains words.front then "An" else "A"
+private def articleFor (words : String) : String := (indefiniteArticle words).capitalize
 
 /-- "binary operation" and `+` for `Add K`, and "element" and `0` for `Zero K`. -/
 private def symbolOf? (cls inst K : Expr) : MetaM (Option (String × String)) := do

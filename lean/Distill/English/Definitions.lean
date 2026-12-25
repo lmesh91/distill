@@ -457,6 +457,9 @@ def declareSaid (stx : Syntax) (preface : Preface) (fullName : Name) (title : St
   for other in after do elabCommandString stx other
   if (← get).messages.hasErrors then return
   let others := others ++ (← addedSince declared)
+  -- For whoever asks later what this is
+  if stx.isOfKind `Distill.English.distillTextbook then
+    modifyEnv (writtenDefinitionExt.addEntry · (fullName, markFormulas before (← getFileMap).source stx[4]))
   if let some fullSpan := mkRpcSpan? (← getFileMap) (preface.start?.getD stx) stx then
     let metaVal : DistillDeclMeta := {
       declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some role

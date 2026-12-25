@@ -64,4 +64,65 @@ run_cmd do
     unless ← refused unread do wrong := wrong.push s!"read: {unread}"
   unless wrong.isEmpty do throwError "{"\n\n".intercalate wrong.toList}"
 
+/-! ## One word, wherever it is used
+
+A review found that "Let K be a field" was read, and that "by the definition of field" was not. Another one is that a word with two
+meanings was taken for one of them, and nobody was asked. -/
+
+private def errorsOf (source : String) : CommandElabM (List String) := do
+  let s ← IO.processCommands (Parser.mkInputContext ("open Distill Distill.English\n" ++ source) "t.lean") {} (Command.mkState (← getEnv) {} (Elab.async.set {} true))
+  (s.commandState.messages.toList.filter (·.severity != .information)).mapM (·.toString)
+
+private def commutes (kind : String) (reason : String) : String := s!"distill theorem t
+  Let K be {kind}.
+  Let a and b be elements of K.
+  Then a + b = b + a.
+proof
+  By {reason}, a + b = b + a.
+"
+
+run_cmd do
+  let mut wrong := #[]
+  let accepted (what source : String) (wrong : Array String) : CommandElabM (Array String) := do
+    let errors ← errorsOf source
+    return if errors.isEmpty then wrong else wrong.push s!"{what}: {errors}"
+  let asked (what source : String) (words : List String) (wrong : Array String) : CommandElabM (Array String) := do
+    let text := "\n".intercalate (← errorsOf source)
+    return if !text.isEmpty && words.all fun w => (text.splitOn w).length > 1 then wrong else wrong.push s!"{what}: {text}"
+  for reason in ["the definition of field", "the definition of a field", "the definition of Field"] do
+    wrong ← accepted reason (declarations ++ commutes "a field" reason) wrong
+  -- Two meanings
+  let two := "namespace A\nstructure Point where\n  x : Int\nend A\nnamespace B\nstructure Point where\n  y : Nat\nend B\n"
+  let use := "distill theorem t\n  Let p be a point.\n  Then p = p.\nproof\n  Then p = p.\n"
+  wrong ← asked "two points" (two ++ "open A B\n" ++ use) ["A.Point", "B.Point"] wrong
+  wrong ← accepted "one point is open" (two ++ "open A\n" ++ use) wrong
+  -- As for Lean, what is in the namespace hides what is outside of it.
+  wrong ← accepted "an inner point" ("structure Point where\n  z : Nat\n" ++ two ++ "namespace B\n" ++ use ++ "end B\n") wrong
+  wrong ← asked "`Ring` and `IsRing`" ("class Ring (R : Type) extends Add R where
+  c : ∀ a b : R, a + b = b + a
+class IsRing (R : Type) extends Add R where
+  c : ∀ a b : R, a + b = b + a\n" ++ commutes "a ring" "the definition of ring") ["IsRing"] wrong
+  -- The longest name counts.
+  wrong ← accepted "an integer pair" "structure IntegerPair where\n  a : Int\ndistill theorem t\n  Let p be an integer pair.\n  Then p.a = p.a.\nproof\n  Then p.a = p.a.\n" wrong
+  wrong ← accepted "an integer called pair" "structure IntegerPair where\n  a : Int\ndistill theorem t\n  Let p be an integer.\n  Then p = p.\nproof\n  Then p = p.\n" wrong
+  -- Laws about operations that are given: a reader sees "A ring is a set R with a binary operation *".
+  let lawsOnly := "class IsRing (R : Type u) [Mul R] : Prop where\n  c : ∀ a b : R, a * b = b * a\n"
+  wrong ← accepted "laws about given operations" (lawsOnly ++ (commutes "a ring" "the definition of ring").replace "+" "*") wrong
+  wrong ← accepted "for every ring" (lawsOnly ++ "distill theorem t\n  Then for every ring R, R = R.\nproof\n  Then for every ring R, R = R.\nexample (R : Type) [Mul R] [IsRing R] : R = R := t R\n") wrong
+  unless wrong.isEmpty do throwError ("\n\n".intercalate wrong.toList)
+
+run_cmd do
+  let mut wrong := #[]
+  for (lean, expected) in [("HTTPServer", "HTTP server"), ("XYPlane", "XY plane"), ("BinaryTree", "binary tree"), ("IsGroup", "group"), ("line_segment", "line segment"),
+      ("Is", "is"), ("Vector3", "vector3"), ("PartiallyOrderedSet", "partially ordered set")] do
+    unless wordsOfName (.mkSimple lean) == expected do wrong := wrong.push s!"{lean}: {wordsOfName (.mkSimple lean)}"
+  for (word, expected) in [("series", "series"), ("tree", "trees"), ("bus", "buses"), ("body", "bodies")] do
+    unless pluralize word == expected do wrong := wrong.push s!"{word}: {pluralize word}"
+  for (word, expected) in [("honest", "an"), ("universal", "a"), ("unital", "a"), ("ideal", "an"), ("ring", "a"), ("hour", "an")] do
+    unless indefiniteArticle word == expected do wrong := wrong.push s!"{word}: {indefiniteArticle word}"
+  -- What Lean has for itself is no word.
+  for name in [``String.Slice, ``StdGen, ``Std.HashMap.Raw] do
+    if (conceptOfName? (← getEnv) name).isSome then wrong := wrong.push s!"{name} is a word"
+  unless wrong.isEmpty do throwError ("\n".intercalate wrong.toList)
+
 end Distill.Tests.NamesAsWords

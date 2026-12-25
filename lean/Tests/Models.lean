@@ -92,6 +92,67 @@ example (R : Type) [Ring R] : (0 : R) + 1 = 1 + 0 := t R
     wrong := wrong.push "read in a proof"
   report wrong
 
+/-! ## The same in every kind of sentence
+
+Lean finishes "if P, then Q" before the sentence around it, and with that it chooses the numbers. A review found that everything here was
+about natural numbers, and that "If 1 + 1 = 0, then 0 = 1" was a verified theorem about rings. -/
+
+private def around : List String := ["_", "If a = 0, then _", "If _, then a = a", "Either _ or a = a", "a = a whenever _", "_ implies a = a",
+  "a = a if _", "For every b ∈ R, _", "There exists b ∈ R such that b = a and _", "a = a and _", "a = a or _",
+  "for every natural number n, _", "_ or a = a", "It is not true that _", "_ if and only if a = a"]
+
+private def ring := "distill def ring
+  A ring is a set R with binary operations + and * and elements 0 and 1 and relations ∣ and < such that for all a, b ∈ R:
+  - a + b = b + a.
+"
+
+run_cmd do
+  let mut wrong := #[]
+  let decapitalized (s : String) (claim : String) := s.replace "_" claim
+  for context in around do
+    -- In `Fin 2`, where `∣` and `<` never hold, and in `Nat`, these are different.
+    for claim in ["1 + 1 = 0", "0 < 1", "1 divides 0", "0 + 1 = 1"] do
+      let said := decapitalized context claim
+      let source := ring ++ s!"distill theorem t\n  Let R be a ring.\n  Let a ∈ R.\n  Then {said.decapitalize}.\nproof\n  Proof omitted.\n
+open Lean Elab Command in
+run_cmd do
+  let some info := (← getEnv).find? `t | throwError \"no theorem\"
+  if (info.type.find? fun e => e.isAppOf ``OfNat.ofNat && (e.getAppArgs[0]?.any (·.isConstOf ``Nat))).isSome then throwError \"natural numbers\"
+"
+      let errors ← errorsOf source
+      unless errors.isEmpty do wrong := wrong.push s!"{said}: {errors}"
+    let said := decapitalized context "2 + 2 ≠ 2"
+    if (← errorsOf (ring ++ s!"distill theorem t\n  Let R be a ring.\n  Let a ∈ R.\n  Then {said.decapitalize}.\nproof\n  Proof omitted.\n")).isEmpty then
+      wrong := wrong.push s!"read: {said}"
+    if (← errorsOf (ring ++ s!"distill theorem t\n  Let R be a ring.\n  Let a ∈ R.\n  Suppose that {said.decapitalize}.\n  Then a = a.\nproof\n  Proof omitted.\n")).isEmpty then
+      wrong := wrong.push s!"assumed: {said}"
+    let law := said.replace "∈ R" "∈ K"
+    if (← errorsOf (field s!"  - {law}.\n")).isEmpty then wrong := wrong.push s!"a law: {law}"
+  report wrong
+
+/-! ## What a name and a symbol stand for -/
+
+run_cmd do
+  let mut wrong := #[]
+  for (what, source) in [
+      ("a letter that is an element", "distill def thing\n  A thing is a set M with a binary operation * and an element e such that for all a, e ∈ M:\n  - e * a = a.\n"),
+      ("a law that takes the element", "distill def thing\n  A thing is a set M with a binary operation * and an element e such that for all a ∈ M:\n  - There exists e ∈ M such that a * e = a.\n"),
+      ("a letter twice", "distill def thing\n  A thing is a set M with a binary operation * such that for all a, a ∈ M:\n  - a * a = a.\n"),
+      ("a letter that is the set", "distill def thing\n  A thing is a set M with a binary operation * such that for all M ∈ M:\n  - M * M = M.\n"),
+      ("a member that is taken", "distill def thing\n  A thing consists of integers a and b such that there exists an integer a such that a = b.\n"),
+      ("a word that is taken", "distill def integer\n  An integer is a set K with a binary operation + such that for all a ∈ K:\n  - a + a = a.\n"),
+      ("a word that is taken", "distill def set\n  A set is a set K with a binary operation + such that for all a ∈ K:\n  - a + a = a.\n"),
+      ("numbers of no kind", "distill def thing\n  A thing consists of integers a and b such that for all x, x + 0 = x.\n")] do
+    if (← errorsOf source).isEmpty then wrong := wrong.push s!"{what}: {source}"
+  let orders := "distill def poset\n  A poset is a set P with a relation ≤ such that for all a ∈ P:\n  - a ≤ a.
+distill def spot\n  A spot is a set P with a relation ≤ such that for all a, b ∈ P:\n  - If a ≤ b, then b ≤ a.\n"
+  if (← errorsOf (orders ++ "distill theorem t\n  Let P be a poset.\n  Let a, b ∈ P.\n  Suppose that a ≤ b.\n  Suppose that P is a spot.\n  Then b ≤ a.\nproof\n  Proof omitted.\n")).isEmpty then
+    wrong := wrong.push "two meanings of ≤"
+  for right in ["Then for all x ∈ P, x ≤ x.", "Then for every x ∈ P, there exists y ∈ P such that x ≤ y."] do
+    let errors ← errorsOf (orders ++ s!"distill theorem t\n  Let P be a poset.\n  {right}\nproof\n  Proof omitted.\n")
+    unless errors.isEmpty do wrong := wrong.push s!"{right}: {errors}"
+  report wrong
+
 /-! ## The empty set -/
 
 private def sample (law : String) := s!"distill def sample
@@ -106,7 +167,7 @@ private def empty := "@[instance_reducible] def nothing : Sample Empty where
 
 run_cmd do
   let mut wrong := #[]
-  for law in ["There exists b ∈ K such that b ≤ b.", "a ≤ a.", "There exists c ∈ K such that a ≤ c.", "There exist c, d ∈ K such that c ≤ d."] do
+  for law in ["There exists c ∈ K such that c ≤ c.", "a ≤ a.", "There exists c ∈ K such that a ≤ c.", "There exist c, d ∈ K such that c ≤ d."] do
     let errors ← errorsOf (sample law ++ empty)
     unless errors.isEmpty do wrong := wrong.push s!"for all a, b ∈ K: {law}\nholds in the empty set: {errors}"
   -- With an element, "for all a" makes no difference.

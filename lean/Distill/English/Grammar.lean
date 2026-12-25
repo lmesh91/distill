@@ -564,19 +564,22 @@ private partial def ofThem (their : Reading) : ReadM (Array Reading) := do
 private partial def concept (wordClass : WordClass) (p : String.Pos.Raw)
     (canName : Bool := false) (isBase : Option Bool := none) : ReadM (Array (Reading × Bool)) := do
   let found ← go wordClass.key #[] p 0 canName
-  if found.isEmpty && wordClass == .noun then named p else return found
+  if wordClass != .noun then return found
+  -- "integer pair" is an `IntegerPair`, and not an integer that is called "pair". The longest name counts, wherever it comes from.
+  let last (found : Array (Reading × Bool)) : Nat := found.foldl (fun n (r, _) => max n r.stop.byteIdx) 0
+  let names ← named p
+  if names.isEmpty then return found
+  let words ← if canName then go wordClass.key #[] p 0 false else pure found
+  return if last (← named p false) > last words then names else found
 where
   /-- Words that are the name of a structure, a class or an inductive type: see `Core/Concepts.lean`. The longest name counts. -/
-  named (p : String.Pos.Raw) : ReadM (Array (Reading × Bool)) := do
+  named (p : String.Pos.Raw) (canName := canName) : ReadM (Array (Reading × Bool)) := do
     let { parser, .. } ← read
     let mut words : Array String := #[]
     let mut parts : Array Syntax := #[]
     let mut pos := p
-    let mut found : Option (Name × Array Syntax × String.Pos.Raw) := none
-    let rec inside : Name → List Name
-      | .anonymous => [.anonymous]
-      | n => n :: inside n.getPrefix
-    let namespaces := inside parser.currNamespace ++ parser.openDecls.filterMap fun | .simple ns _ => some ns | _ => none
+    let mut found : Option (Array Name × Array Syntax × String.Pos.Raw) := none
+    let namespaces := wordNamespaces parser.currNamespace parser.openDecls
     for _ in [0:6] do
       let word ← wordAt pos
       if word.isEmpty then break
@@ -584,11 +587,11 @@ where
       words := words.push (if words.isEmpty then word.decapitalize else word)
       parts := parts.push atom.stx
       pos := atom.stop
-      if let some (decl, isPlural) := nameOfWords? parser.env namespaces words.toList then
-        if isBase.all (· == isPlural) then found := some (decl, parts, pos)
-    let some (decl, said, stop) := found | return #[]
-    let isType := (conceptOfName? parser.env decl).any (·.sense == .type)
-    let node := said.push (mkNode dcNamed #[mkIdent decl])
+      let decls := (namesOfWords parser.env namespaces words.toList).filter fun (_, isPlural) => isBase.all (· == isPlural)
+      unless decls.isEmpty do found := some (decls.map (·.1), parts, pos)
+    let some (decls, said, stop) := found | return #[]
+    let isType := decls.any fun decl => (conceptOfName? parser.env decl).any (·.sense == .type)
+    let node := said.push (mkNode dcNamed (decls.map (mkIdent ·)))
     let plain := #[({ stx := mkNode dcNoun node, stop }, isType)]
     if !canName then return plain
     return plain ++ (← names stop).map fun called => ({ stx := mkNode dcNoun (node.push (mkNode dcNames called.stx.getArgs)), stop := called.stop }, isType)

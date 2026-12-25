@@ -669,6 +669,15 @@ def InteractiveDecl.lines (d : InteractiveDecl) : Array LineTranslation :=
 A document is translated command by command. The lines in a `CommandTranslation` count from the first
 line of the command, so that it stays the same when the text above the command changes. -/
 
+/-- The definition of a command together with the commands above it, which are no definitions of their own for a reader. -/
+structure GroupTranslation where
+  /-- How many commands above it belong to it. -/
+  above : Nat
+  whole : InteractiveDecl
+  /-- The class of operations that nothing in the text mentions. If something below it does, a reader has to see it. -/
+  hidden : Name
+  deriving Inhabited, Repr, FromJson, ToJson
+
 /-- Everything that the editor shows for one top-level command. -/
 structure CommandTranslation where
   declarations : Array InteractiveDecl := #[]
@@ -677,8 +686,9 @@ structure CommandTranslation where
   wordSpans : Array WordSpan := #[]
   /-- Hover explanations shared by this command's `wordSpans` and the `symbols` of its math spans. -/
   symbolAtoms : Array AtomInfo := #[]
-  /-- The definition of this command together with that many commands above it, which are no definitions of their own for a reader. -/
-  group? : Option (Nat × InteractiveDecl) := none
+  group? : Option GroupTranslation := none
+  /-- The structures of the file that this command names. -/
+  named : Array Name := #[]
   deriving Inhabited, Repr, FromJson, ToJson
 
 /-- Move a line down by `by_`, or up if it is negative. -/
@@ -727,7 +737,7 @@ def CommandTranslation.shift (by_ : Int) (t : CommandTranslation) : CommandTrans
     mathSpans := t.mathSpans.map fun m =>
       { m with startLine := shiftLine by_ m.startLine, endLine := shiftLine by_ m.endLine }
     wordSpans := t.wordSpans.map fun w => { w with line := shiftLine by_ w.line }
-    group? := t.group?.map fun (n, d) => (n, d.shift by_) }
+    group? := t.group?.map fun g => { g with whole := g.whole.shift by_ } }
 
 /-- Top-level RPC response payload returned by `Distill.inspect` (`schemaVersion := 2`). -/
 structure DocumentInspection where

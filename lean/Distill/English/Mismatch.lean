@@ -52,6 +52,8 @@ private def shown (s : Syntax) : String := ((s.reprint.getD "").trimAscii).toStr
 and `f(A)` for a function of numbers. -/
 private def applicationMismatch? (stx f : Syntax) (args : Array Syntax) : TermElabM (Option MessageData) := do
   let some function ← meaning? f | return none
+  -- In "a divides b", `divides` is no object that `a` is given.
+  if ← args.anyM fun x => return x.isIdent && (← meaning? x).isNone then return none
   let mut type ← whnf (← instantiateMVars (← inferType function))
   let nonsense := m!"so '{shown stx}' does not make sense"
   unless type.isForall do

@@ -80,7 +80,8 @@ syntax (name := goalWordTerm) "distill_goalWord% " ident : term
 
 /-- The concepts whose words are in this node. -/
 def conceptsOf (env : Environment) (node : Syntax) : Array Concept := Id.run do
-  if let some named := node.getArgs.find? (·.isOfKind dcNamed) then return (conceptOfName? env named[0].getId).toArray
+  if let some named := node.getArgs.find? (·.isOfKind dcNamed) then
+    return named.getArgs.filterMap fun decl => conceptOfName? env decl.getId
   let wordClass := if node.isOfKind dcNoun then WordClass.noun
     else if node.isOfKind dcAdjective then .adjective
     else if node.isOfKind dcOperation then .operation else .verb
@@ -92,6 +93,18 @@ def conceptsOf (env : Environment) (node : Syntax) : Array Concept := Id.run do
     return conceptsSaid env key
   let found := read id
   if found.isEmpty then read (·.decapitalize) else found
+
+/-- What a kind of set has to have before it can be of this kind: `Mul` for `class IsRing (R : Type u) [Mul R] : Prop`. "A ring is a set R
+with a binary operation * such that …" is the definition of this one, too, so "Let R be a ring" gives `R` the multiplication as well. -/
+def operationsOf (env : Environment) (noun : Syntax) : Array Name := Id.run do
+  let #[c] := (conceptsOf env noun).filter (·.sense == .ofType) | return #[]
+  let some info := c.decl?.bind env.find? | return #[]
+  let rec go : Expr → Nat → Array Name → Array Name
+    | .forallE _ (.app (.const cls _) (.bvar i)) rest .instImplicit, n, found => go rest (n + 1) (if i == n then found.push cls else found)
+    | _, _, found => found
+  match info.type with
+  | .forallE _ (.sort _) rest _ => go rest 0 #[]
+  | _ => #[]
 
 /-- The words of a node, as they are written. -/
 def wordsOf (node : Syntax) : String :=
@@ -216,12 +229,14 @@ private def attempt (x : TermElabM Expr) : TermElabM (Except Exception (Expr × 
 /-- The one reading in `xs` that Lean accepts. `none` if there is none. -/
 private def onlyOne? (xs : Array (TermElabM Expr)) (tooMany : Array Expr → TermElabM Unit) :
     TermElabM (Option Expr × Array Exception) := do
+  -- Each reading has its own unknown universes, and nobody means one or the other.
+  let shape (e : Expr) : Expr := e.replaceLevel fun | .mvar _ => some .zero | _ => none
   let mut good : Array (Expr × Term.SavedState) := #[]
   let mut errors := #[]
   for x in xs do
     match ← attempt x with
     | .error e => errors := errors.push e
-    | .ok (e, s) => unless good.any (·.1 == e) do good := good.push (e, s)
+    | .ok (e, s) => unless good.any (shape ·.1 == shape e) do good := good.push (e, s)
   let some (e, s) := good[0]? | return (none, errors)
   if good.size > 1 then tooMany (good.map (·.1))
   s.restore
@@ -928,11 +943,13 @@ partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term :
 partial def forEvery (d : Described) (body : Term) : TermElabM Term := do
   let body ← d.conditions.foldrM (init := body) fun c body => `($c → $body)
   let type ← d.type?.getDM `(_)
-  d.names.foldrM (init := body) fun x body =>
+  d.names.foldrM (init := body) fun (x : Ident) body => do
     match d.structure? with
     | some c =>
       let inst := says c #[⟨x.raw⟩]
-      `(∀ ($x : Type _) [$inst], $body)
+      let body ← `(∀ [$inst], $body)
+      let body ← (operationsOf (← getEnv) c).foldrM (init := body) fun operation body => `(∀ [$(mkCIdent operation) $x:ident], $body)
+      `(∀ ($x:ident : Type _), $body)
     | none => `(∀ ($x : $type), $body)
 
 partial def thereIs (d : Described) : TermElabM Term := do

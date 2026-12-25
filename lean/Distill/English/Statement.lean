@@ -114,8 +114,10 @@ private def objectBinder (d : Described) (x : Ident) :
 
 /-- "element of G" is about a type or a set, and only the objects before it say which. -/
 private def needsObjects (env : Environment) (p : Syntax) : Bool :=
-  (p.find? fun s => s.isOfKind dcNoun &&
-    (let senses := (conceptsOf env s).map (·.sense); senses.contains .type && senses.any (· != .type))).isSome
+  (p.find? fun s => (s.isOfKind dcNoun &&
+    (let senses := (conceptsOf env s).map (·.sense); senses.contains .type && senses.any (· != .type))) ||
+    -- So is "x ∈ G"
+    s.isOfKind `«term_∈_»).isSome
 
 /-- `stmtPropToTerm` after what `binders` introduce. -/
 private def propAfter (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (p : Syntax)
@@ -334,6 +336,11 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
       if let some c := d.structure? then
         for x in xs do
           unless before.contains x.getId do binders := binders.push (← `(bracketedBinder| ($x : Type _)))
+          for operation in operationsOf env c do
+            let known := binders
+            let isKnown ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ => do
+              return (← trySynthInstance (← Term.elabType (← `($(mkCIdent operation) $x)))) matches .some _
+            unless isKnown do binders := binders.push (← `(bracketedBinder| [$(mkCIdent operation) $x]))
           binders := binders.push (← `(bracketedBinder| [$(says c #[⟨x.raw⟩])]))
       else
         let type ← d.type?.getDM `(_)
@@ -854,7 +861,7 @@ private def askForNumbers (statement : Syntax) (binders : Array (TSyntax `Lean.P
 
 /-- A name of the statement that a quantifier inside of it takes for something else. In what Lean understood, `n` is
 one thing, so whatever read the sentences cannot hide here that it took the author's `k` for another one. -/
-private partial def takenTwice? (known : List Name) : Expr → Option Name
+partial def takenTwice? (known : List Name) : Expr → Option Name
   | .forallE x t b i => again x t i <|> takenTwice? known t <|> takenTwice? (x :: known) b
   -- A set such as `{x | x > 0}` says itself what its `x` is.
   | .lam x t b _ => takenTwice? known t <|> takenTwice? (x :: known) b
@@ -876,6 +883,45 @@ private def checkNames (statement : Syntax) (type : Expr) : CommandElabM Unit :=
   let place := (statement.getArgs.reverse.find? mentions).getD statement
   logErrorAt place m!"'{x}' stands for two things in this statement. Give one of them another name"
 
+/-- "Let P be a poset. Suppose that P is a spot." gives `P` two relations `≤`, and Lean takes the last one from there on. For a reader
+there is one, so somebody has to say how they belong together. -/
+private def checkSymbols (statement : Syntax) (type : Expr) : CommandElabM Unit := do
+  let twice? ← runTermElabM fun _ => forallTelescope type fun xs _ => do
+    let structures ← xs.filterM fun x => return (← isClass? (← inferType x)).isSome
+    for x in structures, i in [0:structures.size] do
+      let t ← inferType x
+      let some set := t.getAppArgs.back? | continue
+      unless set.isFVar do continue
+      for y in structures.extract (i + 1) structures.size do
+        let u ← inferType y
+        unless u.getAppArgs.back? == some set do continue
+        let from? (cls : Name) (z : Expr) : MetaM (Option Expr) := do
+          let others := structures.filter (· != z)
+          withTheReader Meta.Context (fun c => { c with localInstances := c.localInstances.filter fun i => !others.contains i.fvar }) do
+            try return (← trySynthInstance (← mkAppM cls #[set])).toOption catch _ => return none
+        for (cls, symbol, _) in symbolClasses do
+          let (some a, some b) := (← from? cls x, ← from? cls y) | continue
+          unless ← isDefEq a b do return some (symbol, ← inWords' t, ← inWords' u, ← ppExpr set)
+    return none
+  let some (symbol, one, other, set) := twice? | return
+  logErrorAt (statement.getArgs.back?.getD statement) m!"'{set}' has two meanings of '{symbol}' here, one as {one} and one as {other}. For a reader \
+    it is one. Use something that is both, or give one of them another set"
+where inWords' (t : Expr) : MetaM String := do
+  match ← conceptOf? t [.ofType] with
+  | some said => return (withArticle said.one).source
+  | none => return s!"'{← ppExprClean t}'"
+
+/-- The messages so far, each once. A sentence is read several times, and says what is wrong with it each time. -/
+private def saidOnce : CommandElabM MessageLog := do
+  let mut seen : Array (Position × String) := #[]
+  let mut log : MessageLog := {}
+  for m in (← get).messages.toList do
+    let key := (m.pos, ← m.data.toString)
+    unless seen.contains key do
+      seen := seen.push key
+      log := log.add m
+  return log
+
 /-- Shared elaborator for `distill theorem` and `distill lemma`. Emits `DistillDeclMeta`
 custom info, elaborates the lowered Lean theorem incrementally, and registers the title phrase. -/
 private def elabDistillTheoremLike
@@ -893,14 +939,29 @@ private def elabDistillTheoremLike
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
   -- Anchor synthetic header tokens to `stx[0]` (`"distill "`) so edits inside the proof body
   -- do not perturb header `SourceInfo` and invalidate `MutualDef` tactic snapshot reuse.
+  let messages := (← get).messages
+  modify ({ · with messages := {} })
   let (binders, concl) ← withRef stx[0] <| signedStatement preface stx[3].getArgs
+  -- A sentence is read several times, and says what is wrong with it each time.
+  let said ← saidOnce
+  modify ({ · with messages := messages ++ said })
   let cmd ← withRef stx[0] do
     let declId := mkIdent shortName
     let byTerm := mkByTerm stx[4] stx[5]
     `(command| $(preface.written):declModifiers theorem $declId:ident $binders* : $concl := $byTerm)
-  elabEnglishProofDecl declTag cmd stx[5]
+  if !said.hasErrors then elabEnglishProofDecl declTag cmd stx[5] else
+    -- Not step by step, since what is reported on the way cannot be changed any more.
+    withReader ({ · with snap? := none }) <| withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) <|
+      elabEnglishProofDecl declTag cmd stx[5]
+    -- Lean says once more what is wrong with the statement, and that there is no theorem for that reason.
+    let all ← saidOnce
+    let mut log : MessageLog := {}
+    for m in all.toList do
+      unless (← m.data.toString).startsWith "(kernel) declaration has metavariables" do log := log.add m
+    modify ({ · with messages := log })
   if let some info := (← getEnv).find? fullName then
     checkNames stx[3] info.type
+    checkSymbols stx[3] info.type
     runTermElabM fun _ => askForNumbers stx[3] binders concl info.type
   liftCoreM (registerName fullName title (some kind))
 

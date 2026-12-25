@@ -128,7 +128,8 @@ def areTelling (words : List String) : Bool := words.any (!prepositions.contains
 
 def pluralize (word : String) : String :=
   let endsIn (s : List String) := s.any (word.endsWith ·)
-  if endsIn ["matrix", "vertex", "index"] then (word.dropEnd 2).toString ++ "ices"
+  if endsIn ["series", "species"] then word
+  else if endsIn ["matrix", "vertex", "index"] then (word.dropEnd 2).toString ++ "ices"
   else if endsIn ["s", "x", "z", "ch", "sh"] then word ++ "es"
   else if word.endsWith "y" && !endsIn ["ay", "ey", "iy", "oy", "uy"] then
     (word.dropEnd 1).toString ++ "ies"
@@ -153,7 +154,7 @@ def gerund (base : String) : String :=
 
 def indefiniteArticle (word : String) : String :=
   if ["a", "e", "i", "o", "u"].any (word.toLower.startsWith ·) &&
-      !["uni", "use", "eu", "one"].any (word.toLower.startsWith ·) || word.startsWith "hour" ||
+      !["uni", "use", "eu", "one"].any (word.toLower.startsWith ·) || ["hour", "hono", "hones", "heir"].any (word.toLower.startsWith ·) ||
       word.startsWith "unin" || word.startsWith "unim" then "an" else "a"
 
 /-- Where a noun is in its plural: at its last word before a preposition or a slot. -/
@@ -262,9 +263,15 @@ way around. -/
 
 /-- "partially ordered set" for `PartiallyOrderedSet` and `partially_ordered_set`, and "ring" for a class `IsRing` -/
 def wordsOfName (name : Name) : String :=
-  let spaced := name.getString!.toList.foldl (init := "") fun s c =>
-    if c == '_' then s ++ " " else if c.isUpper && !s.isEmpty && !s.endsWith " " then s ++ " " ++ c.toLower.toString else s ++ c.toLower.toString
-  ((spaced.dropPrefix? "is ").map (·.toString)).getD spaced
+  -- A word ends before a capital letter, and "HTTP" in `HTTPServer` is one word, which is written as it is.
+  let rec split : List Char → String → List String
+    | [], word => [word]
+    | '_' :: rest, word => word :: split rest ""
+    | c :: rest, word =>
+      let isStart := c.isUpper && !word.isEmpty && (!word.back.isUpper || rest.head?.any (·.isLower))
+      if isStart then word :: split rest c.toString else split rest (word.push c)
+  let words := (split name.getString!.toList "").map fun w => if w.length > 1 && w.all (!·.isLower) then w else w.toLower
+  " ".intercalate <| if words.length > 1 && words.head? == some "is" then words.drop 1 else words
 
 /-- The concept that the name of `decl` gives, for a type without parameters or a class of structures on a type. -/
 def conceptOfName? (env : Environment) (decl : Name) : Option Concept := do
@@ -295,22 +302,33 @@ where onlyInstances : Expr → Bool
 def conceptById? (env : Environment) (id : Name) : Option Concept :=
   (getConcepts env).byId.get? id <|> conceptOfName? env id
 
-/-- What the words, with a capital letter for each, are the name of in one of these namespaces: `Field` for "field", and also for
-"fields". The result says whether that was the plural. -/
-def nameOfWords? (env : Environment) (namespaces : List Name) (words : List String) : Option (Name × Bool) := do
-  let last ← words.getLast?
+/-- Where a name is looked for: in the namespaces around it, the innermost first, and then in what is open. -/
+def wordNamespaces (current : Name) (opened : List OpenDecl) : List (List Name) :=
+  let rec inside : Name → List Name
+    | .anonymous => []
+    | .str p s => .str p s :: inside p
+    | .num p n => .num p n :: inside p
+  (inside current).map ([·]) ++ [.anonymous :: opened.filterMap fun | .simple ns _ => some ns | _ => none]
+
+/-- The names that `words` are made of, and whether they are said in the plural. Several names mean that the word is ambiguous. As in Lean,
+what an inner namespace has hides what is further out. -/
+def namesOfWords (env : Environment) (namespaces : List (List Name)) (words : List String) : Array (Name × Bool) := Id.run do
+  let some last := words.getLast? | return #[]
   -- What has this plural
   let drop (n : Nat) := (last.dropEnd n).toString
   let singulars := ([drop 1, drop 2, drop 3 ++ "y", drop 4 ++ "ex", drop 4 ++ "ix"]).filter fun w => !w.isEmpty && pluralize w == last
-  let try? (words : List String) : Option Name := do
-    let camel := String.join (words.map String.capitalize)
-    [camel, "Is" ++ camel, "_".intercalate words, "_".intercalate (words.map String.capitalize)].findSome? fun name =>
-      namespaces.findSome? fun ns => do
-        let decl := ns ++ .mkSimple name
-        let c ← conceptOfName? env decl
-        guard <| c.singular == words.toArray.map FormPart.word
-        return decl
-  ((try? words).map (·, false)) <|> singulars.findSome? fun w => (try? (words.dropLast ++ [w])).map (·, true)
+  for level in namespaces do
+    let mut found := #[]
+    for (last, isPlural) in (last, false) :: singulars.map (·, true) do
+      let words := words.dropLast ++ [last]
+      let camel := String.join (words.map String.capitalize)
+      for name in [camel, "Is" ++ camel, "_".intercalate words, "_".intercalate (words.map String.capitalize)].eraseDups do
+        for ns in level do
+          let decl := ns ++ .mkSimple name
+          let some c := conceptOfName? env decl | continue
+          if c.singular == words.toArray.map FormPart.word && !found.any (·.1 == decl) then found := found.push (decl, isPlural)
+    unless found.isEmpty do return found
+  return #[]
 
 /-- Whether a concept was named in this file. -/
 def Concept.isLocal (env : Environment) (c : Concept) : Bool :=

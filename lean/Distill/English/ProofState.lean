@@ -369,6 +369,14 @@ where
     if !isDef then
       let methods := methodsNamed env phrase
       if !methods.isEmpty then return some (.method stx phrase methods)
+    -- "The definition of field" for `class Field`: a name is a word here, as it is everywhere.
+    let words := (phrase.splitOn " ").filter (!·.isEmpty) |>.mapIdx fun i w => if i == 0 then w.decapitalize else w
+    let named := namesOfWords env (wordNamespaces (← getCurrNamespace) (← getOpenDecls)) words
+    if named.size > 1 then
+      throwErrorAt stx "'{phrase}' can mean {" or ".intercalate (named.toList.map (toString ·.1))}. Write that name to say which one."
+    if let some (decl, _) := named[0]? then
+      addConstInfo stx decl
+      return some (.definition stx decl)
     -- A theorem without a name in English has the words of its Lean name: "union comm" is `union_comm`.
     let trimmed := phrase.trimAscii.toString.replace " " "_"
     if !trimmed.isEmpty then

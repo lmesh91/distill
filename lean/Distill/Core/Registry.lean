@@ -803,7 +803,13 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
     let e := e.consumeMData
     -- In `(a + b) + c = a + (b + c)`, all of the parentheses are shown.
     let parts := regrouped e
-    unless parts.isEmpty do grouped.modify (· ++ parts)
+    let around ← grouped.get
+    if parts.any (!around.contains ·) then
+      -- Only there: `a + b` can be somewhere else in the formula, where nobody asks how it is put together.
+      grouped.set (around ++ parts)
+      let said ← go e outerPrec
+      grouped.set around
+      return said
     let outerPrec := if (← grouped.get).contains e then 1024 else outerPrec
     let asItIs (e : Expr) : MetaM String := do
       clear.modify (·.insert e)
