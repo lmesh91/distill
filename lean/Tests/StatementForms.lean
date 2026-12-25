@@ -39,7 +39,7 @@ run_cmd below header do
       (["For all n: n ≥ 0 ∨ n < 0."], ["For all n, n ≥ 0 ∨ n < 0."]),
       (["For any two integers m and n and any set A, m + n = n + m."], ["For any integers m and n and any set A, m + n = n + m."]),
       -- `P` is a claim, and not the type of something.
-      (["Let P and Q be propositions.", "Then if for all sets h, P, then Q."], ["Let P and Q be propositions.", "Then if for all sets h, P holds, then Q."]),
+      (["Let P and Q be propositions.", "Then if for all integers h, P, then Q."], ["Let P and Q be propositions.", "Then if for all integers h, P holds, then Q."]),
       (["Let A and B be two sets.", "Then A ⊆ A ∪ B."], ["Let A and B be sets.", "Then A ⊆ A ∪ B."]),
       (["Let A be a set and let B and C be two sets.", "Then A ⊆ A ∪ B."], ["Let A be a set and let B and C be sets.", "Then A ⊆ A ∪ B."]),
       (["For any two integers m and n: (m) + n = n + m."], ["For all integers m and n, (m) + n = n + m."]),
@@ -66,6 +66,10 @@ run_cmd below header do
   for lines in [["Then if for all h: P, then Q."], ["Let P and Q be propositions.", "Then if for all sets h, P, then Q."]] do
     let errors ← ask lines
     if errors.any fun e => (e.splitOn "recursion").length > 1 then throwError "{errors}"
+  -- With an empty type, there is only one set of its elements.
+  for lines in [["Then there are sets A, B and C such that A ∩ B = A ∩ C and B ≠ C."], ["Let Q be a proposition.", "Then if for all sets A, A = A, then Q."]] do
+    let errors ← ask lines
+    unless errors.any fun e => (e.splitOn "what the sets in it are sets of").length > 1 do throwError "{lines}: {errors}"
   let errors ← ask ["Let A = A ∪ A.", "Then A = A."]
   unless errors.any fun e => (e.splitOn "this uses A to say what A is").length > 1 do throwError "{errors}"
 
@@ -125,6 +129,10 @@ run_cmd do
     "example : ∀ (A B : Set Nat) {x : Nat}, x ∈ A ∨ x ∈ B → x ∈ A ∪ B := @t Nat"
   isTrue "  Suppose that A ⊆ B.\n  Suppose that x_1 ∈ A.\n  Then x_1 ∈ B."
     "example : ∀ (A B : Set Nat) (x : Nat), A ⊆ B → x ∈ A → x ∈ B := fun A B x h k => t h k"
+  -- What a set is a set of can be said after it.
+  isTrue "  Then for every integer n, there is a set A such that n ∈ A." "example : ∀ n : Int, ∃ A : Set Int, n ∈ A := t"
+  isTrue "  Let A be a set of integers.\n  Then there is a set B such that A ⊆ B." "example : ∀ A : Set Int, ∃ B : Set Int, A ⊆ B := @t"
+  isTrue "  Let A be a set of integers.\n  Then if for all sets B, A ⊆ B, then A = ∅." "example : ∀ A : Set Int, (∀ B : Set Int, A ⊆ B) → A = ∅ := @t"
   -- Relations on a set
   isTrue "  Let X be a set.\n  Let R be a relation on X.\n  Suppose that for all x, y ∈ X, if x R y, then y R x.\n  Then for all x, y ∈ X, if x R y, then y R x."
     "example : ∀ (X : Type) (R : X → X → Prop), (∀ x y, R x y → R y x) → ∀ x y, R x y → R y x := @t"

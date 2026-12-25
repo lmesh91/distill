@@ -1141,10 +1141,12 @@ def factsAboutSome? (p : Syntax) : Option (Array Syntax × Array Name) := do
   guard <| (List.range 6).all fun i => i == 2 || objects[i].getNumArgs == 0
   return (extractFactList p[0], (listItems objects[2]).map (·.getId.eraseMacroScopes))
 
-/-- Whether a sentence is about sets without saying what they are sets of: "every set", also inside of it, as in "if for all sets A, …". -/
-def isAboutEveryOpenType (env : Environment) (p : Syntax) : Bool :=
+/-- Whether a sentence is about sets without saying what they are sets of: "for every set A, …", or `inside` of it, as in "if for all sets A, …". Then it
+is not known yet, since what comes after "there is a set A" can say it: "such that n ∈ A". -/
+def isAboutEveryOpenType (env : Environment) (p : Syntax) (inside : Bool := false) : Bool :=
   let isOpen (s : Syntax) := s.isOfKind dcNoun && (conceptsOf env s).any fun c => c.sense == .type && c.isOpen
-  let introduced (s : Syntax) := if s.isOfKind dpForEvery then some s[1] else if s.isOfKind dpExists then some s else none
-  ((mainReading p).find? fun s => (introduced s).any fun s => (s.find? isOpen).isSome).isSome
+  let introduced (s : Syntax) := if s.isOfKind dpForEvery then some s[1] else if inside && s.isOfKind dpExists then some s else none
+  let isAbout (s : Syntax) := (introduced s).any fun s => (s.find? isOpen).isSome
+  if inside then ((mainReading p).find? isAbout).isSome else isAbout (mainReading p)
 
 end Distill.English

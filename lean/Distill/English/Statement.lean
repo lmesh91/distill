@@ -344,7 +344,7 @@ def isAboutTypes (e : Expr) : Bool :=
 
 /-- What is given, as binders, and the conclusion as a term, if there is one. -/
 private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax) (explicitBinders : Bool := false)
-    (before : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]) (asTypes : Array Name := #[]) :
+    (before : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]) (asTypes : Array Name := #[]) (areSetsOfOneType : Bool := false) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × Option (TSyntax `term)) := do
   let mut introductions : Array (Syntax × Option Described) := #[]
   let mut earlier := before
@@ -403,7 +403,7 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
   let isAboutSets : Syntax × Option Described → Bool
     | (_, d?) => d?.any (·.isOpenType)
   let claim? := conclusion?.map fun line => if line.isOfKind ``dsThen then line[1] else line[0]
-  if (introductions.any isAboutSets || claim?.any (isAboutEveryOpenType env)) &&
+  if (introductions.any isAboutSets || claim?.any (isAboutEveryOpenType env ·) || areSetsOfOneType) &&
       !introductions.any (fun (_, d?) => d?.any (·.names.any (·.getId == `α))) then
     usedNames := usedNames.push `α
     binders := binders.push (← `(bracketedBinder| {$(mkIdent `α) : Type _}))
@@ -602,14 +602,19 @@ private def lowerStatementLines (lines : Array Syntax) :
     | throwError "this statement has no conclusion, such as `Then P.`"
   let saved ← get
   let withFunctions := setsWithFunctions lines
-  unless withFunctions.isEmpty do
-    let makesSense? (asTypes : Array Name) : CommandElabM (Option Expr) := do
+  let makesSense? (asTypes : Array Name) (areSetsOfOneType := false) : CommandElabM (Option Expr) := do
       try
-        let (binders, some concl) ← lowerForm setting conclusion (asTypes := asTypes) | unreachable!
+        let (binders, some concl) ← lowerForm setting conclusion (asTypes := asTypes) (areSetsOfOneType := areSetsOfOneType) | unreachable!
         let type ← typeOfBinders binders concl
-        return if (← get).messages.hasErrors && !saved.messages.hasErrors then none else some type
+        return if type.hasExprMVar || (← get).messages.hasErrors && !saved.messages.hasErrors then none else some type
       catch _ => return none
       finally set saved
+  -- "There are sets A and B such that A ≠ B" is not true for sets of elements of any type, since a type can be empty. And "if for all sets A, P" does
+  -- not suppose `P` for the sets of one type only. So nothing is taken for granted here.
+  if isAboutEveryOpenType (← getEnv) conclusion (inside := true) then
+    if (← makesSense? #[]).isNone then if (← makesSense? #[] (areSetsOfOneType := true)).isSome then
+      throwErrorAt conclusion "this does not say what the sets in it are sets of. Say it, as in 'a set A of integers'"
+  unless withFunctions.isEmpty do
     if (← makesSense? #[]).isNone then
       if (← makesSense? withFunctions).any isAboutTypes then
         throwErrorAt conclusion "for sets that functions go from or to, it cannot be said yet whether they are the same set"
