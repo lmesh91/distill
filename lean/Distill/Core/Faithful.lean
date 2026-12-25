@@ -43,6 +43,11 @@ def Faithful.ofAuthor (stx : Syntax) : Option Faithful :=
   let source := (stx.unsetTrailing.reprint.getD "").trimAscii.toString
   if source.isEmpty then none else some { source }
 
+/-- The same for several commands, one after another. -/
+def Faithful.ofAuthors (commands : Array Syntax) : Option Faithful := do
+  let written ← commands.mapM Faithful.ofAuthor
+  if written.isEmpty then none else some { source := "\n\n".intercalate (written.toList.map (·.source)) }
+
 /-! ## Reading -/
 
 /-- The commands of a text, one after another. -/

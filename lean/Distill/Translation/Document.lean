@@ -107,6 +107,8 @@ structure TranslatedCommand extends CheckedCommand where
   /-- The constants that are used or named, with everything that they are a part of (`foo` for
   `foo._proof_1`). `none` if that is not known. -/
   mentions? : Option NameSet
+  /-- The commands above it that can belong to its definition: see `Informalize/Groups.lean`. -/
+  above : Array String := #[]
   /-- It was translated for this version of the document, and not kept from an earlier one. -/
   isNew : Bool := true
 
@@ -248,13 +250,21 @@ private def declaresTheSame (old : TranslatedCommand) (new : CheckedCommand) : B
 
 /-! ## Translating -/
 
+/-- The commands at the end of `done` that a class below them can have in its definition. -/
+private def writtenAbove (done : Array TranslatedCommand) : Array String :=
+  match groupAbove? (done.map (·.stx)) with
+  | some n => (done.extract (done.size - n) done.size).map (·.source)
+  | none => #[]
+
 private def translateChecked (cache : RenderCache) (c : CheckedCommand)
-    (fileNotations : Array (Name × NotationEntry)) (before? : Option Environment) : IO TranslatedCommand := do
+    (fileNotations : Array (Name × NotationEntry)) (done : Array TranslatedCommand) : IO TranslatedCommand := do
+  let before? := done.back?.map (·.state.env)
   let hadErrors := c.hasErrors
   let some tree := c.tree? |
     return { c with hadErrors, translation := {}, declared := #[], notations := #[]
                     extraNotations := #[], mentions? := none }
   let result ← translateCommand cache tree hadErrors (notationsFor fileNotations) c.line before?
+    (done.map fun c => { stx := c.stx, names := c.declared.map (·.1) }) fun n => done[n - 1]?.bind fun c => if n == 0 then none else some c.state.env
   let names := result.extracted.map (·.declName)
   let used := constantsUsed c.state.env names
   return { c with
@@ -262,6 +272,7 @@ private def translateChecked (cache : RenderCache) (c : CheckedCommand)
     translation := result.translation
     declared := result.extracted.map fun d => (d.declName, d.axioms?)
     notations := result.notations
+    above := writtenAbove done
     extraNotations := names.map (notationsFor fileNotations)
     mentions? := if c.isExample then none
       else some <| (used ++ namesShown result.translation).foldl withParts {} }
@@ -290,7 +301,7 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
   for old in base.commands.take unchanged do
     done := done.push <| ←
       if sameNotations old then pure { old with isNew := false }
-      else translateChecked cache old.toCheckedCommand fileNotations (done.back?.map (·.state.env))
+      else translateChecked cache old.toCheckedCommand fileNotations done
   -- The old commands that have not been compared yet.
   let mut rest := (base.commands.drop unchanged).toList
   let mut changes := Changes.nothing
@@ -308,11 +319,11 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
       if let old :: below := rest then
         if !changes.areVisibleTo old && old.hadErrors == c.hasErrors &&
             -- What an error says can depend on names that the command does not end up using.
-            (changes.isNone || !old.hadErrors) && sameNotations old && declaresTheSame old c then
+            (changes.isNone || !old.hadErrors) && sameNotations old && old.above == writtenAbove done && declaresTheSame old c then
           done := done.push { old with toCheckedCommand := c, isNew := false }
           rest := below
           continue
-    let new ← translateChecked cache c fileNotations (done.back?.map (·.state.env))
+    let new ← translateChecked cache c fileNotations done
     done := done.push new
     match rest with
     | old :: below =>
@@ -348,6 +359,15 @@ def assembleInspection (commands : Array (CommandTranslation × Nat)) (env? : Op
       mathSpans := t.mathSpans.map fun m =>
         { m with symbols := m.symbols.map fun s => { s with atom := numbers[s.atom]! } }
       wordSpans := t.wordSpans.map fun w => { w with atom := numbers[w.atom]! } }
+  -- One definition can be made by several commands. It begins where the first of them does.
+  for i in [0:translations.size] do
+    let some (count, whole) := translations[i]!.group? | continue
+    let some first := translations[i - count]?.bind (·.declarations[0]?) | continue
+    if count > i then continue
+    let start (s : RpcSpan) : RpcSpan := { s with startLine := first.span.startLine, startChar := first.span.startChar }
+    for j in [i - count:i] do translations := translations.modify j ({ · with declarations := #[] })
+    translations := translations.modify i ({ · with
+      declarations := #[{ whole with span := start whole.span, headerSpan? := whole.headerSpan?.map start }] })
   let declarations := translations.flatMap (·.declarations)
   let notations := match env? with
     | some env => collectAllNotations env (fileNotations.map (·.2))

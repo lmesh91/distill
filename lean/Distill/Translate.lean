@@ -33,8 +33,15 @@ def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) : IO DocumentIns
   let fileNotations := entries.flatMap (extractFileNotations ·.1)
   let mut commands := #[]
   let mut before? : Option Environment := none
+  let mut above : Array CommandAbove := #[]
+  let mut environments : Array (Option Environment) := #[]
   for (tree, hasErrors) in entries do
-    commands := commands.push ((← translateCommand cache tree hasErrors (notationsFor fileNotations) (before? := before?)).translation, 0)
+    environments := environments.push before?
+    let known := environments
+    let result ← translateCommand cache tree hasErrors (notationsFor fileNotations) (before? := before?) (above := above)
+      (environmentAbove? := fun n => known[n]?.join)
+    commands := commands.push (result.translation, 0)
+    above := above.push { stx := (commandOf? tree).getD .missing, names := result.extracted.map (·.declName) }
     before? := (commandContext? tree).map (·.env) <|> before?
   let env? := (entries.reverse.findSome? (commandContext? ·.1)).map (·.env)
   return assembleInspection commands env? fileNotations

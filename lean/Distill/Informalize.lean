@@ -171,8 +171,8 @@ private def renderOrShowAsLean (d : ExtractedDecl) (ps : PlannedStep) (isFirstBr
 /-- Informalize one `ExtractedDecl` into its `InteractiveDecl`, with canonical formalizable
 `Distill.English` source text. -/
 def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
-    (extraNotations : Array NotationEntry := #[]) (before? : Option Environment := none) :
-    IO InteractiveDecl := do
+    (extraNotations : Array NotationEntry := #[]) (before? : Option Environment := none)
+    (group? : Option Group := none) : IO InteractiveDecl := do
   let attached :=
     Id.run do
       let mut out := d.attachedNotations
@@ -210,12 +210,22 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
           let header ← read text
           if header matches .exact .. then return some (text, lines, header)
         return none
-      if let some said ← try d.ctx.runMetaM {} (sayTextbook? d.declName) catch _ => pure none then
+      if let some said ← try d.ctx.runMetaM {} (sayTextbook? d.declName (group?.map (·.operations))) catch _ => pure none then
         let text := "\n".intercalate (s!"distill def {said.title}" :: said.lines.toList.map fun (space, line) => space ++ line.source)
         let (modifiers, _) ← linesAbove d
         let name := (privateToUserName d.declName).replacePrefix d.ctx.currNamespace .anonymous
-        let aboves := [#[], #[s!"distill_signature {name}{said.signature}"]].map fun line => (modifiers.show line).trimAsciiEnd.toString
-        let header ← English.readDeclarationAgain d.ctx before? d.declName modifiers aboves text
+        let signature := s!"distill_signature {name}{said.signature}"
+        let short (n : Name) := toString ((privateToUserName n).replacePrefix d.ctx.currNamespace .anonymous)
+        let aboves := match group? with
+          | none => [#[], #[signature]]
+          | some { operations, .. } =>
+            let names (ns : Array Name) := s!"\{{" ".intercalate (ns.toList.map short)}}"
+            -- Lean makes up names for the instances, or the author has.
+            [names operations.fields, s!"{names operations.fields} {names operations.instances}"].map fun ns =>
+              #[s!"distill_operations {short operations.name} {ns}", signature]
+        let aboves := aboves.map fun lines => (modifiers.show lines).trimAsciiEnd.toString
+        let header ← English.readDeclarationAgain d.ctx (match group? with | some g => some g.before | none => before?) d.declName modifiers
+          aboves text (group?.elim #[] (·.others))
         if header matches .exact .. then
           return some (text, said.lines.mapIdx fun i (_, line) => { line := i + 1, text := line.text }, header)
       return none

@@ -291,11 +291,17 @@ structure CommandResult where
   /-- Notation that this command gives to definitions of the file. -/
   notations : Array (Name × NotationEntry)
 
+/-- The command that a tree is about. -/
+def commandOf? (tree : InfoTree) : Option Syntax :=
+  (tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo ci => acc ++ [ci.stx]
+    | _ => acc).getLast?
+
 /-- Translate the command `tree`, whose first line is `line`. `extraNotations` is the notation that
 other commands of the file give to a definition, and `before?` is Lean's environment above the command. -/
 def translateCommand (cache : RenderCache) (tree : InfoTree) (hasErrors : Bool)
-    (extraNotations : Name → Array NotationEntry := fun _ => #[]) (line : Nat := 0) (before? : Option Environment := none) :
-    IO CommandResult := do
+    (extraNotations : Name → Array NotationEntry := fun _ => #[]) (line : Nat := 0) (before? : Option Environment := none)
+    (above : Array CommandAbove := #[]) (environmentAbove? : Nat → Option Environment := fun _ => none) : IO CommandResult := do
   let notations := extractFileNotations tree
   let tree ← cache.attach tree
   let semanticTokens ← try extractSemanticTokens tree catch _ => pure #[]
@@ -308,8 +314,16 @@ def translateCommand (cache : RenderCache) (tree : InfoTree) (hasErrors : Bool)
     let isSaid := d.role != "instance" || d.headerOrigin == .english || said.englishHeader?.any (· matches .exact ..)
     return if isSaid then some said else none
   let declarations := declarations ++ (← if extracted.isEmpty then wordsDeclaration? tree hasErrors else pure none).toArray
+  -- With the commands above it, it can be one definition.
+  let group? ← do
+    let #[d] := extracted | pure none
+    if hasErrors || d.headerOrigin == .english then pure none else
+      let some group ← (try d.ctx.runMetaM {} (groupOf? d.declName above environmentAbove?) catch _ => pure none) | pure none
+      let said ← informalizeDecl d (extraNotations := extraNotations d.declName) (group? := some group)
+      let leanHeader? := (commandOf? tree).bind fun stx => Faithful.ofAuthors (group.written.push stx)
+      pure <| if said.englishHeader?.any (· matches .exact ..) then some (group.written.size, { said with leanHeader? }) else none
   let translation : CommandTranslation :=
-    { declarations, semanticTokens, mathSpans, wordSpans, symbolAtoms := symbols.atoms }
+    { group?, declarations, semanticTokens, mathSpans, wordSpans, symbolAtoms := symbols.atoms }
   return { translation := translation.shift (-line), extracted, notations }
 
 end Distill

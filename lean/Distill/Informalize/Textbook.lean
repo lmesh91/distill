@@ -1,5 +1,6 @@
 import Distill.Core.Operations
 import Distill.Informalize.Members
+import Distill.Informalize.Groups
 
 /-!
 # Lean's declarations as a textbook has them
@@ -80,7 +81,7 @@ private def aboutGiven (set : String) (elements : Array String) (p : Phrase) : P
   { text := parts p.text, source := source p.source, sourceText? := p.sourceText?.map parts }
 
 /-- "A field is a set K with …", for a class on a type. -/
-private def saySet? (ind : InductiveVal) : MetaM (Option TextbookText) := do
+private def saySet? (ind : InductiveVal) (operations? : Option OperationClass) : MetaM (Option TextbookText) := do
   let env ← getEnv
   unless isClass env ind.name do return none
   forallBoundedTelescope ind.type (some ind.numParams) fun params result => do
@@ -98,10 +99,18 @@ private def saySet? (ind : InductiveVal) : MetaM (Option TextbookText) := do
         let d ← x.fvarId!.getDecl
         if d.binderInfo.isInstImplicit then
           if !before.isEmpty && !before.contains x then return none
-          let some (kind, symbol) ← symbolOf? d.type x K | return none
-          given := match given.back? with
-            | some (kind', symbols) => if kind == kind' then given.pop.push (kind, symbols.push symbol) else given.push (kind, #[symbol])
-            | none => #[(kind, #[symbol])]
+          let classes ← match operations? with
+            | some operations => do
+              unless d.type.isAppOf operations.name do return none
+              operations.classes.mapM fun name => do
+                let cls ← mkAppM name #[K]
+                return (cls, ← synthInstance cls)
+            | none => pure #[(d.type, x)]
+          for (cls, inst) in classes do
+            let some (kind, symbol) ← symbolOf? cls inst K | return none
+            given := match given.back? with
+              | some (kind', symbols) => if kind == kind' then given.pop.push (kind, symbols.push symbol) else given.push (kind, #[symbol])
+              | none => #[(kind, #[symbol])]
         else if ← isProp d.type then
           let mut names := #[]
           let mut type := d.type
@@ -208,11 +217,11 @@ private def sayRules? (ind : InductiveVal) : MetaM (Option TextbookText) := do
     lines := lines.push ("  ", rule)
   return some { title := many, lines := lines.push ("  ", (s!"These are the only {many}." : Phrase)) }
 
-/-- `declName` as a textbook has it, if there is such a text. -/
-def sayTextbook? (declName : Name) : MetaM (Option TextbookText) := do
+/-- `declName` as a textbook has it, if there is such a text. With `operations?`, its definition has them, too. -/
+def sayTextbook? (declName : Name) (operations? : Option OperationClass := none) : MetaM (Option TextbookText) := do
   let env ← getEnv
   let some (.inductInfo ind) := env.find? declName | return none
   if !isStructure env declName then return ← sayRules? ind
-  if isClass env declName then saySet? ind else sayRecord? ind
+  if isClass env declName then saySet? ind operations? else sayRecord? ind
 
 end Distill.Informalize
