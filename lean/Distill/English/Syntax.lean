@@ -1059,6 +1059,11 @@ scoped syntax (name := ddbSay)
   "We " &"say " (&"that ")? distill_defined_word+
   ((&"exactly ")? (atomic("if " &"and " &"only " "if ") <|> "if " <|> &"iff " <|> &"when " <|> &"whenever "))
   distill_prop distillPeriod : distill_def_body
+/-- "An integer n is even if there exists k such that n = 2 * k.", "We say that an integer n is even if …" and "A group G is called abelian if …" -/
+scoped syntax (name := ddbCalled) (priority := high)
+  atomic((&"A " <|> &"An " <|> (&"We " &"say " (&"that ")? (&"a " <|> &"an "))) objectsParser &"is " (&"called " <|> notFollowedBy(&"an " <|> &"a "))) distill_defined_word+
+  ((&"exactly ")? (atomic("if " &"and " &"only " "if ") <|> "if " <|> &"iff " <|> &"when " <|> &"whenever "))
+  distill_prop distillPeriod : distill_def_body
 /-- "We define the square of n to be n * n." -/
 scoped syntax (name := ddbDefine)
   atomic("We " &"define " distill_defined_word+ &"to " &"be ") formulaParser distillPeriod : distill_def_body

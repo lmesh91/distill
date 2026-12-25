@@ -74,7 +74,17 @@ private def keepType (known : Array Binder) (type : Term) : CommandElabM Term :=
   runTermElabM fun _ => Term.elabBinders known fun _ => do keep (← Term.withoutErrToSorry <| Term.elabType type)
 
 private def readGiven (set : Ident) (setBinder : Binder) (g : Given) (stx : Syntax) : CommandElabM Given := do
-  let items := stx[stx.getNumArgs - 1].getArgs
+  -- "on G" is about the set that has been named.
+  let on := stx[stx.getNumArgs - 1]
+  let hasOn := !stx.isOfKind ``tgElements
+  if hasOn then if let some other := on.getArgs[1]? then
+    recordUse other
+    if other.getId != set.getId then throwErrorAt other "the set of this definition is '{set.getId}'"
+  let items := stx[stx.getNumArgs - if hasOn then 2 else 1].getArgs
+  if hasOn then
+    for (word, n) in [("two ", 2), ("three ", 3), ("four ", 4)] do
+      if (stx[0].find? (·.isToken word)).isSome && items.size != n then
+        throwErrorAt stx "this says '{word.trimAscii}', and the number of symbols is {items.size}"
   let mut g := g
   if stx.isOfKind ``tgElements then
     let mut elements : Array Term := #[]
@@ -102,6 +112,10 @@ private def readGiven (set : Ident) (setBinder : Binder) (g : Given) (stx : Synt
       Term.withoutErrToSorry (Term.elabTerm term none)
     g := { g with classes := g.classes.push cls }
   return g
+
+/-- "for all a, b ∈ K" and the laws, for a list and for one sentence -/
+private def lawsIn (said : Syntax) : Syntax × Array Syntax :=
+  if said.isOfKind ``tsOne then (mkNullNode, #[mkNode ``tlLaw #[mkAtom "- ", mkNullNode, said[0], said[1]]]) else (said[0], said[2].getArgs)
 
 /-- "a, b, c ∈ K" as names. -/
 private def lettersOf (set : Ident) (members : Array Member) (forAll : Syntax) : CommandElabM (Array Ident) := do
@@ -174,7 +188,12 @@ private def readLaws (known : Array Binder) (set? : Option Ident) (letters : Arr
       count := (counts.find? (.mkSimple heading)).getD 0
     else
       count := count + 1
-      laws := laws.push { name := named[laws.size]?.getD (.mkSimple s!"{heading}{count}"), type := ← readLaw known set? letters line[1] }
+      -- "Associativity: …" is `associativity` in Lean, if that is still free.
+      let title? := line[1].getArgs[0]?.map fun title =>
+        let words := (title.getAtomVal.trimAscii.toString.splitToList fun c => !c.isAlpha).filter (!·.isEmpty)
+        Name.mkSimple <| String.join <| (words.headD "").decapitalize :: (words.drop 1).map String.capitalize
+      let own? := title?.filter fun x => !laws.any (·.name == x) && !letters.any (·.getId == x)
+      laws := laws.push { name := named[laws.size]? <|> own? |>.getD (.mkSimple s!"{heading}{count}"), type := ← readLaw known set? letters line[2] }
   return laws
 
 private def lawNames (preface : Preface) : Array Name :=
@@ -251,10 +270,11 @@ private def elabSet (stx body : Syntax) (preface : Preface) : CommandElabM Unit 
   let setBinder ← `(bracketedBinder| ($set : Type _))
   let mut g : Given := {}
   for given in body[7].getSepArgs do g ← readGiven set setBinder g given
-  let letters ← lettersOf set g.members body[10]
+  let (forAll, lines) := lawsIn body[10]
+  let letters ← lettersOf set g.members forAll
   let distinct := (g.members.filter fun m => m.isDistinct).size
   let named := lawNames preface
-  let laws ← readLaws (← g.binders setBinder) set letters (named.extract distinct) body[12].getArgs
+  let laws ← readLaws (← g.binders setBinder) set letters (named.extract distinct) lines
   -- "distinct elements 0 and 1" is the first law.
   let renamed := g.members.foldl (init := (#[], 0)) fun (members, i) m =>
     if m.isDistinct then (members.push { m with name := named[i]?.getD m.name }, i + 1) else (members.push m, i)
@@ -288,8 +308,9 @@ def describes (stx : Syntax) (name : Name) : CommandElabM Bool := onPaper <|
   for given in body[7].getSepArgs do g ← readGiven set setBinder g given
   unless g.members.isEmpty do return false
   let known := #[setBinder, ← `(bracketedBinder| [$(mkCIdent name) $set])]
-  let letters ← lettersOf set #[] body[10]
-  let laws ← readLaws known set letters #[] body[12].getArgs
+  let (forAll, lines) := lawsIn body[10]
+  let letters ← lettersOf set #[] forAll
+  let laws ← readLaws known set letters #[] lines
   runTermElabM fun _ => Term.elabBinders known fun xs => do
     let some self := xs.back? | return false
     let { said, .. } ← determinedBy self
@@ -320,15 +341,15 @@ private def elabIs (stx body : Syntax) (preface : Preface) : CommandElabM Unit :
     keep (← Term.withoutErrToSorry <| Term.elabType (says noun[0] #[set]))
   let mut g : Given := { classes }
   if body[7].getNumArgs > 0 then for given in body[7][1].getSepArgs do g ← readGiven set setBinder g given
-  let claims? := if body[8].getNumArgs > 2 then some body[8] else none
+  let claims? := if body[8].getNumArgs > 2 then some (lawsIn body[8][2]) else none
   -- Two of them can both have an addition. In Lean they are one only in the class that is being made, so a law could be about either.
   if nouns.size > 1 && (claims?.isSome || g.classes.size > nouns.size) then
     throwErrorAt nouns[1]! "with laws or operations after it, only one kind of structure can be named here. Define what is both of them first"
-  let letters ← match claims? with | some said => lettersOf set g.members said[2] | none => pure #[]
+  let letters ← match claims? with | some (forAll, _) => lettersOf set g.members forAll | none => pure #[]
   let distinct := (g.members.filter fun m => m.isDistinct).size
   let named := lawNames preface
   let laws ← match claims? with
-    | some said => readLaws (← g.binders setBinder) set letters (named.extract distinct) said[4].getArgs
+    | some (_, lines) => readLaws (← g.binders setBinder) set letters (named.extract distinct) lines
     | none => pure #[]
   let parents ← g.classes.mapM (textOf ·)
   let name := preface.name?.getD (nameOfWords (extractTitlePhrase stx[2]))

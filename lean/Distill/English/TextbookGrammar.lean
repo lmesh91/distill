@@ -86,17 +86,56 @@ private def unfinishedItem? (input : String) (map : FileMap) (start : String.Pos
         last := ch
   return if last == '.' then none else some stop
 
-/-- `- ` before a law. Without the full stop of the law above, it would be a minus. So that is looked for before the law is read. -/
-def bullet : Parser := { symbol "- " with
+/-- Where `- `, `1. `, `(1) ` or `(i) ` ends, if there is one at `p`. -/
+private def bulletAt? (input : String) (p : String.Pos.Raw) : Option String.Pos.Raw := Id.run do
+  let isSpace (q : String.Pos.Raw) := q.get input == ' '
+  if p.get input == '-' then
+    let q := p.next input
+    return if isSpace q then some q else none
+  let isBracketed := p.get input == '('
+  let mut q := if isBracketed then p.next input else p
+  let start := q
+  while !q.atEnd input && (q.get input).isAlphanum do q := q.next input
+  let word := start.extract input q
+  let isNumber := word.isNat || (word != "" && word.length ≤ 4 && word.toList.all ("ivx".contains ·)) || (isBracketed && word.length == 1)
+  unless isNumber && ((if isBracketed then ")" else ".)").contains (q.get input)) do return none
+  q := q.next input
+  return if isSpace q then some q else none
+
+/-- What is before a law: `- `, or a number. Without the full stop of the law above, `-` would be a minus. So that is looked for before the law
+is read. -/
+def bullet : Parser where
   fn := fun c s =>
     let start := s.pos
-    let s' := symbolFn "-" c s
-    if s'.hasError then s' else match unfinishedItem? c.inputString c.fileMap start with
+    match bulletAt? c.inputString start with
+    | none => s.mkErrorAt "'- ' before a law" start
+    | some stop => match unfinishedItem? c.inputString c.fileMap start with
       | some stop => s.mkErrorAt "a full stop at the end of this line" stop
-      | none => s' }
+      | none => rawFn (fun _ s => s.setPos stop) (trailingWs := true) c s
+  info := { firstTokens := .unknown }
+
+/-- "Associativity: " and "(Associativity) ": what a law is called. "For all x : K, …" is no such name. -/
+def lawTitle : Parser where
+  fn := fun c s => Id.run do
+    let input := c.inputString
+    let isBracketed := s.pos.get input == '('
+    let start := if isBracketed then s.pos.next input else s.pos
+    let mut q := start
+    while !q.atEnd input && ((q.get input).isAlpha || " -'".contains (q.get input)) do q := q.next input
+    let title := start.extract input q
+    let first := (title.splitOn " ").headD ""
+    let isTitle := title.front.isUpper && first.length > 1 && !["For", "If", "There", "Let", "Every", "Each", "Whenever", "Given", "Any", "All", "No"].contains first
+    let stop := q.next input
+    unless isTitle && q.get input == (if isBracketed then ')' else ':') && (stop.get input).isWhitespace do
+      return s.mkErrorAt "the name of a law" s.pos
+    return rawFn (fun _ s => s.setPos stop) (trailingWs := true) c s
+  info := { firstTokens := .unknown }
+
+@[combinator_parenthesizer lawTitle] def lawTitle.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+@[combinator_formatter lawTitle] def lawTitle.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom .anonymous
 
 @[combinator_parenthesizer bullet] def bullet.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
-@[combinator_formatter bullet] def bullet.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.symbolNoAntiquot.formatter "- "
+@[combinator_formatter bullet] def bullet.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom .anonymous
 
 @[combinator_parenthesizer symbolsParser] def symbolsParser.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
 @[combinator_parenthesizer elementsParser] def elementsParser.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
@@ -112,32 +151,41 @@ declare_syntax_cat distill_textbook (behavior := both)
 
 /-! ## What a set comes with -/
 
-scoped syntax (name := tgBinary) (&"a ")? &"binary " (&"operations " <|> &"operation ") symbolsParser : distill_given
-scoped syntax (name := tgUnary) (&"a ")? &"unary " (&"operations " <|> &"operation ") symbolsParser : distill_given
+/-- "a binary operation *", "two binary operations + and *" -/
+syntax howMany := &"a " <|> &"two " <|> &"three " <|> &"four "
+
+scoped syntax (name := tgBinary) (howMany)? &"binary " (&"operations " <|> &"operation ") symbolsParser (&"on " ident)? : distill_given
+scoped syntax (name := tgUnary) (howMany)? &"unary " (&"operations " <|> &"operation ") symbolsParser (&"on " ident)? : distill_given
 scoped syntax (name := tgElements) (&"an " <|> &"distinct ")? (&"elements " <|> &"element ") elementsParser : distill_given
-scoped syntax (name := tgRelation) (&"a ")? (&"relations " <|> &"relation ") symbolsParser : distill_given
+scoped syntax (name := tgRelation) (howMany)? (&"binary ")? (&"relations " <|> &"relation ") symbolsParser (&"on " ident)? : distill_given
 
 /-! ## Laws -/
 
 /-- "Addition." above some laws. -/
 scoped syntax (name := tlHeading) ident distillPeriod : distill_law
-scoped syntax (name := tlLaw) bullet distill_prop distillPeriod : distill_law
+scoped syntax (name := tlLaw) bullet (atomic(lawTitle))? distill_prop distillPeriod : distill_law
 
 /-- "for all a, b, c ∈ K" -/
-syntax tbForAll := &"for " &"all " lettersParser (" ∈ " ident)?
+syntax tbForAll := &"for " (&"all " <|> &"every ") lettersParser ((" ∈ " <|> &"in ") ident)?
+
+declare_syntax_cat distill_laws (behavior := both)
+/-- "for all a, b ∈ K:" and a list -/
+scoped syntax (name := tsList) atomic((tbForAll)? ":") distill_law+ : distill_laws
+/-- "for all a, b ∈ K, a * b = b * a." -/
+scoped syntax (name := tsOne) distill_prop distillPeriod : distill_laws
 
 /-- "A field is a set K with binary operations + and * such that for all a, b ∈ K:" -/
 scoped syntax (name := tbSet)
-  atomic((&"A " <|> &"An ") (notFollowedBy(&"is ") distill_defined_word)+ &"is " &"a " &"set " ident &"with ")
+  atomic((&"A " <|> &"An ") (notFollowedBy(&"is ") distill_defined_word)+ &"is " &"a " &"set " ident (&"with " <|> (&"together " &"with ")))
   sepBy1(distill_given, ", ", (atomic(", " &"and ") <|> ", " <|> &"and "))
-  &"such " &"that " (tbForAll)? ":" distill_law+ : distill_textbook
+  &"such " &"that " distill_laws : distill_textbook
 
 /-- "A commutative ring is a ring R such that for all a, b ∈ R:" and "A field is a commutative ring K that is also a division ring." -/
 scoped syntax (name := tbIs)
   atomic((&"A " <|> &"An ") (notFollowedBy(&"is ") distill_defined_word)+ &"is " (&"an " <|> &"a ") notFollowedBy(&"set ") nounParser ident)
   (&"that " &"is " &"also " sepBy1((&"an " <|> &"a ") nounParser, ", ", (atomic(", " &"and ") <|> ", " <|> &"and ")))?
   (&"with " sepBy1(distill_given, ", ", (atomic(", " &"and ") <|> ", " <|> &"and ")))?
-  (distillPeriod <|> (&"such " &"that " (tbForAll)? ":" distill_law+)) : distill_textbook
+  (distillPeriod <|> (&"such " &"that " distill_laws)) : distill_textbook
 
 /-- "An interval consists of integers a and b such that a ≤ b." -/
 scoped syntax (name := tbConsists)

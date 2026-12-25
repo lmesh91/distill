@@ -253,19 +253,53 @@ private def leanText (name : Name) (d : Defined) (options : Options → Options)
     | _, value? => `(command| def $id:ident $binders* : $type := $(← PrettyPrinter.delab (← instantiateMVars value?.get!)))
   return toString (← liftCoreM (PrettyPrinter.ppCommand shown))
 
+/-- "an integer x" as "Let an integer x." -/
+def introductionOf (objects : Syntax) : Syntax := mkNode ``dsLet #[mkAtom "Let ", objects, mkAtom "."]
+
+/-- "A group G is called abelian if …" as "Let G be a group. We say that G is abelian if …" -/
+private def withSubjectAbove (body : Syntax) : CommandElabM (Array Syntax × Syntax) := do
+  unless body.isOfKind ``ddbCalled do return (#[], body)
+  let line := introductionOf body[1]
+  let d ← liftTermElabM (introduced #[] body[1])
+  let #[x] := d.names | throwErrorAt body[1] "name one object, as in 'a group G'"
+  -- "called" can be missing.
+  let n := body.getNumArgs
+  let word (s : String) := mkNode ``definedWord #[.ident (.fromRef x) s.toRawSubstring (.mkSimple s) []]
+  return (#[line], mkNode ``ddbSay #[mkAtom "We ", mkAtom "say ", mkNullNode, mkNullNode (#[word (toString x.getId), word "is"] ++ body[n - 5].getArgs),
+    body[n - 4], body[n - 3], body[n - 2], body[n - 1]])
+
+/-- In "a and b commute", nobody says which group `a` and `b` are in, since they say it themselves. So it is an implicit argument in Lean. -/
+private def withImplicit (binders : Array Binder) (form : String) : CommandElabM (Array Binder) := do
+  let isSaid (x : Name) := (form.splitOn s!"\{{x.eraseMacroScopes}}").length > 1
+  let follows ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun xs => xs.filterMapM fun x => do
+    let d ← x.fvarId!.getDecl
+    if !d.binderInfo.isExplicit || isSaid d.userName then return none
+    let isKnown ← xs.anyM fun y => do
+      let e ← y.fvarId!.getDecl
+      return e.binderInfo.isExplicit && isSaid e.userName && (← instantiateMVars e.type).containsFVar x.fvarId!
+    return if isKnown then some d.userName else none
+  binders.mapM fun b => do
+    if !b.raw.isOfKind ``Lean.Parser.Term.explicitBinder || b.raw[1].getNumArgs != 1 then return b
+    let (x, type) := nameAndType b
+    if follows.contains x.getId then `(bracketedBinder| {$x : $type}) else return b
+
 def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
   let title := extractTitlePhrase stx[2]
   let titleName ← declNameOfTitle title (preserveSingleCase := true)
   let rawBinders : Array Binder := stx[3].getArgs.map (⟨·⟩)
-  let binders := rawBinders ++ (← plainBinders stx[4].getArgs (explicitBinders := true))
+  let (subject, body) ← withSubjectAbove stx[8]
+  let binders := rawBinders ++ (← plainBinders (stx[4].getArgs ++ subject) (explicitBinders := true))
   let notationClauses := stx[5].getArgs ++ stx[7].getArgs ++ stx[9].getArgs
   let returnType? : Option Term := if stx[6].getNumArgs >= 2 then some ⟨stx[6][1]⟩ else none
-  let body := stx[8]
   let english? ← readDefinition? body binders
   let defined ← match english? with
     | some d => match returnType?, d.type? with
       | some type, some _ => throwErrorAt type "the sentence says already what kind of thing this is. Leave out '{type}'"
-      | type?, _ => pure { d with type? := type? <|> d.type? }
+      | type?, _ => do
+        let binders ← match d.form? with
+          | some (_, form) => withImplicit d.binders form
+          | none => pure d.binders
+        pure { d with type? := type? <|> d.type?, binders }
     | none =>
       let value ←
         if body.isOfKind ``ddbTerm then pure (.inl ⟨body[1]⟩)
@@ -436,9 +470,6 @@ def elabInductiveLike (stx : Syntax) (preface : Preface) : CommandElabM Unit := 
 def elabDistillInductive : CommandElab := fun stx => elabInductiveLike stx {}
 
 /-! ## What other definitions are made with -/
-
-/-- "an integer x" as "Let an integer x." -/
-def introductionOf (objects : Syntax) : Syntax := mkNode ``dsLet #[mkAtom "Let ", objects, mkAtom "."]
 
 /-- Declare what `src` says, and record what it is in Lean. -/
 def declareSaid (stx : Syntax) (preface : Preface) (fullName : Name) (title : String) (kind : ConceptKind) (role src : String)
