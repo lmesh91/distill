@@ -27,7 +27,9 @@ interface Held {
 export interface GateCallbacks {
 	mayRun: (document: string | undefined, text: string) => boolean;
 	/** Lean gets a text, and has to do with it from now on. */
-	ontext: (uri: string) => void;
+	ontext: (uri: string, version: unknown) => void;
+	/** Lean has nothing to do with it any more. */
+	onclosed: (uri: string) => void;
 	toLean: (message: string) => void;
 	toPage: (message: string) => void;
 	/** A text is held or let through. */
@@ -48,7 +50,7 @@ function textIn({ method, params }: Message): string | undefined {
 	return text;
 }
 
-export function createGate({ mayRun, ontext, toLean, toPage, onchange }: GateCallbacks) {
+export function createGate({ mayRun, ontext, onclosed, toLean, toPage, onchange }: GateCallbacks) {
 	let document: string | undefined;
 	const open = new Set<string>();
 	const held = new Map<string, Held>();
@@ -65,7 +67,7 @@ export function createGate({ mayRun, ontext, toLean, toPage, onchange }: GateCal
 					params: { textDocument: { uri, languageId: 'lean4', version, text } }
 				};
 		open.add(uri);
-		ontext(uri);
+		ontext(uri, version);
 		toLean(JSON.stringify({ jsonrpc: '2.0', ...message }));
 		questions.forEach(toLean);
 	}
@@ -100,7 +102,10 @@ export function createGate({ mayRun, ontext, toLean, toPage, onchange }: GateCal
 			}
 			if (method === 'textDocument/didClose') {
 				held.delete(uri);
-				if (open.delete(uri)) toLean(json);
+				if (open.delete(uri)) {
+					onclosed(uri);
+					toLean(json);
+				}
 				return onchange();
 			}
 			if (!waiting) return toLean(json);

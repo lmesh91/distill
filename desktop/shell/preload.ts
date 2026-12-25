@@ -33,11 +33,16 @@ const bridge: Bridge = {
 		save: (...document) => ipcRenderer.invoke(CHANNELS.save, ...document),
 		export: (name, text) => ipcRenderer.invoke(CHANNELS.export, name, text)
 	},
-	onClosing: (run) =>
-		listen(CHANNELS.closing, (number) => {
-			run();
-			ipcRenderer.send(CHANNELS.readyToClose, number);
-		}),
+	onClosing({ hold, letGo }) {
+		const ends = [
+			listen(CHANNELS.closing, async (number) => {
+				await hold();
+				ipcRenderer.send(CHANNELS.readyToClose, number);
+			}),
+			listen(CHANNELS.stay, letGo)
+		];
+		return () => ends.forEach((end) => end());
+	},
 	onCommand: (run) => listen(CHANNELS.command, run)
 };
 

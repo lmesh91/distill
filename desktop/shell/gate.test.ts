@@ -7,11 +7,14 @@ const uri = 'file:///Scratch.lean';
 function setup(allowed: string[]) {
 	const lean: { method: string; params: Record<string, never> }[] = [];
 	const page: { id: number; error: object }[] = [];
+	/** The versions that Lean has something to do with. */
+	const atWork = new Map<string, unknown>();
 	const gate = createGate({
 		mayRun: (id) => id !== undefined && allowed.includes(id),
 		toLean: (json) => lean.push(JSON.parse(json)),
 		toPage: (json) => page.push(JSON.parse(json)),
-		ontext: () => {},
+		ontext: (name, version) => atWork.set(name, version),
+		onclosed: (name) => atWork.delete(name),
 		onchange: () => {}
 	});
 	const send = (method: string, params: object, id?: number) =>
@@ -20,6 +23,7 @@ function setup(allowed: string[]) {
 		gate,
 		page,
 		lean,
+		atWork,
 		methods: () => lean.map(({ method }) => method.split('/').at(-1)),
 		send,
 		open: (text: string, version = 1) =>
@@ -93,4 +97,18 @@ test('what is no message, or only a part of a text, is refused', () => {
 		assert.throws(() => send('textDocument/didChange', { textDocument, contentChanges }));
 	assert.throws(() => send('textDocument/didOpen', { textDocument: { text: 'without a name' } }));
 	assert.equal(lean.length, 1);
+});
+
+test('it says which version Lean has to do with, and when it has nothing to do with it any more', () => {
+	const { gate, open, change, send, atWork } = setup(['mine']);
+	gate.show('mine');
+	open('one');
+	change('two', 2);
+	assert.equal(atWork.get(uri), 2);
+	// This one is held, so Lean still has the one before it.
+	gate.show('theirs');
+	change('three', 3);
+	assert.equal(atWork.get(uri), 2);
+	send('textDocument/didClose', { textDocument: { uri } });
+	assert.equal(atWork.size, 0);
 });

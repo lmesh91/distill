@@ -2,6 +2,7 @@ import type { MessagePortMain } from 'electron';
 import { setTimeout as setTimeoutPromise } from 'node:timers/promises';
 import type { LeanServer } from '../../relay/leanServer.ts';
 import type { FromPage, ToPage } from './bridge.ts';
+import { createDeadlines } from './deadlines.ts';
 import type { createDocuments } from './documents.ts';
 import { createGate } from './gate.ts';
 import { limitsHere, memoryOption, memoryUnder, saysTooMuch, type Limits } from './limits.ts';
@@ -22,6 +23,12 @@ export interface SessionOptions {
 	documents: ReturnType<typeof createDocuments>;
 	/** Whether this document may run, although nothing holds it back. */
 	askToRun: (protection: 'none' | 'unknown') => Promise<boolean>;
+	/** How Lean is found and started. Tests have one of their own. */
+	lean?: {
+		isComplete: typeof isComplete;
+		findConfinement: typeof findConfinement;
+		start: typeof startLean;
+	};
 }
 
 let confinement: ReturnType<typeof findConfinement> | undefined;
@@ -43,7 +50,12 @@ function confinementFor(install: LeanInstall) {
 /** One Lean for one page, for as long as the port is open. */
 export function startSession(
 	port: MessagePortMain,
-	{ install, documents, askToRun }: SessionOptions
+	{
+		install,
+		documents,
+		askToRun,
+		lean = { isComplete, findConfinement: confinementFor, start: startLean }
+	}: SessionOptions
 ) {
 	let protection: 'checking' | 'sandbox' | 'none' | 'unknown' = 'checking';
 	let server: LeanServer | undefined;
@@ -67,19 +79,7 @@ export function startSession(
 		});
 
 	const limits = limitsHere();
-	/** What Lean has not finished with, and when it is too late for that. */
-	const busy = new Map<string, NodeJS.Timeout>();
-	function isDone(uri: string) {
-		clearTimeout(busy.get(uri));
-		busy.delete(uri);
-	}
-	function isBusy(uri: string) {
-		isDone(uri);
-		busy.set(
-			uri,
-			setTimeout(() => end(reasons.time(limits)), limits.time * 1000)
-		);
-	}
+	const deadlines = createDeadlines(limits.time * 1000, () => end(reasons.time(limits)));
 
 	/** Look at what Lean takes, often while it is at work. */
 	async function watchMemory(root: number) {
@@ -89,12 +89,13 @@ export function startSession(
 				return 0;
 			});
 			if (memory > limits.memory) return end(reasons.memory(limits));
-			await setTimeoutPromise(busy.size > 0 ? 500 : 3000, undefined, { ref: false });
+			await setTimeoutPromise(deadlines.isWaiting() ? 500 : 3000, undefined, { ref: false });
 		}
 	}
 
 	const gate = createGate({
-		ontext: isBusy,
+		ontext: deadlines.begin,
+		onclosed: deadlines.forget,
 		mayRun: (document, text) =>
 			protection === 'sandbox' ||
 			(documents.mayRun(document, text) &&
@@ -138,7 +139,7 @@ export function startSession(
 	function close() {
 		if (isOver) return;
 		isOver = true;
-		[...busy.keys()].forEach(isDone);
+		deadlines.stop();
 		server?.stop();
 		port.close();
 	}
@@ -166,12 +167,12 @@ export function startSession(
 	async function start() {
 		sayState();
 		await documents.ready;
-		if (!isComplete(install)) return end(reasons.incomplete);
-		const found = await confinementFor(install);
+		if (!lean.isComplete(install)) return end(reasons.incomplete);
+		const found = await lean.findConfinement(install);
 		if (isOver) return;
 		protection = typeof found === 'string' ? found : 'sandbox';
 		let output = '';
-		const started = await startLean(
+		const started = await lean.start(
 			install,
 			typeof found === 'string' ? undefined : found,
 			{
@@ -181,7 +182,7 @@ export function startSession(
 					if (!text.includes('$/lean/fileProgress')) return;
 					const { method, params } = JSON.parse(text);
 					if (method === '$/lean/fileProgress' && params.processing.length === 0)
-						isDone(params.textDocument.uri);
+						deadlines.done(params.textDocument.uri, params.textDocument.version);
 				},
 				onoutput(text) {
 					output = (output + text).slice(-500);

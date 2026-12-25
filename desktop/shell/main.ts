@@ -250,8 +250,8 @@ app.on('web-contents-created', (_event, contents) => {
 });
 
 let asked = 0;
-/** Has the page say what it shows. The order of the messages is kept, so when it answers, that is here. */
-function askPage(): Promise<void> {
+/** Has the page say what it shows, and take no more words. The order of the messages is kept, so when it answers, that is here. */
+function holdPage(): Promise<void> {
 	return new Promise((resolve) => {
 		const contents = window?.webContents;
 		if (!contents || contents.isCrashed()) return resolve();
@@ -273,7 +273,7 @@ async function closeWindow() {
 	if (isClosing) return;
 	isClosing = true;
 	const may = await mayClose({
-		askPage,
+		holdPage,
 		changes: documents.changes,
 		filesAreSaved: documents.settle,
 		draftsAreWritten: drafts.settle,
@@ -309,13 +309,28 @@ async function closeWindow() {
 					: 'The disk or the network is slow. If you close now, the file may not have your last changes.',
 				'Close anyway'
 			))
-	}).catch((error) => {
-		console.error(error);
-		return true;
-	});
+	})
+		.catch(async (error) => {
+			// Nobody knows what is on the disk now, so only the person can say that the window closes.
+			console.error(error);
+			const { response } = await dialog.showMessageBox(window!, {
+				type: 'warning',
+				message: 'Distill could not find out whether your last changes are kept.',
+				detail:
+					'Save them to a file, or copy them to another program, before you close the window.',
+				buttons: ['Stay open', 'Close anyway'],
+				defaultId: 0,
+				cancelId: 0
+			});
+			return response === 1;
+		})
+		.catch(() => false);
 	ipcMain.removeAllListeners(CHANNELS.readyToClose);
 	isClosing = false;
-	if (!may) return void (isQuitting = false);
+	if (!may) {
+		window?.webContents.send(CHANNELS.stay);
+		return void (isQuitting = false);
+	}
 	window?.destroy();
 	if (isQuitting) app.quit();
 }

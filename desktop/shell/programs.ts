@@ -17,6 +17,8 @@ export const reviewed = {
 		'commandTactic_internals_',
 		'conceptCmd',
 		'factCmd',
+		// It names theorems, and only their types are looked at. Nothing of the document is run or read as Lean once more.
+		'inFullCmd',
 		'latexCmd',
 		'latexPatternCmd',
 		'leanFormCmd',

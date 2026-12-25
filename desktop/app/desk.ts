@@ -46,7 +46,25 @@ export function createAppDesk(): Desk {
 		known = next;
 		tell();
 	});
-	window.distill.onClosing(steady.now);
+	/** What had the cursor when the window was about to close. */
+	let active: Element | null = null;
+	window.distill.onClosing({
+		async hold() {
+			const page = document.documentElement;
+			if (!page.inert) {
+				active = document.activeElement;
+				// Nothing on the page can be typed or clicked from here on.
+				page.inert = true;
+				// The editor hears of the last key, or of a word that is still being composed, a moment later.
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
+			steady.now();
+		},
+		letGo() {
+			document.documentElement.inert = false;
+			if (active instanceof HTMLElement) active.focus();
+		}
+	});
 	window.addEventListener('pagehide', steady.now);
 
 	return {

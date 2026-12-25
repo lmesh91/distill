@@ -26,9 +26,11 @@ export const CHANNELS = {
 	dropped: 'file:dropped',
 	save: 'file:save',
 	export: 'file:export',
-	/** To the page: the window is about to close. And the answer, when the page has said what it shows. */
+	/** To the page: the window is about to close, so it takes no more words. And the answer, when it has said what it shows. */
 	closing: 'window:closing',
 	readyToClose: 'window:ready',
+	/** To the page: the window stays open after all. */
+	stay: 'window:stay',
 	/** To the page: something was chosen in the menu. */
 	command: 'command'
 } as const;
@@ -81,8 +83,8 @@ export interface Bridge {
 		): Promise<{ name: string } | Problem | undefined>;
 		export(name: string, text: string): Promise<{ name: string } | Problem | undefined>;
 	};
-	/** Calls `run` before the window closes, which waits until it has said what it shows. */
-	onClosing(run: () => void): () => void;
+	/** Calls `hold` before the window closes, which waits until that has ended, and `letGo` if it stays open. */
+	onClosing(page: { hold: () => void | Promise<void>; letGo: () => void }): () => void;
 	/** Calls `run` for what is chosen in the menu, until the function that it returns is called. */
 	onCommand(run: (command: Command) => void): () => void;
 }
