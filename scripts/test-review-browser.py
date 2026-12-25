@@ -353,6 +353,32 @@ def check_two_tabs(page):
     assert drafts_kept(page) == [newer]
     print("[PASS] a tab that is behind does not overwrite newer work")
 
+    # The other version is shown, and that is no change: the draft stays one.
+    edit_title(other, "!")
+    wait_draft(other, " one two!")
+    page.get_by_role("button", name="Show the other version").click()
+    page.wait_for_function("(text) => window.__distill.getHybridSource() === text", arg=ty.source_of(other), timeout=5000)
+    other.keyboard.press("Backspace")
+    page.get_by_text("There is a newer version").wait_for(timeout=5000)
+    page.wait_for_timeout(1500)
+    assert drafts_kept(page) == [ty.source_of(other)], "showing the other version makes two of them"
+    # Also when it is deleted in the other tab, and is only known here.
+    known = ty.source_of(other)
+    other.evaluate("() => localStorage.clear()")
+    page.get_by_role("button", name="Show the other version").click()
+    page.wait_for_function("(text) => window.__distill.getHybridSource() === text", arg=known, timeout=5000)
+    wait_draft(page, " one two")
+    print("[PASS] the other version can be shown, and is the same draft")
+    page.reload(wait_until="networkidle")
+    other.reload(wait_until="networkidle")
+    settle(page)
+    settle(other)
+    assert ty.source_of(page) == newer
+    other.goto(URL.rsplit("/", 1)[0] + "/robots.txt")
+    other.evaluate("(items) => Object.entries(items).forEach(([k, v]) => sessionStorage.setItem(k, v))", page.evaluate("() => ({ ...sessionStorage })"))
+    other.goto(URL, wait_until="networkidle")
+    settle(other)
+
     edit_title(other, " there")
     wait_draft(other, " one two there")
     there = ty.source_of(other)

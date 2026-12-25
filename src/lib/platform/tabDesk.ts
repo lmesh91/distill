@@ -10,7 +10,7 @@ import {
 	type OpenDocument
 } from '../editor/drafts.ts';
 import { createSteady } from '../editor/steady.ts';
-import type { Desk, DeskNotice, DeskState, DraftEntry, Opening } from './platform.ts';
+import type { Desk, DeskNotice, DeskState, DraftEntry, DraftProblem, Opening } from './platform.ts';
 
 /** A file that the person has chosen, and that is not read yet. */
 export interface ChosenFile {
@@ -39,16 +39,49 @@ const entryOf = ({ id, revision, title, fileName, savedAt, versionOf }: Draft): 
 	isSeparate: versionOf !== undefined
 });
 
-/** The desk of a tab in a browser. All tabs have the same drafts, and each has its own open document. */
-export function createTabDesk(owner: () => string, files: TabFiles): Desk {
+type Listening = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>;
+
+/** The tab. It hears when it is hidden or closed, and what the other tabs write. */
+export interface Tab {
+	window: Listening & Pick<Window, 'localStorage' | 'sessionStorage'>;
+	document: Listening;
+}
+
+/** A text that could not be written, and which document has it. */
+interface Unkept {
+	source: string;
+	isSample: boolean;
+	problem: DraftProblem;
+}
+
+/**
+ * The desk of a tab in a browser. All tabs have the same drafts, and each has its own open document.
+ *
+ * The server makes one, too, when it renders the page, and has no `browser`.
+ */
+export function createTabDesk(
+	owner: () => string,
+	files: TabFiles,
+	browser: () => Tab = () => ({ window, document })
+): Desk {
 	/** What was opened in this tab, by the name that the page has for it. */
 	const opened = new Map<string, OpenDocument>();
 	const notes = new Map<string, Notes>();
 	/** What the page shows. */
 	let open = { id: '', source: '', isSample: false };
-	let problem: 'full' | 'unavailable' | undefined;
-	/** The drafts in the list. One can be deleted in another tab before it is opened here. */
-	let listed: Draft[] = [];
+	/** Without room, a text is only here. It is tried again whenever something is written or deleted. */
+	const unkept = new Map<string, Unkept>();
+	/** What the author can click on, by its revision. Another tab can delete it or write a newer one before that. */
+	const offered = new Map<string | undefined, Draft>();
+	function offer(draft: Draft): DraftEntry {
+		offered.delete(draft.revision);
+		offered.set(draft.revision, draft);
+		for (const oldest of offered.keys()) {
+			if (offered.size <= 200) break;
+			offered.delete(oldest);
+		}
+		return entryOf(draft);
+	}
 	const listeners = new Set<(state: DeskState) => void>();
 
 	let drafts: Drafts | undefined;
@@ -56,8 +89,8 @@ export function createTabDesk(owner: () => string, files: TabFiles): Desk {
 	function kept(): Drafts {
 		if (!drafts || draftsOwner !== owner())
 			drafts = createDrafts(
-				() => localStorage,
-				() => sessionStorage,
+				() => browser().window.localStorage,
+				() => browser().window.sessionStorage,
 				(draftsOwner = owner())
 			);
 		return drafts;
@@ -66,11 +99,13 @@ export function createTabDesk(owner: () => string, files: TabFiles): Desk {
 	function state(): DeskState {
 		const { restored, elsewhere } = notes.get(open.id) ?? {};
 		const notices: DeskNotice[] = [];
-		if (problem) notices.push({ kind: 'problem', problem, isOther: false });
+		const own = unkept.get(open.id);
+		const { problem } = own ?? [...unkept.values()].at(-1) ?? {};
+		if (problem) notices.push({ kind: 'problem', problem, isOther: !own });
 		if (elsewhere)
 			notices.push({
 				kind: 'tab',
-				entry: entryOf(elsewhere.draft),
+				entry: offer(elsewhere.draft),
 				isSeparate: elsewhere.isSeparate
 			});
 		if (restored) notices.push({ kind: 'draft', savedAt: restored.savedAt, isInstead: false });
@@ -78,18 +113,29 @@ export function createTabDesk(owner: () => string, files: TabFiles): Desk {
 	}
 	const say = () => listeners.forEach((run) => run(state()));
 
-	/** Keep what the author has now, or forget the draft of a document that is as it was opened. */
-	function save() {
-		const document = opened.get(open.id);
+	/** Keep a text, or forget the draft of a document that is as it was opened. */
+	function keep(id: string, source: string, isSample: boolean) {
+		const document = opened.get(id);
 		if (!document) return;
-		const result = keepDraft(kept(), document, open.source, { isSample: open.isSample });
-		problem = result.problem;
-		opened.set(open.id, result.document);
+		const result = keepDraft(kept(), document, source, { isSample });
+		if (result.problem) unkept.set(id, { source, isSample, problem: result.problem });
+		else unkept.delete(id);
+		opened.set(id, result.document);
 		if (result.other)
-			notes.set(open.id, {
-				...notes.get(open.id),
+			notes.set(id, {
+				...notes.get(id),
 				elsewhere: { draft: result.other, isSeparate: true }
 			});
+	}
+	let again: ReturnType<typeof setTimeout> | undefined;
+	function save() {
+		clearTimeout(again);
+		for (const [id, { source, isSample }] of [...unkept])
+			if (id !== open.id) keep(id, source, isSample);
+		// This one is written last, so a reload goes on with it.
+		keep(open.id, open.source, open.isSample);
+		// Another tab can have made room.
+		if (unkept.size > 0) again = setTimeout(save, 5000);
 		say();
 	}
 	const steady = createSteady(save, { quiet: 400, most: 1000 });
@@ -106,9 +152,12 @@ export function createTabDesk(owner: () => string, files: TabFiles): Desk {
 		say();
 	}
 
-	function openingOf(draft: Draft, note: Notes): Opening {
-		// A draft that was open before is the same document for undo.
-		const before = [...opened].find(([, document]) => document.draftId === draft.id)?.[0];
+	/** `isThere`: it is still among the drafts, and not only known here. */
+	function openingOf(draft: Draft, note: Notes, isThere = true): Opening {
+		// A draft that was open before is the same document for undo, unless that has a text that is nowhere else.
+		const before = [...opened].find(
+			([id, document]) => document.draftId === draft.id && !unkept.has(id)
+		)?.[0];
 		const id = before ?? crypto.randomUUID();
 		const { fileName, crlf, details, versionOf } = draft;
 		opened.set(id, {
@@ -118,7 +167,7 @@ export function createTabDesk(owner: () => string, files: TabFiles): Desk {
 			details,
 			// A draft is in no file yet, so it stays one.
 			saved: '',
-			known: draft,
+			known: isThere ? draft : undefined,
 			versionOf
 		});
 		notes.set(id, note);
@@ -133,16 +182,18 @@ export function createTabDesk(owner: () => string, files: TabFiles): Desk {
 		subscribe(run) {
 			listeners.add(run);
 			run(state());
-			const keep = () => steady.now();
-			window.addEventListener('pagehide', keep);
-			window.addEventListener('storage', hear);
-			document.addEventListener('visibilitychange', keep);
+			const tab = browser();
+			const written = (event: Event) => hear(event as StorageEvent);
+			tab.window.addEventListener('pagehide', steady.now);
+			tab.window.addEventListener('storage', written);
+			tab.document.addEventListener('visibilitychange', steady.now);
 			return () => {
 				listeners.delete(run);
 				steady.now();
-				window.removeEventListener('pagehide', keep);
-				window.removeEventListener('storage', hear);
-				document.removeEventListener('visibilitychange', keep);
+				clearTimeout(again);
+				tab.window.removeEventListener('pagehide', steady.now);
+				tab.window.removeEventListener('storage', written);
+				tab.document.removeEventListener('visibilitychange', steady.now);
 			};
 		},
 
@@ -172,22 +223,44 @@ export function createTabDesk(owner: () => string, files: TabFiles): Desk {
 
 		list() {
 			const document = opened.get(open.id);
-			listed = kept()
+			const others = kept()
 				.all()
 				.filter(
 					({ id, revision }) =>
 						id !== document?.draftId ||
 						(document.known !== undefined && revision !== document.known.revision)
 				);
-			return listed.map(entryOf);
+			const waiting = [...unkept]
+				.filter(([id]) => id !== open.id)
+				.map(([id, { source }]) => ({
+					id,
+					revision: `unkept ${id}`,
+					title: titleOf(source),
+					fileName: opened.get(id)?.fileName,
+					savedAt: Date.now()
+				}));
+			// The older version of such a text is not what the author would look for.
+			const isOlder = (draft: Draft) =>
+				waiting.some(({ id }) => opened.get(id)?.draftId === draft.id);
+			return [...waiting, ...others.filter((draft) => !isOlder(draft)).map(offer)];
 		},
 		openDraft({ id, revision }) {
-			// What is open here can be another version of it.
-			const draft = kept().get(id, revision) ?? listed.find((d) => d.revision === revision);
-			return draft && openingOf(draft, {});
+			if (revision === `unkept ${id}`) {
+				// There can be room for it since it was listed.
+				const source = unkept.get(id)?.source ?? opened.get(id)?.known?.source;
+				return source === undefined ? undefined : { id, source };
+			}
+			const there = kept().get(id, revision);
+			// Another tab can have deleted it. Who asks for it here wants to have it again.
+			const draft = there ?? offered.get(revision);
+			return draft && openingOf(draft, {}, there !== undefined);
 		},
 		remove({ id, revision }) {
-			kept().remove(id, revision);
+			if (revision === `unkept ${id}`) {
+				unkept.delete(id);
+				const document = opened.get(id);
+				if (document?.known) kept().remove(document.draftId, document.known.revision);
+			} else kept().remove(id, revision);
 			const note = notes.get(open.id);
 			if (note?.elsewhere?.draft.id === id) notes.set(open.id, { restored: note.restored });
 			save();

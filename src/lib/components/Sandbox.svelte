@@ -30,6 +30,7 @@
 	} from '$lib/editor/editorState';
 	import { stepDetail, withStepDetail, type StepDetail } from '$lib/document/stepDetail';
 	import { fileNameOf, titleOf } from '$lib/editor/drafts';
+	import { createShowing } from '$lib/platform/showing';
 	import { createLeanViewCheck } from '$lib/editor/leanViewCheck';
 	import { createGoalTracker } from '$lib/editor/goalTracker';
 	import { createPause } from '$lib/editor/pause';
@@ -619,31 +620,30 @@ open Distill Distill.English
 	const isSample = (source: string) =>
 		Object.values(SAMPLES).some((sample) => sample.code === source);
 
-	/** The desk hears what the page shows. `now`: it is about to show something else. */
-	function sayText(now = false) {
-		const source = serializeBlocks(editor.history.present);
-		desk.put(editor.openId, source, isSample(source));
-		if (now) desk.keep();
-	}
+	/** The document that was open stays a draft, and undo goes back to it, too. */
+	const showing = createShowing(desk, {
+		now() {
+			const source = serializeBlocks(editor.history.present);
+			return { id: editor.openId, source, isSample: isSample(source) };
+		},
+		show: load
+	});
 	$effect(() => {
 		void hybridSource;
 		void editor.openId;
-		untrack(() => editor.openId && sayText());
+		untrack(() => showing.say());
 	});
 
-	/** Show another document. The one that was open stays a draft, and undo goes back to it, too. */
-	function show({ id, source, isOwn }: Opening) {
-		sayText(true);
+	function load({ id, source, isOwn }: Opening) {
 		clearTimeout(deferredInspectTimer);
 		if (isOwn) own[id] = true;
 		showFileMenu = false;
 		leanViewCheck.reset();
 		hoveredHybridLine = null;
 		dispatch({ type: 'sourceLoaded', source, openId: id });
-		sayText();
 		syncToLean(editor.lastSentSource);
 	}
-	const begin = (source: string) => show(desk.begin(source));
+	const begin = (source: string) => showing.show(desk.begin(source));
 
 	const detail = $derived(stepDetail(hybridSource));
 
@@ -699,12 +699,8 @@ open Distill Distill.English
 	}
 
 	/** Show what somebody has asked the desk for, if they did not change their mind. */
-	const showOpening = (ask: () => Promise<Opening | undefined> | Opening | undefined) =>
-		withFiles(async () => {
-			sayText(true);
-			const opening = await ask();
-			if (opening) show(opening);
-		});
+	const showOpening = (what: () => Promise<Opening | undefined> | Opening | undefined) =>
+		withFiles(() => showing.ask(what));
 
 	const openFile = () => showOpening(() => desk.open());
 	/** What is in the file of the open document, whatever the author has made of it. */
@@ -714,7 +710,7 @@ open Distill Distill.English
 	const save = (isElsewhere: boolean) =>
 		withFiles(async () => {
 			showFileMenu = false;
-			sayText(true);
+			showing.say(true);
 			await desk.save(editor.openId, hybridSource, isElsewhere);
 		});
 	const saveFile = () => save(false);
@@ -791,6 +787,11 @@ open Distill Distill.English
 					text: `${fileName} is not where it was. It was moved or deleted. “Save” puts it back there.`,
 					action: { label: 'Save as…', run: saveElsewhere },
 					close
+				};
+			case 'record':
+				return {
+					text: `Distill cannot write down that this document is in ${fileName}. When it is opened the next time, it may not know that any more.`,
+					isProblem: true
 				};
 			case 'version':
 				return {
@@ -903,7 +904,7 @@ open Distill Distill.English
 	}
 
 	async function toggleFileMenu() {
-		sayText(true);
+		showing.say(true);
 		if (!showFileMenu) await listDrafts();
 		draftToDelete = '';
 		showFileMenu = !showFileMenu;
@@ -916,7 +917,7 @@ open Distill Distill.English
 		own[first.id] = true;
 		editor = { ...editor, openId: first.id };
 		sayWhatIsShown();
-		if (last) show(last);
+		if (last) showing.show(last);
 		return desk.subscribe((state) => (known = state));
 	});
 

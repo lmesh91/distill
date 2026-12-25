@@ -37,6 +37,8 @@ export type DeskNotice =
 	/** Its file has another text. `isKnown`: someone wrote it while the document was open here. */
 	| { kind: 'changed'; isKnown: boolean; isEdited: boolean }
 	| { kind: 'missing' }
+	/** It cannot be written down which file the document is in, so the next start may not know. */
+	| { kind: 'record' }
 	/** There is a draft that is not the same as this file. */
 	| { kind: 'version'; entry: DraftEntry }
 	/** Another tab has the same document. `isSeparate`: both have gone on, so there are two. */
