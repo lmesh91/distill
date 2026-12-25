@@ -154,7 +154,7 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 ### Introducing objects and assumptions
 
 - `(Let|Take|Fix|Consider|Given) [{article}] {described} [be (arbitrary|given)]`
-- `(Let|Take|Fix) {objects} (be|to be|denote) [any] {description}`
+- `(Let|Take|Fix) {objects} (be|to be|denote) [(any|two|three|four)] {description}`
 - `(Let|Take|Fix) {described} (be|denote) [any] {description}`
 - `(Suppose|Assume|We assume|Let us (suppose|assume)) [first] [that] {claim}`
 - `(For|To (show|prove)|By [way of]) (the contrapositive|contraposition) [,] (suppose|assume) [that] {claim}`
@@ -162,7 +162,7 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 ### Claims
 
 - `[(Then|Thus|So|Hence|Therefore|Also|Now) [,]] (Because|Since|As|Given [that]|From|Combining|Together with) {facts} [,] [(we (have|get|obtain|conclude|deduce|know|see|find) [that]|we (can|may) write|it follows [that]|[(this|it)] {link})] {claim} [{reason}] {notes}`
-- `(Then|Thus|So|Hence|Therefore|Consequently|(Note|Notice|Observe|Recall|Claim) [that] |We [can] (have|conclude|obtain|get|know|see|note|observe|deduce) [that] |This (means|implies|gives|shows|yields) [that]|(In other words|That is),) [,] {claim} [{reason}] [[,] (since|because|as ) {facts}] {notes}`
+- `(Then|Thus|So|Hence|Therefore|Consequently|(Note|Notice|Observe|Recall|Claim) [that] |We [can] (have|conclude|obtain|get|know|see|note|observe|deduce) [that] |This (means|implies|gives|shows|yields) [that]|(In other words|That is),) [(,|:)] {claim} [{reason}] [[,] (since|because|as ) {facts}] {notes}`
 - `[(Then|Thus|So|Hence|Also|Now) [,]] [(Because|Since|As) {facts} [,]] {property} (gives|yields|implies|shows) [that] {claim} {notes}`
 - `(Substituting|Plugging|Putting) {sources} into {facts} [,] [(we (have|get|obtain|conclude|deduce|see|find) [that]|{link})] {claim} {notes}`
 - `{opening} {claim} [{reason}] [[,] (since|because|as ) {facts}] {notes}`
@@ -176,7 +176,7 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 
 ### Calculations
 
-- `[(Then|Thus|So|Hence|Therefore|Consequently|(Note|Observe) [that] |We [can] (have|conclude|obtain|get|know|see|note|observe|deduce|compute|calculate) [that] |This (means|implies|gives|shows|yields) [that]|(In other words|That is),) [,] ] {calculation}`
+- `[(Then|Thus|So|Hence|Therefore|Consequently|(Note|Observe) [that] |We [can] (have|conclude|obtain|get|know|see|note|observe|deduce|compute|calculate) [that] |This (means|implies|gives|shows|yields) [that]|(In other words|That is),) [(,|:)] ] {calculation}`
 - `(Since|Because|As) {facts}, [we (have|get|obtain|see) [that]] {calculation}`
 - `Applying (this|the) [(inclusion|lemma|result|fact|claim)] to {terms} {link} {claim} {notes}`
 

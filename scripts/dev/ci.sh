@@ -16,6 +16,8 @@ case $1 in
 push)
 	[ -n "$2" ] || { sed -n 2p "$0"; exit 2; }
 	[ -z "$(git status --porcelain)" ] || { echo "Commit first."; exit 1; }
+	# CI needs ten minutes to say this.
+	python3 scripts/make-reference.py --check && python3 scripts/dev/imports.py --check || exit 1
 	# The branch is only for this, so an older version of the same work can be replaced.
 	there=$(git ls-remote origin "refs/heads/ci/$2" | cut -f1)
 	git push -q --force-with-lease="ci/$2:$there" origin "HEAD:refs/heads/ci/$2" 2>&1 | grep -v '^remote:'
