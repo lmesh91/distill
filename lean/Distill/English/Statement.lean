@@ -706,8 +706,16 @@ def mkRpcSpan? (fm : FileMap) (startStx endStx : Syntax) : Option RpcSpan := do
 /-- Read a statement as on paper: `ak` is a product if `a` and `k` are numbers. -/
 def onPaper (act : CommandElabM α) : CommandElabM α := do
   let given := " ".intercalate ((namesGiven (← getRef)).toList.map toString)
-  withScope (fun sc => { sc with opts := distill.given.set (distill.onPaper.set sc.opts true) given }) act
+  let named := " ".intercalate ((namesInLean (← getRef)).toList.map toString)
+  withScope (fun sc => { sc with opts := distill.namedInLean.set (distill.given.set (distill.onPaper.set sc.opts true) given) named }) act
 where
+  /-- What steps in Lean introduce: `have h1`, `intro h1`, `obtain ⟨h1, h2⟩` -/
+  namesInLean (stx : Syntax) : Array Name := Id.run do
+    let mut names := #[]
+    for step in stx.topDown (firstChoiceOnly := true) do
+      if [``Lean.Parser.Term.letId, ``Lean.Parser.Tactic.intro, ``Lean.Parser.Tactic.rcasesPat.one].contains step.getKind then
+        for part in step.topDown do if part.isIdent then names := names.push part.getId.eraseMacroScopes
+    return names
   /-- The names after "Let", and not those in "for all n" -/
   namesGiven (stx : Syntax) : Array Name := Id.run do
     let mut names := #[]

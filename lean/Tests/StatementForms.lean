@@ -361,4 +361,9 @@ run_cmd below header do
     let doc ← liftIO <| Distill.inspectTreesWithMessages trees messages
     if isRight && doc.declarations.any (·.steps.any fun s => ((s.leanSource?.getD "").splitOn "cannot say").length > 1) then throwError "{proof}: a step has no Lean"
 
+-- The author's `h1` in Lean does not hide what we would call `h1`.
+run_cmd below header do
+  let source := "distill theorem t\n  Let A and B be sets.\n  Then A ∩ B ⊆ B ∩ A.\nproof\n  Let x ∈ A ∩ B.\n  We have that x ∈ A and x ∈ B (by the definition of intersection).\n  have h1 : 1 + 1 = 2 := by omega\n  obtain ⟨h2, h3⟩ : 1 = 1 ∧ 2 = 2 := ⟨rfl, rfl⟩\n  We have that 2 + 1 = 3.\n  Therefore, x ∈ B ∩ A (by the definition of intersection)."
+  if let some problem ← codeViewProblem? (← read) source then throwError problem
+
 end Distill.Tests.StatementForms
