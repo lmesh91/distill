@@ -512,6 +512,42 @@ def check_drafts(page):
     print("[PASS] the document and its Lean are saved apart, and a file keeps its line ends")
 
 
+def check_files_in_a_row(page):
+    """Reading a file takes time, and in the meantime the author can look for another one."""
+    forget_drafts(page)
+    page.evaluate(
+        """() => {
+            const read = File.prototype.text;
+            File.prototype.text = async function () {
+                if (this.name.startsWith('slow')) await new Promise((r) => setTimeout(r, 1500));
+                return read.call(this);
+            };
+        }"""
+    )
+
+    def choose(*file):
+        page.get_by_role("button", name="File ▾").click()
+        with page.expect_file_chooser() as chooser:
+            page.get_by_role("group", name="File").get_by_role("button", name="Open…").click()
+        page.keyboard.press("Escape")
+        if file:
+            name, text = file
+            chooser.value.set_files({"name": name, "mimeType": "text/plain", "buffer": text.encode()})
+
+    first, second = "import Distill\n\n-- the first\n", "import Distill\n\n-- the second\n"
+    choose("slow-1.lean", first)
+    choose()  # and nothing is chosen
+    page.wait_for_function("(text) => window.__distill.getHybridSource() === text", arg=first, timeout=5000)
+    choose("slow-2.lean", first)
+    choose("quick.lean", second)
+    page.wait_for_function("(text) => window.__distill.getHybridSource() === text", arg=second, timeout=5000)
+    page.wait_for_timeout(2000)
+    assert ty.source_of(page) == second, "a file that was chosen earlier comes later"
+    page.reload(wait_until="networkidle")
+    settle(page)
+    print("[PASS] the file that was chosen last is the one that opens")
+
+
 THEOREM = "distill theorem demo\n  Let n be an integer.\n  Then n = n.\nproof\n  "
 
 # What the badge says about a document, in every view, and whether the Lean in Code view checks by itself.
@@ -1002,6 +1038,7 @@ CHECKS = {
     "unknown command": check_unknown_command,
     "there and back": check_there_and_back,
     "drafts": check_drafts,
+    "files": check_files_in_a_row,
     "undone edit": check_undone_edit,
     "two tabs": check_two_tabs,
     "tabs at once": check_tabs_at_once,
