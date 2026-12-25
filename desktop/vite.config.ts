@@ -1,0 +1,30 @@
+import { sveltekit } from '@sveltejs/kit/vite';
+import { defineConfig } from 'vite';
+
+const out = 'dist/page';
+
+/** The page of the app: the components of the site, with routes of its own and no server. */
+export default defineConfig({
+	plugins: [
+		sveltekit({
+			compilerOptions: {
+				runes: ({ filename }) =>
+					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
+			},
+			files: {
+				lib: '../src/lib',
+				assets: '../static',
+				appTemplate: '../src/app.html',
+				routes: 'app/routes'
+			},
+			adapter: {
+				name: 'files-for-the-app',
+				adapt(builder) {
+					builder.rimraf(out);
+					builder.writeClient(out);
+					builder.writePrerendered(out);
+				}
+			}
+		})
+	]
+});

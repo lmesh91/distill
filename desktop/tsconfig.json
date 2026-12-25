@@ -1,0 +1,21 @@
+{
+	"extends": "./.svelte-kit/tsconfig.json",
+	"compilerOptions": {
+		"rewriteRelativeImportExtensions": true,
+		"allowJs": true,
+		"checkJs": true,
+		"esModuleInterop": true,
+		"forceConsistentCasingInFileNames": true,
+		"resolveJsonModule": true,
+		"skipLibCheck": true,
+		"strict": true,
+		"moduleResolution": "bundler"
+	},
+	// The rest of the site has its own check, with its own routes.
+	"include": [
+		".svelte-kit/*.d.ts",
+		".svelte-kit/types/**/$types.d.ts",
+		"app/**/*.ts",
+		"app/**/*.svelte"
+	]
+}

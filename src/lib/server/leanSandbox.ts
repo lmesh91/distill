@@ -56,19 +56,21 @@ export interface SandboxOptions {
 	command?: string[];
 	readOnly?: [host: string, sandbox: string][];
 	work?: string;
+	/** An empty folder for what the command writes. Whoever gives one removes it. */
+	scratch?: string;
 }
 
 export function sandboxArgs(
-	{ toolchain, imports }: LeanEnvironment,
+	{ toolchain, imports }: Pick<LeanEnvironment, 'toolchain' | 'imports'>,
 	{
 		command = ['/toolchain/bin/lean', '--json', '--stdin'],
 		readOnly = [],
-		work
+		work,
+		scratch = mkdtempSync(join(tmpdir(), 'distill-sandbox-'))
 	}: SandboxOptions = {}
 ): string[] {
 	// These directories share the worker's size/inode-limited tmpfs. Creating a
 	// new tmpfs here would bypass its scratch quota. The unit removes them on exit.
-	const scratch = mkdtempSync(join(tmpdir(), 'distill-sandbox-'));
 	mkdirSync(join(scratch, 'tmp'));
 	mkdirSync(join(scratch, 'work'));
 	// An empty mount namespace with an explicit read-only allowlist. In particular, neither

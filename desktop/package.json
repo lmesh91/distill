@@ -1,0 +1,25 @@
+{
+	"name": "distill-desktop",
+	"productName": "Distill",
+	"version": "0.1.0",
+	"description": "Write proofs in English and Lean",
+	"private": true,
+	"homepage": "https://github.com/lmesh91/distill",
+	"repository": "github:lmesh91/distill",
+	"desktopName": "distill.desktop",
+	"type": "module",
+	"main": "dist/shell/main.cjs",
+	"scripts": {
+		"lean": "node scripts/stage-lean.ts",
+		"build": "vite build && vite build --config shell/vite.config.ts",
+		"start": "electron .",
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && tsc -p shell/tsconfig.json",
+		"test": "node --test e2e/app.ts",
+		"package": "electron-builder --publish never"
+	},
+	"devDependencies": {
+		"electron": "^45.8.2",
+		"electron-builder": "^26.18.0",
+		"playwright-core": "^1.66.1"
+	}
+}
