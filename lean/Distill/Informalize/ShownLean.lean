@@ -99,8 +99,29 @@ private def keepingAll (text : String) : String :=
     | [start, rest] => if start.trimAscii.isEmpty && !rest.startsWith "(" then s!"{start}rcases id {rest}" else line
     | _ => line
 
-/-- `text` if it does what the step from `before` to `after` did, and otherwise something that does. -/
-def shownLean? (ctx : ContextInfo) (before after : MetavarContext) (goalsBefore goalsAfter : List MVarId) (text : String) : IO (Option ShownLean) := do
+private unsafe def sameObjectUnsafe {α : Type} (a b : α) : BaseIO Bool := return ptrEq a b
+
+/-- `true` only if `a` and `b` are the same object in memory. -/
+@[implemented_by sameObjectUnsafe]
+private opaque sameObject {α : Type} (a b : α) : BaseIO Bool
+
+/-- What came out for a step. While somebody types at the end of a proof, Lean keeps what it knows of the steps above, and then the step from `before`
+to `after` is the same object as last time. -/
+private structure Known where
+  before : MetavarContext
+  after : MetavarContext
+  goals : List MVarId
+  shown? : Option ShownLean
+
+/-- By the text of the step. The second map is from longer ago, and what nobody asks for goes away with it. -/
+private initialize known : IO.Ref (Std.HashMap String (List Known) × Std.HashMap String (List Known)) ← IO.mkRef ({}, {})
+
+private def remember (text : String) (entry : Known) : IO Unit := known.modify fun (new, old) =>
+  let (new, old) := if new.size ≥ 400 then ({}, new) else (new, old)
+  (new.insert text (entry :: (new.getD text []).take 7), old)
+
+/-- See `shownLean?`. -/
+private def shownLeanNow? (ctx : ContextInfo) (before after : MetavarContext) (goalsBefore goalsAfter : List MVarId) (text : String) : IO (Option ShownLean) := do
   if goalsBefore.isEmpty || text.trimAscii.isEmpty then return some { text }
   let left ← ({ ctx with mctx := after }).runMetaM {} <| goalsAfter.mapM leftIn
   let missing? (text : String) : IO (Option (Array Name)) := do
@@ -118,5 +139,17 @@ def shownLean? (ctx : ContextInfo) (before after : MetavarContext) (goalsBefore 
   let some goal := goalsBefore.head? | return none
   let some written ← (try ({ ctx with mctx := after }).runMetaM {} (writtenOut? goal) catch _ => pure none) | return none
   return if (← missing? written) == some #[] then some { text := written } else none
+
+/-- `text` if it does what the step from `before` to `after` did, and otherwise something that does. -/
+def shownLean? (ctx : ContextInfo) (before after : MetavarContext) (goalsBefore goalsAfter : List MVarId) (text : String) : IO (Option ShownLean) := do
+  let (new, old) ← known.get
+  for entry in new.getD text [] ++ old.getD text [] do
+    if (← sameObject entry.before before) && (← sameObject entry.after after) && entry.goals == goalsBefore then
+      -- What is asked for again stays.
+      unless new.contains text do remember text entry
+      return entry.shown?
+  let shown? ← shownLeanNow? ctx before after goalsBefore goalsAfter text
+  remember text { before, after, goals := goalsBefore, shown? }
+  return shown?
 
 end Distill.Informalize
