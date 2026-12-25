@@ -383,3 +383,21 @@ test('a document that has only sentences is called by the first of them', () => 
 	assert.equal(titleOf('/-! # Homework 3 -/'), 'Homework 3');
 	assert.equal(titleOf('import Distill\nopen Distill\n'), 'Untitled');
 });
+
+test('a draft that is saved to a file for the first time knows the file from then on', () => {
+	const values = storage();
+	const drafts = createDrafts(
+		() => values,
+		() => values,
+		'guest'
+	);
+	const { document } = keepDraft(drafts, { draftId: 'a', saved: '' }, 'mine');
+	assert.equal(drafts.reopened()?.fileName, undefined);
+	keepDraft(
+		drafts,
+		{ ...document, fileName: 'mine.lean', saved: 'mine', isDownloaded: true },
+		'mine'
+	);
+	assert.equal(drafts.reopened()?.fileName, 'mine.lean');
+	assert.equal(drafts.all().length, 1);
+});

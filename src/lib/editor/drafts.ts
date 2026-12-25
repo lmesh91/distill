@@ -187,7 +187,7 @@ export interface OpenDocument {
 	/** The author saved it to a file. That can be lost, so its draft stays. */
 	isDownloaded?: boolean;
 	/** The version of the draft that this tab read or wrote last. */
-	known?: Pick<Draft, 'revision' | 'source'>;
+	known?: Pick<Draft, 'revision' | 'source' | 'fileName'>;
 	versionOf?: string;
 }
 
@@ -221,7 +221,8 @@ export function keepDraft(
 		drafts.close();
 		return { document: { ...document, known: undefined } };
 	}
-	if (known?.source === source && !drafts.hasToGo(draftId, known.revision)) {
+	const isWritten = known?.source === source && known.fileName === fileName;
+	if (isWritten && !drafts.hasToGo(draftId, known.revision)) {
 		drafts.open(draftId, known.revision);
 		return { document };
 	}
