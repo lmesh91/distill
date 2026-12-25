@@ -112,10 +112,10 @@ run_cmd do
 -- The name of what a rule makes. "Nothing is a tree" makes nothing.
 run_cmd do
   let tree (rule : String) := s!"distill def tree\n  The trees are defined inductively by the following rules:\n  - {rule} is a tree.\n  - If l and r are trees, then node(l, r) is a tree.\n"
-  for name in ["Leaf", "A leaf", "The empty tree", "0"] do
+  for name in ["Leaf", "The empty tree", "0", "One"] do
     let (errors, _) ← outcome (tree name) `Tree
     unless errors.isEmpty do throwError "{name}: {errors}"
-  for name in ["Nothing", "Nobody", "Something", "Neither", "An integer", "A tree", "A function", "A variable", "No leaf", "Every leaf", "The nothing"] do
+  for name in ["Nothing", "Nobody", "Something", "Neither", "An integer", "An Integer", "A number", "A leaf", "A tree", "A function", "A variable", "No leaf", "Every leaf", "The nothing"] do
     let (errors, _) ← outcome (tree name) `Tree
     if errors.isEmpty then throwError "'{name}' is taken for a name"
 

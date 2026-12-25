@@ -1407,13 +1407,15 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
     let start := { quantifier with stx := joined #[for_.stx, quantifier.stx] }
     flat <$> (← objects quantifier.stop #[] isGiven).mapM fun ds => do
       -- In "for all h: P", nobody says what `h` is, and `P` could be its type.
-      let isSaid := ds.stx.getArgs.back?.any fun d => d.isOfKind dnpDescribed && (d[1].getNumArgs > 0 || d[3].getNumArgs > 0)
-      let comma? ← if isSaid then pause? ds.stop else sign? ds.stop ","
+      let comma? ← pause? ds.stop
+      let isSaid := comma?.any (·.stx.getAtomVal.trimAscii.toString == ",") || ds.stx.getArgs.back?.any fun d =>
+        d.isOfKind dnpDescribed && (d[1].getNumArgs > 0 || d[3].getNumArgs > 0)
       if comma?.isNone && (← wordAt ds.stop) != "there" then return #[]
       let start' := comma?.elim ds.stop (·.stop)
       let have? ← oneOf? start' [["we", "have", "that"], ["we", "have"], ["it", "holds", "that"]]
       let words := comma?.toArray.map (·.stx) ++ have?.toArray.map (·.stx)
-      return (← proposition (have?.elim start' (·.stop))).map fun b => { b with
+      let claims := (← proposition (have?.elim start' (·.stop))).filter fun b => isSaid || comma?.isNone || !(b.stx.isOfKind dpTerm && b.stx[0].isIdent)
+      return claims.map fun b => { b with
         stx := withScope (ds.stx.getArgs.filter (·.isOfKind dnpDescribed) |>.flatMap namesOf)
           [dpIf, dpForEvery, dpExists] b.stx (comma := true) fun b =>
             mkNode dpForEvery #[start.stx, joined (#[ds.stx] ++ words), b]

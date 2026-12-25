@@ -36,6 +36,10 @@ run_cmd below header do
       (["Let n be an integer.", "Then:", "  n + 0 = n."], ["Let n be an integer.", "Then n + 0 = n."]),
       (["For all integers n: n + 0 = n."], ["For all integers n, n + 0 = n."]),
       (["Let n be an integer.", "If n > 0, then: n ≥ 0."], ["Let n be an integer.", "If n > 0, then n ≥ 0."]),
+      (["For all n: n ≥ 0 ∨ n < 0."], ["For all n, n ≥ 0 ∨ n < 0."]),
+      (["For any two integers m and n and any set A, m + n = n + m."], ["For any integers m and n and any set A, m + n = n + m."]),
+      -- `P` is a claim, and not the type of something.
+      (["Let P and Q be propositions.", "Then if for all sets h, P, then Q."], ["Let P and Q be propositions.", "Then if for all sets h, P holds, then Q."]),
       (["Let A and B be two sets.", "Then A ⊆ A ∪ B."], ["Let A and B be sets.", "Then A ⊆ A ∪ B."]),
       (["Let A be a set and let B and C be two sets.", "Then A ⊆ A ∪ B."], ["Let A be a set and let B and C be sets.", "Then A ⊆ A ∪ B."]),
       (["For any two integers m and n: (m) + n = n + m."], ["For all integers m and n, (m) + n = n + m."]),
@@ -59,8 +63,9 @@ run_cmd below header do
       ["Let n = 2 and let B and C be three sets.", "Then B ⊆ B ∪ C."]] do
     let errors ← ask lines
     unless errors.any fun e => (e.splitOn "this says 'three', and the number of names is 2").length > 1 do throwError "{lines}: {errors}"
-  let errors ← ask ["Then if for all h: P, then Q."]
-  if errors.isEmpty || errors.any fun e => (e.splitOn "recursion").length > 1 then throwError "{errors}"
+  for lines in [["Then if for all h: P, then Q."], ["Let P and Q be propositions.", "Then if for all sets h, P, then Q."]] do
+    let errors ← ask lines
+    if errors.any fun e => (e.splitOn "recursion").length > 1 then throwError "{errors}"
   let errors ← ask ["Let A = A ∪ A.", "Then A = A."]
   unless errors.any fun e => (e.splitOn "this uses A to say what A is").length > 1 do throwError "{errors}"
 
@@ -134,6 +139,8 @@ run_cmd below header do
       ("theorem t {α : Type} (f : α → Set α) (y x : α) (h : x ∈ f y) : x ∈ f y := h", "Let x ∈ f y.", true),
       ("theorem t {α β : Type} (A : Set α) (x : β) (h : x ∈ (∅ : Set β)) : x ≠ x := h.elim", "Let x ∈ ∅.", false),
       ("theorem t {α β : Type} (A : Set α) (p : Prop) (x : β) (h : x ∈ {_y : β | p}) : p := h", "Let x ∈ {", false),
+      ("theorem t {α β : Type} (A : Set α) (b x : β) (h : x ∈ {_y : β | b = b}) : x = x := rfl", "Let x ∈ {", false),
+      ("theorem t {α β : Type} (A : Set α) (B : Set β) (x : β) (h : x ∈ {_y : β | ∃ z, z ∈ B}) : x = x := rfl", "Let x ∈ {", false),
       ("theorem t {α : Type} (x : α) (A : Set α) (h : x ∈ A) : ∃ y, y ∈ A := ⟨x, h⟩", "Let x ∈ A.", false),
       ("theorem t {α : Type} (A : Set α) (x : α) (h : x ∈ A) : (⟨x, h⟩ : {y // y ∈ A}).1 = x := rfl", "Let x ∈ A.", false)] do
     let (trees, messages) ← (← read).check lean

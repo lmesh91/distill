@@ -837,7 +837,8 @@ partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term := withRef
   | ``dpNot => `(¬ $(← sub 1 false))
   | ``dpNeither => `(¬ $(← sub 1 false) ∧ ¬ $(← sub 3 false))
   | ``dpForEvery =>
-    let named := p[1].getArgs.filter (·.isOfKind dnpDescribed) |>.flatMap namesOf
+    -- "for any two integers m and n and any set A"
+    let named := (p[1].getArgs.find? (·.isOfKind dnpDescribed)).elim #[] namesOf
     unless named.isEmpty do checkCount p[0] named.size
     quantified p[1] (some (← sub 2)) fun d body? => do forEvery d (← body?.getDM `(True))
   | ``dpExists =>
@@ -957,6 +958,8 @@ partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term :
   if isNegated then `(¬ $body) else return body
 
 partial def forEvery (d : Described) (body : Term) : TermElabM Term := do
+  -- "for every set A, P": what comes after it is a claim, and not a kind of object, so `P` is no type.
+  let body ← if body.raw.isIdent then `((($body : Prop))) else pure body
   let body ← d.conditions.foldrM (init := body) fun c body => `($c → $body)
   let type ← d.type?.getDM `(_)
   d.names.foldrM (init := body) fun (x : Ident) body => do
@@ -1138,10 +1141,10 @@ def factsAboutSome? (p : Syntax) : Option (Array Syntax × Array Name) := do
   guard <| (List.range 6).all fun i => i == 2 || objects[i].getNumArgs == 0
   return (extractFactList p[0], (listItems objects[2]).map (·.getId.eraseMacroScopes))
 
-/-- Whether a sentence says something of every set without saying what they are sets of. -/
+/-- Whether a sentence is about sets without saying what they are sets of: "every set", also inside of it, as in "if for all sets A, …". -/
 def isAboutEveryOpenType (env : Environment) (p : Syntax) : Bool :=
-  let p := mainReading p
-  p.isOfKind dpForEvery && (p[1].find? fun s =>
-    s.isOfKind dcNoun && (conceptsOf env s).any fun c => c.sense == .type && c.isOpen).isSome
+  let isOpen (s : Syntax) := s.isOfKind dcNoun && (conceptsOf env s).any fun c => c.sense == .type && c.isOpen
+  let introduced (s : Syntax) := if s.isOfKind dpForEvery then some s[1] else if s.isOfKind dpExists then some s else none
+  ((mainReading p).find? fun s => (introduced s).any fun s => (s.find? isOpen).isSome).isSome
 
 end Distill.English

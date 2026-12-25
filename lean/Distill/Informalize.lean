@@ -294,8 +294,8 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       steps := #[]
     }
   else
-    let (stmtUi, engHeader) ←
-      try d.ctx.runMetaM {} (withPrintingLimit <| renderStatement d.declName d.declType d.role d.ctx.currNamespace d.binderCount?)
+    let statement (areMembers : Bool) : IO (Phrase × String) := do
+      try d.ctx.runMetaM {} (withPrintingLimit <| renderStatement d.declName d.declType d.role d.ctx.currNamespace d.binderCount? areMembers)
       catch _ => pure ({ text := #[.code (toString d.declName), .text " (Distill cannot show this statement.)"] }, s!"distill {d.role} {d.declName}")
     let leanHeader? ←
       try
@@ -303,9 +303,16 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
           renderLeanHeader d.declName d.declType d.title? d.role d.ctx.currNamespace
             (d.arity? <|> if d.headerOrigin == .english then d.binderCount? else none) d.modifiers
       catch _ => pure none
-    let english? ← if d.headerOrigin == .english then pure none else do
+    let readAgain (header : String) := do
+      if d.headerOrigin == .english then return none
       let (modifiers, aboves) ← linesAbove d
-      English.readStatementAgain d.ctx d.declType modifiers aboves engHeader
+      English.readStatementAgain d.ctx d.declType modifiers aboves header
+    let (stmtUi, engHeader) ← statement (areMembers := true)
+    let english? ← readAgain engHeader
+    -- If the short way to say it leaves something out, there is the long one.
+    let (stmtUi, engHeader, english?) ← if d.headerOrigin == .english || english? matches some (.exact ..) then pure (stmtUi, engHeader, english?) else do
+      let (longUi, long) ← statement (areMembers := false)
+      if long == engHeader then pure (stmtUi, engHeader, english?) else pure (longUi, long, ← readAgain long)
     -- Sentences that say something else are not shown to anyone.
     let isAnother := d.headerOrigin != .english && english?.isNone
     let stmtUi : Phrase := if isAnother then { text := #[.code ((leanHeader?.map (·.source)).getD (toString d.declName))] } else stmtUi

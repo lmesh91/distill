@@ -83,7 +83,7 @@ private def pluralize (phrase : String) : String :=
 "Suppose that x < y." The variables are in context with names that can be shown. `body` is what they
 are for. -/
 partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) (body : Expr)
-    (inOrder : Bool := false) (all : Array Expr := fvars) : MetaM (Array Phrase) := do
+    (inOrder : Bool := false) (all : Array Expr := fvars) (areMembers : Bool := true) : MetaM (Array Phrase) := do
   -- An object that comes after an assumption is introduced after it.
   let isAssumption (x : Expr) : MetaM Bool := do
     let d ← x.fvarId!.getDecl
@@ -91,8 +91,8 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
   if let some first ← fvars.findIdxM? isAssumption then
     if let some later ← (fvars.extract first).findIdxM? fun x => do
         return !(← x.fvarId!.getBinderInfo).isInstImplicit && !(← isAssumption x) then
-      return (← sayIntroductions (fvars.extract 0 (first + later)) inaccessible body inOrder all) ++
-        (← sayIntroductions (fvars.extract (first + later)) inaccessible body inOrder all)
+      return (← sayIntroductions (fvars.extract 0 (first + later)) inaccessible body inOrder all areMembers) ++
+        (← sayIntroductions (fvars.extract (first + later)) inaccessible body inOrder all areMembers)
   let env ← getEnv
   let part := fvars
   let decls ← all.mapM (·.fvarId!.getDecl)
@@ -140,7 +140,7 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
   -- "Let A be a set. Let x ∈ A." Nobody has said what `α` is, so "an element of α" would say nothing.
   let partDecls ← part.mapM (·.fvarId!.getDecl)
   let memberOf ← partDecls.zipIdx.filterMapM fun (d, i) => do
-    unless !inOrder && typeVars.any (d.type == .fvar ·.fvarId) && !structures.any (fun (g, _, _) => d.type == .fvar g) do return none
+    unless areMembers && !inOrder && typeVars.any (d.type == .fvar ·.fvarId) && !structures.any (fun (g, _, _) => d.type == .fvar g) do return none
     -- `∅` does not say what its elements are, and `A` does.
     let isKnown (set : Expr) := !(partDecls.extract i).any (set.containsFVar ·.fvarId) &&
       decls.any fun o => o.fvarId != d.fvarId && set.containsFVar o.fvarId && d.type.fvarId?.any o.type.containsFVar
@@ -230,13 +230,15 @@ private def titleOf (env : Environment) (declName currNs : Name) : String :=
   let name := if name.isAtomic then name.toString.replace "_" " " else name.toString
   (findByDecl? env declName).map (·.phrase) |>.getD name
 
-/-- Render a theorem's statement into UI `RichText` and canonical `Distill.English` header lines. -/
+/-- With `areMembers`, "Let x ∈ A" says that `x` is there and what it is. That can be less than the theorem says, so who shows it has to read it back.
+
+Render a theorem's statement into UI `RichText` and canonical `Distill.English` header lines. -/
 def renderStatement (declName : Name) (declType : Expr) (role : String := "theorem")
-    (currNs : Name := .anonymous) (arity? : Option Nat := none) : MetaM (Phrase × String) := do
+    (currNs : Name := .anonymous) (arity? : Option Nat := none) (areMembers : Bool := true) : MetaM (Phrase × String) := do
   let declType := withoutDefaults declType
   forallBoundedTelescope declType (some (← arity?.getDM (countExplicitBindersM declType))) fun fvars body => do
   withShownNames fvars fun inaccessible => do
-    let introductions ← sayIntroductions fvars inaccessible body
+    let introductions ← sayIntroductions fvars inaccessible body (areMembers := areMembers)
     -- "Then" follows on from something. A claim by itself is stated by itself.
     let said ← sayProp body
     let said ← if said.hasWords then pure said else formulaPhrase body (← ppClaim body)

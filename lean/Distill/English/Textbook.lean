@@ -424,16 +424,11 @@ private def elabRules (stx body : Syntax) (preface : Preface) : CommandElabM Uni
     let called := match writtenWords rule[3] with | w :: rest => if w.toLower == "the" && !rest.isEmpty then rest else w :: rest | [] => []
     let writtenAs := called
     -- "No tree is a binary tree" does not name a tree.
-    let nobody := ["no", "some", "every", "any"].flatMap (fun w => ["body", "thing", "one"].map (w ++ ·)) ++ ["none", "one", "neither", "either", "each", "every", "no", "some", "any", "all", "both", "it", "this", "that", "what", "there"]
-    let called ← match called with
-      -- "A leaf is a tree."
-      | [a, word] =>
-        if !["a", "an"].contains a.toLower then pure called else
-          -- "An integer is an expression" is about every integer. That is another kind of rule, which is not read yet.
-          if one.contains word || (getConcepts (← getEnv)).nodes.contains (nextWord WordClass.noun.key word) then
-            throwErrorAt rule[3] "'{word}' is a kind of object already. If each of them is meant, say how it is written, as in 'If n is an integer, then num(n) is …'"
-          pure [word]
-      | _ => pure called
+    let nobody := ["no", "some", "every", "any"].flatMap (fun w => ["body", "thing", "one"].map (w ++ ·)) ++ ["none", "neither", "either", "each", "every", "no", "some", "any", "all", "both", "it", "this", "that", "what", "there"]
+    -- "An integer is an expression" is about every integer, and "A leaf is a tree" about one thing. The words do not say which.
+    if let [a, word] := called then if ["a", "an"].contains a.toLower then
+      throwErrorAt rule[3] "it is not clear whether '{a} {word}' is one thing or any of several. For one, write 'The {word} is a {" ".intercalate one}.' For each \
+        {word} n, write 'If n is a {word}, then {(word.take 1).toString.toLower}(n) is a {" ".intercalate one}.'"
     if (called.length > 1 && called == writtenWords rule[3]) || called.any (nobody.contains ·.toLower) then
       throwErrorAt rule[3] "'{" ".intercalate called}' is not one name. Use one word, or say 'the', as in 'The empty tree is a binary tree.'"
     let called := (match called with | ["0"] => ["zero"] | ["1"] => ["one"] | words => words)

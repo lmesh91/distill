@@ -34,7 +34,10 @@ private def clashes? (before : Array Expr) (x : Expr) : MetaM (Option MessageDat
         try return (← trySynthInstance (← mkAppM cls #[set])).toOption catch _ => return none
     -- Everything that is one operation, with a usual symbol or as a part of what these are made of
     let parts ← [t, u].flatMapM fun t => match t.getAppFn.constName? with
-      | some cls => return (← getAllParentStructures cls).toList.filter fun c => (onlyField? env c).isSome
+      | some cls => do
+        -- `Decidable` is a class, and no structure.
+        let parents ← if isStructure env cls then getAllParentStructures cls else pure #[]
+        return parents.toList.filter fun c => (onlyField? env c).isSome
       | none => pure []
     let more := [``Union, ``Inter, ``SDiff, ``HasSubset, ``HasSSubset, ``Append, ``Mod, ``Max, ``Min, ``HasEquiv, ``Complement, ``AndOp, ``OrOp, ``XorOp]
     for cls in (symbolClasses.map (·.1) ++ more ++ parts).eraseDups do
