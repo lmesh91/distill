@@ -47,10 +47,25 @@ private def checkLetters (letters : Array Syntax) : MacroM Unit := do
     if (letters.extract 0 i).any (·.getId == x.getId) then
       Macro.throwErrorAt x s!"'{x.getId}' is introduced twice here. Say '{x.getId} ∈ A and {x.getId} ∈ B' for an element of both"
 
+/-- What makes a set from what its elements have in common, if "set" in this file means the sets of another library, such as Mathlib. Then braces
+are its sets, too. -/
+private def makerOfTheirs? : MacroM (Option Ident) := do
+  let found ← Macro.resolveGlobalName `Set
+  if !found.any (·.1 == `Set) || found.any (·.1 == ``Distill.Set) then return none
+  for maker in [`Set.ofPred, `setOf] do
+    if (← Macro.resolveGlobalName maker).any (·.2.isEmpty) then return some (mkIdent maker)
+  return none
+
 /-- The set in the notation of `Library/Sets.lean`. What it says is the last but one part. -/
 private def asFormula (kind : SyntaxNodeKind) : Macro := fun stx => do
   let i := stx.getNumArgs - 2
-  return mkNode kind (stx.getArgs.set! i (about #[stx[1]] (mkNode ``englishTerm #[mkAtom "distill_english% ", stx[i]])))
+  let said := about #[stx[1]] (mkNode ``englishTerm #[mkAtom "distill_english% ", stx[i]])
+  if let some maker ← makerOfTheirs? then
+    let (x, said) := ((⟨stx[1]⟩ : Ident), said)
+    if kind == ``setFrom then return ← `($maker fun $x:ident => $x ∈ $(⟨stx[3]⟩) ∧ $said)
+    if kind == ``setBuilderOf then return ← `($maker fun $x:ident : $(⟨stx[3]⟩) => $said)
+    return ← `($maker fun $x:ident => $said)
+  return mkNode kind (stx.getArgs.set! i said)
 
 @[macro setFromInWords] def expandSetFrom : Macro := asFormula ``setFrom
 @[macro setFromColon] def expandSetFromColon : Macro := asFormula ``setFrom
@@ -87,7 +102,9 @@ open Elab Term in
     return (x, ← exprToSyntax set, type.isSort)
   let says ← members.foldrM (init := ← `($y:ident = $(about (members.map (·.1.raw)) value))) fun (x, A, isType) says =>
     if isType then `(∃ $x:ident : $A, $says) else `(∃ $x:ident, $x ∈ $A ∧ $says)
-  elabTerm (← `(Set.mk fun $y:ident => $says)) type?
+  elabTerm (← match ← liftMacroM makerOfTheirs? with
+    | some maker => `($maker fun $y:ident => $says)
+    | none => `(Set.mk fun $y:ident => $says)) type?
 
 open Elab Term in
 /-- `{x | x > 0}`, and `{a_n | n ∈ ℕ}` for a sequence `a`, where `a_n` is no letter but a value. -/
