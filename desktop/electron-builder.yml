@@ -1,0 +1,51 @@
+# How the app is packed. `npm run package` makes the packages for the system that it runs on, since Distill's Lean code
+# is compiled for one system at a time.
+appId: io.github.lmesh91.distill
+productName: Distill
+copyright: Lean is used under the Apache License 2.0
+artifactName: Distill-${version}-${os}-${arch}.${ext}
+directories:
+  output: dist/packages
+files:
+  - dist/page/**
+  - dist/shell/**
+  - package.json
+  - '!node_modules'
+extraResources:
+  # Outside the archive of the app, because Lean reads these files itself.
+  - from: dist/lean
+    to: lean
+icon: icon.png
+npmRebuild: false
+# The app takes no code from its surroundings. `enableNodeCliInspectArguments` stays on: the test of a package needs it,
+# and whoever can start the app with arguments can start any other program, too.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  enableCookieEncryption: true
+
+linux:
+  executableName: distill
+  syncDesktopName: true
+  # No AppImage: it needs a library that Ubuntu no longer has, and Lean would read 2 GB through its compression.
+  target: [deb, tar.xz]
+  category: Education
+  maintainer: Distill <lmesh91@users.noreply.github.com>
+  synopsis: Write proofs in English and Lean
+deb:
+  # The sandbox for Lean. Without it the app asks before it opens a file.
+  recommends: [bubblewrap]
+
+# Signed if `CSC_LINK` and `CSC_KEY_PASSWORD` are set, and notarized if the `APPLE_*` variables are.
+mac:
+  target: [dmg, zip]
+  category: public.app-category.education
+  hardenedRuntime: true
+
+win:
+  target: nsis
+nsis:
+  oneClick: true
+  perMachine: false

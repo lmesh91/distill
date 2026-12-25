@@ -1,0 +1,115 @@
+name: Desktop packages
+
+# Makes the packages of the desktop app on each system, and tests the packed app there. Nothing is published: the
+# packages are kept with the run. The job `desktop` in `ci.yaml` tests the app on every push.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'desktop-v*'
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-24.04, app: linux-unpacked/distill }
+          - { name: mac-arm64, os: macos-15, app: mac-arm64/Distill.app/Contents/MacOS/Distill }
+          - { name: mac-x64, os: macos-15-intel, app: mac/Distill.app/Contents/MacOS/Distill }
+          - { name: windows-x64, os: windows-2025, app: win-unpacked/Distill.exe }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - run: npm ci
+
+      - run: npm ci
+        working-directory: desktop
+
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: lean
+          test: false
+
+      - name: Put Lean and the app together
+        working-directory: desktop
+        run: |
+          npm run lean
+          npm run build
+
+      # Without these secrets the packages are not signed, and macOS and Windows warn whoever opens them.
+      - name: Make the packages
+        working-directory: desktop
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          NOTARY_APPLE_ID: ${{ secrets.APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          NOTARY_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # electron-builder takes an empty variable for a certificate, so only those that are there are set.
+          case "$RUNNER_OS" in
+            macOS) certificate=$MAC_CERTIFICATE password=$MAC_CERTIFICATE_PASSWORD ;;
+            Windows) certificate=$WINDOWS_CERTIFICATE password=$WINDOWS_CERTIFICATE_PASSWORD ;;
+          esac
+          if [ -n "$certificate" ]; then
+            export CSC_LINK=$certificate CSC_KEY_PASSWORD=$password
+          else
+            echo "::warning::These packages are not signed."
+          fi
+          if [ "$RUNNER_OS" = macOS ] && [ -n "$certificate" ] && [ -n "$NOTARY_APPLE_ID" ]; then
+            export APPLE_ID=$NOTARY_APPLE_ID APPLE_APP_SPECIFIC_PASSWORD=$NOTARY_PASSWORD APPLE_TEAM_ID=$NOTARY_TEAM
+          fi
+          npm run package
+
+      - name: Allow the sandboxes of the app and of Lean
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y bubblewrap xvfb
+          # Ubuntu refuses these namespaces to programs that no package has registered, such as the unpacked app.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Test the packed app
+        working-directory: desktop
+        env:
+          DISTILL_APP: ${{ github.workspace }}/desktop/dist/packages/${{ matrix.app }}
+          SCREENSHOTS: ${{ runner.temp }}/screenshots
+        run: |
+          mkdir -p "$SCREENSHOTS"
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm test; else npm test; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.name }}
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Distill-${{ matrix.name }}
+          # They are compressed already.
+          compression-level: 0
+          path: |
+            desktop/dist/packages/*.deb
+            desktop/dist/packages/*.tar.xz
+            desktop/dist/packages/*.dmg
+            desktop/dist/packages/*.zip
+            desktop/dist/packages/*.exe

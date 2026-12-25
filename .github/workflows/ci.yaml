@@ -150,6 +150,63 @@ jobs:
             tests/visual-baselines/*.actual.png
           if-no-files-found: ignore
 
+  # The desktop app, with the same components and the same Lean package. `desktop.yaml` makes the packages.
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - run: npm ci
+
+      - run: npm ci
+        working-directory: desktop
+
+      - run: npm run check
+        working-directory: desktop
+
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: lean
+          # The job `lean` runs `lake test`, once for all jobs.
+          test: false
+
+      - name: Put Lean and the app together
+        working-directory: desktop
+        run: |
+          npm run lean
+          npm run build
+
+      - name: Allow the sandboxes of the app and of Lean
+        run: |
+          sudo apt-get update && sudo apt-get install -y bubblewrap xvfb
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Test the app
+        working-directory: desktop
+        env:
+          SCREENSHOTS: ${{ runner.temp }}/screenshots
+        run: |
+          mkdir -p "$SCREENSHOTS"
+          xvfb-run -a npm test
+
+      - name: Keep the screenshots of a failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-desktop
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
+
   lean:
     runs-on: ubuntu-latest
 
