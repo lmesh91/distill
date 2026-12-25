@@ -468,6 +468,89 @@ test('a document that takes too much memory or time is stopped, and the author g
 	await close();
 });
 
+test('opening a file does not hide what the author has changed in it, and does not collect drafts', async (t) => {
+	const path = join(folder, 'mine.lean');
+	const original = 'import Distill\n\n-- lecture\n';
+	await writeFile(path, original);
+	const { app, page, close } = await start(t, 'mine');
+	const drafts = async () => {
+		await page.getByRole('button', { name: 'File ▾' }).click();
+		const names = await page.locator('.draft').allInnerTexts();
+		await page.keyboard.press('Escape');
+		return names.filter((name) => name.includes('mine.lean')).length;
+	};
+	const stateIs = (text: string) =>
+		page.locator('.file-state', { hasText: new RegExp(`^${text}$`) }).waitFor({ timeout: 5000 });
+	await settle(page);
+	for (let i = 0; i < 3; i++) await openFile(app, page, path);
+	assert.equal(await drafts(), 0);
+	await write(page, ['-- something else']);
+	assert.equal(await drafts(), 1);
+	// From the list it is what it is in its file.
+	await page.getByRole('button', { name: 'File ▾' }).click();
+	await page.locator('.draft button', { hasText: 'mine.lean' }).first().click();
+	await stateIs('Saved');
+
+	await toTheEnd(page);
+	await page.keyboard.type('-- an hour of work');
+	const mine = await sourceOf(page);
+	await stateIs('Edited');
+	await page.locator('select.sample-select').selectOption('blank');
+	await until('it is new', async () => !(await sourceOf(page)).includes('lecture'));
+	await answer(app, path);
+	await choose(app, 'Open…');
+	await notice(page, 'with changes that are not in mine.lean');
+	assert.equal(await sourceOf(page), mine);
+	await page.getByRole('button', { name: 'Open the file as it is' }).click();
+	await until('it is the file', async () => (await sourceOf(page)) === original);
+	await stateIs('Saved');
+	assert.equal(await drafts(), 1);
+
+	// The file has changed, so it opens, and what the author has is not far.
+	await writeFile(path, `${original}-- by a coauthor\n`);
+	await openFile(app, page, path);
+	await notice(page, 'You have changes of your own to an earlier version of mine.lean');
+	await page.getByRole('button', { name: 'Show them' }).click();
+	await until('it is the draft', async () => (await sourceOf(page)) === mine);
+	await notice(page, 'mine.lean was changed by another program');
+
+	// What the author saved can be gone from the file, and then the draft is the only copy.
+	await answer(app, path);
+	await choose(app, 'Save');
+	await until('it is saved', async () => (await readFile(path, 'utf8')) === mine);
+	await stateIs('Saved');
+	await page.locator('select.sample-select').selectOption('blank');
+	await writeFile(path, original);
+	await openFile(app, page, path);
+	await page.getByRole('button', { name: 'File ▾' }).click();
+	await page.locator('.draft button', { hasText: 'mine.lean' }).first().waitFor();
+	const kept = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+	assert.ok(kept.includes('an hour of work'));
+	await page.keyboard.press('Escape');
+
+	await rename(path, `${path}.moved`);
+	await openFile(app, page, `${path}.moved`);
+	await rename(`${path}.moved`, path);
+	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+	await notice(page, 'mine.lean.moved is not where it was');
+	await stateIs('Not saved');
+	await close();
+});
+
+test('a file with the text of an example is still a file the next time', async (t) => {
+	const path = join(folder, 'example.lean');
+	const first = await start(t, 'example');
+	await settle(first.page);
+	await answer(first.app, path);
+	await choose(first.app, 'Save');
+	await first.page.locator('.file-state', { hasText: 'Saved' }).waitFor();
+	await first.close();
+	const second = await start(t, 'example');
+	await second.page.locator('.file-state', { hasText: 'Saved' }).waitFor({ timeout: 10_000 });
+	assert.match(await second.page.title(), /example\.lean/);
+	await second.close();
+});
+
 /** Shows which files are open in Lean's process, and tries to open its own output again. */
 const descriptors = `import Distill
 

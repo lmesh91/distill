@@ -690,7 +690,8 @@ open Distill Distill.English
 		else drafts.open(opened.get(id)!.draftId, from.revision);
 		restored = null;
 		elsewhere = null;
-		isChangedOutside = false;
+		isChangedOutside = isMissing = false;
+		ownChanges = undefined;
 		showFileMenu = false;
 		leanViewCheck.reset();
 		hoveredHybridLine = null;
@@ -720,6 +721,7 @@ open Distill Distill.English
 		saveDraft();
 		const newest = drafts.get(draft.id, draft.revision) ?? draft;
 		openSource(newest.source, newest);
+		void lookAtFile();
 	}
 
 	function deleteDraft(draft: Draft) {
@@ -761,9 +763,42 @@ open Distill Distill.English
 		}
 	}
 
-	function openRead(file: OpenedFile) {
+	/** A draft with changes of the author's own to an earlier version of the file that is open. */
+	let ownChanges = $state<Draft | undefined>();
+
+	const writtenAs = (draft: Draft) => writeText(draft.source, draft.crlf, draft.details);
+
+	/**
+	 * Open what was read from a file. If the author has a draft of it with changes, those are not hidden: the draft opens
+	 * if the file is as it was, and is pointed out if it is not. A draft of what is in the file has nothing to add. One that
+	 * was in there until another program wrote to it can be the only copy, so it stays.
+	 */
+	async function openRead(file: OpenedFile, isAsItIs = false) {
 		const { source, crlf, details } = readText(file.text);
+		saveDraft();
+		let newer: { draft: Draft; isFileChanged: boolean } | undefined;
+		for (const id of [file.id, ...(file.others ?? [])]) {
+			const draft = id === undefined ? undefined : drafts.get(id);
+			if (!draft) continue;
+			const state = await platform.files.kept?.look(draft.id, writtenAs(draft));
+			if (!state) continue;
+			if (!state.isSaved) {
+				if (!newer || draft.savedAt > newer.draft.savedAt)
+					newer = { draft, isFileChanged: state.isChanged };
+			} else if (
+				!state.isChanged &&
+				!state.isMissing &&
+				(id === file.id || id !== openDocument.draftId)
+			)
+				drafts.remove(draft.id);
+		}
+		if (newer && !newer.isFileChanged && !isAsItIs) {
+			openDraft(newer.draft);
+			restored = newer.draft;
+			return;
+		}
 		openSource(source, { id: file.id, fileName: file.name, crlf, details });
+		ownChanges = newer?.draft;
 		// What is kept with its file has a draft from the start, so that it opens again.
 		if (isKept) saveDraft();
 	}
@@ -776,7 +811,7 @@ open Distill Distill.English
 			try {
 				const file = await chosen.read();
 				// Another file was chosen since.
-				if (number === latestFile) openRead(file);
+				if (number === latestFile) await openRead(file);
 			} catch (e) {
 				if (number === latestFile) throw e;
 			}
@@ -798,25 +833,28 @@ open Distill Distill.English
 			const now = opened.get(id) ?? openDocument;
 			opened.set(id, { ...now, fileName: file.name, saved: source, isDownloaded: true });
 			if (id !== editor.openId) return;
-			isChangedOutside = false;
+			isChangedOutside = isMissing = false;
+			ownChanges = undefined;
 			saveDraft();
 		});
 
 	/** Another program can have written to the file. */
 	let isChangedOutside = $state(false);
+	let isMissing = $state(false);
 	async function lookAtFile() {
 		const id = editor.openId;
 		const source = hybridSource;
 		const state = await platform.files.kept?.look(openDocument.draftId, fileText());
 		if (!state || id !== editor.openId) return;
 		isChangedOutside = state.isChanged;
+		isMissing = state.isMissing;
 		if (state.isSaved) opened.set(id, { ...openDocument, saved: source });
 		if (state.isSaved && restored?.id === openDocument.draftId) restored = null;
 	}
 	const reopenFile = () =>
 		withFiles(async () => {
 			const file = await platform.files.kept?.reopen(openDocument.draftId);
-			if (file) openRead(file);
+			if (file) await openRead(file, true);
 		});
 
 	const saveFile = () => save(false);
@@ -878,6 +916,20 @@ open Distill Distill.English
 				action: { label: 'Open the new version', run: reopenFile },
 				close: () => (isChangedOutside = false)
 			};
+		if (isMissing)
+			return {
+				text: `${openDocument.fileName} is not where it was. It was moved or deleted. “Save” puts it back there.`,
+				action: { label: 'Save as…', run: saveElsewhere },
+				close: () => (isMissing = false)
+			};
+		if (ownChanges) {
+			const draft = ownChanges;
+			return {
+				text: `You have changes of your own to an earlier version of ${openDocument.fileName}.`,
+				action: { label: 'Show them', run: () => openDraft(draft) },
+				close: () => (ownChanges = undefined)
+			};
+		}
 		if (isSlow)
 			return {
 				text: 'Lean has not finished with this document yet. Something in it can take very long, or never end.',
@@ -902,7 +954,11 @@ open Distill Distill.English
 		}
 		if (restored)
 			return {
-				text: `This is your draft from ${new Date(restored.savedAt).toLocaleString()}.`,
+				text: `This is your draft from ${new Date(restored.savedAt).toLocaleString()}${
+					isInFile && isEdited ? `, with changes that are not in ${openDocument.fileName}` : ''
+				}.`,
+				action:
+					isInFile && isEdited ? { label: 'Open the file as it is', run: reopenFile } : undefined,
 				close: () => (restored = null)
 			};
 		return undefined;
@@ -933,7 +989,8 @@ open Distill Distill.English
 		editor = { ...editor, openId };
 		sayWhatIsShown();
 		const last = drafts.reopened();
-		if (last && last.source !== hybridSource) {
+		// The text of a sample can be in a file, too.
+		if (last && (last.source !== hybridSource || (isKept && last.fileName !== undefined))) {
 			openSource(last.source, last);
 			restored = last;
 			const other = last.versionOf ? drafts.get(last.versionOf) : undefined;
@@ -1144,7 +1201,9 @@ open Distill Distill.English
 				{/each}
 			</select>
 			{#if isKept && selectedSample === 'custom'}
-				<span class="file-state">{isInFile ? (isEdited ? 'Edited' : 'Saved') : 'Draft'}</span>
+				<span class="file-state"
+					>{!isInFile ? 'Draft' : isMissing ? 'Not saved' : isEdited ? 'Edited' : 'Saved'}</span
+				>
 			{/if}
 			<div class="file-menu">
 				<button
