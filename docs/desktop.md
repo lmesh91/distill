@@ -48,7 +48,7 @@ Drafts are kept in the page's storage, as in a browser, and are written to the d
 
 `#eval`, `run_cmd`, macros and tactics in a file run as soon as Lean checks it, with everything that Lean may do. In the app that is somebody's own computer, so:
 
-- **Lean runs in a sandbox where there is one.** It can read itself, write to an empty folder that is deleted afterwards, and has no network. Linux has this with [Bubblewrap](https://github.com/containers/bubblewrap), and macOS with `sandbox-exec`. At every start the app has Lean try to read and to write a file outside, and only relies on a sandbox in which both fail.
+- **Lean runs in a sandbox where there is one.** It can read itself, write to an empty folder that is deleted afterwards, and has no network. Linux has this with [Bubblewrap](https://github.com/containers/bubblewrap), and macOS with `sandbox-exec`. At every start the app has Lean try to read and to write a file outside, and only relies on a sandbox in which both fail. So far this has only been seen to work on Linux.
 - **Without one, the app asks before it opens a file** that it has not saved or been allowed to open before. Windows has no such command, so the app always asks there. If the person agrees, nothing holds the file back.
 - **Text that is pasted is not asked about.** Files that are dropped or pasted into the window are refused, and have to be opened in the File menu.
 - The sandbox does not limit time or memory, unlike the one for submissions.
