@@ -67,10 +67,10 @@ Before a build, compile the file that you changed by itself: `lake env lean Dist
 
 1. Start an agent with a fresh context. It gets what the change is meant to do, `CONSTITUTION.md` and the diff. **It does not get the author's reasons why the change is right**, what was tried, or which cases the author has thought of. It works in a copy of its own (`/tmp/review-TOPIC`) and changes nothing in the worktrees.
    The reviewers take turns with these roles. A change to how English is understood gets the second one always, one to what an author can write gets the third one too, and a large change gets two:
-   - *Architecture*: patches for one case, two places that have to agree, something that a later feature can break without a test.
-   - *Mathematical fidelity*: countermodels, and formulations that mean the same or nearly the same.
-   - *A beginner*: somebody in a first proof course, in the browser, who has never seen Lean. Are the words the ones of a textbook? Does the message say what to do?
-   - *An adversary*: mutations of the code that no test notices, input that nobody expects, two features at once.
+   - _Architecture_: patches for one case, two places that have to agree, something that a later feature can break without a test.
+   - _Mathematical fidelity_: countermodels, and formulations that mean the same or nearly the same.
+   - _A beginner_: somebody in a first proof course, in the browser, who has never seen Lean. Are the words the ones of a textbook? Does the message say what to do?
+   - _An adversary_: mutations of the code that no test notices, input that nobody expects, two features at once.
 2. It has to attack, and not only to read:
    - **Meaning before the first expression.** Does Lean say what the English says? Later checks compare with what was understood, so they cannot see a mistake there. Try sentences where Lean decides something by itself: numerals, types of variables, unused variables, implicit arguments, words that are taken.
    - **Models.** For a definition or a theorem: the empty type, one element, two elements (where 2 = 0), a type with a strange instance. A wrong model that Lean accepts without `sorry` is the best finding.
