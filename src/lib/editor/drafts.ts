@@ -253,7 +253,14 @@ export function titleOf(source: string): string {
 				.trim()
 				.slice(0, 60);
 	}
-	const words = lines.find((l) => l && isLetter(l[0]) && !/^(?:import|open)\b/.test(l));
+	// Text between proofs is a comment for Lean, and can be a heading.
+	const prose = lines.map((l) =>
+		l
+			.replace(/^\/-[!-]?\s*/, '')
+			.replace(/^#+\s*/, '')
+			.replace(/\s*-\/$/, '')
+	);
+	const words = prose.find((l) => l && isLetter(l[0]) && !/^(?:import|open)\b/.test(l));
 	return words?.slice(0, 60) ?? 'Untitled';
 }
 

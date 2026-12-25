@@ -374,3 +374,12 @@ test('where line ends are mixed, only the lines of the author change', () => {
 		'a\r\nx\r\nb\n\r\n\nc\r\ny\r\nd'
 	);
 });
+
+test('a document that has only sentences is called by the first of them', () => {
+	assert.equal(
+		titleOf('import Distill\n\n/-! Theorem. If n is even, so is n + 2. -/'),
+		'Theorem. If n is even, so is n + 2.'
+	);
+	assert.equal(titleOf('/-! # Homework 3 -/'), 'Homework 3');
+	assert.equal(titleOf('import Distill\nopen Distill\n'), 'Untitled');
+});
