@@ -41,6 +41,7 @@
 	import { leanUnicode } from '$lib/lean/unicode';
 	import { livePreviewCompartment, livePreviewExtension } from '$lib/editor/livePreview';
 	import { changeKeepsLines, nearestFreeLine } from '$lib/levels/lockedLines';
+	import { getPlatform } from '$lib/platform/platform';
 
 	let {
 		value = $bindable(''),
@@ -102,6 +103,7 @@
 	} = $props();
 
 	const id = $props.id();
+	const platform = getPlatform();
 	let container: HTMLDivElement;
 	let editor: EditorView | undefined;
 	let runtime: ReturnType<typeof connectLean> | undefined;
@@ -200,37 +202,33 @@
 	}
 
 	onMount(() => {
-		const client = connectLean(
-			new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/lean`),
-			initialLspSource ?? value,
-			{
-				onstatus: (status) => {
-					localStatus = status;
-					onstatus?.(status);
-				},
-				ondiagnostics: (diagnostics) => {
-					localDiagnostics = diagnostics;
-					ondiagnostics?.(diagnostics);
-					if (editor && mappedDiagnostics === undefined) {
-						editor.dispatch({ effects: setDiagnostics.of(diagnostics) });
+		const client = connectLean(platform.connectToLean(), initialLspSource ?? value, {
+			onstatus: (status) => {
+				localStatus = status;
+				onstatus?.(status);
+			},
+			ondiagnostics: (diagnostics) => {
+				localDiagnostics = diagnostics;
+				ondiagnostics?.(diagnostics);
+				if (editor && mappedDiagnostics === undefined) {
+					editor.dispatch({ effects: setDiagnostics.of(diagnostics) });
+				}
+			},
+			ontranslation: ontranslation && ((lines) => ontranslation?.(lines)),
+			oninspection:
+				oninspection &&
+				((inspection, version) => {
+					oninspection?.(inspection, version);
+					if (editor && shownTokens === undefined) {
+						editor.dispatch({
+							effects: setSemanticTokens.of(inspection?.semanticTokens ?? [])
+						});
 					}
-				},
-				ontranslation: ontranslation && ((lines) => ontranslation?.(lines)),
-				oninspection:
-					oninspection &&
-					((inspection, version) => {
-						oninspection?.(inspection, version);
-						if (editor && shownTokens === undefined) {
-							editor.dispatch({
-								effects: setSemanticTokens.of(inspection?.semanticTokens ?? [])
-							});
-						}
-					}),
-				onleanviewstatus: (status, source) => onleanviewstatus?.(status, source),
-				onleanviewdiagnostics: (diags, source) => onleanviewdiagnostics?.(diags, source),
-				onleanviewinspection: (inspection, source) => onleanviewinspection?.(inspection, source)
-			}
-		);
+				}),
+			onleanviewstatus: (status, source) => onleanviewstatus?.(status, source),
+			onleanviewdiagnostics: (diags, source) => onleanviewdiagnostics?.(diags, source),
+			onleanviewinspection: (inspection, source) => onleanviewinspection?.(inspection, source)
+		});
 		runtime = client;
 
 		const doc = Text.of(value.split('\n'));

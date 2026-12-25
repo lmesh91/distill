@@ -1,5 +1,6 @@
 import { isFullyVerified } from '../document/verification.ts';
 import type { StepKind, StepOrigin } from '$lib/document/types';
+import type { LeanConnection } from './connection.ts';
 
 import {
 	setActiveNotations,
@@ -345,8 +346,8 @@ function stripOptionKeys<T>(val: unknown): T {
 	return val as T;
 }
 
-// Each editor has its own relay connection and therefore its own Lean document.
-export function connectLean(socket: WebSocket, initialCode: string, callbacks: Callbacks) {
+// Each editor has its own connection and therefore its own Lean document.
+export function connectLean(socket: LeanConnection, initialCode: string, callbacks: Callbacks) {
 	const uri = 'file:///Scratch.lean';
 	const leanViewUri = 'file:///LeanView.lean';
 	let code = initialCode;

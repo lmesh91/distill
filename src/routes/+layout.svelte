@@ -1,14 +1,14 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { ClerkProvider } from 'svelte-clerk';
-	import '@fontsource/jersey-10';
-	import '@fontsource-variable/space-grotesk';
-	import '@fontsource-variable/source-serif-4';
-	import '$lib/styles/global.css';
+	import '$lib/styles';
 	import SiteNav from '$lib/components/SiteNav.svelte';
 	import { clerkAppearance } from '$lib/styles/clerk';
+	import { setPlatform } from '$lib/platform/platform';
+	import { web } from '$lib/platform/web';
 
 	let { children, data }: { children: Snippet; data?: { skipClerk?: boolean } } = $props();
+	setPlatform(web);
 </script>
 
 {#if data?.skipClerk}

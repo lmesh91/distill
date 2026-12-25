@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import LeanSandboxPage from '../app/lean/+page.svelte';
+	import Sandbox from '$lib/components/Sandbox.svelte';
 </script>
 
-<LeanSandboxPage data={{ userId: page.url.searchParams.get('account') }} />
+<Sandbox account={page.url.searchParams.get('account')} />

@@ -19,6 +19,8 @@ export interface Draft {
 	source: string;
 	/** The file that it was opened from. */
 	fileName?: string;
+	/** Which file that is, where files can be written to again. */
+	place?: string;
 	/** How the file ends its lines, if not with a line feed. */
 	crlf?: boolean;
 	savedAt: number;
@@ -169,6 +171,7 @@ export type Drafts = ReturnType<typeof createDrafts>;
 export interface OpenDocument {
 	draftId: string;
 	fileName?: string;
+	place?: string;
 	crlf?: boolean;
 	/** The text that the author did not write, or that is in a file already. */
 	saved: string;
@@ -202,7 +205,7 @@ export function keepDraft(
 		newId = () => crypto.randomUUID() as string
 	}: { isSample?: boolean; now?: number; newId?: () => string } = {}
 ): Kept {
-	const { draftId, fileName, crlf, known, versionOf } = document;
+	const { draftId, fileName, place, crlf, known, versionOf } = document;
 	const isOriginal = isSample || (source === document.saved && !document.isDownloaded);
 	if (isOriginal || (!known && source.trim() === '')) {
 		if (known) drafts.remove(draftId, known.revision);
@@ -213,7 +216,7 @@ export function keepDraft(
 		drafts.open(draftId, known.revision);
 		return { document };
 	}
-	const draft = { title: titleOf(source), source, fileName, crlf, savedAt: now };
+	const draft = { title: titleOf(source), source, fileName, place, crlf, savedAt: now };
 	const written = (id: string, from: string | undefined, result: SaveResult): Kept =>
 		result.kind === 'saved'
 			? { document: { ...document, draftId: id, known: result.draft, versionOf: from } }

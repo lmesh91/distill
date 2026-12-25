@@ -103,7 +103,8 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 		lastEditAt === 0 &&
 		!docHasErrors &&
 		hybridSource.trim().length > 0 &&
-		leanStatus !== 'Disconnected' &&
+		// Followed by a reason, or by advice.
+		!leanStatus.startsWith('Disconnected') &&
 		leanStatus !== 'Error' &&
 		leanStatus !== 'Offline';
 

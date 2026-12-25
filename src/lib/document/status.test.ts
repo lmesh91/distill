@@ -187,3 +187,13 @@ test('without an account of the document nothing is verified', () => {
 	delete inspection.accounting;
 	assert.notEqual(computeDocumentStatus(baseInput({ inspection })).toolbarStatus, 'Verified');
 });
+
+test('a document that Lean has not answered about waits for it, but not once the connection is lost', () => {
+	const waits = (leanStatus: string) =>
+		computeDocumentStatus(
+			baseInput({ leanStatus, inspection: null, structuredFromLean: false, lastEditAt: 0 })
+		).awaitingInitialInspection;
+	assert.equal(waits('Checking…'), true);
+	assert.equal(waits('Disconnected: Lean exited'), false);
+	assert.equal(waits('Disconnected. Is the relay running?'), false);
+});
