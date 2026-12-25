@@ -1,15 +1,20 @@
 import type { MessagePortMain } from 'electron';
+import { setTimeout as setTimeoutPromise } from 'node:timers/promises';
 import type { LeanServer } from '../../relay/leanServer.ts';
 import type { FromPage, ToPage } from './bridge.ts';
 import type { createDocuments } from './documents.ts';
 import { createGate } from './gate.ts';
+import { limitsHere, memoryOption, memoryUnder, saysTooMuch, type Limits } from './limits.ts';
 import { findConfinement, isComplete, startLean, type LeanInstall } from './lean.ts';
 
 /** The page puts "Disconnected:" before these. In a narrow window only the first words are seen. */
 const reasons = {
 	ended: 'Lean stopped',
 	broken: 'Lean does not start on this computer',
-	incomplete: 'a part of Distill is missing, install it again'
+	incomplete: 'a part of Distill is missing, install it again',
+	memory: ({ memory }: Limits) =>
+		`the document needs more than ${Math.round(memory / 102.4) / 10} GB of memory`,
+	time: ({ time }: Limits) => `the document takes longer than ${Math.round(time / 6) / 10} minutes`
 };
 
 export interface SessionOptions {
@@ -17,8 +22,6 @@ export interface SessionOptions {
 	documents: ReturnType<typeof createDocuments>;
 	/** Whether this document may run, although nothing holds it back. */
 	askToRun: (protection: 'none' | 'unknown') => Promise<boolean>;
-	/** Whether the person has just chosen this document, so that the question is part of opening it. */
-	isExpected: (document: string | undefined) => boolean;
 }
 
 let confinement: ReturnType<typeof findConfinement> | undefined;
@@ -40,7 +43,7 @@ function confinementFor(install: LeanInstall) {
 /** One Lean for one page, for as long as the port is open. */
 export function startSession(
 	port: MessagePortMain,
-	{ install, documents, askToRun, isExpected }: SessionOptions
+	{ install, documents, askToRun }: SessionOptions
 ) {
 	let protection: 'checking' | 'sandbox' | 'none' | 'unknown' = 'checking';
 	let server: LeanServer | undefined;
@@ -55,19 +58,50 @@ export function startSession(
 	const say = (message: ToPage) => {
 		if (!isOver) port.postMessage(message);
 	};
-	const sayState = () => say({ kind: 'guard', protection, isHeld: gate.isHeld() });
+	const sayState = () =>
+		say({
+			kind: 'guard',
+			protection,
+			isHeld: gate.isHeld(),
+			isPasted: documents.originOf(gate.document()) === 'pasted'
+		});
+
+	const limits = limitsHere();
+	/** What Lean has not finished with, and when it is too late for that. */
+	const busy = new Map<string, NodeJS.Timeout>();
+	function isDone(uri: string) {
+		clearTimeout(busy.get(uri));
+		busy.delete(uri);
+	}
+	function isBusy(uri: string) {
+		isDone(uri);
+		busy.set(
+			uri,
+			setTimeout(() => end(reasons.time(limits)), limits.time * 1000)
+		);
+	}
+
+	/** Look at what Lean takes, often while it is at work. */
+	async function watchMemory(root: number) {
+		while (!isOver) {
+			const memory = await memoryUnder(root).catch((error) => {
+				console.error(error);
+				return 0;
+			});
+			if (memory > limits.memory) return end(reasons.memory(limits));
+			await setTimeoutPromise(busy.size > 0 ? 500 : 3000, undefined, { ref: false });
+		}
+	}
 
 	const gate = createGate({
-		mayRun: (document) =>
+		ontext: isBusy,
+		mayRun: (document, text) =>
 			protection === 'sandbox' ||
-			(documents.isTrusted(document) &&
+			(documents.mayRun(document, text) &&
 				(protection === 'none' || (protection === 'unknown' && isAccepted))),
 		toLean: (message) => server?.send(message),
 		toPage: (text) => say({ kind: 'message', text }),
-		onchange() {
-			sayState();
-			if (gate.isHeld() && isExpected(gate.document())) void allow();
-		}
+		onchange: sayState
 	});
 
 	async function allow() {
@@ -104,6 +138,7 @@ export function startSession(
 	function close() {
 		if (isOver) return;
 		isOver = true;
+		[...busy.keys()].forEach(isDone);
 		server?.stop();
 		port.close();
 	}
@@ -114,6 +149,10 @@ export function startSession(
 		} else if (message?.kind === 'document' && typeof message.id === 'string') {
 			if (message.isOwn === true) documents.begin(message.id);
 			gate.show(message.id);
+		} else if (message?.kind === 'pasted') {
+			const { id, from, before, after } = message;
+			if ([id, before, after].every((text) => typeof text === 'string'))
+				documents.paste(id, from, before, after);
 		} else if (message?.kind === 'allow') void allow();
 	}
 	port.on('message', ({ data }) => {
@@ -131,15 +170,30 @@ export function startSession(
 		const found = await confinementFor(install);
 		if (isOver) return;
 		protection = typeof found === 'string' ? found : 'sandbox';
-		const started = await startLean(install, typeof found === 'string' ? undefined : found, {
-			onmessage(text) {
-				hasAnswered = true;
-				say({ kind: 'message', text });
+		let output = '';
+		const started = await startLean(
+			install,
+			typeof found === 'string' ? undefined : found,
+			{
+				onmessage(text) {
+					hasAnswered = true;
+					say({ kind: 'message', text });
+					if (!text.includes('$/lean/fileProgress')) return;
+					const { method, params } = JSON.parse(text);
+					if (method === '$/lean/fileProgress' && params.processing.length === 0)
+						isDone(params.textDocument.uri);
+				},
+				onoutput(text) {
+					output = (output + text).slice(-500);
+					if (saysTooMuch(output)) end(reasons.memory(limits));
+				},
+				onend: () => end(hasAnswered ? reasons.ended : reasons.broken)
 			},
-			onend: () => end(hasAnswered ? reasons.ended : reasons.broken)
-		});
+			[memoryOption(limits)]
+		);
 		if (isOver || !started) return started?.stop();
 		server = started;
+		if (started.pid !== undefined) void watchMemory(started.pid);
 		sayState();
 		before.splice(0).forEach(hear);
 	}

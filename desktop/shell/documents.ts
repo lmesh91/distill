@@ -3,6 +3,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
 import type { FileState, OpenedFile } from '../../src/lib/platform/platform.ts';
 import type { Problem } from './bridge.ts';
+import { canRunPrograms, surroundings } from './programs.ts';
 import { CannotReplace, writeSafely } from './write.ts';
 
 /** What the person is asked. Each answers with nothing, or `false`, if they change their mind. */
@@ -15,14 +16,21 @@ export interface Questions {
 	mayRisk(name: string): Promise<boolean>;
 }
 
+/**
+ * Whose text a document has. `own`: the author began it here. `file`: it came from a file. `pasted`: something that can
+ * run programs was pasted into it from outside. `allowed`: it came from outside, and the author has said that it may run.
+ */
+export type Origin = 'own' | 'file' | 'pasted' | 'allowed';
+
 /** What is known about a document, whether it is open or a draft. */
 interface Known {
-	/** The author began it here, or has said that its programs may run. */
-	isTrusted: boolean;
+	origin: Origin;
 	/** The file that it is in, and what was in there when this document was last the same. */
 	path?: string;
 	content?: string;
 }
+
+const isTrusted = (origin: Origin | undefined) => origin === 'own' || origin === 'allowed';
 
 const largest = 5_000_000;
 const remembered = 1000;
@@ -121,7 +129,7 @@ export function createDocuments(memory: string, ask: Questions) {
 		// Each time it is a document of its own: an older draft of this file has another text.
 		const id = randomUUID();
 		const content = digest(data);
-		put(documents, id, { isTrusted: trusted.has(content), path, content });
+		put(documents, id, { origin: trusted.has(content) ? 'allowed' : 'file', path, content });
 		put(written, path, content);
 		await remember();
 		return { id, name, text };
@@ -168,17 +176,40 @@ export function createDocuments(memory: string, ask: Questions) {
 		/** The page has a document that the author began here. */
 		begin(id: string) {
 			if (documents.has(id)) return;
-			put(documents, id, { isTrusted: true });
+			put(documents, id, { origin: 'own' });
 			void inTurn(remember);
 		},
 
-		isTrusted: (id: string | undefined) =>
-			id !== undefined && documents.get(id)?.isTrusted === true,
+		/** `file` for a document that is not known. */
+		originOf: (id: string | undefined): Origin =>
+			(id === undefined ? undefined : documents.get(id)?.origin) ?? 'file',
+
+		/**
+		 * Whether this text of a document may run without a sandbox. A document that something was pasted into may as soon
+		 * as there is nothing in it any more that can run, such as after an undo.
+		 */
+		mayRun(id: string | undefined, text: string): boolean {
+			const origin = this.originOf(id);
+			return isTrusted(origin) || (origin === 'pasted' && !canRunPrograms(text));
+		},
+
+		/**
+		 * Something was pasted into a document that comes from outside of the app, or from the document `from`. This holds
+		 * whatever happens to the document later, unless the person allows it.
+		 */
+		paste(id: string, from: string | undefined, before: string, after: string) {
+			const known = documents.get(id);
+			if (!known || !isTrusted(known.origin) || from === id) return;
+			if (from !== undefined && isTrusted(documents.get(from)?.origin)) return;
+			if (!canRunPrograms(surroundings(before, after))) return;
+			put(documents, id, { ...known, origin: 'pasted' });
+			void inTurn(remember);
+		},
 
 		/** The person has said that its programs may run. */
 		trust(id: string) {
 			const known = documents.get(id);
-			put(documents, id, { ...known, isTrusted: true });
+			put(documents, id, { ...known, origin: 'allowed' });
 			if (known?.content) put(trusted, known.content, true);
 			return inTurn(remember);
 		},
@@ -209,14 +240,14 @@ export function createDocuments(memory: string, ask: Questions) {
 
 		save: (id: string, name: string, text: string, isElsewhere: boolean) =>
 			inTurn(async (): Promise<{ name: string } | Problem | undefined> => {
-				const known = documents.get(id) ?? { isTrusted: false };
+				const known = documents.get(id) ?? { origin: 'file' };
 				const own = isElsewhere ? undefined : known.path;
 				const path = own ?? (await ask.whereToSave(basename(name)));
 				if (path === undefined) return undefined;
 				const now = await write(path, text, own ? known.content : written.get(path));
 				if (typeof now !== 'string') return now;
-				put(documents, id, { isTrusted: known.isTrusted, path, content: now });
-				if (known.isTrusted) put(trusted, now, true);
+				put(documents, id, { origin: documents.get(id)?.origin ?? 'file', path, content: now });
+				if (isTrusted(documents.get(id)?.origin)) put(trusted, now, true);
 				await remember();
 				return { name: basename(path) };
 			}),

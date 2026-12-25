@@ -18,12 +18,14 @@ export interface LeanServerCallbacks {
 	onmessage: (message: string) => void;
 	/** Lean ended, or did not start. Nothing is called after this. */
 	onend: (reason: string) => void;
+	/** What Lean prints besides its messages. It goes to our own output, too. */
+	onoutput?: (text: string) => void;
 }
 
 /** Start a Lean language server. LSP messages are passed on unchanged in both directions, as JSON. */
 export function startLeanServer(
 	{ command, args, cwd, env, isGroup = false }: LeanCommand,
-	{ onmessage, onend }: LeanServerCallbacks
+	{ onmessage, onend, onoutput }: LeanServerCallbacks
 ) {
 	const hasGroup = isGroup && process.platform !== 'win32';
 	const lean = spawn(command, args, {
@@ -44,7 +46,10 @@ export function startLeanServer(
 	};
 	const reader = new StreamMessageReader(lean.stdout);
 	const writer = new StreamMessageWriter(lean.stdin);
-	lean.stderr.on('data', (data) => process.stderr.write(data));
+	lean.stderr.on('data', (data) => {
+		process.stderr.write(data);
+		onoutput?.(data.toString());
+	});
 	let ended = false;
 	const end = (reason: string) => {
 		if (ended) return;
@@ -62,6 +67,7 @@ export function startLeanServer(
 	lean.on('exit', () => end('Lean exited'));
 
 	return {
+		pid: lean.pid,
 		/** Throws if `message` is not JSON. */
 		send(message: string): void {
 			writer.write(JSON.parse(message)).catch(() => {

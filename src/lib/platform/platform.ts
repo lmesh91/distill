@@ -47,14 +47,27 @@ export interface Files {
  */
 export type Protection = 'checking' | 'sandbox' | 'none' | 'unknown';
 
+export interface GuardState {
+	protection: Protection;
+	/** Lean does not get the text that is open, because of where it is from. */
+	isHeld: boolean;
+	/** Something was pasted into it from outside. Otherwise it came from a file. */
+	isPasted?: boolean;
+}
+
 /** Decides which documents Lean may see. Lean runs the programs in a document when it checks it. */
 export interface Guard {
 	/** What goes to Lean after this is the document `id`. `isOwn`: its text began here, and not in a file. */
 	show(id: string, isOwn: boolean): void;
+	/**
+	 * The next text of the document `id` has something in it that was pasted: from the document `from`, or from outside of
+	 * the app.
+	 */
+	pasted(id: string, from: string | undefined, before: string, after: string): void;
 	/** The author wants the document to be checked anyway. */
 	allow(): void;
 	/** Calls `run` now and after each change, until the function that it returns is called. */
-	subscribe(run: (state: { protection: Protection; isHeld: boolean }) => void): () => void;
+	subscribe(run: (state: GuardState) => void): () => void;
 }
 
 /** What someone can ask for outside the page, such as in the menu of a window. */

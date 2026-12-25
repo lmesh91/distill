@@ -42,9 +42,6 @@ function isPage({ senderFrame }: IpcMainEvent | IpcMainInvokeEvent): boolean {
 /** There is one page, and it has one Lean. */
 let lean: Session | undefined;
 
-/** What the person has just opened. */
-const opened = new Set<string>();
-
 ipcMain.on(CHANNELS.connect, (event) => {
 	const [port] = event.ports;
 	if (!isPage(event) || !port) return;
@@ -52,7 +49,6 @@ ipcMain.on(CHANNELS.connect, (event) => {
 	lean = startSession(port, {
 		install,
 		documents,
-		isExpected: (document) => document !== undefined && opened.delete(document),
 		askToRun: (protection) =>
 			warn(
 				'Do you trust the author of this document?',
@@ -128,14 +124,8 @@ const text = (value: unknown): string => {
 	return value;
 };
 
-async function expected(file: ReturnType<typeof documents.open>) {
-	const result = await file;
-	if (result && 'id' in result) opened.add(result.id);
-	return result;
-}
-
-answer(CHANNELS.open, () => expected(documents.open()));
-answer(CHANNELS.reopen, (id) => expected(documents.reopen(text(id))));
+answer(CHANNELS.open, () => documents.open());
+answer(CHANNELS.reopen, (id) => documents.reopen(text(id)));
 answer(CHANNELS.look, (id, now) => documents.look(text(id), text(now)));
 answer(CHANNELS.save, (id, name, now, isElsewhere) =>
 	documents.save(text(id), text(name), text(now), isElsewhere === true)

@@ -11,6 +11,7 @@ function setup(allowed: string[]) {
 		mayRun: (id) => id !== undefined && allowed.includes(id),
 		toLean: (json) => lean.push(JSON.parse(json)),
 		toPage: (json) => page.push(JSON.parse(json)),
+		ontext: () => {},
 		onchange: () => {}
 	});
 	const send = (method: string, params: object, id?: number) =>

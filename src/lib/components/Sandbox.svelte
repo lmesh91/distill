@@ -48,7 +48,7 @@
 	import { outlinesOf } from '$lib/editor/outline';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
 	import { getPlatform, type Command, type OpenedFile } from '$lib/platform/platform';
-	import { isDisconnected, STOPPED } from '$lib/document/leanStatus';
+	import { isDisconnected, reasonIn, STOPPED } from '$lib/document/leanStatus';
 	import type {
 		AtomInfo,
 		Diagnostic,
@@ -236,10 +236,12 @@ open Distill Distill.English
 	let isHeld = $state(false);
 	/** Nobody knows whether something holds programs back. */
 	let isUncertain = $state(false);
+	let isHeldForPaste = $state(false);
 	onMount(() =>
 		platform.guard?.subscribe((state) => {
 			isHeld = state.isHeld;
 			isUncertain = state.protection === 'unknown';
+			isHeldForPaste = state.isPasted === true;
 		})
 	);
 	/** Lean has not answered for a while. */
@@ -347,10 +349,31 @@ open Distill Distill.English
 		goalTracker.edited();
 	}
 
-	function pushHybridAndSync(nextDoc: typeof hybrid, view: EditAuthorView) {
+	/** What was last copied here, and what was last pasted or dropped, wherever it came from. */
+	let copied = { text: '', id: '' };
+	let pasted = '';
+	const textIn = (data: DataTransfer | null) =>
+		(data?.getData('text/plain') ?? '').replaceAll('\r\n', '\n');
+	function rememberCopy(data: DataTransfer | null) {
+		copied = { text: textIn(data), id: openDocument.draftId };
+	}
+
+	function pushHybridAndSync(
+		nextDoc: typeof hybrid,
+		view: EditAuthorView,
+		{ isPasted = false }: ViewChange
+	) {
 		clearTimeout(deferredInspectTimer);
 		const prevSeq = editor.editSeq;
+		const before = hybridSource;
 		dispatch({ type: 'userEdited', view, nextDoc, now: Date.now() });
+		if (isPasted)
+			platform.guard?.pasted(
+				openDocument.draftId,
+				pasted && pasted === copied.text ? copied.id : undefined,
+				before,
+				serializeBlocks(editor.history.present)
+			);
 		if (editor.editSeq !== prevSeq) syncToLean(editor.lastSentSource);
 		pause.edited();
 	}
@@ -365,13 +388,13 @@ open Distill Distill.English
 
 	function handleEnglishUserEdit(_nextEnglishText: string, change: ViewChange) {
 		const next = englishTexts.edit(change, hybridSource);
-		if (next) pushHybridAndSync(next, 'english');
+		if (next) pushHybridAndSync(next, 'english', change);
 		else englishEditor?.setDisplayedCode(englishProj.text);
 	}
 
 	function handleLeanUserEdit(_nextLeanText: string, change: ViewChange) {
 		const next = leanTexts.edit(change, hybridSource);
-		if (next) pushHybridAndSync(next, 'lean');
+		if (next) pushHybridAndSync(next, 'lean', change);
 		else leanEditor?.setDisplayedCode(leanProj.text);
 	}
 
@@ -841,8 +864,12 @@ open Distill Distill.English
 		if (isHeld)
 			return {
 				text: isUncertain
-					? 'This document has not been checked. It can contain programs, and Distill could not find out whether it can keep them away from your files.'
-					: 'This document came from a file, and has not been checked. It can contain programs, and Distill cannot keep them away from your other files on this computer.',
+					? 'Distill only shows this document, and does not check it. It could not find out whether it can keep programs in the document away from your files.'
+					: `Distill only shows this document, and does not check it. ${
+							isHeldForPaste
+								? 'Text that was pasted into it can run programs'
+								: 'It came from a file, and can run programs'
+						}, and Distill cannot keep those away from your files on this computer.`,
 				action: { label: 'Check it…', run: () => platform.guard?.allow() }
 			};
 		if (isChangedOutside)
@@ -859,9 +886,8 @@ open Distill Distill.English
 		if (leanStatus === STOPPED || isDisconnected(leanStatus))
 			return {
 				text:
-					leanStatus === STOPPED
-						? 'Lean is not checking this document.'
-						: `Lean is not checking this document. ${leanStatus}`,
+					['Lean is not checking this document', reasonIn(leanStatus)].filter(Boolean).join(': ') +
+					'.',
 				action: { label: 'Check it again', run: startLeanAgain }
 			};
 		if (elsewhere) {
@@ -1070,6 +1096,11 @@ open Distill Distill.English
 </script>
 
 <svelte:window
+	oncopy={(e) => rememberCopy(e.clipboardData)}
+	oncut={(e) => rememberCopy(e.clipboardData)}
+	ondragstart={(e) => rememberCopy(e.dataTransfer)}
+	onpastecapture={(e) => (pasted = textIn(e.clipboardData))}
+	ondropcapture={(e) => (pasted = textIn(e.dataTransfer))}
 	onpointerdown={(e) => {
 		if (!(e.target as Element | null)?.closest('.file-menu')) showFileMenu = false;
 	}}

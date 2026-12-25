@@ -26,10 +26,14 @@ export function viewChangeOf(update: ViewUpdate): ViewChange {
 		newFrom = Math.min(newFrom, newDoc.lineAt(fromB).number - 1);
 		newTo = Math.max(newTo, newDoc.lineAt(toB).number);
 	});
+	const isPaste = update.transactions?.some(
+		(tr) => tr.isUserEvent('input.paste') || tr.isUserEvent('input.drop')
+	);
 	const base = {
 		fullText: newDoc.toString(),
 		oldLineCount: oldDoc.lines,
-		shownText: oldDoc.toString()
+		shownText: oldDoc.toString(),
+		...(isPaste && { isPasted: true })
 	};
 	if (to < 0) return { fromLine: 0, toLineExclusive: 0, replacementLines: [], ...base };
 	const replacementLines: string[] = [];

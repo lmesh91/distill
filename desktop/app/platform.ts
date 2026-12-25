@@ -1,5 +1,5 @@
 import type { LeanConnection } from '$lib/lean/connection';
-import type { Guard, Platform, Protection } from '$lib/platform/platform';
+import type { Guard, GuardState, Platform } from '$lib/platform/platform';
 import type { Bridge, FromPage, Problem } from '../shell/bridge';
 
 declare global {
@@ -8,14 +8,12 @@ declare global {
 	}
 }
 
-type State = { protection: Protection; isHeld: boolean };
-
-let state: State = { protection: 'checking', isHeld: false };
-const listeners = new Set<(state: State) => void>();
+let state: GuardState = { protection: 'checking', isHeld: false };
+const listeners = new Set<(state: GuardState) => void>();
 let tell: ((message: FromPage) => void) | undefined;
 let shown: FromPage | undefined;
 
-function setState(next: State) {
+function setState(next: GuardState) {
 	state = next;
 	listeners.forEach((run) => run(state));
 }
@@ -26,6 +24,7 @@ export const guard: Guard = {
 		shown = { kind: 'document', id, isOwn };
 		tell?.(shown);
 	},
+	pasted: (id, from, before, after) => tell?.({ kind: 'pasted', id, from, before, after }),
 	allow: () => tell?.({ kind: 'allow' }),
 	subscribe(run) {
 		listeners.add(run);

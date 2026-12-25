@@ -1,8 +1,8 @@
 import type {
 	Command,
 	FileState,
-	OpenedFile,
-	Protection
+	GuardState,
+	OpenedFile
 } from '../../src/lib/platform/platform.ts';
 
 /** What the page and the program around it say to each other. No other file names a channel. */
@@ -23,12 +23,14 @@ export type FromPage =
 	| { kind: 'message'; text: string }
 	/** The messages after this one are about the document `id`. `isOwn`: its text began here. */
 	| { kind: 'document'; id: string; isOwn: boolean }
+	/** Text was pasted into the document `id`, from the document `from` or from outside. */
+	| { kind: 'pasted'; id: string; from?: string; before: string; after: string }
 	/** The person wants this document to be checked although nothing holds it back. */
 	| { kind: 'allow' };
 
 export type ToPage =
 	| { kind: 'message'; text: string }
-	| { kind: 'guard'; protection: Protection; isHeld: boolean }
+	| ({ kind: 'guard' } & GuardState)
 	/** The last one, with a reason for the author. */
 	| { kind: 'end'; reason: string };
 

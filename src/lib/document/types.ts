@@ -229,6 +229,8 @@ export interface ViewChange {
 	oldLineCount?: number;
 	/** The text of the view before the change, if it can be another one than the newest. */
 	shownText?: string;
+	/** The text came from the clipboard, or was dropped here. */
+	isPasted?: boolean;
 }
 
 /** Typed block-level edit operations. Each touches only its target block. */

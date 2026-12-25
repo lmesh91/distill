@@ -200,10 +200,11 @@ export async function findConfinement(
 export async function startLean(
 	install: LeanInstall,
 	confinement: Confinement | undefined,
-	{ onmessage, onend }: LeanServerCallbacks
+	{ onmessage, onend, onoutput }: LeanServerCallbacks,
+	options: string[] = []
 ): Promise<LeanServer | undefined> {
 	const scratch = await mkdtemp(join(await realpath(install.work), 'server-'));
-	const args = (packages: string) => ['--server', `--plugin=${join(packages, PLUGIN)}`];
+	const args = (packages: string) => ['--server', ...options, `--plugin=${join(packages, PLUGIN)}`];
 	const command = confinement
 		? confinement(install, scratch, args)
 		: {
@@ -220,6 +221,7 @@ export async function startLean(
 		{ ...command, isGroup: true },
 		{
 			onmessage,
+			onoutput,
 			onend(reason) {
 				void discard(scratch);
 				onend(reason);
@@ -227,6 +229,7 @@ export async function startLean(
 		}
 	);
 	return {
+		pid: server.pid,
 		send: server.send,
 		stop() {
 			server.stop();

@@ -19,7 +19,8 @@ import { createDocuments, type Questions } from './documents.ts';
 import { writeSafely } from './write.ts';
 
 const folder = await mkdtemp(join(tmpdir(), 'distill-files-'));
-after(() => rm(folder, { recursive: true, force: true }));
+// What a test did last can still be written down.
+after(() => rm(folder, { recursive: true, force: true, maxRetries: 5 }));
 
 let number = 0;
 /** Documents of someone who chooses `path` and answers `yes`, and what they were asked. */
@@ -54,40 +55,40 @@ test('a document from a file may not run until the person says so, also after a 
 	const first = setup(path);
 	const { id, text } = await openFrom(first);
 	assert.equal(text, '#eval 1');
-	assert.equal(first.documents.isTrusted(id), false);
+	assert.equal(first.documents.mayRun(id, '#eval 1'), false);
 	// Saving a version of it changes nothing about where it is from.
 	await first.documents.save(id, 'a.lean', '#eval 1 -- x', false);
 	const second = setup(path, { memory: first.memory });
 	await second.documents.ready;
-	assert.equal(second.documents.isTrusted(id), false);
+	assert.equal(second.documents.mayRun(id, '#eval 1'), false);
 	await second.documents.trust(id);
 	const third = setup(path, { memory: first.memory });
 	await third.documents.ready;
-	assert.equal(third.documents.isTrusted(id), true);
+	assert.equal(third.documents.mayRun(id, '#eval 1'), true);
 	// The same content again is not another risk, and other content is.
-	assert.equal(third.documents.isTrusted((await openFrom(third)).id), true);
+	assert.equal(third.documents.mayRun((await openFrom(third)).id, '#eval 1'), true);
 	await writeFile(path, '#eval 2');
-	assert.equal(third.documents.isTrusted((await openFrom(third)).id), false);
+	assert.equal(third.documents.mayRun((await openFrom(third)).id, '#eval 1'), false);
 });
 
 test('only what began here is trusted from the start', async () => {
 	const { documents } = setup(join(folder, 'b.lean'));
 	await documents.ready;
 	for (const id of [undefined, 'unknown', '__proto__', 'constructor'])
-		assert.equal(documents.isTrusted(id), false, id);
+		assert.equal(documents.mayRun(id, '#eval 1'), false, id);
 	documents.begin('mine');
-	assert.equal(documents.isTrusted('mine'), true);
+	assert.equal(documents.mayRun('mine', '#eval 1'), true);
 	await writeFile(join(folder, 'b.lean'), 'x');
 	const { id } = await openFrom({ documents } as ReturnType<typeof setup>);
 	documents.begin(id);
-	assert.equal(documents.isTrusted(id), false, 'a file does not become the author’s own');
+	assert.equal(documents.mayRun(id, '#eval 1'), false, 'a file does not become the author’s own');
 });
 
 test('a broken memory trusts nothing', async () => {
 	await writeFile(join(folder, 'broken'), '{"documents": 3');
 	const { documents } = setup(join(folder, 'b.lean'), { memory: 'broken' });
 	await documents.ready;
-	assert.equal(documents.isTrusted('mine'), false);
+	assert.equal(documents.mayRun('mine', '#eval 1'), false);
 });
 
 test('two drafts of one file: neither writes over what the other one has not seen', async () => {
@@ -199,3 +200,51 @@ test(
 		assert.equal(await readFile(path, 'utf8'), old);
 	}
 );
+
+test('a paste from outside that can run something is remembered with the document', async () => {
+	const path = join(folder, 'pasted.lean');
+	const first = setup(path);
+	const { documents } = first;
+	await documents.ready;
+	const own = 'theorem a : True := trivial\n';
+	const program = `${own}\n#eval f\n`;
+	documents.begin('mine');
+	documents.begin('other');
+	// English and theorems change nothing, and neither does what is copied from the author's own documents.
+	documents.paste('mine', undefined, own, `${own}Let x ∈ A.\n`);
+	documents.paste('mine', 'mine', own, program);
+	documents.paste('mine', 'other', own, program);
+	assert.equal(documents.mayRun('mine', program), true);
+	documents.paste('mine', undefined, own, program);
+	assert.equal(documents.originOf('mine'), 'pasted');
+	assert.equal(documents.mayRun('mine', program), false);
+	// As after an undo, and a redo.
+	assert.equal(documents.mayRun('mine', own), true);
+	assert.equal(documents.mayRun('mine', program), false);
+
+	// Saving, another start and opening the file again do not make it the author's own.
+	await documents.save('mine', 'pasted.lean', program, false);
+	const second = setup(path, { memory: first.memory });
+	await second.documents.ready;
+	assert.equal(second.documents.mayRun('mine', program), false);
+	assert.equal(second.documents.mayRun((await openFrom(second)).id, program), false);
+
+	// The person allows it, and then something else is pasted.
+	await second.documents.trust('mine');
+	assert.equal(second.documents.mayRun('mine', program), true);
+	second.documents.paste('mine', undefined, program, `${program}\n#eval g\n`);
+	assert.equal(second.documents.mayRun('mine', program), false);
+});
+
+test('what is copied from a document that may not run stays what it is', async () => {
+	const path = join(folder, 'source.lean');
+	await writeFile(path, '#eval f');
+	const own = setup(path);
+	const { id } = await openFrom(own);
+	own.documents.begin('mine');
+	own.documents.paste('mine', id, '', '#eval f');
+	assert.equal(own.documents.originOf('mine'), 'pasted');
+	// Nothing is pasted into a file that makes it better.
+	own.documents.paste(id, 'mine', '#eval f', '');
+	assert.equal(own.documents.originOf(id), 'file');
+});
