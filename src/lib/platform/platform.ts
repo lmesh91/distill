@@ -7,6 +7,8 @@ export interface OpenedFile {
 	text: string;
 	/** A name for the document, where someone else keeps account of it. Its draft has the same. */
 	id?: string;
+	/** The documents that have come from this file before. Their drafts can have something that is not in it. */
+	others?: string[];
 }
 
 /** A file that the author has chosen, and that is not read yet. */
@@ -21,6 +23,8 @@ export interface FileState {
 	isSaved: boolean;
 	/** Another program has written to the file since. */
 	isChanged: boolean;
+	/** The file is not where it was. */
+	isMissing: boolean;
 }
 
 /** The author's own files. An error is in words for the author, and `undefined` means that they chose nothing. */

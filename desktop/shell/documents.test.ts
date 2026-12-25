@@ -102,11 +102,19 @@ test('two drafts of one file: neither writes over what the other one has not see
 	assert.equal(await no.documents.save(older.id, 'shared.lean', 'one, mine', false), undefined);
 	assert.equal(await readFile(path, 'utf8'), 'two, by a coauthor');
 	assert.deepEqual(no.asked, ['replace shared.lean']);
-	assert.deepEqual(await no.documents.look(older.id, 'one'), { isSaved: true, isChanged: true });
+	assert.deepEqual(await no.documents.look(older.id, 'one'), {
+		isSaved: true,
+		isChanged: true,
+		isMissing: false
+	});
 	assert.deepEqual(await no.documents.save(newer.id, 'shared.lean', 'two, mine', false), {
 		name: 'shared.lean'
 	});
-	assert.deepEqual(await no.documents.look(newer.id, 'two'), { isSaved: false, isChanged: false });
+	assert.deepEqual(await no.documents.look(newer.id, 'two'), {
+		isSaved: false,
+		isChanged: false,
+		isMissing: false
+	});
 });
 
 test('an export does not write over changes by others without a question', async () => {
@@ -247,4 +255,58 @@ test('what is copied from a document that may not run stays what it is', async (
 	// Nothing is pasted into a file that makes it better.
 	own.documents.paste(id, 'mine', '#eval f', '');
 	assert.equal(own.documents.originOf(id), 'file');
+});
+
+test('a file that is opened again is the same document, unless something else is in it', async () => {
+	const path = join(folder, 'again.lean');
+	await writeFile(path, 'one');
+	const all = setup(path);
+	const first = await openFrom(all);
+	assert.equal((await openFrom(all)).id, first.id);
+	const asItIs = await all.documents.reopen(first.id);
+	assert.ok(asItIs && 'id' in asItIs && asItIs.id !== first.id);
+	await writeFile(path, 'two');
+	const second = await openFrom(all);
+	assert.ok(![first.id, asItIs.id].includes(second.id));
+	assert.deepEqual(new Set(second.others), new Set([first.id, asItIs.id]));
+	await rm(path);
+	assert.deepEqual(await all.documents.look(second.id, 'two'), {
+		isSaved: true,
+		isChanged: false,
+		isMissing: true
+	});
+});
+
+test('a save that Distill could not write down is not taken for a change by another program', async () => {
+	const path = join(folder, 'cut-short.lean');
+	const { documents, asked, memory } = setup(path, { yes: false });
+	await writeFile(path, 'one');
+	const { id } = await openFrom({ documents } as ReturnType<typeof setup>);
+	await documents.save(id, 'cut-short.lean', 'two', false);
+	// As it is when the computer stops right after the file is written, and before the record is.
+	const place = join(folder, memory);
+	const known = JSON.parse(await readFile(place, 'utf8'));
+	const record = known.documents.find(([name]: [string]) => name === id)[1];
+	const { path: file, content } = record;
+	record.content = 'of the older text';
+	record.next = { path: file, content };
+	await writeFile(place, JSON.stringify(known));
+	const later = setup(path, { yes: false, memory });
+	assert.deepEqual(await later.documents.look(id, 'two'), {
+		isSaved: true,
+		isChanged: false,
+		isMissing: false
+	});
+	assert.deepEqual(await later.documents.save(id, 'cut-short.lean', 'three', false), {
+		name: 'cut-short.lean'
+	});
+	assert.deepEqual([...asked, ...later.asked], []);
+
+	// And if it stopped before that, the older text is what it knows.
+	record.content = content;
+	record.next = { path: file, content: 'never written' };
+	await writeFile(path, 'two');
+	await writeFile(place, JSON.stringify(known));
+	const last = setup(path, { memory });
+	assert.equal((await last.documents.look(id, 'two'))?.isSaved, true);
 });
