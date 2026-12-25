@@ -1,13 +1,14 @@
 /**
  * Puts together the Lean that the app comes with, in `dist/lean`: the parts of the toolchain that check a proof, and
- * Distill's Lean package. Nothing of it needs Lake, a compiler or the network.
+ * Distill's Lean package, and on Windows the sandbox for it. Nothing of it needs Lake, a compiler or the network.
  *
- * `lake` has to be on PATH. Usage: `npm run lean`
+ * `lake` has to be on PATH, and on Windows also `gcc` (MinGW-w64). Usage: `npm run lean`
  */
 import { execFileSync } from 'node:child_process';
 import { cp, mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { PLUGIN } from '../shell/lean.ts';
+import { confineProgram, PLUGIN } from '../shell/lean.ts';
+import { buildConfine } from './build-confine.ts';
 
 const project = resolve(import.meta.dirname, '../../lean');
 const out = resolve(import.meta.dirname, '../dist/lean');
@@ -67,6 +68,8 @@ await cp(join(built, 'lean/Distill'), join(out, 'packages/Distill'), {
 });
 await pick(join(built, 'lean'), join(out, 'packages'), (name) => name === 'Distill.olean');
 await pick(built, join(out, 'packages'), (name) => name === PLUGIN);
+
+if (isWindows) buildConfine(confineProgram({ toolchain: join(out, 'toolchain') }));
 
 for (const path of [
 	`packages/${PLUGIN}`,

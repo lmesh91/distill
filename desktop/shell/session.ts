@@ -5,7 +5,7 @@ import type { FromPage, ToPage } from './bridge.ts';
 import { createDeadlines } from './deadlines.ts';
 import type { createDocuments } from './documents.ts';
 import { createGate } from './gate.ts';
-import { limitsHere, memoryOption, memoryUnder, saysTooMuch, type Limits } from './limits.ts';
+import { limitsHere, memoryUnder, saysTooMuch, type Limits } from './limits.ts';
 import { findConfinement, isComplete, startLean, type LeanInstall } from './lean.ts';
 
 /** The page puts "Disconnected:" before these. In a narrow window only the first words are seen. */
@@ -190,7 +190,7 @@ export function startSession(
 				},
 				onend: () => end(hasAnswered ? reasons.ended : reasons.broken)
 			},
-			[memoryOption(limits)]
+			limits
 		);
 		if (isOver || !started) return started?.stop();
 		server = started;

@@ -15,14 +15,9 @@ const everywhere = [
 	'a document that takes too much memory or time is stopped, and the author goes on',
 	'Lean can be started again, and a page that is loaded again has a Lean of its own',
 	'the page can only reach what it is given, and the app asks nothing of the network',
-	'every command and attribute of Distill has been looked at, and this version of Lean'
+	'every command and attribute of Distill has been looked at, and this version of Lean',
+	'with a sandbox, a program in a file cannot reach other files'
 ];
-/** What each system does with a document that is not the author's own. */
-const elsewhere: Partial<Record<NodeJS.Platform, string>> = {
-	linux: 'with a sandbox, a program in a file cannot reach other files',
-	darwin: 'with a sandbox, a program in a file cannot reach other files',
-	win32: 'without a sandbox, a file is shown, and runs only if the person says so'
-};
 
 const app = process.env.DISTILL_APP;
 if (!app) throw new Error('DISTILL_APP says which package to test');
@@ -53,9 +48,7 @@ const text = [
 if (process.env.GITHUB_STEP_SUMMARY)
 	appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${text.replaceAll('\n', '\n- ')}\n`);
 
-const missing = [...everywhere, elsewhere[process.platform]].filter(
-	(name) => name === undefined || !passed.includes(name)
-);
+const missing = everywhere.filter((name) => !passed.includes(name));
 if (status !== 0 || missing.length > 0) {
 	console.error(`\n${text}`);
 	for (const name of missing)

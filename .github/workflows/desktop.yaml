@@ -8,8 +8,22 @@ on:
   push:
     tags:
       - 'desktop-v*'
+    branches:
+      - 'ci/desktop*'
 
 jobs:
+  # The sandbox for Windows by itself. It takes a minute, and the packages take an hour.
+  confine:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node --test confine/confine.test.ts
+        working-directory: desktop
+
   package:
     strategy:
       fail-fast: false

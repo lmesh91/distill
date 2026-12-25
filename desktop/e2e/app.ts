@@ -257,9 +257,11 @@ test('a document is saved to a file, and saved there again', async (t) => {
 const program = (path: string) =>
 	`import Distill\n\n#eval (IO.FS.writeFile ${JSON.stringify(path)} "" : IO Unit)\n\nexample : True := trivial\n`;
 
-/** A place where nothing is found, and so no Bubblewrap. Only Linux looks for its sandbox. */
-const unprotected = { PATH: process.platform === 'linux' ? folder : process.env.PATH! };
 const isLinux = process.platform === 'linux';
+/** A place where nothing is found, and so no Bubblewrap. Only Linux looks for its sandbox. */
+const unprotected = { PATH: isLinux ? folder : process.env.PATH! };
+/** macOS has its sandbox, and Distill brings the one for Windows. */
+const alwaysHasOne = 'this system always has a sandbox';
 
 const notice = (page: Page, text: string) =>
 	page.locator('.notice', { hasText: text }).waitFor({ timeout: 60_000 });
@@ -274,7 +276,7 @@ async function openFile(app: ElectronApplication, page: Page, path: string, butt
 }
 
 test('without a sandbox, a file is shown, and runs only if the person says so', async (t) => {
-	if (process.platform === 'darwin') return t.skip('macOS always has a sandbox');
+	if (!isLinux) return t.skip(alwaysHasOne);
 	const first = await start(t, 'unconfined', unprotected);
 	const [path, escaped] = [join(folder, 'unknown.lean'), join(folder, 'escaped-1')];
 	await writeFile(path, program(escaped));
@@ -357,32 +359,28 @@ test('if nobody can tell whether there is a sandbox, nothing runs without a ques
 	await close();
 });
 
-test(
-	'with a sandbox, a program in a file cannot reach other files',
-	{ skip: process.platform === 'win32' },
-	async (t) => {
-		const { app, page, close } = await start(t, 'confined');
-		const [path, escaped] = [join(folder, 'program.lean'), join(folder, 'escaped')];
-		await writeFile(path, program(escaped));
-		await settle(page);
-		await answer(app, path, 0);
-		await choose(app, 'Open…');
-		await setTimeout(500);
-		if ((await askedOf(app))?.length) {
-			// Otherwise nobody would find out that this is not tested any more.
-			assert.ok(!process.env.CI, 'There is no sandbox that works');
-			await close();
-			return t.skip('this computer has no sandbox that works');
-		}
-		await protectionOf(page, 'Programs in documents cannot reach your files');
-		await until('the file is open', async () => (await sourceOf(page)).includes('writeFile'));
-		await settle(page);
-		await badge(page, '✕');
-		await picture(page, '6-program-is-stopped');
-		assert.equal(await exists(escaped), false);
+test('with a sandbox, a program in a file cannot reach other files', async (t) => {
+	const { app, page, close } = await start(t, 'confined');
+	const [path, escaped] = [join(folder, 'program.lean'), join(folder, 'escaped')];
+	await writeFile(path, program(escaped));
+	await settle(page);
+	await answer(app, path, 0);
+	await choose(app, 'Open…');
+	await setTimeout(500);
+	if ((await askedOf(app))?.length) {
+		// Otherwise nobody would find out that this is not tested any more.
+		assert.ok(!process.env.CI, 'There is no sandbox that works');
 		await close();
+		return t.skip('this computer has no sandbox that works');
 	}
-);
+	await protectionOf(page, 'Programs in documents cannot reach your files');
+	await until('the file is open', async () => (await sourceOf(page)).includes('writeFile'));
+	await settle(page);
+	await badge(page, '✕');
+	await picture(page, '6-program-is-stopped');
+	assert.equal(await exists(escaped), false);
+	await close();
+});
 
 /** Paste a text as a person would who has copied it in another program. */
 const paste = (app: ElectronApplication, text?: string) =>
@@ -399,7 +397,7 @@ async function toTheEnd(page: Page) {
 }
 
 test('what is pasted from outside runs only if the person says so', async (t) => {
-	if (process.platform === 'darwin') return t.skip('macOS always has a sandbox');
+	if (!isLinux) return t.skip(alwaysHasOne);
 	const escaped = join(folder, 'escaped-3');
 	const code = `#eval (IO.FS.writeFile ${JSON.stringify(escaped)} "" : IO Unit)`;
 	const { app, page, close } = await start(t, 'pasted', unprotected);
@@ -959,7 +957,7 @@ test('words with a picture of themselves are pasted, and of several files one is
 });
 
 test('that a document is only shown does not hide what else there is to know', async (t) => {
-	if (process.platform === 'darwin') return t.skip('macOS always has a sandbox');
+	if (!isLinux) return t.skip(alwaysHasOne);
 	const path = join(folder, 'held.lean');
 	await writeFile(path, 'import Distill\n\n-- lecture\n');
 	const { app, page, close } = await start(t, 'held', unprotected);

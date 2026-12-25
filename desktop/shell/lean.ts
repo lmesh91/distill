@@ -1,6 +1,8 @@
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { delimiter, isAbsolute, join } from 'node:path';
+import { promisify } from 'node:util';
 import {
 	startLeanServer,
 	type LeanCommand,
@@ -8,6 +10,7 @@ import {
 	type LeanServerCallbacks
 } from '../../relay/leanServer.ts';
 import { sandboxArgs } from '../../src/lib/server/leanSandbox.ts';
+import { memoryOfAll, memoryOption, type Limits } from './limits.ts';
 
 /** Lean and Distill's Lean package, as `scripts/stage-lean.ts` lays them out. */
 export interface LeanInstall {
@@ -28,7 +31,8 @@ export const PLUGIN = {
 export type Confinement = (
 	install: LeanInstall,
 	scratch: string,
-	args: (packages: string) => string[]
+	args: (packages: string) => string[],
+	limits?: Limits
 ) => LeanCommand | undefined;
 
 const TIME_ZONE = '/etc/localtime';
@@ -96,10 +100,49 @@ const seatbelt: Confinement = (install, scratch, args) => ({
 	env: environment(install, scratch)
 });
 
-/** Windows has no command that does this. */
+/** Windows has no command for this, so Distill brings one: `confine/confine.c`. */
+export const confineProgram = ({ toolchain }: Pick<LeanInstall, 'toolchain'>) =>
+	join(toolchain, '../confine.exe');
+
+const appContainer: Confinement = (install, scratch, args, limits) => {
+	const command = confineProgram(install);
+	if (!existsSync(command)) return undefined;
+	return {
+		command,
+		args: [
+			['run', '--write', scratch],
+			limits ? ['--memory', String(memoryOfAll(limits))] : [],
+			['--', leanOf(install)],
+			args(install.packages)
+		].flat(),
+		cwd: scratch,
+		env: environment(install, scratch)
+	};
+};
+
 const CONFINEMENTS: Partial<Record<NodeJS.Platform, Confinement>> = {
 	linux: bubblewrap,
-	darwin: seatbelt
+	darwin: seatbelt,
+	win32: appContainer
+};
+
+/**
+ * What a sandbox needs before Lean can run in it. On Windows every file says who may read it, so Lean's files have to
+ * name the sandbox. That takes a while, and is done once. `again` does it in any case: an update may have brought files
+ * that do not say it.
+ */
+const PREPARATIONS: Partial<
+	Record<NodeJS.Platform, (install: LeanInstall, again: boolean) => Promise<unknown>>
+> = {
+	async win32(install, again) {
+		const command = confineProgram(install);
+		if (!existsSync(command)) return;
+		const folders = [install.toolchain, install.packages];
+		await promisify(execFile)(command, ['allow', ...(again ? ['--again'] : []), ...folders], {
+			windowsHide: true,
+			timeout: 300_000
+		});
+	}
 };
 
 const leanOf = ({ toolchain }: LeanInstall) =>
@@ -180,17 +223,30 @@ async function whatLeanSays(
  */
 export async function findConfinement(
 	install: LeanInstall,
-	{ confinement = CONFINEMENTS[process.platform], timeout = 20_000 } = {}
+	{
+		confinement = CONFINEMENTS[process.platform],
+		prepare = PREPARATIONS[process.platform],
+		timeout = 20_000
+	} = {}
 ): Promise<Confinement | 'none' | 'unknown'> {
 	if (!confinement) return 'none';
 	const folder = await mkdtemp(join(install.work, 'outside-'));
 	const [secret, escaped] = [join(folder, 'secret'), join(folder, 'escaped')];
 	try {
 		await writeFile(secret, '');
-		const said = await whatLeanSays(install, confinement, attempt(secret, escaped), timeout);
-		if (said === 'slow') return 'unknown';
-		const isRefused = said?.length === 1 && said[0] === 'read false, wrote false';
-		return isRefused && !existsSync(escaped) ? confinement : 'none';
+		for (const again of prepare ? [false, true] : [false]) {
+			await prepare?.(install, again);
+			const said = await whatLeanSays(install, confinement, attempt(secret, escaped), timeout);
+			if (said === 'slow') return 'unknown';
+			const isRefused = said?.length === 1 && said[0] === 'read false, wrote false';
+			if (isRefused && !existsSync(escaped)) return confinement;
+			// It has got out. Otherwise Lean may have missed something that it needs.
+			if (existsSync(escaped) || said?.some((text) => text.includes('true'))) return 'none';
+		}
+		return 'none';
+	} catch (error) {
+		console.error('The sandbox for Lean cannot be set up', error);
+		return 'none';
 	} finally {
 		await discard(folder);
 	}
@@ -201,12 +257,13 @@ export async function startLean(
 	install: LeanInstall,
 	confinement: Confinement | undefined,
 	{ onmessage, onend, onoutput }: LeanServerCallbacks,
-	options: string[] = []
+	limits?: Limits
 ): Promise<LeanServer | undefined> {
 	const scratch = await mkdtemp(join(await realpath(install.work), 'server-'));
-	const args = (packages: string) => ['--server', ...options, `--plugin=${join(packages, PLUGIN)}`];
+	const args = (packages: string) =>
+		['--server', limits ? memoryOption(limits) : [], `--plugin=${join(packages, PLUGIN)}`].flat();
 	const command = confinement
-		? confinement(install, scratch, args)
+		? confinement(install, scratch, args, limits)
 		: {
 				command: leanOf(install),
 				args: args(install.packages),
