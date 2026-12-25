@@ -67,7 +67,9 @@ run_cmd below header do
     let errors ← ask lines
     if errors.any fun e => (e.splitOn "recursion").length > 1 then throwError "{errors}"
   -- With an empty type, there is only one set of its elements.
-  for lines in [["Then there are sets A, B and C such that A ∩ B = A ∩ C and B ≠ C."], ["Let Q be a proposition.", "Then if for all sets A, A = A, then Q."]] do
+  for lines in [["Then there are sets A, B and C such that A ∩ B = A ∩ C and B ≠ C."], ["Let Q be a proposition.", "Then if for all sets A, A = A, then Q."],
+      ["Then it is not the case that for all sets A, A = ∅."],
+      ["Let P be a proposition.", "Then if P, then there is a set A such that A = A."]] do
     let errors ← ask lines
     unless errors.any fun e => (e.splitOn "what the sets in it are sets of").length > 1 do throwError "{lines}: {errors}"
   let errors ← ask ["Let A = A ∪ A.", "Then A = A."]
@@ -133,6 +135,10 @@ run_cmd do
   isTrue "  Then for every integer n, there is a set A such that n ∈ A." "example : ∀ n : Int, ∃ A : Set Int, n ∈ A := t"
   isTrue "  Let A be a set of integers.\n  Then there is a set B such that A ⊆ B." "example : ∀ A : Set Int, ∃ B : Set Int, A ⊆ B := @t"
   isTrue "  Let A be a set of integers.\n  Then if for all sets B, A ⊆ B, then A = ∅." "example : ∀ A : Set Int, (∀ B : Set Int, A ⊆ B) → A = ∅ := @t"
+  -- Sets of elements of any type, if that is what the sentence says
+  isTrue "  Let P be a proposition.\n  Then if P, then for every set A, A ⊆ A." "example : ∀ P : Prop, P → ∀ A : Set Nat, A ⊆ A := @t Nat"
+  isTrue "  Then for every set A, A ⊆ A, and for every set B, B ∪ B = B." "example : (∀ A : Set Nat, A ⊆ A) ∧ ∀ B : Set Nat, B ∪ B = B := @t Nat"
+  isTrue "  Let P be a proposition.\n  Then P or for all sets A and B, A ∪ B = B ∪ A." "example : ∀ P : Prop, P ∨ ∀ A B : Set Nat, A ∪ B = B ∪ A := @t Nat"
   -- Relations on a set
   isTrue "  Let X be a set.\n  Let R be a relation on X.\n  Suppose that for all x, y ∈ X, if x R y, then y R x.\n  Then for all x, y ∈ X, if x R y, then y R x."
     "example : ∀ (X : Type) (R : X → X → Prop), (∀ x y, R x y → R y x) → ∀ x y, R x y → R y x := @t"
