@@ -14,7 +14,7 @@ open Lean Elab Command Distill Distill.Core
 
 private def errorsOf (lines : List String) : CommandElabM (List String × DocumentInspection) := do
   let src := "\n".intercalate ("open Distill Distill.English Distill.Tests.SharedNames" :: lines)
-  let cs := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
+  let cs := { Command.mkState (← getEnv) {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← IO.processCommands (Parser.mkInputContext src "shared.lean") {} cs
   let msgs := s.commandState.messages
   let errors ← (msgs.toList.filter (·.severity == .error)).mapM (·.data.toString)

@@ -33,7 +33,7 @@ private def expectEqual [BEq α] [ToString α] (what : String) (found expected :
   unless found == expected do throwError "{what}:\n{found}\ninstead of\n{expected}"
 
 run_cmd do
-  let cs := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
+  let cs := { Command.mkState (← getEnv) {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← IO.processCommands (Parser.mkInputContext source "words.lean") {} cs
   let errors ← (s.commandState.messages.toList.filter (·.severity == .error)).mapM (·.data.toString)
   expectEqual "errors" errors []

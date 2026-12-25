@@ -31,7 +31,7 @@ distill adjective Bijective \"bijective\"
 "
 
 private def rejects (name proof why : String) : CommandElabM Unit := do
-  let state := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
+  let state := { Command.mkState (← getEnv) {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← liftIO <| IO.processCommands (Parser.mkInputContext (header ++ proof) "wrong.lean") {} state
   let first := (header.splitOn "\n").length + 1
   let found ← liftIO <| s.commandState.messages.toList.filterMapM fun m => do

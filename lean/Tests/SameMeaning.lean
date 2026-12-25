@@ -43,7 +43,7 @@ run_cmd do
 /-! ## What a meaning tells apart -/
 
 private def meaningOf (source : String) : CommandElabM (Option String) := do
-  let cs := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
+  let cs := { Command.mkState (← getEnv) {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← IO.processCommands (Parser.mkInputContext (header ++ source) "meaning.lean") {} cs
   let doc ← inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
   return doc.declarations.back?.bind (·.meaning?)

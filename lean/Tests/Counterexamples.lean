@@ -23,7 +23,7 @@ private def header := "import Distill\nopen Distill Distill.Set Distill.English\
 
 private def inspect (source : String) : CommandElabM (DocumentInspection × MessageLog) := do
   let source := (source.dropPrefix "import Distill\n").toString
-  let cs := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
+  let cs := { Command.mkState (← getEnv) {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let input := Parser.mkInputContext source "document.lean"
   let checked ← IO.processCommandsIncrementally input {} cs none
   let commands := CheckedCommand.allFrom input.fileMap checked.initialSnap

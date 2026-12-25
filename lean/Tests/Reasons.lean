@@ -13,7 +13,7 @@ namespace Distill.Tests.Reasons
 
 def inspect (src : String) : CommandElabM DocumentInspection := do
   let input := Parser.mkInputContext src "reasons.lean"
-  let state := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
+  let state := { Command.mkState (← getEnv) {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← IO.processCommands input {} state
   let s := s.commandState
   if s.messages.hasErrors then

@@ -22,7 +22,7 @@ private def documents : List String := [
 
 private def inspect (src : String) : CommandElabM DocumentInspection := do
   let src := s!"open Distill Distill.Set Distill.English\nnotation \"ℕ\" => Nat\n{src}"
-  let cs := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
+  let cs := { Command.mkState (← getEnv) {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← IO.processCommands (Parser.mkInputContext src "columns.lean") {} cs
   inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
 

@@ -17,7 +17,7 @@ structure Above where
   state : Command.State
 
 def above (text : String) : CommandElabM Above := do
-  let state := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
+  let state := { Command.mkState (← getEnv) {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← liftIO <| IO.processCommands (Parser.mkInputContext text "above.lean") {} state
   let found ← liftIO <| s.commandState.messages.toList.filter (·.severity != .information) |>.mapM (·.toString)
   unless found.isEmpty do throwError "what comes above the proofs is wrong: {found}"

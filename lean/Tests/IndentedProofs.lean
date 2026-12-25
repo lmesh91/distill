@@ -105,7 +105,7 @@ open Lean Elab Command Distill.Core
 /-- The steps of the one theorem in `lines`. -/
 private def stepsOf (lines : List String) : CommandElabM (Array InteractiveStep) := do
   let src := String.intercalate "\n" ("open Distill Distill.English" :: lines)
-  let state := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
+  let state := { Command.mkState (← getEnv) {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← IO.processCommands (Parser.mkInputContext src "indented.lean") {} state
   let trees := s.commandState.infoState.trees.toArray
   let inspection ← Distill.inspectTreesWithMessages trees s.commandState.messages

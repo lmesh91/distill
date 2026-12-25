@@ -61,7 +61,7 @@ proof
     "  toy_close"
   ]
   let inputCtx := Parser.mkInputContext toyLeanSrc "toy_lean_demo.lean"
-  let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
+  let cs := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let st ← liftIO <| Elab.IO.processCommands inputCtx {} cs
   if st.commandState.messages.hasErrors then
     let errs ← liftIO <| st.commandState.messages.toList.filter (·.severity == .error) |>.mapM (·.toString)
@@ -86,7 +86,7 @@ proof
     "    We are done."
   ]
   let inputCtx2 := Parser.mkInputContext toyEngSrc "toy_eng_demo.lean"
-  let cs2 := { Command.mkState env {} {} with infoState := { enabled := true } }
+  let cs2 := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let st2 ← liftIO <| Elab.IO.processCommands inputCtx2 {} cs2
   if st2.commandState.messages.hasErrors then
     let errs ← liftIO <| st2.commandState.messages.toList.filter (·.severity == .error) |>.mapM (·.toString)

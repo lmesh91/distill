@@ -72,7 +72,7 @@ set_option Elab.async false in
   let elabAndInspect (src : String) (fname : String) : CommandElabM (Distill.Core.DocumentInspection × MessageLog) := do
     let env ← getEnv
     let inputCtx := Parser.mkInputContext src fname
-    let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let cs := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
     let s ← liftIO <| IO.processCommands inputCtx {} cs
     let insp ← liftIO <| Distill.inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
     return (insp, s.commandState.messages)
@@ -573,7 +573,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let elabAndInspect (src : String) (fname : String) : CommandElabM (DocumentInspection × MessageLog) := do
     let inputCtx := Parser.mkInputContext src fname
-    let cmdState := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let cmdState := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
     let s ← liftIO <| IO.processCommands inputCtx {} cmdState
     let doc ← liftIO <| Distill.inspectTrees s.commandState.infoState.trees.toArray
     return (doc, s.commandState.messages)
@@ -1086,7 +1086,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let elabAndInspect (src : String) (fname : String) : CommandElabM (DocumentInspection × MessageLog) := do
     let inputCtx := Parser.mkInputContext src fname
-    let cmdState := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let cmdState := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
     let s ← liftIO <| IO.processCommands inputCtx {} cmdState
     let doc ← liftIO <| Distill.inspectTrees s.commandState.infoState.trees.toArray
     return (doc, s.commandState.messages)
@@ -1263,7 +1263,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
   let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let elabAndInspect (src : String) (fname : String) : CommandElabM (DocumentInspection × MessageLog) := do
     let inputCtx := Parser.mkInputContext src fname
-    let cmdState := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let cmdState := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
     let s ← liftIO <| IO.processCommands inputCtx {} cmdState
     let doc ← liftIO <| Distill.inspectTrees s.commandState.infoState.trees.toArray
     return (doc, s.commandState.messages)
@@ -1393,7 +1393,7 @@ set_option Elab.async false in
   let elabAndInspect (src : String) (fname : String) : CommandElabM (Distill.Core.DocumentInspection × MessageLog) := do
     let env ← getEnv
     let inputCtx := Parser.mkInputContext src fname
-    let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let cs := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
     let s ← liftIO <| IO.processCommands inputCtx {} cs
     let insp ← liftIO <| Distill.inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
     return (insp, s.commandState.messages)
@@ -1535,7 +1535,7 @@ set_option Elab.async false in
   let elabAndInspect (src : String) (fname : String) : CommandElabM (Distill.Core.DocumentInspection × MessageLog) := do
     let env ← getEnv
     let inputCtx := Parser.mkInputContext src fname
-    let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let cs := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
     let s ← liftIO <| IO.processCommands inputCtx {} cs
     let insp ← liftIO <| Distill.inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
     return (insp, s.commandState.messages)
@@ -1769,7 +1769,7 @@ set_option Elab.async false in
   let elabAndInspect (src : String) (fname : String) : CommandElabM (Distill.Core.DocumentInspection × MessageLog × String) := do
     let env ← getEnv
     let inputCtx := Parser.mkInputContext src fname
-    let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let cs := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
     let s ← liftIO <| IO.processCommands inputCtx {} cs
     let insp ← liftIO <| Distill.inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
     let mut fullEng := ""
@@ -1926,7 +1926,7 @@ set_option Elab.async false in
   let elabAndInspect (src : String) (fname : String) : CommandElabM (Distill.Core.DocumentInspection × MessageLog × String) := do
     let env ← getEnv
     let inputCtx := Parser.mkInputContext src fname
-    let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let cs := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
     let s ← liftIO <| IO.processCommands inputCtx {} cs
     let insp ← liftIO <| Distill.inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
     let mut fullEng := ""
@@ -2512,7 +2512,7 @@ set_option Elab.async false in
   let hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
   let elabAndInspect (src : String) (fname : String) : CommandElabM (DocumentInspection × MessageLog) := do
     let inputCtx := Parser.mkInputContext src fname
-    let cmdState := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let cmdState := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
     let s ← liftIO <| IO.processCommands inputCtx {} cmdState
     let doc ← liftIO <| Distill.inspectTrees s.commandState.infoState.trees.toArray
     return (doc, s.commandState.messages)
@@ -2551,7 +2551,7 @@ set_option Elab.async false in
     "  exact hx"
   ]
   let s2f5Ctx := Parser.mkInputContext s2f5Src "s2_f5.lean"
-  let s2f5State := { Command.mkState env {} {} with infoState := { enabled := true } }
+  let s2f5State := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s2f5Res ← liftIO <| IO.processCommands s2f5Ctx {} s2f5State
   if s2f5Res.commandState.messages.hasErrors then throwError "elaboration failed"
   let s2f5Insp ← liftIO <| Distill.inspectTreesWithMessages s2f5Res.commandState.infoState.trees.toArray s2f5Res.commandState.messages
@@ -2694,7 +2694,7 @@ set_option Elab.async false in
   let elabSrc (src fileName : String) : CommandElabM (Array InfoTree × MessageLog) := do
     let env ← getEnv
     let inputCtx := Parser.mkInputContext src fileName
-    let cmdState := { Command.mkState env {} {} with infoState := { enabled := true } }
+    let cmdState := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
     let st ← liftIO <| IO.processCommands inputCtx {} cmdState
     return (st.commandState.infoState.trees.toArray, st.commandState.messages)
 

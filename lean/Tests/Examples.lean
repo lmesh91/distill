@@ -28,7 +28,7 @@ private def cases : List (String × String × String × String) := [
   ("example : 1 = 2 := sorry", "example : 1 = 2 :=", "sorry", "Proof omitted.")]
 
 private def inspect (src : String) : CommandElabM DocumentInspection := do
-  let cs := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
+  let cs := { Command.mkState (← getEnv) {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← IO.processCommands (Parser.mkInputContext src "examples.lean") {} cs
   inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
 

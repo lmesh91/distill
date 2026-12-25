@@ -20,7 +20,7 @@ private structure Outcome where
 
 private def run (src : String) (opened := "Distill Distill.English") : CommandElabM Outcome := do
   let input := Parser.mkInputContext s!"open {opened} set_option linter.unusedVariables false\n{src}" "moves.lean"
-  let start := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
+  let start := { Command.mkState (← getEnv) {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s := (← IO.processCommands input {} start).commandState
   let problems ← s.messages.toList.filter (·.severity != .information) |>.mapM fun m =>
     return (m.pos.line - 1, (← m.data.toString).trimAscii.toString)

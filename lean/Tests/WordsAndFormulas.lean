@@ -19,7 +19,7 @@ private structure Outcome where
   errors : List (Nat × String)
 
 private def run (env : Environment) (src : String) : IO Outcome := do
-  let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
+  let cs := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← IO.processCommands (Parser.mkInputContext src "words.lean") {} cs
   let state := s.commandState
   let errors ← (state.messages.toList.filter (·.severity == .error)).mapM fun m => do

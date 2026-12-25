@@ -12,7 +12,7 @@ namespace Distill.Tests.LeanDetails
 open Lean Meta Elab Command Distill Distill.Core
 
 private def run (src : String) : CommandElabM (Environment × DocumentInspection × List String) := do
-  let cs := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
+  let cs := { Command.mkState (← getEnv) {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← IO.processCommands (Parser.mkInputContext ("open Distill Distill.Set Distill.English\nnamespace Foo\n" ++ src) "details.lean") {} cs
   let errors ← (s.commandState.messages.toList.filter (·.severity == .error)).mapM (·.toString)
   return (s.commandState.env, ← inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages, errors)

@@ -151,7 +151,7 @@ def auditSource (env : Environment) (src : String) (fileName : String) :
   let bodyLines := (src.splitOn "\n").filter fun l => !(l.trimAscii.toString.startsWith "import ")
   let cleanSrc := String.intercalate "\n" bodyLines
   let inputCtx := Parser.mkInputContext cleanSrc fileName
-  let cmdState := { Command.mkState env {} {} with infoState := { enabled := true } }
+  let cmdState := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← IO.processCommands inputCtx {} cmdState
   let trees := s.commandState.infoState.trees.toArray
   let errLines : Array Nat := s.commandState.messages.toList.filter (·.severity == .error) |>.map (·.pos.line) |>.toArray

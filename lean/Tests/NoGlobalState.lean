@@ -123,7 +123,7 @@ private def sourceModeToString : StepSourceMode → String
 private def elabAndExtract (env : Environment) (src : String) (targetDecl : String) :
     IO ProofSnapshot := do
   let inputCtx := Parser.mkInputContext src "NoGlobalState.behavioral"
-  let cmdState := { Command.mkState env {} {} with infoState := { enabled := true } }
+  let cmdState := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← IO.processCommands inputCtx {} cmdState
   let trees := s.commandState.infoState.trees.toArray
   let mut foundDecl? : Option ExtractedDecl := none

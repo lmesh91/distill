@@ -21,7 +21,7 @@ open Lean Elab Command Distill Distill.Core
 private def elabAndInspect (env : Environment) (src fileName : String) :
     IO (DocumentInspection × MessageLog) := do
   let inputCtx := Parser.mkInputContext src fileName
-  let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
+  let cs := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← IO.processCommands inputCtx {} cs
   for m in s.commandState.messages.toList do
     let txt ← m.data.toString

@@ -59,16 +59,15 @@ where
 
 /-- What Lean finds for `type` without these instances. -/
 private def foundWithout? (names : Array Name) (vars : Array FVarId) (type : Expr) : MetaM (Option Expr) := do
-  let env ← getEnv
   let cache := (← getThe Meta.State).cache
-  try
-    setEnv <| instanceExtension.modifyState env fun s => { s with erased := names.foldl (·.insert ·) s.erased }
+  -- While Lean checks a proof on the side, only this can change what is known of instances.
+  try withoutModifyingEnv do
+    setEnv <| instanceExtension.modifyState (← getEnv) fun s => { s with erased := names.foldl (·.insert ·) s.erased }
     modifyThe Meta.State ({ · with cache := {} })
     withTheReader Meta.Context (fun c => { c with localInstances := c.localInstances.filter fun i => !vars.contains i.fvar.fvarId! }) do
       let .some found ← trySynthInstance type | return none
       return some (← instantiateMVars found)
   finally
-    setEnv env
     modifyThe Meta.State ({ · with cache })
 
 /-- The name of an instance that a reader does not expect. -/

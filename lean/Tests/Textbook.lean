@@ -16,7 +16,7 @@ private def header := "import Distill\nopen Distill Distill.Set Distill.English\
 /-- The errors and the warnings of a file. -/
 private def problemsOf (source : String) : CommandElabM (List String) := do
   let input := Parser.mkInputContext ((header ++ source).dropPrefix "import Distill\n").toString "textbook.lean"
-  let state := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
+  let state := { Command.mkState (← getEnv) {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← IO.processCommands input {} state
   s.commandState.messages.toList.filterMapM fun m => do
     if m.severity == .information then return none

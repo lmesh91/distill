@@ -20,7 +20,7 @@ private structure Outcome where
 
 private def run (env : Environment) (lines : List String) : IO Outcome := do
   let src := String.intercalate "\n" ("open Distill Distill.English" :: lines)
-  let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
+  let cs := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← IO.processCommands (Parser.mkInputContext src "unfinished.lean") {} cs
   let msgs := s.commandState.messages
   let ofSeverity (sev : MessageSeverity) := (msgs.toList.filter (·.severity == sev)).mapM fun m => do

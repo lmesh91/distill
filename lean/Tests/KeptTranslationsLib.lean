@@ -21,7 +21,7 @@ structure Version where
 private def advance (env : Environment) (source : String) (old? : Option Version := none) :
     IO Version := do
   let input := Parser.mkInputContext source "edited.lean"
-  let state := { Command.mkState env {} {} with infoState := { enabled := true } }
+  let state := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let lean ← IO.processCommandsIncrementally input {} state (old?.map (·.lean))
   let commands := CheckedCommand.allFrom input.fileMap lean.initialSnap
   let base : TranslatedDocument := (old?.map (·.document)).getD {}

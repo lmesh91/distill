@@ -76,7 +76,7 @@ example (A B C D : Set α) (h1 : A ⊆ C) (h2 : B ⊆ D) : A ∩ B ⊆ C ∩ D :
     "theorem unavail_detail_check : True := by\n" ++
     "  emit_unavail_detail_test\n"
   let inputCtx := Parser.mkInputContext src "NoHiddenReasoning.unavail"
-  let cmdState := { Command.mkState env {} {} with infoState := { enabled := true } }
+  let cmdState := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← liftIO <| IO.processCommands inputCtx {} cmdState
   let mut foundUnavail := false
   for t in s.commandState.infoState.trees.toArray do

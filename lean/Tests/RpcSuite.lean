@@ -145,7 +145,7 @@ open Lean Elab Command Frontend in
   ]
   let env ← getEnv
   let inputCtx := Lean.Parser.mkInputContext guideSrc "syntax_guide_examples.lean"
-  let cs := { Command.mkState env {} {} with infoState := { enabled := true } }
+  let cs := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← liftM <| IO.processCommands inputCtx {} cs
   let guideErrs ← s.commandState.messages.toList.filter (·.severity == .error) |>.mapM (·.toString)
   let guideWarns ← s.commandState.messages.toList.filter (·.severity == .warning) |>.mapM (·.toString)
@@ -167,7 +167,7 @@ open Lean Elab Command Frontend in
     "  exact hx"
   ]
   let mCtx := Lean.Parser.mkInputContext mixedSrc "p7_per_decl_status.lean"
-  let mCs := { Command.mkState env {} {} with infoState := { enabled := true } }
+  let mCs := { Command.mkState env {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let ms ← liftM <| IO.processCommands mCtx {} mCs
   let mInsp ← liftM <| Distill.inspectTreesWithMessages ms.commandState.infoState.trees.toArray ms.commandState.messages
   let some dOk := mInsp.declarations.find? (·.declName == "p7_ok")
