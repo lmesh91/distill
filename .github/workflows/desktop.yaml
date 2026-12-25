@@ -1,7 +1,8 @@
 name: Desktop packages
 
-# Makes the packages of the desktop app on each system, and tests the packed app there. Nothing is published: the
-# packages are kept with the run. The job `desktop` in `ci.yaml` tests the app on every push.
+# Makes the packages of the desktop app on each system, and tests the packed app there. A package is only kept with the
+# run if its tests have run on its own system and passed. Nothing is published.
+# The job `desktop` in `ci.yaml` tests the app on every push.
 on:
   workflow_dispatch:
   push:
@@ -14,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-x64, os: ubuntu-24.04, app: linux-unpacked/distill }
+          - { name: linux-x64, os: ubuntu-24.04, app: /opt/Distill/distill }
           - { name: mac-arm64, os: macos-15, app: mac-arm64/Distill.app/Contents/MacOS/Distill }
           - { name: mac-x64, os: macos-15-intel, app: mac/Distill.app/Contents/MacOS/Distill }
           - { name: windows-x64, os: windows-2025, app: win-unpacked/Distill.exe }
@@ -89,21 +90,37 @@ jobs:
           find "$app/Contents/Resources/lean" \( -name lean -o -name '*.dylib' \) -type f -print0 |
             xargs -0 -n 1 codesign --verify --strict --verbose=2
 
-      - name: Allow the sandboxes of the app and of Lean
+      # As a person would, so that the package brings what the app needs, such as Bubblewrap.
+      - name: Install the package
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update && sudo apt-get install -y bubblewrap xvfb
-          # Ubuntu refuses these namespaces to programs that no package has registered, such as the unpacked app.
+          sudo apt-get update && sudo apt-get install -y xvfb
+          sudo apt-get install -y --install-recommends ./desktop/dist/packages/*.deb
+          # Ubuntu restricts what Lean's protection needs. Whether it works in spite of that is seen below, and here it
+          # has to work.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      - name: Test the packed app
+      - name: Test the package
         working-directory: desktop
         env:
-          DISTILL_APP: ${{ github.workspace }}/desktop/dist/packages/${{ matrix.app }}
+          DISTILL_APP: ${{ runner.os == 'Linux' && matrix.app || format('{0}/desktop/dist/packages/{1}', github.workspace, matrix.app) }}
           SCREENSHOTS: ${{ runner.temp }}/screenshots
         run: |
           mkdir -p "$SCREENSHOTS"
-          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm test; else npm test; fi
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm run test:package; else npm run test:package; fi
+
+      # The app has to start and check a proof on Ubuntu as it comes. The picture shows whether Lean is protected there.
+      - name: Start the app on an Ubuntu that nobody has changed
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        env:
+          DISTILL_APP: ${{ matrix.app }}
+          SCREENSHOTS: ${{ runner.temp }}/screenshots/as-it-comes
+          CI: ''
+        run: |
+          mkdir -p "$SCREENSHOTS"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          xvfb-run -a node --test --test-name-pattern='someone writes|with a sandbox' e2e/app.ts
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -112,12 +129,20 @@ jobs:
           path: ${{ runner.temp }}/screenshots
           if-no-files-found: ignore
 
-      - uses: actions/upload-artifact@v4
+      - name: See that the package was tested
+        run: cat desktop/dist/packages/tested-*.txt
+
+      # Only after every step before this one, and with the list of what has been tested on this system.
+      - name: Offer the package
+        if: success()
+        uses: actions/upload-artifact@v4
         with:
           name: Distill-${{ matrix.name }}
           # They are compressed already.
           compression-level: 0
+          if-no-files-found: error
           path: |
+            desktop/dist/packages/tested-*.txt
             desktop/dist/packages/*.deb
             desktop/dist/packages/*.dmg
             desktop/dist/packages/*.zip
