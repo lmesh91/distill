@@ -48,11 +48,15 @@ def mentionsGuessed (e : Lean.Expr) : Bool :=
   (e.find? fun | .const c _ => guessedNumbers.any (·.1 == c) | _ => false).isSome
 
 open Lean Meta in
-/-- Do something with `SomeNumber` wherever Lean would choose a kind of number by itself. -/
+/-- Do something with `SomeNumber` wherever Lean would choose a kind of number by itself. It is chosen exactly when Lean would do that, and
+not earlier: in `{n, 1}` with an integer `n`, that these are elements of one set comes first, and then the 1 is an integer. -/
 def withSomeNumber [Monad m] [MonadEnv m] [MonadFinally m] (act : m α) : m α := withoutModifyingEnv do
   for (className, instanceName) in [(``OfNat, ``SomeNumber.ofNat), (``Neg, ``SomeNumber.neg),
       (``OfScientific, ``SomeNumber.ofScientific)] do
-    modifyEnv (defaultInstanceExtension.addEntry · { className, instanceName, priority := 100000 })
+    modifyEnv fun env =>
+      let known := (defaultInstanceExtension.getState env).defaultInstances.getD className []
+      let priority := known.foldl (init := 0) fun most (_, p) => max most p
+      defaultInstanceExtension.addEntry env { className, instanceName, priority := priority + 1 }
   act
 
 end Distill.Core
