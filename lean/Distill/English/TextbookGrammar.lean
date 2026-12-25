@@ -95,6 +95,13 @@ scoped syntax (name := tbSet)
   sepBy1(distill_given, ", ", (atomic(", " &"and ") <|> ", " <|> &"and "))
   &"such " &"that " (tbForAll)? ":" distill_law+ : distill_textbook
 
+/-- "A commutative ring is a ring R such that for all a, b ∈ R:" and "A field is a commutative ring K that is also a division ring." -/
+scoped syntax (name := tbIs)
+  atomic((&"A " <|> &"An ") (notFollowedBy(&"is ") distill_defined_word)+ &"is " (&"an " <|> &"a ") notFollowedBy(&"set ") nounParser ident)
+  (&"that " &"is " &"also " sepBy1((&"an " <|> &"a ") nounParser, ", ", (atomic(", " &"and ") <|> ", " <|> &"and ")))?
+  (&"with " sepBy1(distill_given, ", ", (atomic(", " &"and ") <|> ", " <|> &"and ")))?
+  (distillPeriod <|> (&"such " &"that " (tbForAll)? ":" distill_law+)) : distill_textbook
+
 /-- "An interval consists of integers a and b such that a ≤ b." -/
 scoped syntax (name := tbConsists)
   atomic((&"A " <|> &"An ") (notFollowedBy(&"consists ") distill_defined_word)+ &"consists " &"of ")

@@ -244,6 +244,38 @@ private def elabSet (stx body : Syntax) (preface : Preface) : CommandElabM Unit 
   let name := preface.name?.getD (nameOfWords (extractTitlePhrase stx[2]))
   declareMembers stx preface s!"class {name} ({set.getId} : Type u){shape} where" (g.members ++ laws) othersBefore
 
+/-- "A commutative ring is a ring R such that for all a, b ∈ R:" and "A field is a commutative ring K that is also a division ring." -/
+private def elabIs (stx body : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
+  if let some (name, _) := preface.operations? then throwErrorAt name "the definition below begins with something that has its operations already"
+  let set : Ident := ⟨body[5]⟩
+  recordUse set
+  let setBinder ← `(bracketedBinder| ($set : Type _))
+  let nouns := #[body[4]] ++ (if body[6].getNumArgs == 0 then #[] else body[6][3].getSepArgs.map (·[1]))
+  -- What each of these words says about the set
+  let classes ← nouns.mapM fun noun => runTermElabM fun _ => Term.elabBinders #[setBinder] fun _ => do
+    unless (conceptsOf (← getEnv) noun[0]).any (·.sense == .ofType) do
+      throwErrorAt noun "'{wordsOf noun[0]}' is no kind of set with a structure, such as 'group'"
+    keep (← Term.withoutErrToSorry <| Term.elabType (says noun[0] #[set]))
+  let mut g : Given := { classes }
+  if body[7].getNumArgs > 0 then for given in body[7][1].getSepArgs do g ← readGiven set setBinder g given
+  let claims? := if body[8].getNumArgs > 2 then some body[8] else none
+  -- Two of them can both have an addition. In Lean they are one only in the class that is being made, so a law could be about either.
+  if nouns.size > 1 && (claims?.isSome || g.classes.size > nouns.size) then
+    throwErrorAt nouns[1]! "with laws or operations after it, only one kind of structure can be named here. Define what is both of them first"
+  let letters ← match claims? with | some said => lettersOf set said[2] | none => pure #[]
+  let distinct := (g.members.filter fun m => m.name.toString.startsWith "distinct").size
+  let named := lawNames preface
+  let laws ← match claims? with
+    | some said => readLaws (← g.binders setBinder) set letters (named.extract distinct) said[4].getArgs
+    | none => pure #[]
+  let parents ← g.classes.mapM (textOf ·)
+  let name := preface.name?.getD (nameOfWords (extractTitlePhrase stx[2]))
+  -- What it begins with has a `law1`, too. An author does not see these names, and nobody has to choose them.
+  let own (m : Member) : Member := { m with name := .mkSimple (name.toString.decapitalize ++ m.name.toString.capitalize) }
+  let laws := if named.isEmpty then laws.map own else laws
+  if named.isEmpty then g := { g with members := g.members.map fun m => if m.name.toString.startsWith "distinct" then own m else m }
+  declareMembers stx preface s!"class {name} ({set.getId} : Type u) extends {", ".intercalate parents.toList} where" (g.members ++ laws)
+
 /-- "An interval consists of integers a and b such that a ≤ b." -/
 private def elabConsists (stx body : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
   let mut objects : Array Binder := #[]
@@ -339,6 +371,7 @@ private def elabTextbook (stx : Syntax) (preface : Preface) : CommandElabM Unit 
   if let some line := stx[3].getArgs[0]? then
     throwErrorAt line "a definition like this cannot depend on anything yet, so there is nothing to do with this line"
   if body.isOfKind ``tbSet then elabSet stx body preface
+  else if body.isOfKind ``tbIs then elabIs stx body preface
   else if body.isOfKind ``tbConsists then elabConsists stx body preface
   else if body.isOfKind ``tbRules then elabRules stx body preface
   else throwUnsupportedSyntax

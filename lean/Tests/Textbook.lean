@@ -236,6 +236,30 @@ private def fromLean : List (String × String) := [
 "distill def boolean
   A boolean is a set R with binary operations + and * and distinct elements 0 and 1 such that for all a ∈ R:
   - a * a = a."),
+  -- As Mathlib builds a field. What it begins with has words, or its name is one.
+  ("class Ring (R : Type u) extends Add R, Mul R, Zero R, One R where
+  add_comm : ∀ a b : R, a + b = b + a
+class CommRing (R : Type u) extends Ring R where
+  mul_comm : ∀ a b : R, a * b = b * a",
+"distill def comm ring
+  A comm ring is a ring R such that for all a, b ∈ R:
+  - a * b = b * a."),
+  ("class Ring (R : Type u) extends Add R, Mul R, Zero R, One R where
+  add_comm : ∀ a b : R, a + b = b + a
+class DivisionRing (K : Type u) extends Ring K, Inv K where
+  mul_inv : ∀ a : K, a ≠ 0 → a * a⁻¹ = 1",
+"distill def division ring
+  A division ring is a ring K with a unary operation ⁻¹ such that for all a ∈ K:
+  - If a ≠ 0, then a * a⁻¹ = 1."),
+  ("class Ring (R : Type u) extends Add R, Mul R, Zero R, One R where
+  add_comm : ∀ a b : R, a + b = b + a
+class CommRing (R : Type u) extends Ring R where
+  mul_comm : ∀ a b : R, a * b = b * a
+class DivisionRing (K : Type u) extends Ring K, Inv K where
+  mul_inv : ∀ a : K, a ≠ 0 → a * a⁻¹ = 1
+class Field (K : Type u) extends CommRing K, DivisionRing K",
+"distill def field
+  A field is a comm ring K that is also a division ring."),
   ("structure Interval where\n  lo : Int\n  hi : Int\n  ordered : lo ≤ hi",
     "distill def interval\n  An interval consists of integers lo and hi such that lo ≤ hi."),
   ("structure Point where\n  x : Int\n  n : Nat", "distill def point\n  A point consists of an integer x and a natural number n."),
@@ -251,7 +275,7 @@ run_cmd do
   let mut wrong := #[]
   for (lean, expected) in fromLean do
     let doc ← Reasons.inspect s!"open Distill\n{lean}"
-    let some d := doc.declarations[0]? | throwError "nothing to say about {lean}"
+    let some d := doc.declarations.back? | throwError "nothing to say about {lean}"
     let english := d.fullEnglish?.getD ""
     let isExact := d.englishHeader?.any (· matches .exact ..)
     if english != expected || !isExact then wrong := wrong.push s!"{lean}\n\nis said as\n\n{english}\n({if isExact then "the same" else "not the same"})"

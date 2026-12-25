@@ -140,6 +140,68 @@ private def saySet? (ind : InductiveVal) (operations? : Option OperationClass) :
       return some { title, lines := #[("  ", first)] ++ said, names := laws.map (toString ·.1)
                     before := ← before.mapM fun x => return s!"[{← ppExpr (← inferType x)}]" }
 
+/-- What a class gives, in groups of the same kind: "binary operations + and *", "an element 0" -/
+private def sayGiven (operations : Array (String × Array String)) : List String :=
+  operations.toList.map fun (kind, symbols) => match symbols.size, kind with
+    | 1, "element" => s!"an element {symbols[0]!}"
+    | 1, _ => s!"a {kind} {symbols[0]!}"
+    | _, _ => s!"{kind}s {list symbols.toList}"
+
+/-- "A field is a commutative ring K that is also a division ring.", for a class that begins with others that have words -/
+private def sayIs? (ind : InductiveVal) : MetaM (Option TextbookText) := do
+  let env ← getEnv
+  let parents := (getStructureParentInfo env ind.name).map (·.structName)
+  unless isClass env ind.name && ind.numParams == 1 && !parents.isEmpty do return none
+  let inherited (field : Name) : Bool := parents.any fun p => p.getString! == field.toString.drop 2 || (findField? env p field).isSome
+  let own := (getStructureFields env ind.name).filter fun f => !inherited f && (isSubobjectField? env ind.name f).isNone
+  forallBoundedTelescope ind.type (some 1) fun params _ => do
+    let #[K] := params | return none
+    unless (← inferType K).isSort && (← K.fvarId!.getBinderInfo).isExplicit do return none
+    withLocalDecl `inst .instImplicit (← mkAppM ind.name #[K]) fun self => do
+      let mut nouns : Array SaidConcept := #[]
+      let mut given : Array (String × Array String) := #[]
+      for p in parents do
+        let cls ← mkAppM p #[K]
+        if let some said ← conceptOf? cls [.ofType] then
+          -- What is after "with" comes after all of these.
+          unless given.isEmpty do return none
+          nouns := nouns.push said
+        else
+          let some (kind, symbol) ← symbolOf? cls (← synthInstance cls) K | return none
+          given := match given.back? with
+            | some (kind', symbols) => if kind == kind' then given.pop.push (kind, symbols.push symbol) else given.push (kind, #[symbol])
+            | none => #[(kind, #[symbol])]
+      let some first := nouns[0]? | return none
+      let mut laws : Array (Name × Array Name × Expr) := #[]
+      let mut letters : Array Name := #[]
+      for f in own do
+        if (getEffectiveDefaultFnForField? env ind.name f).isSome || (getAutoParamFnForField? env ind.name f).isSome then return none
+        let type ← inferType (← mkProjection self f)
+        unless ← isProp type do return none
+        let mut names := #[]
+        let mut rest := type
+        while rest.isForall && rest.bindingDomain! == K && rest.bindingInfo!.isExplicit do
+          names := names.push rest.bindingName!.eraseMacroScopes
+          rest := rest.bindingBody!
+        for a in names do unless letters.contains a do letters := letters.push a
+        laws := laws.push (f, names, type)
+      let set := toString (← K.fvarId!.getUserName)
+      let title := titleOf env ind.name
+      let others := nouns.toList.drop 1 |>.map fun said => withArticle said.one
+      let also : Phrase := if others.isEmpty then "" else " that is also " ++ listPhrases others
+      let withGiven : Phrase := if given.isEmpty then "" else " with " ++ listPhrases ((sayGiven given).map plain)
+      let forAll : Phrase := if letters.isEmpty then "" else
+        " for all " ++ mathPhrase s!"{", ".intercalate (letters.toList.map toString)} ∈ {set}"
+      let start := say "{A} {title} is {noun} {set}{also}{given}" [("A", articleFor title), ("title", title), ("noun", withArticle first.one),
+        ("set", mathPhrase set), ("also", also), ("given", withGiven)]
+      if laws.isEmpty then return some { title, lines := #[("  ", start ++ ".")] }
+      let said ← laws.mapM fun (_, names, type) => do
+        let rec inside (names : List Name) (type : Expr) : MetaM Phrase := match names with
+          | [] => sayLaw type #[]
+          | n :: rest => withLocalDeclD n K fun a => inside rest (type.bindingBody!.instantiate1 a)
+        return ("  ", say "- {claim}." [("claim", ← inside names.toList type)])
+      return some { title, lines := #[("  ", start ++ " such that" ++ forAll ++ ":")] ++ said, names := laws.map (toString ·.1) }
+
 /-- "An interval consists of integers a and b such that a ≤ b." -/
 private def sayRecord? (ind : InductiveVal) : MetaM (Option TextbookText) := do
   let env ← getEnv
@@ -212,6 +274,6 @@ def sayTextbook? (declName : Name) (operations? : Option OperationClass := none)
   let env ← getEnv
   let some (.inductInfo ind) := env.find? declName | return none
   if !isStructure env declName then return ← sayRules? ind
-  if isClass env declName then saySet? ind operations? else sayRecord? ind
+  if isClass env declName then (do if let some said ← saySet? ind operations? then return said else if operations?.isSome then return none else sayIs? ind) else sayRecord? ind
 
 end Distill.Informalize
