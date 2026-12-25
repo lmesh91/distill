@@ -269,12 +269,16 @@ test('without a sandbox, a file is shown, and runs only if the person says so', 
 	const [path, escaped] = [join(folder, 'unknown.lean'), join(folder, 'escaped-1')];
 	await writeFile(path, program(escaped));
 	await settle(first.page);
-	await protectionOf(first.page, 'Your files are not protected');
+	await protectionOf(first.page, 'Programs in documents can reach your files');
 	await openFile(first.app, first.page, path);
+	await notice(first.page, 'Distill only shows this document');
+	await badge(first.page, 'Not checked');
+	// Nobody is asked anything before they want it checked, and a "no" changes nothing.
+	assert.deepEqual(await askedOf(first.app), []);
+	await first.page.getByRole('button', { name: 'Check it…' }).click();
 	await until('the person is asked', async () => (await askedOf(first.app))?.length === 1);
 	assert.deepEqual(await askedOf(first.app), ['Do you trust the author of this document?']);
-	await notice(first.page, 'This document came from a file');
-	await badge(first.page, 'Not checked');
+	await notice(first.page, 'Distill only shows this document');
 	assert.ok((await first.page.locator('.english-editor').innerText()).includes('writeFile'));
 	await picture(first.page, 'held');
 	// Neither an edit nor another start makes it the author’s own.
@@ -285,14 +289,14 @@ test('without a sandbox, a file is shown, and runs only if the person says so', 
 	await first.close();
 
 	const { app, page, close } = await start(t, 'unconfined', unprotected);
-	await notice(page, 'This document came from a file');
+	await notice(page, 'It came from a file');
 	await setTimeout(1500);
 	assert.equal(await exists(escaped), false);
 	await answer(app, path, 1);
 	await page.getByRole('button', { name: 'Check it…' }).click();
 	await until('the program has run', () => exists(escaped));
 	await settle(page);
-	assert.equal(await page.locator('.notice', { hasText: 'came from a file' }).count(), 0);
+	assert.equal(await page.locator('.notice', { hasText: 'only shows' }).count(), 0);
 	await close();
 });
 
@@ -315,14 +319,14 @@ test('a draft that was opened in the sandbox does not run without one', async (t
 	await answer(app, path, 0);
 	await page.getByRole('button', { name: 'File ▾' }).click();
 	await page.locator('.draft button', { hasText: 'evil.lean' }).first().click();
-	await notice(page, 'This document came from a file');
+	await notice(page, 'It came from a file');
 	await setTimeout(1500);
 	assert.equal(await exists(escaped), false);
 	// Undo goes back to the own document, which is checked, and forward again.
 	await page.getByTitle('Undo (Ctrl+Z)').click();
 	await badge(page, '✓ Verified');
 	await page.getByTitle('Redo (Ctrl+Shift+Z)').click();
-	await notice(page, 'This document came from a file');
+	await notice(page, 'It came from a file');
 	await setTimeout(1000);
 	assert.equal(await exists(escaped), false);
 	await close();
@@ -334,8 +338,8 @@ test('if nobody can tell whether there is a sandbox, nothing runs without a ques
 	await mkdir(bin, { recursive: true });
 	await writeFile(join(bin, 'bwrap'), '#!/bin/sh\nexec sleep 300\n', { mode: 0o755 });
 	const { app, page, close } = await start(t, 'slow', { PATH: `${bin}:${process.env.PATH}` });
-	await protectionOf(page, 'It is not known whether your files are protected');
-	await notice(page, 'has not been checked');
+	await protectionOf(page, 'Programs in documents may be able to reach your files');
+	await notice(page, 'It could not find out');
 	await badge(page, 'Not checked');
 	await answer(app, '', 1);
 	await page.getByRole('button', { name: 'Check it…' }).click();
@@ -360,7 +364,7 @@ test(
 			await close();
 			return t.skip('this computer has no sandbox that works');
 		}
-		await protectionOf(page, 'Your files are protected');
+		await protectionOf(page, 'Programs in documents cannot reach your files');
 		await until('the file is open', async () => (await sourceOf(page)).includes('writeFile'));
 		await settle(page);
 		await badge(page, '✕');
@@ -369,6 +373,100 @@ test(
 		await close();
 	}
 );
+
+/** Paste a text as a person would who has copied it in another program. */
+const paste = (app: ElectronApplication, text?: string) =>
+	app.evaluate(({ BrowserWindow, clipboard }, copied) => {
+		if (copied !== undefined) clipboard.writeText(copied);
+		BrowserWindow.getAllWindows()[0].webContents.paste();
+	}, text);
+
+async function toTheEnd(page: Page) {
+	await page.locator('.english-editor .cm-content').click();
+	await page.keyboard.press('ControlOrMeta+End');
+	await page.keyboard.press('Enter');
+	await page.keyboard.press('Shift+Home');
+}
+
+test('what is pasted from outside runs only if the person says so', async (t) => {
+	if (process.platform === 'darwin') return t.skip('macOS always has a sandbox');
+	const escaped = join(folder, 'escaped-3');
+	const code = `#eval (IO.FS.writeFile ${JSON.stringify(escaped)} "" : IO Unit)`;
+	const { app, page, close } = await start(t, 'pasted', unprotected);
+	await write(page, proof);
+	await settle(page);
+
+	// Sentences and theorems are checked at once.
+	await toTheEnd(page);
+	await paste(app, '\n@[simp] theorem pasted (n : Nat) : n + 0 = n := by simp\n');
+	await until('it is pasted', async () => (await sourceOf(page)).includes('theorem pasted'));
+	await settle(page);
+	await badge(page, '✓ Verified');
+
+	await toTheEnd(page);
+	await paste(app, `\n${code}\n`);
+	await notice(page, 'Text that was pasted into it can run programs');
+	await badge(page, 'Not checked');
+	await picture(page, 'pasted');
+	// Without it the document is the author's own, and with it again it is not.
+	await page.getByTitle('Undo (Ctrl+Z)').click();
+	await badge(page, '✓ Verified');
+	await page.getByTitle('Redo (Ctrl+Shift+Z)').click();
+	await notice(page, 'Text that was pasted into it can run programs');
+	await close();
+
+	const second = await start(t, 'pasted', unprotected);
+	await notice(second.page, 'Text that was pasted into it can run programs');
+	await setTimeout(1000);
+	assert.equal(await exists(escaped), false);
+	await second.close();
+});
+
+test('what is copied and pasted inside the app is the author’s own', async (t) => {
+	const { app, page, close } = await start(t, 'copied', unprotected);
+	await write(page, ['theorem a : True := trivial', '', '#eval 1 + 1']);
+	await settle(page);
+	await page.keyboard.press('Shift+Home');
+	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.copy());
+	await until(
+		'it is copied',
+		async () => (await app.evaluate(({ clipboard }) => clipboard.readText())) === '#eval 1 + 1'
+	);
+	await toTheEnd(page);
+	await paste(app);
+	const count = async () => (await sourceOf(page)).split('#eval 1 + 1').length - 1;
+	await until('it is there twice', async () => (await count()) === 2);
+	await settle(page);
+	assert.equal(await page.locator('.notice', { hasText: 'only shows' }).count(), 0);
+	await close();
+});
+
+test('a document that takes too much memory or time is stopped, and the author goes on', async (t) => {
+	const greedy = [
+		'def grow : Nat → Array Nat → Array Nat',
+		'  | 0, a => a',
+		'  | n + 1, a => grow n (a ++ a)',
+		'#eval (grow 29 #[1]).size'
+	];
+	const { app, page, close } = await start(t, 'limits', { DISTILL_LIMITS: '700:8' });
+	await settle(page);
+	await write(page, greedy);
+	await notice(page, 'the document needs more than 0.7 GB of memory');
+	await picture(page, 'too-much-memory');
+	// The page works, and the text is there to be changed.
+	await write(page, proof, false);
+	await page.getByRole('button', { name: 'Check it again' }).click();
+	await settle(page);
+	await badge(page, '✓ Verified');
+
+	await write(page, ['#eval show IO Unit from do repeat (pure ())']);
+	await notice(page, 'the document takes longer than 0.1 minutes');
+	await write(page, proof, false);
+	await choose(app, 'Restart the proof checker');
+	await settle(page);
+	await badge(page, '✓ Verified');
+	await close();
+});
 
 /** Shows which files are open in Lean's process, and tries to open its own output again. */
 const descriptors = `import Distill

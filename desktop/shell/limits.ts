@@ -9,7 +9,7 @@ const megabyte = 1024 * 1024;
 const library = 1700;
 
 export interface Limits {
-	/** Megabytes that one process of Lean may take for a document. */
+	/** Megabytes that Lean may take for the documents of the editor, in all of its processes. */
 	memory: number;
 	/** Seconds that Lean may take for one text. */
 	time: number;
@@ -62,11 +62,11 @@ async function processes(): Promise<Process[]> {
 	return [];
 }
 
-/** The most that one of the processes takes that `root` has started, in megabytes. */
+/** What all processes take that `root` has started, in megabytes. */
 export async function memoryUnder(root: number): Promise<number> {
 	const all = await processes();
 	const children = Map.groupBy(all, ({ parent }) => parent);
 	const under = (id: number): Process[] =>
 		(children.get(id) ?? []).flatMap((child) => [child, ...under(child.id)]);
-	return Math.max(0, ...under(root).map(({ memory }) => memory));
+	return under(root).reduce((sum, { memory }) => sum + Math.max(0, memory), 0);
 }

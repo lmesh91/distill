@@ -7,22 +7,24 @@
 	let isOpen = $state(false);
 	onMount(() => guard.subscribe((state) => (protection = state.protection)));
 
+	// This is about the programs in documents. It has nothing to do with the protection that the window itself has, so it
+	// does not say that the app is safe.
 	const texts: Record<Protection, { title: string; text: string }> = {
 		checking: {
-			title: 'Looking for protection…',
-			text: 'Distill is finding out whether this computer can keep proofs away from your files.'
+			title: 'Programs in documents: finding out…',
+			text: 'Distill is finding out whether this computer can keep the programs in a document away from your files.'
 		},
 		sandbox: {
-			title: 'Your files are protected',
-			text: 'A file with proofs can also contain programs. Distill checks it where they cannot change your files or use the network.'
+			title: 'Programs in documents cannot reach your files',
+			text: 'A document can contain programs, and they run when Lean checks it. On this computer Lean cannot open or change your files, and has no network.'
 		},
 		none: {
-			title: 'Your files are not protected',
-			text: 'A file with proofs can also contain programs, and nothing on this computer can hold them back. Distill asks before it checks a document that came from a file.'
+			title: 'Programs in documents can reach your files',
+			text: 'A document can contain programs, and they run when Lean checks it. Nothing on this computer keeps Lean away from your files. So Distill only shows documents that are not your own, until you say that one may be checked.'
 		},
 		unknown: {
-			title: 'It is not known whether your files are protected',
-			text: 'Finding out took too long, so Distill asks before it checks any document. Choose “Restart the proof checker” in the View menu to try again.'
+			title: 'Programs in documents may be able to reach your files',
+			text: 'A document can contain programs, and they run when Lean checks it. Distill could not find out in time whether Lean can be kept away from your files. So it only shows documents, until you say that one may be checked. Choose “Restart the proof checker” in the View menu to try again.'
 		}
 	};
 	const isWarning = $derived(protection === 'none' || protection === 'unknown');

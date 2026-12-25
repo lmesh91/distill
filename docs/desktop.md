@@ -48,27 +48,81 @@ The page never sees a path. The main process has a record of each document (`des
 
 A file is saved by putting a new one in its place, so it has the old text or the new one if the disk is full or the computer stops (`desktop/shell/write.ts`). Where that is not possible, the app says so and asks. Byte order marks and line ends that the author did not touch stay as they were. Extended attributes and access lists do not.
 
-## Lean files can run programs
+## Two kinds of protection
 
-`#eval`, `run_cmd`, macros and tactics in a file run as soon as Lean checks it, with everything that Lean may do. In the app that is somebody's own computer, so:
+Two things in the app are called a sandbox elsewhere, and they have nothing to do with each other:
+
+|                        | The window                                                                                                                                                                | Lean                                                                                         |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| What could go wrong    | A mistake in the page lets a document run JavaScript                                                                                                                      | A document contains a program, and Lean runs it. That is no mistake: Lean is made for it     |
+| What stands in the way | Chromium's sandbox, and Electron's settings: no Node in the page, a preload script with a few functions, a content security policy, no navigation, windows or permissions | A sandbox of the system around Lean's processes, where there is one: `desktop/shell/lean.ts` |
+| Where                  | Every system                                                                                                                                                              | Linux with Bubblewrap. macOS, not tried yet. **Not Windows**                                 |
+| In the app             | Not mentioned                                                                                                                                                             | The shield in the bar                                                                        |
+
+**The first says nothing about the second.** Lean is a program of its own beside the window, and the window's sandbox does not hold it. In this file, "the sandbox" is the one around Lean.
+
+## Lean documents can run programs
+
+`#eval`, `run_cmd`, macros and tactics in a document run as soon as Lean checks it, with everything that Lean may do. In the app that is somebody's own computer, so:
 
 - **Lean runs in a sandbox where there is one.** It can read itself, write to empty folders that are deleted afterwards, and has no network. Linux has this with [Bubblewrap](https://github.com/containers/bubblewrap), and macOS with `sandbox-exec`. When it starts, the app has Lean try to read and to write a file outside, and only relies on a sandbox in which both fail. So far this has only been seen to work on Linux.
-- **Without one, a document from a file is shown and not checked** until the person agrees. Windows has no such command, so this is always so there. If the person agrees, nothing holds the file back.
-- **If the app cannot find out in time,** it asks before it checks any document at all.
-- The shield in the bar says which of these it is.
+- **Without one, the app only shows what is not the author's own.** It can be read and edited, but Lean does not get it, so there is no translation and no result. That is always so on Windows. "Check it…" asks whether the person trusts the author. If they agree, nothing holds the document back.
+- **If the app cannot find out in time,** it only shows any document at all until the person agrees.
 
-The decision is made in one place, `desktop/shell/gate.ts`, where text goes to Lean. It goes by the document's record, so a draft of somebody else's file stays theirs, also after an edit, a restart or without the record. Text that is typed or pasted into an own document counts as the author's. Files that are dropped or pasted into the window are refused, and have to be opened in the File menu.
+The decision is made in one place, `desktop/shell/gate.ts`, where text goes to Lean.
 
-What the sandbox does not do:
+### Whose text it is
 
-- It does not limit time or memory, unlike the one for submissions. A document that keeps Lean busy can be stopped after ten seconds. On Linux its two folders are in memory and hold 64 MB each.
-- On Linux, Lean can still read the system's libraries (`/usr/lib` and the like), and `/proc/self/mountinfo` tells it in which folder Distill is installed. It cannot see the app's environment, open files or other processes.
+The main process keeps this for each document, and it holds for its drafts, after an edit, when it is saved and opened again, and after a restart. What is not known counts as somebody else's.
 
-The page is kept in by the usual means of Electron: an isolated and sandboxed page without Node, a preload script with a few functions, a content security policy that allows no script from elsewhere, no navigation, no new windows and no permissions.
+- **A new document** is the author's own, with everything that they type.
+- **A document from a file** is not, unless Distill has saved exactly this text for the author, or they have allowed it.
+- **Text that is pasted or dropped into an own document** changes nothing if it cannot run anything: English, and plain definitions and theorems with their proofs. If it can, the document is not the author's own any more. After an undo it is checked again, and after a redo it is not.
+- **Text that was copied in the app** from an own document changes nothing. From somebody else's document it counts as pasted from outside.
+- **Files** that are dropped or pasted into the window are refused, and have to be opened in the File menu.
+
+What counts as able to run something is in `desktop/shell/programs.ts`. The paste is judged with the command that it stands in, and it counts if there is one of these in it, also in a comment:
+
+- a command such as `#eval`, `#guard`, `run_cmd`, `initialize`, `macro`, `syntax`, `elab` or `simproc`, or any other with `#` that does more than show something
+- `by_elab`, `run_tac`, `native_decide`, `bv_decide`, `unsafe`, `include_str`, or a type of programs such as `IO` or `MetaM`
+- an attribute that is not on a list of those that only describe a theorem, such as `simp` and `ext`, and a setting that is not about proofs
+- Distill's commands that teach it new words, and a string with `\x`, `\u` or a line end that is left out, which could hide a word
+
+This goes by words and does not understand the text, so it errs towards asking. `desktop/e2e/words.ts` asks Lean for its commands and attributes, and fails when there is one that nobody has looked at. A file is never judged in this way: a mistake in the list should cost as little as possible.
+
+### Memory and time
+
+Lean gets half of the computer's memory for the editor's documents, but at least 2 GB and at most 8 GB, and five minutes for one version of a document. After that the app ends it, says why, and leaves the document as it is. "Check it again" goes on, usually after an edit. After ten seconds the author can also stop it by hand. `desktop/shell/limits.ts` has the numbers.
+
+On Linux and macOS the app looks at the memory of Lean's processes twice a second, so a document can go over the limit for a moment. On every system Lean has a limit of its own as well, which it checks only while it interprets or elaborates. On Windows there is only this one. The computer's processors are not limited.
+
+### What the sandbox around Lean leaves open
+
+On Linux, Lean can read the system's libraries (`/usr/lib` and the like), and `/proc/self/mountinfo` tells it in which folder Distill is installed. It cannot see the app's environment, open files or other processes. Its two folders are in memory and hold 64 MB each.
+
+### A plan for Windows
+
+Nothing of this is written or tried. Windows can confine a process without administrator rights, as [Chromium does](https://chromium.googlesource.com/chromium/src/+/b05a42bd3d0e84d55392ae984a69946e56203c71/docs/design/sandbox.md) for its pages, but there is no command for it like `bwrap`, and Node cannot call what is needed.
+
+**The best choice is an [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer) inside a job object:**
+
+- An AppContainer has no network unless it is given one, and opens only files whose permissions name it. So Lean gets its own folder to read and an empty one to write to, and nothing of the author's.
+- A job object limits memory as a whole, and ends every process in it when the app ends. That would also replace the weaker memory limit that Windows has now.
+
+A restricted token without an AppContainer is the second choice: it does not block the network by itself, and Lean would have to be shown to start with it. The new [`CreateProcessInSandbox`](https://learn.microsoft.com/en-us/windows/win32/secauthz/createprocessinsandbox) would be the simplest, but Microsoft calls it experimental, and it is only for Windows 11.
+
+**What it takes:**
+
+1. A small program `confine.exe`, a few hundred lines of C++ or Rust. It creates the AppContainer, starts `lean.exe` in it and in a job, and passes on the three pipes. It is a third entry in `CONFINEMENTS`, beside `bwrap` and `sandbox-exec`.
+2. Permission for the AppContainer to read Lean's folder. The installer puts that into the user's own folders, so no administrator is needed, but it has thousands of files, and an installation for all users would need another way.
+3. A compiler for it in `desktop.yaml`, and somebody who reviews it, since it is code that has to be right.
+4. A Windows computer to develop on. The test at the start, which has Lean try to get out, already exists and applies as it is. So a mistake would lead to "only shows documents", and not to a false promise.
+
+The unknown part is whether Lean runs in an AppContainer at all: it maps its library into memory at fixed addresses, and starts processes of its own. That should be tried first, by hand, before anything else is built.
 
 ## Packages
 
-The workflow `Desktop packages` (`.github/workflows/desktop.yaml`) makes them on each system, runs the test on the packed app, and keeps them with the run. It is started by hand or by a tag `desktop-v…`, and publishes nothing. For Linux there is a `.deb`, for macOS a `.dmg` for each kind of processor, and for Windows an installer that needs no administrator.
+The workflow `Desktop packages` (`.github/workflows/desktop.yaml`) makes them on Linux, on macOS for both kinds of processors, and on Windows. On each it runs the tests of the app against the package that it has just made, on Linux after installing it. **A package is only kept with the run if the tests have run on its own system and passed.** A few of them have to pass on every system, so leaving tests out is not enough (`desktop/scripts/test-package.ts`), and a list of what was tested comes with each package. The workflow is started by hand or by a tag `desktop-v…`, and publishes nothing. For Linux there is a `.deb`, for macOS a `.dmg` for each kind of processor, and for Windows an installer that needs no administrator.
 
 Lean's library is most of the size: the `.deb` has 590 MB, and 2.7 GB when it is installed. More than half of it is `.olean.private`, which holds Lean's own proofs and definitions. Lean refuses to import its library without these files.
 
@@ -91,11 +145,11 @@ Why the Mac build is still signed: on Apple silicon [every program needs a signa
 
 ### What a tester has to try
 
-These cannot be seen from the workflows or from Linux:
+The workflows have not run yet, and these things need a person in any case:
 
-- **Ubuntu 24.04 and later, from the installed `.deb`:** does the app start, and does the shield say "Your files are protected"? Ubuntu restricts what Bubblewrap needs, and both workflows switch that off, so they would not notice. If the shield says "not protected", the app still works, and asks.
+- **Ubuntu 24.04 and later, from the installed `.deb`:** does the app start, and does the shield say "Programs in documents cannot reach your files"? Ubuntu restricts what Bubblewrap needs. The workflow starts the app with that restriction, and its pictures show the shield, but does not insist on it. If the shield says that they can, the app still works, and only shows what is not the author's own.
 - **macOS:** the steps above, the shield, checking a proof, and saving a file.
-- **Windows:** everything: the start, checking a proof, opening and saving, that a file from somebody else is not checked before the question, and that no Lean is left when the app is closed.
+- **Windows:** everything: the start, checking a proof, opening and saving, that a file from somebody else is only shown, that a document with too much memory is stopped, and that no Lean is left when the app is closed.
 
 ### Signing, for later
 
