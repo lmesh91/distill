@@ -1199,6 +1199,8 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
       continue
     if let some cinfo := env.find? declName then
       let meta? := distillMetas.find? (·.declName == declName)
+      -- What a definition in English needs beside itself, such as a class for its operations, is a part of it.
+      if meta?.isNone && distillMetas.any (·.headerOrigin == .english) then continue
       let role? : Option String :=
         match meta?.bind (·.role?) with
         | some r => some r

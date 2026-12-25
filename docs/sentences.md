@@ -213,7 +213,8 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 - `(For|As) a counterexample, (let|take|consider|choose|set|suppose) {values}`
 - `(This|The (statement|claim)) (fails|is (false|not true)|does not hold) (for|when|if) {values}`
 - `[The {kind}] {values} is a counterexample`
-- `[The {kind}] {value} is a counterexample [[,] (since|because|as) {facts}] {notes}`
+- `The {kind} {value} is a counterexample [[,] (since|because|as) {facts}]`
+- `{value} is a counterexample [[,] (since|because|as) {facts}]`
 - `[(We claim that|We show that|Setting)] {values} {works}`
 
 ### Contradiction and contraposition

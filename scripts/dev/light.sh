@@ -10,6 +10,9 @@ if [ -n "$(git -C "$ROOT" diff --name-only origin/lmesh/scaling -- src)" ]; then
 	(cd "$ROOT" && node --test $(find src/lib tests/lib -name '*.test.ts' ! -path 'src/lib/server/*') > "$DEV/light-app.log" 2>&1) ||
 		{ grep -A12 '^✖\|^not ok' "$DEV/light-app.log" | head -60; exit 1; }
 fi
+# These take a second, and CI is the wrong place to find out.
+python3 "$ROOT/scripts/make-reference.py" --check || exit 1
+python3 "$ROOT/scripts/dev/imports.py" --check || exit 1
 cd "$ROOT/lean" || exit 1
 log=$DEV/light-$(basename "$ROOT").log
 export LEAN_ABORT_ON_PANIC=1

@@ -250,4 +250,77 @@ run_cmd do
     if english != expected || !isExact then wrong := wrong.push s!"{lean}\n\nis said as\n\n{english}\n({if isExact then "the same" else "not the same"})"
   unless wrong.isEmpty do throwError "{"\n\n".intercalate wrong.toList}"
 
+/-! ## Several declarations that are one definition
+
+A class of operations, the instances that give them their symbols, and the laws. The reader sees one definition, and reading it has to
+declare all of them again, each as it was. -/
+
+private def operations := "class RingOps (R : Type u) where
+  add : R → R → R
+  mul : R → R → R
+  zero : R"
+
+private def symbols := "instance [RingOps R] : Add R := ⟨RingOps.add⟩
+instance [RingOps R] : Mul R := ⟨RingOps.mul⟩
+instance [RingOps R] : Zero R := ⟨RingOps.zero⟩"
+
+private def laws := "class Ring' (R : Type u) extends RingOps R where
+  add_comm : ∀ a b : R, a + b = b + a
+  mul_add : ∀ a b c : R, a * (b + c) = a * b + a * c
+  add_zero : ∀ a : R, a + 0 = a"
+
+private def lawsOnly := laws.replace "Ring' (R : Type u) extends RingOps R where" "Ring' (R : Type u) [RingOps R] : Prop where"
+
+private def oneDefinition := "distill def ring'
+  A ring' is a set R with binary operations + and * and an element 0 such that for all a, b, c ∈ R:
+  - a + b = b + a.
+  - a * (b + c) = a * b + a * c.
+  - a + 0 = a."
+
+/-- The definitions that a reader sees. -/
+private def definitionsOf (parts : List String) : CommandElabM (Array InteractiveDecl) :=
+  return (← Reasons.inspect ("open Distill\n" ++ "\n".intercalate parts)).declarations
+
+run_cmd do
+  let mut wrong := #[]
+  for parts in [[operations, symbols, laws], [operations, symbols, lawsOnly],
+      [operations, symbols.replace "instance [RingOps R] : Mul" "instance mulOfRing [RingOps R] : Mul" |>.replace
+        "instance [RingOps R] : Add" "instance addOfRing [RingOps R] : Add" |>.replace
+        "instance [RingOps R] : Zero" "instance zeroOfRing [RingOps R] : Zero", laws]] do
+    let source := "\n".intercalate parts
+    let #[d] ← definitionsOf parts | do wrong := wrong.push s!"not one definition:\n{source}"; continue
+    let isExact := d.englishHeader?.any (· matches .exact ..)
+    unless d.fullEnglish? == some oneDefinition && isExact do wrong := wrong.push s!"{source}\nis said as\n{d.fullEnglish?}"
+    unless d.span.startLine == 1 && d.span.endLine == 1 + (source.splitOn "\n").length - 1 do wrong := wrong.push s!"{repr d.span} is not all of it"
+    -- And back: the English takes the place of all of them, and its Lean is all of them.
+    let english := s!"{d.leanDetails?.getD ""}\n{oneDefinition}\n"
+    let uses := "example [Ring' R] (a b : R) : a + b = b + a := Ring'.add_comm a b\nexample [RingOps R] : Mul R := inferInstance\n"
+    let uses := if parts.contains lawsOnly then uses.replace "[Ring' R]" "[RingOps R] [Ring' R]" else uses
+    let problems ← problemsOf (english ++ uses)
+    unless problems.isEmpty do wrong := wrong.push s!"{english}\n{problems}"
+    let again ← Reasons.inspect ("open Distill Distill.English\n" ++ english)
+    let #[e] := again.declarations | do wrong := wrong.push s!"{again.declarations.map (·.declName)} are seen in\n{english}"; continue
+    let some lean := e.leanHeader? | do wrong := wrong.push s!"no Lean for\n{english}"; continue
+    unless has lean.source "class RingOps" && has lean.source "Add R" && has lean.source "class Ring'" do wrong := wrong.push lean.source
+    let problems ← problemsOf (lean.source ++ "\n" ++ uses)
+    unless problems.isEmpty do wrong := wrong.push s!"{lean.source}\n{problems}"
+  -- If something about them is different, a reader has to see it.
+  for (what, parts) in [
+      ("a comment", [operations, "-- This is important.", symbols, laws]),
+      ("documentation", [operations, "/-- The sum -/", symbols, laws]),
+      ("an attribute", ["@[ext] " ++ operations, symbols, laws]),
+      ("another operation", [operations ++ "\n  one : R", symbols, laws]),
+      ("no symbol for one of them", [operations, "\n".intercalate ((symbols.splitOn "\n").take 2), laws.replace "0" "RingOps.zero"]),
+      ("a symbol for something else", [operations, symbols.replace "⟨RingOps.mul⟩" "⟨fun a b => RingOps.mul b a⟩", laws]),
+      ("symbols that change places", [operations, (symbols.replace "RingOps.mul⟩" "RingOps.x⟩" |>.replace "RingOps.add⟩" "RingOps.mul⟩" |>.replace
+        "RingOps.x⟩" "RingOps.add⟩"), laws]),
+      ("a default", [operations.replace "zero : R" "zero : R\n  two : R := zero", symbols, laws]),
+      ("a priority", [operations, symbols.replace "instance [RingOps R] : Zero" "instance (priority := low) [RingOps R] : Zero", laws]),
+      ("something between them", [operations, "example : 1 = 1 := rfl", symbols, laws]),
+      ("a class about something else", [operations, symbols, "class Other (R : Type u) extends Add R where\n  add_comm : ∀ a b : R, a + b = b + a"])] do
+    let seen ← definitionsOf parts
+    unless seen.any (·.declName == "RingOps") || seen.any (·.englishText == oneDefinition.replace "+ and *" "* and +") do
+      wrong := wrong.push s!"{what} is not seen: {seen.map (·.englishText)}"
+  unless wrong.isEmpty do throwError "{"\n\n".intercalate wrong.toList}"
+
 end Distill.Tests.Textbook
