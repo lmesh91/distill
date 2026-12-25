@@ -30,7 +30,7 @@ linux:
   executableName: distill
   syncDesktopName: true
   # No AppImage: it needs a library that Ubuntu no longer has, and Lean would read 2 GB through its compression.
-  target: [deb, tar.xz]
+  target: deb
   category: Education
   maintainer: Distill <lmesh91@users.noreply.github.com>
   synopsis: Write proofs in English and Lean

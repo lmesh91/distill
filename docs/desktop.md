@@ -57,7 +57,9 @@ The page is kept in by the usual means of Electron: an isolated and sandboxed pa
 
 ## Packages
 
-The workflow `Desktop packages` (`.github/workflows/desktop.yaml`) makes them on each system, runs the test on the packed app, and keeps them with the run. It is started by hand or by a tag `desktop-v…`, and publishes nothing.
+The workflow `Desktop packages` (`.github/workflows/desktop.yaml`) makes them on each system, runs the test on the packed app, and keeps them with the run. It is started by hand or by a tag `desktop-v…`, and publishes nothing. For Linux there is a `.deb`, for macOS a `.dmg` for each kind of processor, and for Windows an installer that needs no administrator.
+
+Lean's library is most of the size: the `.deb` has 590 MB, and 2.7 GB when it is installed. More than half of it is `.olean.private`, which holds Lean's own proofs and definitions. Lean refuses to import its library without these files.
 
 To sign them, add these secrets to the repository. Without them the packages are made, and macOS and Windows warn whoever opens them.
 

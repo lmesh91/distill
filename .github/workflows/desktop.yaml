@@ -109,7 +109,6 @@ jobs:
           compression-level: 0
           path: |
             desktop/dist/packages/*.deb
-            desktop/dist/packages/*.tar.xz
             desktop/dist/packages/*.dmg
             desktop/dist/packages/*.zip
             desktop/dist/packages/*.exe
