@@ -27,8 +27,11 @@ export function limitsHere(given = process.env.DISTILL_LIMITS): Limits {
  * the process then, and says so in its output.
  */
 export const memoryOption = ({ memory }: Limits) => `--memory=${memory + library}`;
-/** The same for all of its processes together, where the system keeps to it: a job on Windows. */
-export const memoryOfAll = ({ memory }: Limits) => memory + library;
+/**
+ * The same for all of its processes together, where the system keeps to it: a job on Windows. Lean has three processes for a
+ * document, and Windows counts the library for each. This is for what Lean does not notice itself.
+ */
+export const memoryOfAll = ({ memory }: Limits) => memory + 3 * library;
 export const saysTooMuch = (output: string) =>
 	/excessive memory consumption|out of memory/i.test(output);
 

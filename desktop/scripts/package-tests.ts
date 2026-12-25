@@ -34,6 +34,7 @@ const tests = spawn(
 		'--test-reporter=tap',
 		'--test-timeout=300000',
 		'--test-force-exit',
+		'--test-concurrency=1',
 		'e2e/lean.ts',
 		'e2e/words.ts',
 		'e2e/app.ts'

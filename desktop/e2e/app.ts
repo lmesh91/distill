@@ -91,7 +91,7 @@ async function start(
 		env: { ...(process.env as Record<string, string>), DISTILL_DATA: join(folder, data), ...env }
 	});
 	const child = app.process();
-	t.after(() => child.exitCode === null && child.kill('SIGKILL'));
+	t.after(() => child.exitCode === null && crash(app));
 	const page = await app.firstWindow();
 	const errors: string[] = [];
 	page.on('pageerror', (error) => errors.push(error.message));
@@ -106,6 +106,15 @@ async function start(
 			assert.deepEqual(errors, [], 'The page threw exceptions');
 		}
 	};
+}
+
+/** End the app as if the computer had stopped. On Windows, that does not end the parts of it that show the page. */
+async function crash(app: ElectronApplication) {
+	const child = app.process();
+	const ended = new Promise((resolve) => child.once('exit', resolve));
+	if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F']);
+	else child.kill('SIGKILL');
+	await ended;
 }
 
 const badge = (page: Page, text: string) =>
@@ -225,9 +234,7 @@ test('a crash loses nothing that was on the page for two seconds', async (t) => 
 	await settle(first.page);
 	const written = await sourceOf(first.page);
 	await setTimeout(2_000);
-	const closed = first.app.waitForEvent('close');
-	first.app.process().kill('SIGKILL');
-	await closed;
+	await crash(first.app);
 	const second = await start(t, 'crash');
 	await settle(second.page);
 	assert.equal(await sourceOf(second.page), written);
@@ -850,9 +857,7 @@ test('who types without a pause loses no more than the last second', async (t) =
 	const end = Date.now() + 6000;
 	while (Date.now() < end) await page.keyboard.type(' lorem', { delay: 80 });
 	const typed = await sourceOf(page);
-	const ended = new Promise((resolve) => app.process().once('exit', resolve));
-	app.process().kill('SIGKILL');
-	await ended;
+	await crash(app);
 	const later = await start(t, 'steady');
 	await until('it is open again', async () => (await sourceOf(later.page)).includes('-- begin'));
 	const kept = await sourceOf(later.page);
