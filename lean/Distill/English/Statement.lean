@@ -276,6 +276,10 @@ private def formOfLines (lines : Array Syntax) : CommandElabM (Array SettingLine
     else setting := setting.push { line := inWords }
   return (setting, conclusion?)
 
+/-- Whether `x` can be the name of an object that is just there, such as `x`, `x₁` or `A'`. Everything longer may be a word. -/
+def isLetter (x : Name) : Bool :=
+  (x.toString.toList.drop 1).all fun c => c.isDigit || isSubScriptAlnum c || c == '\''
+
 /-- Whether another line names something that this one does. "Suppose that ¬Q implies ¬P. Then P implies Q" is
 about the same `P` and `Q`, and by itself "if n is even, then n + 1 is odd" is about every `n`. -/
 private def sharesNames (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (lines : Array Syntax)
@@ -297,10 +301,12 @@ private partial def tokensOf (stx : Syntax) : Array String := match stx with
   | .node _ _ args => args.flatMap tokensOf
   | .missing => #[]
 
-/-- The sets that functions go from and to, or that relations are on, if nothing else is done with them than to take elements and subsets.
+/-- The names of sets that functions go from or to, or that relations are on.
 
-Such a set is a type for Lean: "Let X and Y be sets. Let f be a function from X to Y." is about any two types. This is the same statement, since
-nothing says what else there would be outside of `X`. With `X ∩ Z` or `X ⊆ Z`, there is something, and `X` is a set of these things. -/
+In "Let A be a set of integers. Let x ∈ A.", a set is a collection of things that are there without it. In "Let X and Y be sets. Let f be a function
+from X to Y.", it is all that there is, and for Lean a type. An author uses one word for both. So a statement is read the first way, and only if that
+makes no sense, with these sets as types. Then `x ∈ X` and `A ⊆ X` keep their meaning. Whether two such sets are the same does not, since types with as
+many elements can be the same: `asksWhetherTypesAreEqual`. With `X ∩ Y`, the second way makes no sense either. -/
 private def setsWithFunctions (lines : Array Syntax) : Array Name := Id.run do
   let mut found : Array String := #[]
   for line in lines do
@@ -310,25 +316,22 @@ private def setsWithFunctions (lines : Array Syntax) : Array Name := Id.run do
       if at' 0 == "from" && ["to", "into", "onto"].contains (at' 2) then found := found ++ #[at' 1, at' 3]
       if ["relation", "relations", "operation", "operations"].contains (at' 0) then
         if at' 1 == "on" then found := found.push (at' 2) else if at' 2 == "on" then found := found.push (at' 3)
-      if at' 1 == "→" || at' 1 == "->" then found := found ++ #[at' 0, at' 2]
-  let setSigns := ["∩", "∪", "\\", "∆", "×"]
-  let isInOther (x : String) : Bool := lines.any fun line => Id.run do
-    let tokens := tokensOf line
-    for i in [0:tokens.size] do
-      if tokens[i]! != x then continue
-      let (before, after) := (if i == 0 then "" else tokens[i - 1]!, tokens[i + 1]?.getD "")
-      if setSigns.contains before || setSigns.contains after || ["⊆", "⊂", "⊇", "="].contains after || ["⊇", "="].contains before then return true
-    return false
-  return (found.filter fun x => !isInOther x).map (·.toName)
+      -- `f : X → Y`, and not `x ∈ A → x ∈ B`
+      let isInType := i > 0 && [":", "→", "->"].contains tokens[i - 1]!
+      if isInType && (at' 1 == "→" || at' 1 == "->") then found := found ++ #[at' 0, at' 2]
+  return found.map (·.toName)
+
+/-- Whether `e` says that two types are the same. -/
+def asksWhetherTypesAreEqual (e : Expr) : Bool :=
+  (e.find? fun e => (e.isAppOfArity ``Eq 3 || e.isAppOfArity ``Ne 3) && e.appFn!.appFn!.appArg!.isSort && e.appFn!.appFn!.appArg! != .sort .zero).isSome
 
 /-- What is given, as binders, and the conclusion as a term, if there is one. -/
 private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax) (explicitBinders : Bool := false)
-    (before : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]) :
+    (before : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]) (asTypes : Array Name := #[]) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × Option (TSyntax `term)) := do
   let mut introductions : Array (Syntax × Option Described) := #[]
   let mut earlier := before
   let lines := setting.map (·.line)
-  let asTypes := setsWithFunctions (lines ++ conclusion?.toArray)
   -- "Suppose P and Q" is two lines, if one of them says what kind some objects are.
   let lines := lines.flatMap fun line =>
     if !line.isOfKind ``dsSuppose then #[line] else
@@ -421,6 +424,13 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
         runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ => chooseFacts listed
       for item in ← facts.flatMapM (oneForEach known) do
         let itemTerm ← propAfter known item (autoGeneralize := !(← sharesNames known allLines line item))
+        -- "Let A be a set. Suppose that x ∈ A." Lean would put `x` before `A`, where nobody knows yet what the elements of `A` are.
+        if binders.any fun b => (tokensOf b).contains "Type" then
+          let before := binders
+          let news ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders before fun _ => unknownNames.unknownIn itemTerm
+          for x in news do if isLetter x then
+            usedNames := usedNames.push x
+            binders := binders.push (← `(bracketedBinder| {$(mkIdent x) : _}))
         let hNm := freshHypName (deriveHypBaseFromSyntax itemTerm.raw) usedNames
         usedNames := usedNames.push hNm
         let hId := mkIdent hNm
@@ -458,11 +468,29 @@ def plainBinders (lines : Array Syntax) (explicitBinders : Bool)
   let (setting, conclusion?) ← formOfLines lines
   if let some line := conclusion? then
     throwErrorAt line "this says something and does not define anything. If it is assumed, write 'Suppose that …'"
-  let (binders, _) ← lowerForm setting none explicitBinders before
-  if binders.isEmpty then return #[]
-  runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders before fun _ => Term.elabBinders binders fun xs => do
-    Term.synthesizeSyntheticMVarsNoPostponing
-    xs.mapM keepBinder
+  let read (asTypes : Array Name) : CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder)) := do
+    let (binders, _) ← lowerForm setting none explicitBinders before asTypes
+    if binders.isEmpty then return #[]
+    runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders before fun _ => Term.elabBinders binders fun xs => do
+      Term.synthesizeSyntheticMVarsNoPostponing
+      xs.mapM keepBinder
+  let saved ← get
+  let withFunctions := setsWithFunctions lines
+  if withFunctions.isEmpty then return ← read #[]
+  try
+    let binders ← read #[]
+    if (← get).messages.hasErrors then throwError "it makes no sense"
+    return binders
+  catch _ =>
+    set saved
+    try
+      let binders ← read withFunctions
+      if (← get).messages.hasErrors then throwError "nor does this"
+      return binders
+    catch _ =>
+      -- What is wrong is said about the usual reading.
+      set saved
+      read #[]
 
 /-- What a theorem with these variables and this claim says. -/
 private def typeOfBinders (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (claim : Term) : CommandElabM Expr :=
@@ -499,7 +527,7 @@ def checkWords (places : Array Syntax) (introduced : Array Name) (type : Expr) :
   let introduced := introduced ++ places.flatMap fun p => (introducedNames p).map (·.1)
   for x in added type do
     let word := x.toString
-    if x.hasMacroScopes || introduced.contains x || word.length < 2 || !word.toList.all Char.isAlpha then continue
+    if x.hasMacroScopes || introduced.contains x || isLetter x then continue
     for place in places do
       if let some place := place.find? fun | .ident _ _ y _ => y.eraseMacroScopes == x | _ => false then
         logErrorAt place m!"nothing above says what '{word}' is. If it is a word, this sentence cannot be read"
@@ -544,9 +572,31 @@ private def lowerStatementLines (lines : Array Syntax) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × TSyntax `term) := do
   let (setting, some conclusion) ← formOfLines lines
     | throwError "this statement has no conclusion, such as `Then P.`"
-  let messages := (← get).messages
+  let saved ← get
+  let withFunctions := setsWithFunctions lines
+  unless withFunctions.isEmpty do
+    let makesSense? (asTypes : Array Name) : CommandElabM (Option Expr) := do
+      try
+        let (binders, some concl) ← lowerForm setting conclusion (asTypes := asTypes) | unreachable!
+        let type ← typeOfBinders binders concl
+        return if (← get).messages.hasErrors && !saved.messages.hasErrors then none else some type
+      catch _ => return none
+      finally set saved
+    if (← makesSense? #[]).isNone then
+      if (← makesSense? withFunctions).any asksWhetherTypesAreEqual then
+        throwErrorAt conclusion "for sets that functions go from or to, it cannot be said yet whether they are the same set"
+      -- If neither makes sense, then what is wrong is said about this one, since a function goes from a type to a type.
+      let (binders, some concl) ← lowerForm setting conclusion (asTypes := withFunctions) | unreachable!
+      let claim ← checkFits binders concl saved.messages
+      let messages ← (← get).messages.toList.mapM fun m => do
+        let text ← m.data.toString
+        let isAboutTypes := ["ype mismatch", "failed to synthesize"].any fun s => (text.splitOn s).length > 1
+        return if m.severity == .error && isAboutTypes then
+          { m with data := "this cannot be read yet. A set that functions go from or to can be used for its elements and for its subsets so far" } else m
+      modify ({ · with messages := messages.foldl (·.add ·) {} })
+      return (binders, claim)
   let (binders, some concl) ← lowerForm setting conclusion | unreachable!
-  return (binders, ← checkFits binders concl messages)
+  return (binders, ← checkFits binders concl saved.messages)
 
 def mkRpcSpan? (fm : FileMap) (startStx endStx : Syntax) : Option RpcSpan := do
   let s ← startStx.getPos? (canonicalOnly := true)
@@ -981,6 +1031,8 @@ private def checkNames (statement : Syntax) (type : Expr) : CommandElabM Unit :=
 
 /-- The same for the symbols -/
 def checkSymbols (statement : Syntax) (type : Expr) : CommandElabM Unit := do
+  if asksWhetherTypesAreEqual type && (tokensOf statement).any (["set", "sets"].contains ·) then
+    logErrorAt ((statement.getArgs.reverse.find? (·.getPos?.isSome)).getD statement) "for sets that functions go from or to, it cannot be said yet whether they are the same set"
   if let some message ← liftTermElabM (twoMeanings? type) then
     logErrorAt (statement.getArgs.back?.getD statement) message
 
@@ -1022,7 +1074,11 @@ private def elabDistillTheoremLike
     let declId := mkIdent shortName
     let byTerm := mkByTerm stx[4] stx[5]
     `(command| $(preface.written):declModifiers theorem $declId:ident $binders* : $concl := $byTerm)
-  if !said.hasErrors then elabEnglishProofDecl declTag cmd stx[5] else
+  -- The parser has said what is wrong with half a sentence. What Lean makes of the rest is nobody's mistake.
+  if stx.hasMissing then
+    withReader ({ · with snap? := none }) <| withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) <| elabEnglishProofDecl declTag cmd stx[5]
+    modify ({ · with messages := messages ++ said })
+  else if !said.hasErrors then elabEnglishProofDecl declTag cmd stx[5] else
     -- Not step by step, since what is reported on the way cannot be changed any more.
     withReader ({ · with snap? := none }) <| withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) <|
       elabEnglishProofDecl declTag cmd stx[5]

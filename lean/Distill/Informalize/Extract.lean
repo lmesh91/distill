@@ -5,6 +5,7 @@ import Distill.Core.Document
 import Distill.Core.Formula
 import Distill.Core.LeanForms
 import Distill.Informalize.Rounding
+import Distill.Informalize.ShownLean
 
 /-!
 # Distill.Informalize.Extract
@@ -53,6 +54,8 @@ structure ExtractedStep where
   generatedChildren : Array InteractiveStep := #[]
   /-- Exact Lean tactic syntax recorded during elaboration of an English step (`RecordedLeanTactic`). -/
   recordedLeanTactics : Array String := #[]
+  /-- What to show instead if a later step names one of these facts: see `ShownLean`. -/
+  keepingAll? : Option (Array Name × String) := none
   /-- The Lean around the steps of an indented English section. -/
   leanFrame? : Option SectionFrame := none
   admittedDeps : Array Nat := #[]
@@ -529,11 +532,21 @@ private def treeHasOpenByGoals (tree : InfoTree) : Bool :=
     | _ => acc
   !openList.isEmpty
 
-private def sortAndIndexSteps (steps : Array ExtractedStep) : Array ExtractedStep :=
+private def sortAndIndexSteps' (steps : Array ExtractedStep) : Array ExtractedStep :=
   let sorted := (steps.toList.mergeSort fun a b =>
     a.span.startLine < b.span.startLine ||
     (a.span.startLine == b.span.startLine && a.span.startChar ≤ b.span.startChar)).toArray
   sorted.mapIdx fun i s => { s with idx := i }
+
+/-- The steps of a proof or of a section, in order. A fact that is used up in one of them stays if a later one names it. -/
+private def sortAndIndexSteps (steps : Array ExtractedStep) : Array ExtractedStep :=
+  let steps := sortAndIndexSteps' steps
+  steps.mapIdx fun i step => match step.keepingAll? with
+    | none => step
+    | some (names, keepingAll) =>
+      let words := (steps.extract (i + 1)).flatMap fun later =>
+        (later.recordedLeanTactics.push later.rawSource).flatMap fun text => ((text.split fun c => !isIdRest c).toStringList.toArray)
+      if names.any fun x => words.contains x.toString then { step with recordedLeanTactics := #[keepingAll], keepingAll? := none } else step
 
 private partial def treeHasInfo (pred : Info → Bool) (trees : PersistentArray InfoTree) : Bool :=
   trees.any fun t =>
@@ -751,6 +764,13 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 if mode == .english then
                   collectRecordedLeanTactics ctx.env fm childSpans nestedChildren children
                 else (#[], none)
+              let isWhole := nestedChildren.isEmpty && leanFrame?.isNone && !hasSorry && !recTactics.isEmpty
+              let (recTactics, keepingAll?) ← if !isWhole then pure (recTactics, none) else do
+                let text := "\n".intercalate recTactics.toList
+                if (text.splitOn "sorry").length > 1 then pure (recTactics, none) else
+                  let shown? ← shownLean? ctx ti.mctxBefore ti.mctxAfter ti.goalsBefore goalsAfter text
+                  let some shown := shown? | pure (#[], none)
+                  pure (if shown.text == text then recTactics else #[shown.text], shown.keepingAll?.map (shown.usedUp, ·))
               let cur ← outRef.get
               outRef.set (cur.push {
                 idx := cur.size
@@ -773,6 +793,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 nested := if isCombined then #[] else inside
                 generatedChildren := collectGeneratedChildren fm childSpans children
                 recordedLeanTactics := recTactics
+                keepingAll?
                 leanFrame?
                 admittedDeps := collectAdmittedDeps children
                 hasTermInfo := hasTerm
@@ -1108,6 +1129,12 @@ private def commentsOfHeader (tree : InfoTree) (fm : FileMap) (span header : Rpc
       found := found ++ (commentsIn trailing.toString).toArray
     return found
 
+/-- Whether the command is in English and Lean could not read all of it. -/
+private def hasUnreadEnglish (tree : InfoTree) : Bool :=
+  (tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo ci => ci.stx :: acc
+    | _ => acc).any fun stx => (`Distill.English).isPrefixOf stx.getKind && stx.hasMissing
+
 /-- The steps in `span` that can start a line of their own: those of a sequence, and the alternatives of a
 case split. Something after the sequence, such as a closing parenthesis, would be left behind, so then its
 steps are not among them. The first step after a `·` belongs to it. -/
@@ -1210,6 +1237,8 @@ private def linesOfWords (tree : InfoTree) (fm : FileMap) (words : Array String)
 and their atomic proof steps from one command `InfoTree`. -/
 def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   let some ctx := commandContext? tree | return #[]
+  -- Lean goes on with half a sentence, and puts something in the place of the rest. The page has the author's text then, and nothing else.
+  if hasUnreadEnglish tree then return #[]
   let env := ctx.env
   let fm := ctx.fileMap
   let steps := withLaterNames (withTermProofs tree fm (← extractAtomicSteps tree fm))

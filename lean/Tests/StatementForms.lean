@@ -77,6 +77,51 @@ run_cmd below header do
     let (_, messages) ← (← read).check (theoremOf ["Let X and Y be sets.", "Let f be a function from X to Y.", s!"Then {claim}."])
     unless messages.hasErrors do throwError "{claim} is read"
 
+-- Two types with as many elements can be the same type, so nothing that asks this about sets is read, however it is put.
+run_cmd below header do
+  let sets := ["Let X and Y be sets.", "Let f be a function from X to Y."]
+  for lines in [["Then X ≠ Y."], ["Then X and Y are equal."], ["Then X is equal to Y."], ["Suppose that X = Y.", "Then f = f."], ["Then X = Y or f = f."],
+      ["Then if X = Y, then f = f."]] do
+    let (_, messages) ← (← read).check (theoremOf (sets ++ lines))
+    unless messages.hasErrors do throwError "{lines} is read"
+  let (_, messages) ← (← read).check "distill def same\n  Let X and Y be sets.\n  Let f be a function from X to Y.\n  We say that f is same if X = Y.\n"
+  unless messages.hasErrors do throwError "a definition asks whether two types are the same"
+
+run_cmd do
+  let isTrue (statement lean : String) : CommandElabM Unit := do
+    let source := header ++ "distill theorem t\n" ++ statement ++ "\nproof\n  Proof omitted.\n" ++ lean ++ "\n"
+    let s ← liftIO <| IO.processCommands (Parser.mkInputContext source "sets.lean") {} (Command.mkState (← getEnv) {} {})
+    let errors ← s.commandState.messages.toList.filter (·.severity == .error) |>.mapM (·.data.toString)
+    unless errors.isEmpty do throwError "{statement}\n{errors}"
+  -- An arrow between two statements says nothing about the sets in them.
+  isTrue "  Let A and B be sets.\n  Suppose that ∀ x, x ∈ A → x ∈ B.\n  Suppose that a ∈ A.\n  Then a ∈ B."
+    "example : ∀ (A B : Set Nat), (∀ x, x ∈ A → x ∈ B) → ∀ {a : Nat}, a ∈ A → a ∈ B := @t Nat"
+  isTrue "  Let A be a set of integers and let B be a set of integers.\n  Suppose that ∀ x, x ∈ A → x ∈ B.\n  Then A ⊆ B."
+    "example : ∀ (A B : Set Int), (∀ x, x ∈ A → x ∈ B) → A ⊆ B := @t"
+  -- Nobody says that `x` is given, and everybody understands it. It is an element of what `A` has elements of.
+  isTrue "  Let A be a set.\n  Suppose that x ∈ A.\n  Then x ∈ A."
+    "example : ∀ (A : Set Nat) {x : Nat}, x ∈ A → x ∈ A := @t Nat"
+  -- Relations on a set
+  isTrue "  Let X be a set.\n  Let R be a relation on X.\n  Suppose that for all x, y ∈ X, if x R y, then y R x.\n  Then for all x, y ∈ X, if x R y, then y R x."
+    "example : ∀ (X : Type) (R : X → X → Prop), (∀ x y, R x y → R y x) → ∀ x y, R x y → R y x := @t"
+
+/-! ## Half a sentence, and mistakes in a statement -/
+
+run_cmd below header do
+  let ask (source : String) : Proofs (List String) := do
+    let (_, messages) ← (← read).check source
+    liftIO <| messages.toList.filter (·.severity == .error) |>.mapM (·.toString)
+  -- Only the parser says something about a missing full stop, and there is no declaration that the page could show instead of the text.
+  let half := "distill theorem t\n  Let n be an integer.\n  Then n + 0 = n\nproof\n  Hence n + 0 = n.\n"
+  let errors ← ask half
+  unless errors.length == 1 do throwError "{errors}"
+  let (trees, messages) ← (← read).check half
+  let doc ← liftIO <| Distill.inspectTreesWithMessages trees messages
+  unless doc.declarations.isEmpty do throwError "half a theorem is shown as {doc.declarations.map (·.englishText)}"
+  -- A mistake in the proof is still reported below a mistake in the statement, and the mistake in the statement once.
+  let errors ← ask "distill theorem t\n  Let n be an integer.\n  Suppose that the empty set is unique.\n  Then n + 0 = n.\nproof\n  We have n = n + 1.\n  Hence n + 0 = n.\n"
+  unless errors.length == 2 && errors.any (fun e => (e.splitOn "'unique'").length > 1) do throwError "{errors}"
+
 -- It is what it was said to be, and nobody has to believe it.
 run_cmd do
   let source := header ++ "distill theorem t\n  Let n be an integer and let m = 2 * n.\n  Then m = n + n.\nproof\n  Then m = n + n.\n"

@@ -81,4 +81,18 @@ run_cmd do
     unless errors == [message] do wrong := wrong.push s!"{text}\n{errors}"
   unless wrong.isEmpty do throwError ("\n".intercalate wrong.toList)
 
+-- What stands before a law is its name, and never a part of what it says.
+run_cmd do
+  for title in ["Unless a is one", "(unless a is one)", "If a is one", "Except for one", "Only sometimes", "When a ≠ b", "Not", "No law", "Never", "For some a", "a ≠ b", "blorp",
+      "(blorp)", "Commutativity unless a is one"] do
+    let (errors, what?) ← outcome (magma star s!"for all a, b ∈ G:\n  - {title}: a * b = b * a.") `Magma
+    if errors.isEmpty then throwError "'{title}' is taken for the name of a law: {what?}"
+  for title in ["Commutativity", "(Commutative law)", "Associativity of multiplication", "(Existence of inverses)", "The identity law"] do
+    let (errors, _) ← outcome (magma star s!"for all a, b ∈ G:\n  - {title}{if title.startsWith "(" then "" else ":"} a * b = b * a.") `Magma
+    unless errors.isEmpty do throwError "'{title}' is no name for a law: {errors}"
+
+run_cmd do
+  let (errors, _) ← outcome (even "A positive integer n is even if there exists an integer k such that n = 2 * k.") `even
+  unless errors.length == 1 && errors.all fun e => (e.splitOn "put the rest after 'if'").length > 1 do throwError "{errors}"
+
 end Distill.Tests.DefinitionForms

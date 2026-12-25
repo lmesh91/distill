@@ -114,7 +114,16 @@ def bullet : Parser where
       | none => rawFn (fun _ s => s.setPos stop) (trailingWs := true) c s
   info := { firstTokens := .unknown }
 
-/-- "Associativity: " and "(Associativity) ": what a law is called. "For all x : K, …" is no such name. -/
+/-- "Associativity: " and "(Associativity) ": what a law is called. These are the words that such a name can have. With any other word, as in
+"Unless a is one: a * b = 1", it could be a part of what the law says. -/
+def titleWords : List String := ["associativity", "associative", "commutativity", "commutative", "distributivity", "distributive", "identity", "identities",
+  "neutral", "unit", "zero", "inverse", "inverses", "negative", "negatives", "reciprocal", "reciprocals", "opposite", "opposites", "additive", "multiplicative",
+  "addition", "multiplication", "scalar", "left", "right", "reflexivity", "reflexive", "symmetry", "symmetric", "antisymmetry", "antisymmetric",
+  "asymmetry", "irreflexivity", "transitivity", "transitive", "totality", "trichotomy", "comparability", "idempotence", "idempotency", "idempotent", "absorption",
+  "cancellation", "closure", "existence", "uniqueness", "nontriviality", "compatibility", "homogeneity", "additivity", "linearity", "positivity", "triangle", "inequality",
+  "law", "laws", "axiom", "property", "rule", "element", "elements", "operation", "of", "the", "an", "and"]
+
+/-- "Associativity: ". It is a name, so somebody has to say that it has been read: see `Understood.lean`. -/
 def lawTitle : Parser where
   fn := fun c s => Id.run do
     let input := c.inputString
@@ -123,12 +132,18 @@ def lawTitle : Parser where
     let mut q := start
     while !q.atEnd input && ((q.get input).isAlpha || " -'".contains (q.get input)) do q := q.next input
     let title := start.extract input q
-    let first := (title.splitOn " ").headD ""
-    let isTitle := title.front.isUpper && first.length > 1 && !["For", "If", "There", "Let", "Every", "Each", "Whenever", "Given", "Any", "All", "No"].contains first
+    let isTitle := title.front.isUpper && title.length > 1
     let stop := q.next input
     unless isTitle && q.get input == (if isBracketed then ')' else ':') && (stop.get input).isWhitespace do
       return s.mkErrorAt "the name of a law" s.pos
-    return rawFn (fun _ s => s.setPos stop) (trailingWs := true) c s
+    let words := title.splitOn " " |>.flatMap (·.splitOn "-") |>.map (·.toLower) |>.filter (!·.isEmpty)
+    -- "Suppose a is one: …" is not read at all, and neither is "For all x : K, …" as a name.
+    if !words.all titleWords.contains then return s.mkErrorAt "the name of a law" s.pos
+    let start := s.pos
+    let s := whitespace c (s.setPos stop)
+    if s.hasError then return s
+    return s.pushSyntax (.ident (.original (start.extract input start).toRawSubstring start (stop.extract input s.pos).toRawSubstring stop)
+      (start.extract input stop).toRawSubstring (.mkSimple title) [])
   info := { firstTokens := .unknown }
 
 @[combinator_parenthesizer lawTitle] def lawTitle.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken

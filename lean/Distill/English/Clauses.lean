@@ -243,7 +243,12 @@ def elabDone : ClauseElab := fun c _ => do
   else
     let saved ← saveState
     try evalTactic (← `(tactic| assumption)); recordLeanTactic "assumption"
-    catch _ => restoreState saved; evalTactic (← `(tactic| rfl)); recordLeanTactic "rfl"
+    catch _ =>
+      restoreState saved
+      try evalTactic (← `(tactic| rfl)); recordLeanTactic "rfl"
+      catch _ =>
+        restoreState saved
+        throwErrorAt c "it is left to show that {← getMainTarget}, and nothing above says so"
 
 @[distill_clause Move.omit]
 def elabOmit : ClauseElab := fun c _ => do

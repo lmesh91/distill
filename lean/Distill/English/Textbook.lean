@@ -189,8 +189,9 @@ private def readLaws (known : Array Binder) (set? : Option Ident) (letters : Arr
     else
       count := count + 1
       -- "Associativity: …" is `associativity` in Lean, if that is still free.
+      if let some title := line[1].getArgs[0]? then recordUse title
       let title? := line[1].getArgs[0]?.map fun title =>
-        let words := (title.getAtomVal.trimAscii.toString.splitToList fun c => !c.isAlpha).filter (!·.isEmpty)
+        let words := (title.getId.toString.splitToList fun c => !c.isAlpha).filter (!·.isEmpty)
         Name.mkSimple <| String.join <| (words.headD "").decapitalize :: (words.drop 1).map String.capitalize
       let own? := title?.filter fun x => !laws.any (·.name == x) && !letters.any (·.getId == x)
       laws := laws.push { name := named[laws.size]? <|> own? |>.getD (.mkSimple s!"{heading}{count}"), type := ← readLaw known set? letters line[2] }

@@ -262,6 +262,9 @@ private def withSubjectAbove (body : Syntax) : CommandElabM (Array Syntax × Syn
   let line := introductionOf body[1]
   let d ← liftTermElabM (introduced #[] body[1])
   let #[x] := d.names | throwErrorAt body[1] "name one object, as in 'a group G'"
+  -- What is defined has a meaning for every object of its kind, so what is only true for some belongs to the meaning.
+  unless d.conditions.isEmpty do
+    throwErrorAt body[1] "say only what kind of object this is, as in 'an integer n', and put the rest after 'if': 'An integer n is … if n > 0 and …'"
   -- "called" can be missing.
   let n := body.getNumArgs
   let word (s : String) := mkNode ``definedWord #[.ident (.fromRef x) s.toRawSubstring (.mkSimple s) []]
