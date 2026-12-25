@@ -3,7 +3,7 @@
  * `desktop.yaml` offers no package without that file. That no test failed is not enough: a test that cannot run on a
  * system is left out there, and these have to run everywhere.
  */
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { appendFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -25,12 +25,18 @@ const desktop = resolve(import.meta.dirname, '..');
 const report = join(desktop, 'dist/packages', `tested-${process.platform}-${process.arch}.txt`);
 rmSync(report, { force: true });
 
-const { status, stdout } = spawnSync(
+// What a test says is seen at once, so that it is known which one does not end.
+const tests = spawn(
 	process.execPath,
-	['--test', '--test-reporter=tap', 'e2e/words.ts', 'e2e/app.ts'],
-	{ cwd: desktop, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 1e8 }
+	['--test', '--test-reporter=tap', '--test-timeout=300000', 'e2e/words.ts', 'e2e/app.ts'],
+	{ cwd: desktop, stdio: ['ignore', 'pipe', 'inherit'] }
 );
-process.stdout.write(stdout);
+let stdout = '';
+tests.stdout.setEncoding('utf8').on('data', (text: string) => {
+	stdout += text;
+	process.stdout.write(text);
+});
+const status = await new Promise<number | null>((resolve) => tests.on('close', resolve));
 
 const results = [...stdout.matchAll(/^(ok|not ok) \d+ - (.*?)(?: # SKIP ?(.*))?$/gm)].map(
 	([, result, name, reason]) => ({

@@ -29,7 +29,10 @@ const folder = await mkdtemp(join(tmpdir(), 'distill-app-test-'));
 after(() => rm(folder, { recursive: true, force: true, maxRetries: 5 }));
 
 const leanFolder = process.env.DISTILL_APP
-	? join(process.env.DISTILL_APP, '../resources/lean')
+	? join(
+			process.env.DISTILL_APP,
+			process.platform === 'darwin' ? '../../Resources/lean' : '../resources/lean'
+		)
 	: join(desktop, 'dist/lean');
 
 const exists = (path: string) =>
