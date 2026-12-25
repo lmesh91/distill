@@ -260,19 +260,26 @@ register_option distill.inProof : Bool := { defValue := false, descr := "(intern
 /-- "Then for all k, k ≥ 0" is true for natural numbers, and the author may mean integers. A statement asks about all of its lines
 (`askForNumbers`), and a proof about each of its sentences, whatever they are for: everything that a sentence claims goes through here. `e` is
 what Lean made of `claim`. -/
-private def askInProof (claim : Syntax) (type? : Option Expr) (e : Expr) : TermElabM Unit := do
+def askInProof (claim : Syntax) (type? : Option Expr) (e : Expr) : TermElabM Unit := do
   unless distill.inProof.get (← getOptions) do return
   -- Where Lean has not chosen yet, it may still do so.
   let e ← instantiateMVars e
-  unless hasGuessable e || (e.find? fun | .forallE _ (.mvar _) _ _ | .lam _ (.mvar _) _ _ => true | _ => false).isSome do return
+  unless type?.isNone || hasGuessable e || (e.find? fun | .forallE _ (.mvar _) _ _ | .lam _ (.mvar _) _ _ => true | _ => false).isSome do return
   let saved ← saveState
-  let unsaid : Unsaid ← try withEnableInfoTree false <| withSomeNumber <| Term.withoutErrToSorry do
+  let (unsaid, isGuessed) : Unsaid × Bool ← try withEnableInfoTree false <| withSomeNumber <| Term.withoutErrToSorry do
       let e ← Term.elabTermEnsuringType claim type?
       Term.synthesizeSyntheticMVarsNoPostponing
-      return ({} : Unsaid).inside (← instantiateMVars e)
-    catch _ => pure {}
+      let e ← instantiateMVars e
+      return (({} : Unsaid).inside e, type?.isNone && hasSomeNumber (← instantiateMVars (← inferType e)))
+    catch _ => pure ({}, false)
     finally saved.restore
-  let some (x, isExists) := unsaid.bound[0]? | return
+  let taken (e : Expr) := (guessedNumbers.find? fun (n, _) => (e.find? (·.isConstOf n)).isSome).elim "natural numbers" (·.2)
+  let some (x, isExists) := unsaid.bound[0]? | do
+    -- "Let m = 3": what comes after it is about this kind of number, too.
+    if isGuessed then
+      pushInfoLeaf (.ofCustomInfo { stx := claim, value := Dynamic.mk CitationWarning.mk })
+      logWarningAt claim m!"Nothing says what kind of number this is, so Lean takes {taken (← instantiateMVars (← inferType e))}. Say it, as in '(3 : ℕ)' or '(3 : ℤ)'"
+    return
   let taken := (guessedNumbers.find? fun (n, _) => (e.find? fun e =>
     e.isBinding && e.bindingName!.eraseMacroScopes == x && (e.bindingDomain!.find? (·.isConstOf n)).isSome).isSome).elim "natural numbers" (·.2)
   let place := (claim.find? fun | .ident _ _ y _ => y.eraseMacroScopes == x | _ => false).getD claim

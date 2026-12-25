@@ -11,10 +11,10 @@ namespace Distill
 
 open Distill.English
 
-scoped syntax (name := setFromInWords) (priority := high) "{" ident " ∈ " term " | " inBracesParser "}" : term
-scoped syntax (name := setOfInWords) (priority := high) "{" ident " : " term " | " inBracesParser "}" : term
+scoped syntax (name := setFromInWords) (priority := high) "{" ident " ∈ " beforeBarParser " | " inBracesParser "}" : term
+scoped syntax (name := setOfInWords) (priority := high) "{" ident " : " beforeBarParser " | " inBracesParser "}" : term
 /-- `{n ∈ ℤ : n > 0}`, with a colon -/
-scoped syntax (name := setFromColon) (priority := high) "{" ident " ∈ " term " : " inBracesParser "}" : term
+scoped syntax (name := setFromColon) (priority := high) "{" ident " ∈ " beforeBarParser " : " inBracesParser "}" : term
 scoped syntax (name := setInWords) (priority := high) "{" ident " | " inBracesParser "}" : term
 
 open Lean in
@@ -30,8 +30,9 @@ private def asFormula (kind : SyntaxNodeKind) : Macro := fun stx =>
 
 /-- "a ∈ A" in `{a + b | a ∈ A, b ∈ B}` -/
 syntax setMember := ident " ∈ " term
-/-- `{2k | k ∈ ℤ}`: everything that the formula gives for some `k`. `{x | x ∈ A}` is no such set, and comes first. -/
-scoped syntax (name := setOfValues) (priority := low) "{" inSentenceParser term " | " sepBy1(setMember, ", ") "}" : term
+/-- `{2k | k ∈ ℤ}`: everything that the formula gives for some `k`. `{x | x ∈ A}` is no such set, and comes first. After
+it comes the set of one element, which would be "`2k` divides `k ∈ ℤ`". -/
+scoped syntax (name := setOfValues) (priority := 2000) "{" inSentenceParser beforeBarParser " | " sepBy1(setMember, ", ") "}" : term
 
 open Lean Elab Term in
 @[term_elab setOfValues] def elabSetOfValues : TermElab := fun stx type? => do

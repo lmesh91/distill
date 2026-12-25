@@ -63,6 +63,13 @@ def unexpectedDifferencesIn (tree : InfoTree) : IO (Array (Syntax × Unexpected)
     | _ => acc).toArray
   let mayRound (e : Expr) : Bool := (e.find? fun e => e.isAppOf ``HSub.hSub || e.isAppOf ``HDiv.hDiv).isSome
   -- What was read on trial can have parts that were given up, and nobody knows what those are.
+  -- The same for the size of a type, which says nothing about a number.
+  let clean (e : Expr) : Expr := if !e.hasLevelMVar then e else
+    e.replaceLevel fun | .mvar _ => some (.succ .zero) | _ => none
+  let cleanAll (ctx : ContextInfo) (lctx : LocalContext) : LocalContext :=
+    lctx.decls.foldl (init := lctx) fun lctx d? => match d? with
+      | some d => if d.type.hasLevelMVar then lctx.modifyLocalDecl d.fvarId (·.setType (clean (instantiateMVarsCore ctx.mctx d.type).1)) else lctx
+      | none => lctx
   let isKnown (ctx : ContextInfo) (lctx : LocalContext) (e : Expr) : Bool :=
     let known (e : Expr) := !(e.hasMVar && (e.find? fun | .mvar m => !ctx.mctx.decls.contains m | _ => false).isSome)
     known e && lctx.decls.toArray.all fun d? => d?.all fun d => known (instantiateMVarsCore ctx.mctx d.type).1
@@ -80,14 +87,14 @@ def unexpectedDifferencesIn (tree : InfoTree) : IO (Array (Syntax × Unexpected)
   for (ctx, lctx, e, stx, r) in claims.filter (fun (_, _, e, _, _) => mayRound e) ++ others do
     -- Only with everything that the sentence says around it
     if (if claims.any (fun (_, _, _, _, s) => r == s) then claims else others).any fun (_, _, _, _, s) => isIn r s && r != s then continue
-    let here ← try ctx.runMetaM lctx (withCurrHeartbeats (unexpectedIn e)) catch _ => pure #[]
+    let here ← try ctx.runMetaM (cleanAll ctx lctx) (withCurrHeartbeats (unexpectedIn (clean e))) catch _ => pure #[]
     for u in here do
       -- The smallest piece of text that says it
       let mut place? : Option (Syntax × Syntax.Range) := none
       let mut isWritten := false
       for (ctx, ti, s) in round do
         unless isIn s r && ti.expr.getAppNumArgs == 6 do continue
-        let text ← try ctx.runMetaM ti.lctx (return (← Meta.ppExpr ti.expr).pretty 1000) catch _ => pure ""
+        let text ← try ctx.runMetaM (cleanAll ctx ti.lctx) (return (← Meta.ppExpr (clean ti.expr)).pretty 1000) catch _ => pure ""
         unless text == u.whole do continue
         if (ti.stx.find? (·.isOfKind ``Parser.Term.typeAscription)).isSome then isWritten := true
         if place?.all fun (_, t) => s.stop.byteIdx - s.start.byteIdx < t.stop.byteIdx - t.start.byteIdx then place? := some (ti.stx, s)

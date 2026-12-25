@@ -111,7 +111,10 @@ private def Existence.claim (e : Existence) : TacticM Expr := withMainContext do
   let conjunction ← e.facts.pop.foldrM (init := e.facts.back?.getD (← `(True))) fun fact rest =>
     `($fact ∧ $rest)
   let type ← e.type?.getDM `(_)
-  elabFact (← e.objects.foldrM (init := conjunction) fun x body => `(∃ $x:ident : $type, $body))
+  let said ← e.objects.foldrM (init := conjunction) fun x body => `(∃ $x:ident : $type, $body)
+  let claim ← elabFact said
+  askInProof said (some (mkSort .zero)) claim
+  return claim
 
 /-- What a sentence without a source can be about: the known facts, the last one first. -/
 private def knownFacts : TacticM (Array LocalDecl) := do
@@ -180,16 +183,18 @@ private def obtain : AskingElab := fun ref move prefixReason steps => do
         known := known ++ names.map (·.getId)
       let isThere ← withMainContext do
         (← knownFacts).anyM fun d => return (← unpacking? d.type e.names e.facts).isSome
-      if let (some items, false) := (begins, isThere) then
+      if let some items := begins then
         -- "For all x, y ∈ A" has both objects first, and then what is said of them. If the goal begins with something else, this is no "Let" for it.
         let before ← saveState
         try return ← introduce items catch error =>
           let members := items.filterMap fun | .member fact => some fact | _ => none
-          if members.size < 2 then throw error
           restoreState before
-          let objects : Array (Intro Syntax) := members.map (.object ·[0] none)
-          let facts : Array (Intro Syntax) := items.map fun | .member fact => .fact (mkNode dpTerm #[fact, mkNullNode]) | item => item
-          try return ← introduce (objects ++ facts) catch _ => restoreState before; throw error
+          if members.size ≥ 2 then
+            let objects : Array (Intro Syntax) := members.map (.object ·[0] none)
+            let facts : Array (Intro Syntax) := items.map fun | .member fact => .fact (mkNode dpTerm #[fact, mkNullNode]) | item => item
+            try return ← introduce (objects ++ facts) catch _ => restoreState before
+          -- What is known says that there are such objects.
+          unless isThere do throw error
   -- "Choose an element x of A" also begins a proof about every element of `A`.
   let isUniversal ← withMainContext do return (← whnf (← getMainTarget)).isForall
   if isUniversal && facts.size == 1 && (!objects.isEmpty || isDescription facts[0]!) && sources.isEmpty && steps.isEmpty then

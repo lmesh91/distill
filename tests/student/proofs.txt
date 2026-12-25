@@ -621,9 +621,9 @@ proof
 
 === bad bar_and_or
   Let n ∈ ℤ. Suppose 2 | n ∧ n > 0 ∨ n = 1.
-  Then n = n.
+  Then 2 | n.
 proof
-  Then n = n.
+  Then 2 | n.
 
 === bad half_is_an_integer_by_the_way
   Let n ∈ ℤ. Then n = n.
@@ -766,3 +766,91 @@ proof
 proof
   Let x ∈ A.
   Since x ∈ A, x ∈ B.
+
+=== bad bar_after_implies
+  Let n ∈ ℤ. Suppose n > 5 → 2 | n ∧ n > 0.
+  Then n > 0.
+proof
+  Then n > 0.
+
+=== bad bar_after_or
+  Let n ∈ ℤ. Suppose n = 0 ∨ 2 | n ∧ n > 1.
+  Then n ≠ 0.
+proof
+  Then n ≠ 0.
+
+=== bad bar_after_iff
+  Let n ∈ ℤ. Suppose n = 1 ↔ 2 | n ∧ 3 | n.
+  Then 3 | n.
+proof
+  Then 3 | n.
+
+=== bad bar_in_a_set_after_or
+  Let S = {n ∈ ℤ | n = -1 ∨ 2 | n ∧ n > 0}. Let n ∈ S.
+  Then n > 0.
+proof
+  Then n > 0 by the definition of S.
+
+=== ok bar_after_exists
+  Let n ∈ ℤ. Suppose ∃ k ∈ ℤ, k | n ∧ k > 1 ∧ k < 3.
+  Then 2 | n.
+proof
+  Then there is an integer k with k | n and k > 1 and k < 3.
+  Hence k = 2.
+  Hence 2 | n.
+
+=== ok bar_or_more
+  Let n ∈ ℤ. Suppose 2 | n ∧ n > 0 ∨ n = 1.
+  Then n > 0.
+proof
+  Then n > 0.
+
+=== ok natural_number_is_an_integer
+  Let n ∈ ℕ and m ∈ ℤ. Then n ∈ ℤ and n * m ∈ ℤ.
+proof
+  Then n ∈ ℤ and n * m ∈ ℤ.
+
+=== ok half_of_something_even
+  Let n ∈ ℤ. Suppose 2 | n. Then n = n.
+proof
+  Then n/2 is an integer.
+  Hence n = n.
+
+=== ok one_less_than_something_positive
+  Let n ∈ ℕ with n > 0. Then n = n.
+proof
+  Then n - 1 is a natural number.
+  Hence n = n.
+
+=== ok let_what_is_known_to_exist
+  Let A, B be sets. Suppose there is an x ∈ A with x ∈ B.
+  Then for all x ∈ A, if x ∈ B, then x ∈ A ∪ B.
+proof
+  Let x ∈ A and x ∈ B.
+  Then x ∈ A ∪ B.
+
+=== bad number_of_no_kind_in_a_proof
+  Let n ∈ ℤ. Then n = n.
+proof
+  Let m = 3. Then for all k, m + k ≥ m.
+  Hence n = n.
+
+=== bad set_of_numbers_of_no_kind_in_a_proof
+  Let n ∈ ℤ. Then n = n.
+proof
+  Let S = {1, 2, 3}. Then for all x, if x ∉ S and x < 4, then x = 0.
+  Hence n = n.
+
+=== bad existence_of_no_kind
+  Let n ∈ ℤ. Then n = n.
+proof
+  Choose k such that k > 5:
+    Take k = 6. Then 6 > 5.
+  Hence n = n.
+
+=== ok definition_among_facts_the_other_way
+  Let A, B, S be sets with A ⊆ B and S = A. Then S ⊆ B.
+proof
+  Let x ∈ S.
+  Then x ∈ A by the definition of S.
+  Hence x ∈ B.

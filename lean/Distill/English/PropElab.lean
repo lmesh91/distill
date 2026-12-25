@@ -1,5 +1,6 @@
 import Distill.English.Assertion
 import Distill.English.Mismatch
+import Distill.Informalize.Differences
 import Lean
 import Distill.Core.Moves
 import Distill.English.Syntax
@@ -509,14 +510,18 @@ private partial def staysNotIn? (e : Expr) : MetaM (Option MessageData) := do
   let numbers := if isNat then "natural numbers" else "integers"
   let advice (say : MessageData) : MessageData := m!"Lean's {numbers} have a value for this in any case, so that it is one of them says nothing here. Say {say}"
   let args := e.getAppArgs
+  -- "Suppose 2 | n. Then n/2 is an integer": what is known here can say why.
+  let isRounded : MetaM Bool := do if isCalculation e then return (rounded? e).isSome else Informalize.isUnexpected e
   if head == ``HDiv.hDiv && args.size == 6 then
+    unless ← isRounded do return none
     return some <| advice m!"'{← ppExpr args[5]!} divides {← ppExpr args[4]!}'"
   if head == ``HSub.hSub && args.size == 6 && isNat then
+    unless ← isRounded do return none
     return some <| advice m!"'{← ppExpr args[5]!} ≤ {← ppExpr args[4]!}'"
   let stays := [``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HPow.hPow, ``HMod.hMod, ``Neg.neg, ``Min.min, ``Max.max, ``Nat.cast, ``Int.cast]
   -- `Nat.sub`, `Nat.pred` and `Int.fdiv` are the same without a sign.
   let ofLean := [``Nat, ``Int].contains head.getPrefix && ![``Nat.succ, ``Nat.gcd, ``Nat.lcm, ``Int.natAbs, ``Int.gcd, ``Int.lcm, ``Int.ofNat].contains head
-  if (((← getEnv).getProjectionFnInfo? head).any (·.fromClass) && !stays.contains head) || ofLean then
+  if !stays.contains head && (((← getEnv).getProjectionFnInfo? head).any (·.fromClass) || ofLean) then
     return some <| advice m!"what it has to do with other numbers"
   args.findSomeM? fun x => do if ← isType x then return none else staysNotIn? x
 

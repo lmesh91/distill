@@ -167,6 +167,9 @@ says which. -/
 scoped syntax:max (name := juxtaposed) "(" term ")" noWs "(" term,+ ")" : term
 /-- `2k` and `2(k + 1)` are products, and `2k^2` is `2 * k^2`. -/
 scoped syntax:70 (name := numeralTimes) num noWs notFollowedBy(num) term:71 : term
+/-- "a | b" with the sign that is on a keyboard, with the precedence of `a ∣ b`. The reader of sentences makes that from it, and in Lean the bar
+is for other things. -/
+scoped syntax:50 (name := dividesBar) term:51 barDividesParser atomic(" | " notFollowedBy("|")) term:51 : term
 macro_rules
   | `(numeralTimes| $n:num$x:term) => `($n * $x)
 /-- `(ak)j` is a product, and `(k + 1)j^2` is `(k + 1) * j^2`. -/
