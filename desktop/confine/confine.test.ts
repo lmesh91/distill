@@ -131,7 +131,7 @@ test('nothing outside can be read, changed or listed, and there is no network', 
 	assert.equal(await readFile(secret, 'utf8'), 'secret');
 });
 
-test('a program and what it has started end with the sandbox', only, async () => {
+test('a program and what it has started end with the sandbox', only, async (t) => {
 	const code = `const { spawn } = require('node:child_process');
 		const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'inherit' });
 		child.on('error', console.error).unref();
@@ -147,6 +147,8 @@ test('a program and what it has started end with the sandbox', only, async () =>
 	const child = spawn(confine, ['run', '--', node, '-e', code], {
 		env
 	});
+	t.after(() => child.kill());
+	child.stderr.on('data', (d) => t.diagnostic(String(d)));
 	const text = await new Promise<Buffer>((resolve) => child.stdout.once('data', resolve));
 	const ids = text.toString().trim().split(' ').map(Number);
 	assert.deepEqual(ids.map(isThere), [true, true]);
