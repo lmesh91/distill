@@ -52,7 +52,7 @@ jobs:
           npm run lean
           npm run build
 
-      # Without these secrets the packages are not signed, and macOS and Windows warn whoever opens them.
+      # Without these secrets, macOS and Windows warn whoever opens the packages. See docs/desktop.md.
       - name: Make the packages
         working-directory: desktop
         env:
@@ -69,15 +69,25 @@ jobs:
             macOS) certificate=$MAC_CERTIFICATE password=$MAC_CERTIFICATE_PASSWORD ;;
             Windows) certificate=$WINDOWS_CERTIFICATE password=$WINDOWS_CERTIFICATE_PASSWORD ;;
           esac
+          options=()
           if [ -n "$certificate" ]; then
             export CSC_LINK=$certificate CSC_KEY_PASSWORD=$password
-          else
-            echo "::warning::These packages are not signed."
+            # The one in the certificate, and not the signature without a name.
+            if [ "$RUNNER_OS" = macOS ]; then options=(-c.mac.identity=); fi
           fi
           if [ "$RUNNER_OS" = macOS ] && [ -n "$certificate" ] && [ -n "$NOTARY_APPLE_ID" ]; then
             export APPLE_ID=$NOTARY_APPLE_ID APPLE_APP_SPECIFIC_PASSWORD=$NOTARY_PASSWORD APPLE_TEAM_ID=$NOTARY_TEAM
           fi
-          npm run package
+          npm run package -- "${options[@]}"
+
+      # What a Mac looks at before it runs anything. A certificate is not needed for it.
+      - name: Check the signature of the app and of Lean
+        if: runner.os == 'macOS'
+        run: |
+          app=$(dirname "desktop/dist/packages/${{ matrix.app }}")/../..
+          codesign --verify --deep --strict --verbose=2 "$app"
+          find "$app/Contents/Resources/lean" \( -name lean -o -name '*.dylib' \) -type f -print0 |
+            xargs -0 -n 1 codesign --verify --strict --verbose=2
 
       - name: Allow the sandboxes of the app and of Lean
         if: runner.os == 'Linux'

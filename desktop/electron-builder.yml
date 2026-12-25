@@ -38,12 +38,19 @@ deb:
   # The sandbox for Lean. Without it the app asks before it opens a file.
   recommends: [bubblewrap]
 
-# Signed if `CSC_LINK` and `CSC_KEY_PASSWORD` are set, and notarized if the `APPLE_*` variables are.
+# Apple silicon runs no program without a signature, but one without a name is enough (`identity: '-'`), and needs no
+# certificate. `desktop.yaml` puts a certificate in its place if there is one. The entitlements that electron-builder gives
+# by default let Lean load Distill's library, which has no name in its signature either.
 mac:
+  identity: '-'
+  # The parts of Lean's library are no programs. There are thousands, and each would be signed by itself. The signature of
+  # the app covers them.
+  signIgnore: '/Resources/lean/.*\.(olean|ir)(\.\w+)?$'
   target: [dmg, zip]
   category: public.app-category.education
   hardenedRuntime: true
 
+# Signed if `CSC_LINK` and `CSC_KEY_PASSWORD` are set.
 win:
   target: nsis
 nsis:

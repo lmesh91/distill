@@ -16,7 +16,7 @@ The sandbox in a window of its own, with Lean on the same computer. It needs no 
 | The page around the sandbox                     | `desktop/app/routes/`, a SvelteKit project whose `$lib` is `src/lib`                         |
 | The program: window, menu, files, starting Lean | `desktop/shell/`                                                                             |
 
-A component never asks whether it is in the app. If something has to differ, it becomes a part of `Platform`.
+A component never asks whether it is in the app. If something has to differ, it becomes a part of `Platform`, or a place that the page fills: the app has no bar but the sandbox's, and puts the logo and the switch for dark mode there (`barStart` and `barEnd`). Music, sounds and their controls belong to the levels, so the site provides them, and the app has none.
 
 ## Working on it
 
@@ -42,18 +42,29 @@ The app starts `lean --server` with Distill's compiled code as a plugin, where t
 
 ## Files and drafts
 
-Drafts are kept in the page's storage, as in a browser, and are written to the disk at once. When the app opens again it goes on with the draft that was open. The page never sees a path: `desktop/shell/files.ts` gives it a name for each file that the person has chosen, and it can only write to those.
+Every document that is edited or came from a file is a draft as well, in the page's storage, which is written to the disk at once. When the app opens again it goes on with the one that was open. The bar shows the name of the file and "Saved", "Edited", or "Draft" for a document that is in no file.
+
+The page never sees a path. The main process has a record of each document (`desktop/shell/documents.ts`, in `documents.json`): its file, what was in there when they were last the same, and whether its programs may run. The page and its drafts only have the name of the record. So two drafts of one file cannot write over each other, and the app notices when another program has changed the file.
+
+A file is saved by putting a new one in its place, so it has the old text or the new one if the disk is full or the computer stops (`desktop/shell/write.ts`). Where that is not possible, the app says so and asks. Byte order marks and line ends that the author did not touch stay as they were. Extended attributes and access lists do not.
 
 ## Lean files can run programs
 
 `#eval`, `run_cmd`, macros and tactics in a file run as soon as Lean checks it, with everything that Lean may do. In the app that is somebody's own computer, so:
 
-- **Lean runs in a sandbox where there is one.** It can read itself, write to an empty folder that is deleted afterwards, and has no network. Linux has this with [Bubblewrap](https://github.com/containers/bubblewrap), and macOS with `sandbox-exec`. At every start the app has Lean try to read and to write a file outside, and only relies on a sandbox in which both fail. So far this has only been seen to work on Linux.
-- **Without one, the app asks before it opens a file** that it has not saved or been allowed to open before. Windows has no such command, so the app always asks there. If the person agrees, nothing holds the file back.
-- **Text that is pasted is not asked about.** Files that are dropped or pasted into the window are refused, and have to be opened in the File menu.
-- The sandbox does not limit time or memory, unlike the one for submissions.
+- **Lean runs in a sandbox where there is one.** It can read itself, write to empty folders that are deleted afterwards, and has no network. Linux has this with [Bubblewrap](https://github.com/containers/bubblewrap), and macOS with `sandbox-exec`. When it starts, the app has Lean try to read and to write a file outside, and only relies on a sandbox in which both fail. So far this has only been seen to work on Linux.
+- **Without one, a document from a file is shown and not checked** until the person agrees. Windows has no such command, so this is always so there. If the person agrees, nothing holds the file back.
+- **If the app cannot find out in time,** it asks before it checks any document at all.
+- The shield in the bar says which of these it is.
 
-The page is kept in by the usual means of Electron: an isolated and sandboxed page without Node, a preload script with five functions, a content security policy that allows no script from elsewhere, no navigation, no new windows and no permissions.
+The decision is made in one place, `desktop/shell/gate.ts`, where text goes to Lean. It goes by the document's record, so a draft of somebody else's file stays theirs, also after an edit, a restart or without the record. Text that is typed or pasted into an own document counts as the author's. Files that are dropped or pasted into the window are refused, and have to be opened in the File menu.
+
+What the sandbox does not do:
+
+- It does not limit time or memory, unlike the one for submissions. A document that keeps Lean busy can be stopped after ten seconds. On Linux its two folders are in memory and hold 64 MB each.
+- On Linux, Lean can still read the system's libraries (`/usr/lib` and the like), and `/proc/self/mountinfo` tells it in which folder Distill is installed. It cannot see the app's environment, open files or other processes.
+
+The page is kept in by the usual means of Electron: an isolated and sandboxed page without Node, a preload script with a few functions, a content security policy that allows no script from elsewhere, no navigation, no new windows and no permissions.
 
 ## Packages
 
@@ -61,7 +72,34 @@ The workflow `Desktop packages` (`.github/workflows/desktop.yaml`) makes them on
 
 Lean's library is most of the size: the `.deb` has 590 MB, and 2.7 GB when it is installed. More than half of it is `.olean.private`, which holds Lean's own proofs and definitions. Lean refuses to import its library without these files.
 
-To sign them, add these secrets to the repository. Without them the packages are made, and macOS and Windows warn whoever opens them.
+### Opening a package without a certificate
+
+There is no Apple Developer ID and no certificate for Windows, so both systems warn whoever opens the app. **Nobody has tried this on a Mac or on Windows yet.** These are the steps to give to a tester.
+
+**macOS** (Apple says the same in [Open apps safely on your Mac](https://support.apple.com/102445)):
+
+1. Get the file for your Mac: `arm64` for Apple silicon (M1 and later), `x64` for Intel. Open the `.dmg` and drag Distill into Applications.
+2. Open Distill. macOS says that Apple could not check it for malicious software. Click **Done**, and not "Move to Trash".
+3. Open System Settings → Privacy & Security, scroll down to the line about Distill, and click **Open Anyway**.
+4. Confirm, with your password if macOS asks for it. After that Distill opens like any other app, until you install a new version.
+
+On a Mac that a school or company manages, step 3 may not be there. If macOS says that the app is damaged, tell us: that would be a mistake in the package.
+
+**Windows** shows "Windows protected your PC". Click **More info**, then **Run anyway**.
+
+Why the Mac build is still signed: on Apple silicon [every program needs a signature](https://developer.apple.com/documentation/macos-release-notes/macos-big-sur-11_0_1-universal-apps-release-notes), but one that names nobody is enough. electron-builder signs nothing if it finds no certificate, so `electron-builder.yml` asks for this kind (`identity: '-'`), for the app and for each program and library of Lean in it. The workflow checks these signatures, and starts the packed app.
+
+### What a tester has to try
+
+These cannot be seen from the workflows or from Linux:
+
+- **Ubuntu 24.04 and later, from the installed `.deb`:** does the app start, and does the shield say "Your files are protected"? Ubuntu restricts what Bubblewrap needs, and both workflows switch that off, so they would not notice. If the shield says "not protected", the app still works, and asks.
+- **macOS:** the steps above, the shield, checking a proof, and saving a file.
+- **Windows:** everything: the start, checking a proof, opening and saving, that a file from somebody else is not checked before the question, and that no Lean is left when the app is closed.
+
+### Signing, for later
+
+With these secrets in the repository, the same workflow signs the packages, and the warnings go away.
 
 | Secret                                                     | What it is                                                     |
 | ---------------------------------------------------------- | -------------------------------------------------------------- |
