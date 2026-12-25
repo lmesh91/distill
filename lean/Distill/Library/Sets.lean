@@ -31,6 +31,18 @@ macro_rules
   | `({ $x:ident | $p }) => `(Set.mk fun $x:ident => $p)
   | `({ $x:ident : $t | $p }) => `(Set.mk fun ($x:ident : $t) => $p)
 
+/-- `{x ∈ A | p}` is `{x | x ∈ A ∧ p}`, and `{n ∈ ℤ | p}` is about all integers. -/
+scoped syntax (name := setFrom) "{" ident " ∈ " term " | " term "}" : term
+
+open Lean Elab Term in
+@[term_elab setFrom] def elabSetFrom : TermElab := fun stx type? => do
+  let `({ $x:ident ∈ $A | $p }) := stx | throwUnsupportedSyntax
+  let isType ← withoutModifyingState do
+    let A ← elabTerm A none
+    return (← Meta.whnf (← Meta.inferType A)).isSort
+  if isType then elabTerm (← `(Set.mk fun ($x:ident : $A) => $p)) type?
+  else elabTerm (← `(Set.mk fun $x:ident => $x ∈ $A ∧ $p)) type?
+
 -- Show `Set.mk fun x => p x` as `{x | p x}` in goals
 @[app_unexpander Set.mk]
 def Set.unexpandMk : Lean.PrettyPrinter.Unexpander

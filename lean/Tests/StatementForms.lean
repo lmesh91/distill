@@ -171,6 +171,14 @@ run_cmd below header do
   let errors ← liftIO <| messages.toList.filter (·.severity == .error) |>.mapM (·.toString)
   unless errors.length == 1 && errors.all fun e => (e.splitOn "need a library").length > 1 do throwError "{errors}"
 
+-- "The set of all x in A with this property"
+run_cmd below header do
+  for (said, plain) in [(["Let S = {n ∈ ℤ | n > 0}.", "Then 1 ∈ S."], ["Let S = {n : Int | n > 0}.", "Then 1 ∈ S."]),
+      (["Let A be a set of integers.", "Let S = {x ∈ A | x > 0}.", "Then S ⊆ A."], ["Let A be a set of integers.", "Let S = {x | x ∈ A ∧ x > 0}.", "Then S ⊆ A."]),
+      (["Let A and B be sets.", "Then {x ∈ A | x ∈ B} = A ∩ B."], ["Let A and B be sets.", "Then {x | x ∈ A ∧ x ∈ B} = A ∩ B."])] do
+    let (a, b) := (← meaningOf said, ← meaningOf plain)
+    unless a == b do throwError "{said} is not {plain}:\n{a}\n{b}"
+
 -- A file can give them another meaning, and a letter that is introduced is that letter.
 run_cmd below (header ++ "notation \"ℤ\" => Nat\n") do
   let (a, b) := (← meaningOf ["Let n ∈ ℤ.", "Then n + 0 = n."], ← meaningOf ["Let n be a natural number.", "Then n + 0 = n."])
