@@ -50,7 +50,7 @@ private def ownNumbers : MetaM (Array Expr) := do
   let mut found : Array Expr := #[]
   for inst in (← SynthInstance.getInstances (mkApp2 (mkConst ``OfNat [u]) α n)).map (·.val) do
     let some name := inst.getAppFn.constName? | continue
-    if isOfLibrary env name then continue
+    unless isOwn env name do continue
     let .app (.app (.const ``OfNat _) type) _ ← inferType inst | continue
     if type.isConst && !found.contains type then found := found.push type
   return found

@@ -26,11 +26,15 @@ def isUsualNumbers (type : Expr) : Bool :=
   type.consumeMData.getAppFn.constName?.any [``Nat, ``Int, ``Rat, `Real, `Complex, `NNReal, `NNRat, `ENat, `ENNReal, `EReal].contains
 
 /-- Libraries whose instances agree with each other. -/
-private def libraries : List Name := [`Init, `Std, `Lean, `Batteries, `Mathlib, `Distill]
+private def libraries : List Name := [`Init, `Std, `Lean, `Lake, `Batteries, `Mathlib, `Distill, `Aesop, `Qq, `ProofWidgets, `Plausible, `ImportGraph, `LeanSearchClient, `Cli]
 
 /-- Whether `c` is from Lean or a library, and not from the author. -/
 def isOfLibrary (env : Environment) (c : Name) : Bool :=
   (env.getModuleIdxFor? c).any fun i => libraries.contains env.header.moduleNames[i]!.getRoot
+
+/-- Whether `c` is from this file or this project. Something from a library that nobody here knows is neither. -/
+def isOwn (env : Environment) (c : Name) : Bool :=
+  (env.getModuleIdxFor? c).all fun i => !isOfLibrary env c && env.header.moduleNames[i]!.getRoot == env.mainModule.getRoot
 
 /-- Instances that are written out, as `⟨fun a b => 7⟩`, say something of their own. -/
 private def isWrittenOut (env : Environment) (inst : Expr) : Bool :=

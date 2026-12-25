@@ -25,6 +25,7 @@ instance : Mul SomeNumber := ⟨fun a b => ⟨a.value * b.value⟩⟩
 instance : Div SomeNumber := ⟨fun a b => ⟨a.value / b.value⟩⟩
 instance : Mod SomeNumber := ⟨fun a b => ⟨a.value % b.value⟩⟩
 instance neg : Neg SomeNumber := ⟨fun a => ⟨-a.value⟩⟩
+instance : Inv SomeNumber := ⟨fun a => a⟩
 instance : Pow SomeNumber Nat := ⟨fun a n => ⟨a.value ^ n⟩⟩
 instance : LE SomeNumber := ⟨fun a b => a.value ≤ b.value⟩
 instance : LT SomeNumber := ⟨fun a b => a.value < b.value⟩
