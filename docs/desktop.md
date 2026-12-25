@@ -68,7 +68,7 @@ How they are to each other is never written down. The functions in `desktop/shel
 
 If something about documents has to change, it changes there, and not in a component. `state.test.ts` has a table of all states. `sequences.test.ts` plays random sequences of typing, opening, saving, other programs, full disks and crashes, and checks after each step that no text is lost without a question and that the bar is right. It names the seed when it fails: `SEED=12 node --test desktop/shell/sequences.test.ts`, and `SEEDS=10000` tries more of them.
 
-A component sees this as a `Desk` (`src/lib/platform/platform.ts`). The site has another one, `src/lib/platform/tabDesk.ts`, since a browser has several tabs with the same drafts, and no files.
+A component sees this as a `Desk` (`src/lib/platform/platform.ts`). The site has another one, `src/lib/platform/tabDesk.ts`, since a browser has several tabs with the same drafts, and no files. `tabDesk.test.ts` plays random sequences with two tabs and one storage. When the page speaks to its desk is in `src/lib/platform/showing.ts`, for both.
 
 ### What it does
 
@@ -179,9 +179,10 @@ Why the Mac build is still signed: on Apple silicon [every program needs a signa
 ### What is known and left as it is
 
 - A file whose lines all end with a lone carriage return, as on very old Macs, opens, but Lean does not finish with it. It can be stopped, and the file stays as it is.
-- A file of a megabyte opens, but typing in it is slow. More than 5 MB is refused.
+- A file of a megabyte opens, but typing in it is slow. More than 5 MB is refused, unless Distill has saved it.
 - Undo goes back past the opening of a file, to the document before it.
 - In a folder where Distill may write to a file but not make a new one, it asks once for each file and session whether to write over it in place.
+- If `documents.json` cannot be written, the app says so and tries again. If a document has moved to another file meanwhile, the record is deleted rather than left wrong. Until it can be written, the next start knows no files: it opens the last draft and asks where to save it.
 - What was typed in the last second before the computer stops can be missing.
 - If another program writes to a file, the bar can go on saying "Saved" for up to a second.
 - Drafts from builds before the first beta are not taken over.
