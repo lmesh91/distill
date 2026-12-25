@@ -61,6 +61,43 @@ def elementsParser : Parser :=
 def lettersParser : Parser :=
   itemsParser (fun w => !w.isEmpty && isLetter w.front && (w.toList.drop 1).all fun c => c.isDigit || isSubScriptAlnum c || c == '\'') "a variable"
 
+/-- Where the item of a list ends whose `- ` is at `start`, if the last thing in it is no full stop. An item goes on in lines that are further
+in than its `-`. -/
+private def unfinishedItem? (input : String) (map : FileMap) (start : String.Pos.Raw) : Option String.Pos.Raw := Id.run do
+  let column := (map.toPosition start).column
+  let mut p := start.next input
+  let mut stop := p
+  let mut last := '-'
+  repeat
+    if p.atEnd input then break
+    let ch := p.get input
+    if ch == '\n' then
+      let mut q := p.next input
+      while !q.atEnd input && q.get input == ' ' do q := q.next input
+      if q.atEnd input || q.get input == '\n' || (map.toPosition q).column ≤ column then break
+      p := q
+    else if (p.extract input (p + "--")) == "--" then
+      -- A comment
+      while !p.atEnd input && p.get input != '\n' do p := p.next input
+    else
+      p := p.next input
+      if !ch.isWhitespace then
+        stop := p
+        last := ch
+  return if last == '.' then none else some stop
+
+/-- `- ` before a law. Without the full stop of the law above, it would be a minus. So that is looked for before the law is read. -/
+def bullet : Parser := { symbol "- " with
+  fn := fun c s =>
+    let start := s.pos
+    let s' := symbolFn "-" c s
+    if s'.hasError then s' else match unfinishedItem? c.inputString c.fileMap start with
+      | some stop => s.mkErrorAt "a full stop at the end of this line" stop
+      | none => s' }
+
+@[combinator_parenthesizer bullet] def bullet.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+@[combinator_formatter bullet] def bullet.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.symbolNoAntiquot.formatter "- "
+
 @[combinator_parenthesizer symbolsParser] def symbolsParser.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
 @[combinator_parenthesizer elementsParser] def elementsParser.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
 @[combinator_parenthesizer lettersParser] def lettersParser.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
@@ -84,7 +121,7 @@ scoped syntax (name := tgRelation) (&"a ")? (&"relations " <|> &"relation ") sym
 
 /-- "Addition." above some laws. -/
 scoped syntax (name := tlHeading) ident distillPeriod : distill_law
-scoped syntax (name := tlLaw) "- " distill_prop distillPeriod : distill_law
+scoped syntax (name := tlLaw) bullet distill_prop distillPeriod : distill_law
 
 /-- "for all a, b, c ∈ K" -/
 syntax tbForAll := &"for " &"all " lettersParser (" ∈ " ident)?
@@ -114,7 +151,7 @@ scoped syntax (name := tbConsists)
 syntax tbKind := lettersParser (&"is " <|> &"are ") (&"an " <|> &"a ")? (notFollowedBy(&"and " <|> &"then ") distill_defined_word)+
 /-- "If n is a natural number, then its successor S(n) is a natural number." and "Zero is a natural number." -/
 scoped syntax (name := trRule)
-  "- " (&"If " sepBy1(tbKind, ", ", (atomic(", " &"and ") <|> atomic(", " notFollowedBy(&"then ")) <|> &"and ")) ", " &"then ")?
+  bullet (&"If " sepBy1(tbKind, ", ", (atomic(", " &"and ") <|> atomic(", " notFollowedBy(&"then ")) <|> &"and ")) ", " &"then ")?
   (&"its " (notFollowedBy(ident noWs "(") distill_defined_word)+)? (notFollowedBy(&"is ") distill_defined_word)+ (noWs "(" lettersParser ")")?
   &"is " (&"an " <|> &"a ") distill_defined_word+ distillPeriod : distill_rule
 

@@ -273,9 +273,10 @@ structure ExpandStepParams where
 
 /-- The commands that declare `decl`, so that nothing else has to be translated. -/
 private def treesDeclaring (trees : Array InfoTree) (decl : String) : Array InfoTree :=
-  if decl == "_example" then trees else
-  trees.filter fun tree => (commandContext? tree).any fun ctx =>
+  let found := trees.filter fun tree => (commandContext? tree).any fun ctx =>
     (findCommandDeclNames tree ctx.env).any (toString · == decl)
+  -- An example has no name in Lean, and neither has a theorem that Lean did not accept.
+  if found.isEmpty then trees else found
 
 private partial def findStepById (steps : Array InteractiveStep) (stepId : String) :
     Option InteractiveStep := Id.run do

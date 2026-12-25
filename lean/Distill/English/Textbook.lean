@@ -56,9 +56,10 @@ private def classFor (place : Syntax) (symbol : String) (kind : SymbolKind) (kno
       catch _ => throwErrorAt place "'{symbol}' stands for something else in Lean, so it cannot be used for a set that is being defined. \
         Use another symbol, such as + or *"
     modifyThe Term.State ({ · with pendingMVars := pending })
+    -- `a ≈ b` can be any kind of thing in Lean, and here it says something.
+    let isRelation ← (return (← instantiateMVars (← inferType applied)).isSort) <&&> isDefEq (← inferType applied) (mkSort .zero)
     let some cls ← classOfOperation? (← instantiateMVars applied)
       | throwErrorAt place "'{symbol}' cannot be used for a set that is being defined, or it is there twice"
-    let isRelation := (← instantiateMVars (← inferType applied)).isProp
     if isRelation && kind != .relation then throwErrorAt place "'{symbol}' is a relation: it says something about two elements, and \
       gives no element. Write 'a relation {symbol}'"
     if !isRelation && kind == .relation then throwErrorAt place "'{symbol}' is an operation: it gives an element, and says nothing. \
@@ -238,8 +239,10 @@ private def declareMembers (stx : Syntax) (preface : Preface) (head : String) (m
   if (← get).messages.hasErrors then return
   try
     for m in members do checkKept fullName m.name m.type
-    if let some x := takenTwice? [] (← getConstInfo (getStructureCtor (← getEnv) fullName).name).type then
+    let type := (← getConstInfo (getStructureCtor (← getEnv) fullName).name).type
+    if let some x := takenTwice? [] type then
       throwErrorAt stx[4] "'{x}' stands for two things in this definition. Give one of them another name"
+    checkSymbols stx[4] type
   catch e => set { saved with infoState := (← get).infoState }; throw e
 
 private def elabSet (stx body : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do

@@ -1008,8 +1008,28 @@ scoped syntax (name := dsLetEach) (priority := low)
 scoped syntax (name := dsLet) "Let " objectsParser distillPeriod : distill_stmt_line
 scoped syntax (name := dsSuppose)
   ("Suppose " <|> "Assume ") (&"that ")? distill_assumptions distillPeriod : distill_stmt_line
+/-- "Then P.", and "Prove that P." for an exercise. -/
 scoped syntax (name := dsThen)
-  "Then " distill_prop distillPeriod : distill_stmt_line
+  ("Then " <|> atomic((&"Prove " <|> &"Show " <|> &"Verify " <|> &"Check " <|> &"Deduce ") &"that ") <|>
+    atomic("We " (&"will ")? (&"prove " <|> &"show ") &"that ")) distill_prop distillPeriod : distill_stmt_line
+/-- What "Let" can say, where a sentence says several such things -/
+declare_syntax_cat distill_let_part (behavior := both)
+/-- "A = {1, 2, 3}" -/
+scoped syntax (name := lpValue) atomic(ident " = ") formulaParser : distill_let_part
+/-- "A and B be sets" -/
+scoped syntax (name := lpBe) atomic(distill_var_list &" be ") (&"a " <|> &"an ")? descriptionParser : distill_let_part
+/-- "x ∈ A" -/
+scoped syntax (name := lpObjects) (priority := low) objectsParser : distill_let_part
+/-- What can come after "Let …, and" -/
+declare_syntax_cat distill_let_more (behavior := both)
+scoped syntax (name := lmLet) &"let " distill_let_part : distill_let_more
+scoped syntax (name := lmSuppose) (&"suppose " <|> &"assume ") (&"that ")? distill_assumptions : distill_let_more
+/-- "Let A = {1, 2, 3}.", "Let X be a set and let U, V ⊆ X.", "Let n be an integer, and suppose that n is odd." -/
+scoped syntax (name := dsLetSeveral) (priority := low)
+  "Let " distill_let_part (((", " (&"and ")?) <|> &"and ") distill_let_more)* distillPeriod : distill_stmt_line
+/-- "Suppose that n is odd, and let m = 2 * n." -/
+scoped syntax (name := dsSupposeSeveral) (priority := low)
+  ("Suppose " <|> "Assume ") (&"that ")? distill_assumptions (((", " (&"and ")?) <|> &"and ") distill_let_more)+ distillPeriod : distill_stmt_line
 /-- What a theorem says, without "Then": `1 + 1 = 2.` A definition cannot have such a line. -/
 scoped syntax (name := dsClaim) distill_prop distillPeriod : distill_claim_line
 
@@ -1068,7 +1088,7 @@ scoped syntax (name := distillExampleCmd)
   (distill_stmt_line <|> distill_claim_line)+ "proof" distillProofBlock : command
 
 scoped syntax (name := distillDefCmd)
-  "distill " "def " distill_title_word+ bracketedBinder* distill_stmt_line*
+  "distill " "def " withPosition((lineEq distill_title_word)+) bracketedBinder* distill_stmt_line*
   distill_notation_clause* (" : " term)? distill_notation_clause*
   distill_def_body distill_notation_clause* : command
 

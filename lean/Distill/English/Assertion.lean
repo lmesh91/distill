@@ -48,19 +48,22 @@ private def carriers : MetaM (Array Expr) := do
     if ← symbolClasses.anyM (has ·.1 d.toExpr) then found := found.push d.toExpr
   return found
 
-/-- Kinds of objects that the author has defined and that have numerals, such as the natural numbers of a first chapter -/
+/-- Kinds of objects that the author has defined and that have numerals, such as the natural numbers of a first chapter. It does not matter
+how they have them: by an instance for 0, for every `n`, or because they are a ring. -/
 private def ownNumbers : MetaM (Array Expr) := do
   let env ← getEnv
-  let u ← mkFreshLevelMVar
-  let α ← mkFreshExprMVar (mkSort (.succ u))
-  let n ← mkFreshExprMVar (mkConst ``Nat)
-  let mut found : Array Expr := #[]
-  for inst in (← SynthInstance.getInstances (mkApp2 (mkConst ``OfNat [u]) α n)).map (·.val) do
-    let some name := inst.getAppFn.constName? | continue
-    unless isOwn env name do continue
-    let .app (.app (.const ``OfNat _) type) _ ← inferType inst | continue
-    if type.isConst && !found.contains type then found := found.push type
-  return found
+  let isKind (info : ConstantInfo) : Bool := info.type.isSort && !info.type.isProp && !info.name.isInternalDetail
+  let mut kinds := env.constants.map₂.foldl (init := #[]) fun found _ info => if isKind info then found.push info else found
+  for name in env.header.moduleNames, data in env.header.moduleData do
+    if name.getRoot == env.mainModule.getRoot && !(data.constNames[0]?.any (isOfLibrary env)) then
+      kinds := kinds ++ data.constants.filter isKind
+  kinds.filterMapM fun info => do
+    let K := mkConst info.name (← info.levelParams.mapM fun _ => mkFreshLevelMVar)
+    -- Another name for the natural numbers is no kind of its own.
+    unless (← whnfR K) == K do return none
+    let hasNumeral ← [0, 1, 2].anyM fun n => do
+      try return (← trySynthInstance (← mkAppM ``OfNat #[K, mkRawNatLit n])) matches .some _ catch _ => return false
+    return if hasNumeral then some K else none
 
 /-- Something that a numeral could be about, where the numeral is. -/
 private structure Candidate where
@@ -138,7 +141,8 @@ private def undecidedIn (stx : Syntax) (type? : Option Expr) (own : Array Expr) 
 private def ask (place : Syntax) (names : Array String) (reason : String := "") : TermElabM α := do
   let number := (place.reprint.getD "").trimAscii.toString
   let about := if names.isEmpty then "" else s!" It could be about {" or ".intercalate (names.toList.map fun K => s!"'{K}'")}{reason}."
-  throwErrorAt place "this does not say which number '{number}' is.{about} If it is a natural number, write '({number} : Nat)'"
+  let how := if place.isNatLit?.isSome then s!"If it is a natural number, write '({number} : Nat)'" else "Say what kind of number it is"
+  throwErrorAt place "this does not say which number '{number}' is.{about} {how}"
 
 /-- For definitions: nobody reads "2 + 2 ≠ 2" as a law about natural numbers, if the definition is about something else. -/
 register_option distill.sayNumbers : Bool := { defValue := false, descr := "every numeral in a claim has to be among numbers that somebody has named" }
@@ -182,9 +186,8 @@ private def withNumbers (stx : Syntax) (type? : Option Expr) (always : Bool) : T
   let introduces := stx.find? (·.isOfKind ``Parser.Term.instBinder)
   if sets.isEmpty && own.isEmpty && introduces.isNone && !always then return (stx, #[])
   let some undecided ← undecidedIn stx type? own
-    -- Lean may choose well, but nobody can tell.
-    | if always || literals.any (·.isNatLit?.isNone) || (type?.isSome && !(← lacking stx).isEmpty) then return (stx, #[]) else
-        ask literals[0]! (← (sets ++ own).mapM fun K => return toString (← ppExpr K))
+    -- If Lean cannot read it at all, it says why. Otherwise Lean may choose well, but nobody can tell.
+    | if ← isReadable then ask literals[0]! (← (sets ++ own).mapM fun K => return toString (← ppExpr K)) else return (stx, #[])
   let mut types : Array (Syntax.Range × Term) := #[]
   for { place, candidates } in undecided do
     match candidates.filter (·.hasIt) with
@@ -208,6 +211,15 @@ private def withNumbers (stx : Syntax) (type? : Option Expr) (always : Bool) : T
     let some (_, type) := chosen.find? (·.1 == r) | return none
     return some (← `(($(⟨s⟩) : $type))).raw
   return (claim, undecided.filter fun u => chosen.any fun (r, _) => u.place.getRange? == some r)
+where isReadable : TermElabM Bool := do
+  let saved ← saveState
+  try withEnableInfoTree false do
+    Core.resetMessageLog
+    discard <| Term.withoutErrToSorry <| Term.elabTermEnsuringType stx type?
+    Term.synthesizeSyntheticMVarsNoPostponing
+    return !(← Core.getMessageLog).hasErrors
+  catch _ => return false
+  finally saved.restore
 
 /-- Whether Lean is still looking for an operation on a set that has none. -/
 private def looksForOperation : TermElabM Bool := do
@@ -252,6 +264,11 @@ private def placeOf (m : Message) : TermElabM Syntax := do
     checkOperations
     if let some x := ((← error.toMessageData.toString).dropPrefix? "Unknown identifier `").bind (·.dropSuffix? "`") then
       throwErrorAt error.getRef "nothing above says what '{x}' is"
+    -- Lean takes a letter that nobody has introduced for something that comes before everything else. So it cannot be in a set from above.
+    for d in ← getLCtx do
+      if !d.isImplementationDetail && (← instantiateMVars d.type).getAppFn.isMVar then
+        if let some place := claim.find? fun | .ident _ _ x _ => x.eraseMacroScopes == d.userName.eraseMacroScopes | _ => false then
+          throwErrorAt place "nothing above says what '{d.userName.eraseMacroScopes}' is"
     -- Something that is no claim makes sense by itself.
     let what? ← observing? <| Term.withoutErrToSorry <| Term.withoutModifyingElabMetaStateWithInfo do
       let e ← Term.elabTerm stx[0] none

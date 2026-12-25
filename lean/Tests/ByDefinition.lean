@@ -69,4 +69,17 @@ proof
   doesNotFollow "two laws at once" (step "Let a, b, c ∈ G." "((a * 1) * b) * c = a * (b * c)")
   doesNotFollow "everything is 1" (step "Let a ∈ G." "a = 1")
 
+/-! ## A statement that is not understood
+
+Lean has no such theorem then. For the author it is still the same theorem, with the same proof below it, and not an example that somebody
+else wrote. -/
+
+run_cmd below header do
+  let source := "distill theorem uniqueness\n  Let G be a group. Let e be an identity element of G.\n  Then e = 1.\nproof
+  By the definition of group, e = e * 1.\n  Hence e = 1."
+  let (trees, messages) ← (← read).check source
+  let doc ← liftIO <| Distill.inspectTreesWithMessages trees messages
+  let found := doc.declarations.map fun d => (toString d.declName, d.role, d.span.startLine)
+  unless found.size == 1 && found[0]!.1 == "uniqueness" && found[0]!.2.1 == "theorem" do throwError "{found}"
+
 end Distill.Tests.ByDefinition

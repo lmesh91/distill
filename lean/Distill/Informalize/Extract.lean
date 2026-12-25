@@ -1308,7 +1308,10 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   -- An instance that is not a theorem is not one either.
   if out.isEmpty && !declNames.any (Meta.isInstanceCore env) then
    let written? := writtenExample? tree fm
-   let isLean := !distillMetas.any (·.declName == `_example)
+   -- A theorem in English that Lean did not accept, since something in its statement is not understood, is still that theorem.
+   let exMeta? := distillMetas.find? (·.declName == `_example) <|>
+     distillMetas.find? fun m => m.role?.any (["theorem", "lemma"].contains ·) && !env.contains m.declName
+   let isLean := exMeta?.isNone
    let whole? : Option ExtractedStep := do
      let term ← (← written?).2
      guard (isLean && steps.isEmpty)
@@ -1319,7 +1322,6 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
      try ({ whole.ctx with mctx := whole.mctxBefore }).runMetaM goal.lctx (Meta.isProp goal.type) catch _ => pure false
    let steps := steps ++ whole?.toArray
    if let some first := steps[0]? <|> endOfProofAsStep? tree then
-    let exMeta? := distillMetas.find? (·.declName == `_example)
     let goalType ←
       match first.goalsBefore.head? with
       | some g =>
@@ -1392,9 +1394,9 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
     let hasSorry := exAxSorry || steps.any (·.hasSorry)
     let hasOpenGoals := endsUnfinished tree outerOpenGoals steps
     out := out.push {
-      declName := `_example
+      declName := (exMeta?.map (·.declName)).getD `_example
       title? := none
-      role := "example"
+      role := (exMeta?.bind (·.role?)).getD "example"
       span
       headerSpan?
       bodySpan?

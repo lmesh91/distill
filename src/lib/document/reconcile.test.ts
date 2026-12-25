@@ -1519,3 +1519,65 @@ test('A space in a text is an edit, and one between words is not', () => {
 	const words = ['distill theorem aa', '  Then n = n.'];
 	assert.equal(editOfHeader(header, words, null, 1, '  Then  n = n.').op, null);
 });
+
+test('A law typed under a class that is written in Lean belongs to the class', () => {
+	const lean = ['class Two (G : Type u) extends Mul G where', '  law : ∀ a : G, a * a = a'];
+	const said = [
+		'distill def two',
+		'  A two is a set G with a binary operation * such that for all a ∈ G:',
+		'  - a * a = a.'
+	];
+	const block = (englishDoubt?: 'use') => ({
+		id: 'two',
+		kind: 'declaration' as const,
+		declName: 'Two',
+		role: 'structure',
+		headerLanguage: 'lean' as const,
+		rawHeaderLines: lean,
+		englishHeaderLines: said,
+		englishDoubt,
+		leanHeaderLines: null,
+		leanDetails: ['@[distill_signature Two {law}]'],
+		isTermProof: false,
+		steps: []
+	});
+	const prelude = (id: string, rawLines: string[]) => ({ id, kind: 'prelude' as const, rawLines });
+	const type = (doc: any, at: number, before: number, lines: string[]) => {
+		const view = projectView(doc, 'english');
+		const next = view.lines.toSpliced(at, before, ...lines);
+		const op = mapViewChangeToOp(doc, 'english', view, {
+			fromLine: at,
+			toLineExclusive: at + before,
+			replacementLines: lines,
+			fullText: next.join('\n'),
+			oldLineCount: view.lines.length
+		});
+		return op ? applyBlockOp(doc, op) : null;
+	};
+	const top = ['import Distill', 'open Distill Distill.English', ''];
+	const law = '  - a * a * a = a.';
+	const whole = [...top, '@[distill_signature Two {law}]', ...said, law];
+	for (const below of [[], ['', 'def one := 1']]) {
+		const doc = {
+			structuredFromLean: true,
+			blocks: [prelude('top', top), block(), ...(below.length ? [prelude('below', below)] : [])]
+		};
+		// At once, or after a line that is still empty
+		const after = type(doc, 6, 0, [law]);
+		assert.deepEqual(serializeBlocks(after!).split('\n'), [...whole, ...below]);
+		const withLine = type(doc, 6, 0, ['  ']);
+		assert.deepEqual(serializeBlocks(withLine!).split('\n'), [...top, ...lean, '  ', ...below]);
+		const typed = type(withLine, 6, 1, [law]);
+		assert.deepEqual(serializeBlocks(typed!).split('\n'), [...whole, ...below]);
+		// Something that is not indented is not a part of it.
+		const other = type(doc, 6, 0, ['def two := 2']);
+		assert.deepEqual(serializeBlocks(other!).split('\n'), [
+			...top,
+			...lean,
+			'def two := 2',
+			...below
+		]);
+	}
+	const doubtful = { structuredFromLean: true, blocks: [prelude('top', top), block('use')] };
+	assert.equal(type(doubtful, 6, 0, [law]), null);
+});

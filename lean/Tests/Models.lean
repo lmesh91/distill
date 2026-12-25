@@ -227,6 +227,54 @@ distill theorem t\n  Let R be a near ring.\n  Let a, b ∈ R.\n  Then a * b = b 
     unless errors.isEmpty do wrong := wrong.push s!"{right}: {errors}"
   report wrong
 
+/-! ## The second meaning is inside a sentence, or in a definition -/
+
+run_cmd do
+  let mut wrong := #[]
+  let head := "class Semi (M : Type) extends Mul M where
+  assoc : ∀ a b c : M, a * b * c = a * (b * c)
+class Comm (M : Type) extends Mul M where
+  comm : ∀ a b : M, a * b = b * a
+attribute [distill_name semigroup] Semi
+attribute [distill_name magma] Comm
+"
+  let ask (text : String) := errorsOf (head ++ text)
+  for text in ["distill theorem t\n  Let P be a semigroup.\n  Then ∀ [Comm P] (a b : P), a * b = b * a.\nproof\n  Proof omitted.",
+      "distill theorem t\n  Let P be a semigroup.\n  Then there exists x : Comm P such that for every a : P, a * a = a.\nproof\n  Proof omitted.",
+      "distill def central (P : Type) [Semi P] [Comm P] (a : P) : Prop := ∀ b : P, a * b = b * a",
+      "distill def later (P : Type) [Semi P] : Prop := ∀ [Comm P] (a : P), a * a = a"] do
+    let errors ← ask text
+    unless errors.any fun e => (e.splitOn "two meanings of '*'").length > 1 do wrong := wrong.push s!"{text}\n{errors}"
+  for text in ["distill def central (P : Type) [Semi P] (a : P) : Prop := ∀ b : P, a * b = b * a",
+      "distill theorem t\n  Let P be a semigroup.\n  Let Q be a magma.\n  Then P = P.\nproof\n  trivial"] do
+    let errors ← ask text
+    unless errors.isEmpty do wrong := wrong.push s!"{text}\n{errors}"
+  report wrong
+
+/-! ## Numbers of the author's own
+
+However they get their numerals, "2 + 2 = 4" can be about them. -/
+
+run_cmd do
+  let mut wrong := #[]
+  let own := "inductive Z5 | mk (n : Nat)\ninstance : Add Z5 := ⟨fun a _ => a⟩\n"
+  let claim (c : String) := s!"distill theorem t\n  {c}\nproof\n  Proof omitted.\n"
+  let isAbout (type : String) := "run_cmd do
+  let some info := (← Lean.getEnv).find? `t | throwError \"there is no t\"
+  unless (info.type.find? (·.isConstOf `" ++ type ++ ")).isSome do throwError \"it is about other numbers\"\n"
+  for (kind, how, c) in [("Z5", own ++ "instance {n : Nat} : OfNat Z5 n := ⟨.mk n⟩\n", "2 + 2 = 4."), ("Z5", own ++ "instance : One Z5 := ⟨.mk 1⟩\n", "1 + 1 = 1."),
+      ("Bits", "def Bits : Type := List Bool\ninstance : Zero Bits := ⟨[]⟩\n", "0 = 0."), ("Nat", "abbrev Size := Nat\n", "1 + 1 = 2."),
+      ("Nat", "structure Point where\n  x : Nat\n", "1 + 1 = 2.")] do
+    let errors ← errorsOf (how ++ claim c ++ isAbout kind)
+    unless errors.isEmpty do wrong := wrong.push s!"{how}{c}\n{errors}"
+  -- If nobody can tell, then the author is asked.
+  let ring := "distill def ring\n  A ring is a set R with binary operations + and * and elements 0 and 1 such that for all a ∈ R:\n  - a * 1 = a.\n"
+  for source in ["distill def oddity\n  An oddity is a set K with a binary operation * and an element 1 such that for all a ∈ K:\n  - a * 1 = a.\n  - 1 &&& 1 = 0.\n",
+      ring ++ claim "Let R be a ring.\n  Then 1 + 1 = 0 or 0.5 = 0.5.", ring ++ claim "Let R be a ring.\n  Then 1 <<< 1 = 2."] do
+    let errors ← errorsOf source
+    unless errors.any fun e => (e.splitOn "does not say which number").length > 1 do wrong := wrong.push s!"nobody is asked: {source}{errors}"
+  report wrong
+
 /-! ## The empty set -/
 
 private def sample (law : String) := s!"distill def sample
@@ -251,6 +299,38 @@ run_cmd do
 example [Pointed K] : (0 : K) ≤ 0 := Pointed.pointedLaw1
 "
   unless errors.isEmpty do wrong := wrong.push s!"quantified without need: {errors}"
+  report wrong
+
+/-! ## A relation that Lean could take for something else, and a letter that nobody introduced -/
+
+run_cmd do
+  let mut wrong := #[]
+  let errors ← errorsOf "distill def tolerance\n  A tolerance is a set P with a relation ≈ such that for all a, b ∈ P:\n  - a ≈ a.\n  - If a ≈ b, then b ≈ a.
+distill theorem t\n  Let P be a tolerance.\n  Let a, b ∈ P.\n  Suppose that a ≈ b.\n  Then b ≈ a.\nproof\n  By the definition of tolerance, b ≈ a.
+example (P : Type) [Tolerance P] (a : P) : a ≈ a := Tolerance.toleranceLaw1 a\n"
+  unless errors.isEmpty do wrong := wrong.push s!"≈: {errors}"
+  let errors ← errorsOf "distill def two\n  A two is a set G with a binary operation * such that for all a ∈ G:\n  - a * a = a.
+distill theorem t\n  Let G be a two.\n  Suppose that for all a ∈ G, a * a = b.\n  Then G = G.\nproof\n  Proof omitted.\n"
+  unless errors.contains "nothing above says what 'b' is" do wrong := wrong.push s!"b: {errors}"
+  report wrong
+
+/-! ## A full stop is missing
+
+Then the `-` of the next line would be a minus: "a ≤ b - a ≥ 0". Whatever that would mean, the author is told where the full stop belongs. -/
+
+run_cmd do
+  let mut wrong := #[]
+  let two := "distill def two\n  A two is a set G with binary operations * and - and a relation ≤ such that for all a, b ∈ G:\n"
+  for source in [two ++ "  - a * b = b\n  - a * a = a.\n", two ++ "  - a * a = a.\n  - a ≤ a\n  - If a ≤ b, then b ≤ a.\n", two ++ "  - a ≤ b\n  - There exists c ∈ G such that a ≤ c.\n",
+      two ++ "  - If a ≤ b, then b ≤ a\n  - a ≤ a.\n", two ++ "  - a ≤ a.\n  - a * b = b\n", two ++ "  - a * b\n    = b -- a comment.\n  - a ≤ a.\n",
+      "distill def interval\n  An interval consists of integers a and b such that:\n  - a ≤ b\n  - a ≥ 0.\n",
+      "distill def tree\n  The trees are defined inductively by the following rules:\n  - Leaf is a tree\n  - If l is a tree, then node(l) is a tree.\n"] do
+    let errors ← errorsOf source
+    unless errors == #["expected a full stop at the end of this line"] do wrong := wrong.push s!"{source}{errors}"
+  -- A formula can go on in the next line.
+  for source in [two ++ "  - a * b\n      - a = b.\n  - a - b = b.\n", two ++ "  - a * b\n    = b. -- a comment\n  - a ≤ a.\n"] do
+    let errors ← errorsOf source
+    unless errors.isEmpty do wrong := wrong.push s!"{source}{errors}"
   report wrong
 
 /-! ## A law is a claim -/

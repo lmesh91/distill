@@ -291,7 +291,8 @@ def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onP
     | none, .inr cases => `(command| $mods:declModifiers def $id:ident $binders* $cases:matchAlt*)
   let before ← getEnv
   elabCommand cmd
-  unless (← getEnv).contains fullName do return
+  let some info := (← getEnv).find? fullName | return
+  checkSymbols stx (info.value?.getD info.type)
   if let some (wordClass?, form) := defined.form? then
     withRef body <| liftTermElabM (registerConceptOf wordClass? form fullName)
   -- "even" is already its name, so `Even` is not needed as another one.

@@ -1257,6 +1257,27 @@ function sourceAfterEdit(
 	return { lines: [...source.slice(0, start), ...now, ...source.slice(end)], from: start, to: end };
 }
 
+/**
+ * The definition that is written in Lean, if Document view shows it in English and its last line is right above `line`. What is
+ * typed below that belongs to it if it is indented: one more law of a group.
+ */
+function definitionAbove(
+	doc: BlockDocument,
+	{ owners }: ProjectedView,
+	line: number
+): { block: DeclBlock; idx: number } | undefined {
+	const above = owners[line - 1];
+	if (above?.kind !== 'header' || owners[line]?.blockId === above.blockId) return undefined;
+	const block = doc.blocks[above.blockIdx];
+	const isDefinition =
+		block?.kind === 'declaration' &&
+		block.headerLanguage === 'lean' &&
+		block.englishHeaderLines !== null &&
+		block.steps.length === 0 &&
+		['definition', 'structure', 'inductive'].includes(block.role ?? '');
+	return isDefinition ? { block, idx: above.blockIdx } : undefined;
+}
+
 /** Map a change of a view through the owners of its lines into a single typed `BlockOp`. */
 export function mapViewChangeToOp(
 	doc: BlockDocument,
@@ -1440,6 +1461,42 @@ function opFor(
 			blocks: parseTopLevelBlocks(slice.lines, view === 'english' && slice.isNew, slice.typedIn)
 		};
 	};
+
+	const definition = view === 'english' ? definitionAbove(doc, prevProj, changedFrom) : undefined;
+	if (definition) {
+		const typed = newLines.slice(changedFrom, toLineExcl + deltaLines);
+		const isBlank = (l: string) => l.trim() === '';
+		const under = prevProj.owners.slice(changedFrom, toLineExcl);
+		const isNewLine = under.every(
+			(o, i) => o.kind === 'prelude' && isBlank(prevProj.lines[changedFrom + i])
+		);
+		if (isNewLine && typed[0]?.trim() && leadingWhitespace(typed[0]) !== '') {
+			if (definition.block.englishDoubt) return null;
+			const changed = applyOp(doc, {
+				op: 'replace_decl_header',
+				blockId: definition.block.id,
+				language: 'english',
+				rawHeaderLines: [...(definition.block.englishHeaderLines ?? []), ...typed]
+			}).blocks[definition.idx];
+			const next = doc.blocks[definition.idx + 1];
+			const rest =
+				under.length > 0 && next?.kind === 'prelude'
+					? [
+							{
+								...next,
+								rawLines: next.rawLines.slice(under.length),
+								typedIn: next.typedIn?.slice(under.length)
+							}
+						].filter((b) => b.rawLines.length > 0)
+					: [];
+			return {
+				op: 'replace_block_range',
+				startIdx: definition.idx,
+				deleteCount: under.length > 0 ? 2 : 1,
+				blocks: [changed, ...rest]
+			};
+		}
+	}
 
 	if (fromLine >= prevProj.owners.length) {
 		return {

@@ -7,6 +7,7 @@ import Distill.English.PropElab
 import Distill.English.FunctionPhrase
 import Distill.English.Kept
 import Distill.English.Suggest
+import Distill.English.TwoMeanings
 
 /-!
 # Distill English Declaration Commands
@@ -154,7 +155,16 @@ private def relationLines (known : Array Name) (line : Syntax) : CommandElabM (A
 
 /-- The lines that a line stands for. There are more ways to begin a sentence than things to say: after this, a line
 introduces objects (`dsLetBe`, `dsLet`), supposes facts (`dsSuppose`) or concludes (`dsThen`, `dsClaim`). -/
-private def simplerLines (known : Array Name) (line : Syntax) : CommandElabM (Array Syntax) := do
+private partial def simplerLines (known : Array Name) (line : Syntax) : CommandElabM (Array Syntax) := do
+  if line.isOfKind ``dsLetSeveral || line.isOfKind ``dsSupposeSeveral then
+    -- One sentence that says several things, each of which could be a sentence
+    let first ← if line.isOfKind ``dsLetSeveral then letPart line[1] else pure #[(mkNode ``dsSuppose #[line[0], line[1], line[2], mkAtom "."]).raw]
+    let mut lines := first
+    for more in line[line.getNumArgs - 2].getArgs do
+      let said := more[1]
+      lines := lines ++ (← if said.isOfKind ``lmLet then letPart said[1] else
+        pure #[(mkNode ``dsSuppose #[mkAtom "Suppose ", said[1], said[2], mkAtom "."]).raw])
+    return ← lines.flatMapM (simplerLines known)
   if line.isOfKind ``dsLetWithKind then
     return #[(mkNode ``dsLet #[mkAtom "Let ", phraseWithKind line[1] line[4], mkAtom "."]).raw]
   if line.isOfKind ``dsLetEach then
@@ -170,6 +180,18 @@ private def simplerLines (known : Array Name) (line : Syntax) : CommandElabM (Ar
   let values ← f.arguments.foldrM (init := f.equation) fun x body => `(∀ $x:ident, $body)
   return #[(mkNode ``dsLet #[mkAtom "Let ", object, mkAtom "."]).raw,
     (mkNode ``dsSuppose #[mkAtom "Suppose ", mkNullNode, values, mkAtom "."]).raw]
+where
+  letPart (part : Syntax) : CommandElabM (Array Syntax) := do
+    if part.isOfKind ``lpBe then
+      return #[(mkNode ``dsLetBe #[mkAtom "Let ", part[0], part[1], part[2], part[3], mkNullNode, mkAtom "."]).raw]
+    if part.isOfKind ``lpObjects then return #[(mkNode ``dsLet #[mkAtom "Let ", part[0], mkAtom "."]).raw]
+    unless part.isOfKind ``lpValue do throwErrorAt part "expected something like 'x be an integer', 'x ∈ A' or 'x = 2'"
+    -- "Let A = {1, 2, 3}": `A` is any object that is equal to that. What kind of object it is follows from that.
+    let x : Ident := ⟨part[0]⟩
+    if (part[2].find? fun s => s.isIdent && s.getId == x.getId).isSome then throwErrorAt part[2] "this uses {x} to say what {x} is"
+    let object := mkNode ``dnpDescribed #[mkNullNode, mkNullNode, mkNullNode #[x], mkNullNode, mkNullNode, mkNullNode]
+    return #[(mkNode ``dsLet #[mkAtom "Let ", object, mkAtom "."]).raw,
+      (mkNode ``dsSuppose #[mkAtom "Suppose ", mkNullNode, ← `($x:ident = $(⟨part[2]⟩)), mkAtom "."]).raw]
 
 /-- "Let a and b be odd integers. Then their sum is even": put the two objects of a line before in place of
 "their". -/
@@ -648,39 +670,6 @@ private def signedStatement (preface : Preface) (lines : Array Syntax) :
   let (binders, claim) ← lowerStatementLines lines
   preface.sign binders claim
 
-/-- "Let P be a poset. Suppose that P is a spot." can give `P` two relations `≤`, and Lean takes the last one from there on. For a reader
-there is one, so somebody has to say how they belong together. The same is wrong for a statement that Distill writes. -/
-private def twoMeanings? (type : Expr) : MetaM (Option MessageData) := forallTelescope type fun xs _ => do
-  let env ← getEnv
-  let structures ← xs.filterM fun x => return (← isClass? (← inferType x)).isSome
-  for x in structures, i in [0:structures.size] do
-    let t ← inferType x
-    let some set := t.getAppArgs.back? | continue
-    unless set.isFVar do continue
-    for y in structures.extract (i + 1) structures.size do
-      let u ← inferType y
-      unless u.getAppArgs.back? == some set do continue
-      let from? (cls : Name) (z : Expr) : MetaM (Option Expr) := do
-        let others := structures.filter (· != z)
-        withTheReader Meta.Context (fun c => { c with localInstances := c.localInstances.filter fun i => !others.contains i.fvar }) do
-          try return (← trySynthInstance (← mkAppM cls #[set])).toOption catch _ => return none
-      -- Everything that is one operation, with a usual symbol or as a part of what these are made of
-      let parts ← [t, u].flatMapM fun t => match t.getAppFn.constName? with
-        | some cls => return (← getAllParentStructures cls).toList.filter fun c => (onlyField? env c).isSome
-        | none => pure []
-      let more := [``Union, ``Inter, ``SDiff, ``HasSubset, ``HasSSubset, ``Append, ``Mod, ``Max, ``Min, ``HasEquiv, ``Complement, ``AndOp, ``OrOp, ``XorOp]
-      for cls in (symbolClasses.map (·.1) ++ more ++ parts).eraseDups do
-        let (some a, some b) := (← from? cls x, ← from? cls y) | continue
-        unless ← isDefEq a b do
-          let symbol := (symbolClasses.find? (·.1 == cls)).elim "an operation" fun (_, symbol, _) => s!"'{symbol}'"
-          return some <| ← addMessageContextFull m!"'{set}' has two meanings of {symbol} here, one as {← inWords' t} and one as {← inWords' u}. For a reader \
-            it is one. Use something that is both, or give one of them another set"
-  return none
-where inWords' (t : Expr) : MetaM String := do
-  match ← conceptOf? t [.ofType] with
-  | some said => return (withArticle said.one).source
-  | none => return s!"'{← ppExprClean t}'"
-
 /-- What the command `stx` states, which is a theorem, a lemma or an example in English. It must have `modifiers`. -/
 def typeOfStatement (modifiers : WrittenModifiers) (stx : Syntax) : CommandElabM Expr := do
   let (preface, inner) := if stx.isOfKind ``distillModified then (Preface.read stx, stx[stx.getNumArgs - 1]) else ({}, stx)
@@ -922,7 +911,8 @@ private def checkNames (statement : Syntax) (type : Expr) : CommandElabM Unit :=
   let place := (statement.getArgs.reverse.find? mentions).getD statement
   logErrorAt place m!"'{x}' stands for two things in this statement. Give one of them another name"
 
-private def checkSymbols (statement : Syntax) (type : Expr) : CommandElabM Unit := do
+/-- The same for the symbols -/
+def checkSymbols (statement : Syntax) (type : Expr) : CommandElabM Unit := do
   if let some message ← liftTermElabM (twoMeanings? type) then
     logErrorAt (statement.getArgs.back?.getD statement) message
 
