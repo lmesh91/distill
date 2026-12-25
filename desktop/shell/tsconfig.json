@@ -9,5 +9,5 @@
 		"skipLibCheck": true,
 		"types": ["node"]
 	},
-	"include": ["*.ts", "../e2e/*.ts", "../scripts/*.ts"]
+	"include": ["*.ts", "../e2e/*.ts", "../scripts/*.ts", "../confine/*.ts"]
 }

@@ -1,7 +1,7 @@
 /** What the sandbox for Windows keeps a program from, and what it lets it do. The program is Node, which can try anything. */
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,16 +28,23 @@ before(async () => {
 	await run(confine, ['allow', programs]);
 });
 
+const env = {
+	SystemRoot: process.env.SystemRoot,
+	LOCALAPPDATA: process.env.LOCALAPPDATA,
+	TEMP: scratch,
+	TMP: scratch
+};
 /** Run JavaScript in the sandbox. `tries` says what came out of each attempt. */
 const inside = (code: string, args: string[] = [], options: string[] = []) =>
 	run(confine, ['run', '--write', scratch, ...options, '--', node, '-e', code, ...args], {
-		env: { SystemRoot: process.env.SystemRoot, TEMP: scratch, TMP: scratch, USERPROFILE: scratch }
+		env,
+		timeout: 60_000
 	});
 const tries = `
 	const result = async (f) => { try { await f(); return 'done'; } catch (e) { return e.code ?? String(e); } };
 	const fs = require('node:fs'), net = require('node:net'), { spawnSync } = require('node:child_process');
 	const connect = (port, host) => new Promise((resolve, reject) => {
-		const socket = net.connect({ port, host, timeout: 5000 }, resolve);
+		const socket = net.connect({ port, host, timeout: 5000 }, () => resolve(socket.destroy()));
 		socket.on('error', reject).on('timeout', () => reject({ code: 'timeout' }));
 	});`;
 
@@ -63,7 +70,7 @@ test('arguments, streams and the exit code are passed on', only, async () => {
 	const echo =
 		"process.stdin.on('data', d => process.stdout.write(d)).on('end', () => console.error('end'))";
 	const child = spawn(confine, ['run', '--', node, '-e', echo], {
-		env: { SystemRoot: process.env.SystemRoot }
+		env
 	});
 	let [out, error] = ['', ''];
 	child.stdout.on('data', (d) => (out += d));
@@ -80,45 +87,38 @@ test('nothing outside can be read, changed or listed, and there is no network', 
 	t.after(() => server.close());
 	await new Promise((resolve) => server.on('listening', resolve));
 	const { port } = server.address() as AddressInfo;
-	const home = process.env.USERPROFILE!;
+	const program = join(programs, 'program.txt');
+	await writeFile(program, '');
 	const code = `${tries}
 	(async () => {
-		const [secret, outside, scratch, home, port, node] = process.argv.slice(1);
+		const [secret, outside, scratch, home, port, program] = process.argv.slice(1);
 		const inner = "require('node:fs').readFileSync(process.argv[1])";
+		// Without pipes of its own, which Node cannot make in there.
+		const start = (...args) => spawnSync(process.execPath, args, { stdio: 'inherit', timeout: 30000 }).status === 0 ? 'done' : 'refused';
 		console.log(JSON.stringify({
+			start: start('-e', '0'),
+			own: await result(() => { fs.writeFileSync(scratch + '/own', 'x'); fs.readFileSync(scratch + '/own'); fs.unlinkSync(scratch + '/own'); }),
 			read: await result(() => fs.readFileSync(secret)),
+			started: start('-e', inner, secret),
 			change: await result(() => fs.appendFileSync(secret, 'x')),
 			create: await result(() => fs.writeFileSync(outside + '/new.txt', '')),
-			remove: await result(() => fs.unlinkSync(secret)),
 			list: await result(() => fs.readdirSync(outside)),
 			home: await result(() => fs.readdirSync(home)),
-			program: await result(() => fs.appendFileSync(node, 'x')),
+			program: await result(() => fs.appendFileSync(program, 'x')),
 			link: await result(() => { fs.linkSync(secret, scratch + '/link'); fs.readFileSync(scratch + '/link'); }),
 			here: await result(() => connect(+port, '127.0.0.1')),
 			network: await result(() => connect(443, '1.1.1.1')),
-			started: spawnSync(node, ['-e', inner, secret]).status === 0 ? 'done' : 'refused',
-			start: spawnSync(node, ['-e', '0']).status === 0 ? 'done' : 'refused',
-			own: await result(() => { fs.writeFileSync(scratch + '/own', 'x'); fs.readFileSync(scratch + '/own'); fs.unlinkSync(scratch + '/own'); })
+			remove: await result(() => fs.unlinkSync(secret))
 		}));
+		process.exit();
 	})()`;
-	const args = [secret, outside, scratch, home, String(port), node];
-	// The attempts work without the sandbox, or this would say nothing.
-	const free = JSON.parse(
-		(
-			await run(process.execPath, [
-				'-e',
-				code,
-				secret,
-				outside,
-				scratch,
-				home,
-				String(port),
-				process.execPath
-			])
-		).stdout
+	const args = [secret, outside, scratch, process.env.USERPROFILE!, String(port), program];
+	const { network: _, ...free } = JSON.parse(
+		(await run(process.execPath, ['-e', code, ...args])).stdout
 	);
-	assert.equal(free.remove, 'done');
-	assert.equal(free.here, 'done');
+	for (const [what, came] of Object.entries(free))
+		assert.equal(came, 'done', `Without the sandbox, ${what} works, or this would say nothing`);
+	await rm(join(scratch, 'link'));
 	await writeFile(secret, 'secret');
 	const { stdout } = await inside(code, args);
 	const { start, own, ...refused } = JSON.parse(stdout);
@@ -130,7 +130,7 @@ test('nothing outside can be read, changed or listed, and there is no network', 
 
 test('a program and what it has started end with the sandbox', only, async () => {
 	const code = `const { spawn } = require('node:child_process');
-		const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
+		const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'inherit' });
 		child.unref();
 		console.log(process.pid, child.pid);
 		setInterval(() => {}, 1000)`;
@@ -142,7 +142,7 @@ test('a program and what it has started end with the sandbox', only, async () =>
 		}
 	};
 	const child = spawn(confine, ['run', '--', node, '-e', code], {
-		env: { SystemRoot: process.env.SystemRoot }
+		env
 	});
 	const text = await new Promise<Buffer>((resolve) => child.stdout.once('data', resolve));
 	const ids = text.toString().trim().split(' ').map(Number);
@@ -159,18 +159,28 @@ test('a program and what it has started end with the sandbox', only, async () =>
 
 test('all processes together have one limit for memory', only, async () => {
 	const take =
-		'const all = []; for (let i = 0; i < 40; i++) all.push(Buffer.alloc(10_000_000, 1)); console.log("done")';
-	assert.equal((await inside(take)).stdout.trim(), 'done');
-	await assert.rejects(inside(take, [], ['--memory', '200']));
+		'const all = []; for (let i = 0; i < +process.argv[1]; i++) all.push(Buffer.alloc(10_000_000, 1)); console.log("done")';
+	const limit = ['--memory', '400'];
+	assert.equal((await inside(take, ['60'])).stdout.trim(), 'done');
+	assert.equal((await inside(take, ['1'], limit)).stdout.trim(), 'done');
+	await assert.rejects(inside(take, ['60'], limit));
 });
 
-test('a folder is allowed once, with what comes into it later', only, async () => {
+test('a folder is allowed once, with what comes into it later, or again', only, async () => {
+	const read = "console.log(require('node:fs').readFileSync(process.argv[1], 'utf8'))";
 	const later = join(programs, 'later.txt');
 	await writeFile(later, 'later');
-	const read = `console.log(require('node:fs').readFileSync(process.argv[1], 'utf8'))`;
 	assert.equal((await inside(read, [later])).stdout.trim(), 'later');
+	// A file that is moved keeps what it says of itself.
+	const moved = join(programs, 'moved.txt');
+	await writeFile(join(outside, 'moved.txt'), 'moved');
+	await rename(join(outside, 'moved.txt'), moved);
+	await assert.rejects(inside(read, [moved]));
 	await run(confine, ['allow', programs]);
+	await assert.rejects(inside(read, [moved]));
 	await run(confine, ['allow', '--again', programs]);
+	assert.equal((await inside(read, [moved])).stdout.trim(), 'moved');
+	await run(confine, ['allow', programs]);
 	assert.equal((await inside(read, [later])).stdout.trim(), 'later');
 });
 

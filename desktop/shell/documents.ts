@@ -235,6 +235,7 @@ export function createDocuments(
 		fileName: nameOf(id),
 		savedAt: text.savedAt
 	});
+	const named = ([id, text]: [string, Text]) => ({ id, title: nameOf(id) ?? titleOf(text.text) });
 	/** Those whose text would be gone if the app ended now. */
 	const unsafe = () => [...texts].filter(([id, text]) => !isSafe(documentOf(id, text)));
 
@@ -723,8 +724,16 @@ export function createDocuments(
 		async lost(): Promise<{ id: string; title: string }[]> {
 			// A file that has the text of a document now can have another one later.
 			await look();
-			return unsafe().map(([id, text]) => ({ id, title: nameOf(id) ?? titleOf(text.text) }));
+			return unsafe().map(named);
 		},
+		/** Without a look at the files, so nothing that was in them once counts. */
+		lostWithoutFiles: () =>
+			[...texts]
+				.filter(([id, text]) => {
+					const { file, ...document } = documentOf(id, text);
+					return !isSafe({ ...document, file: file && { ...file, now: undefined } });
+				})
+				.map(named),
 
 		// ── Files ──
 

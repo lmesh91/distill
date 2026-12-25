@@ -687,6 +687,11 @@ test('before the window closes, files are looked at that hold the only copy', as
 	assert.ok(opening && 'id' in opening);
 	await drafts.settle();
 	assert.deepEqual(await documents.lost(), []);
+	// If the file cannot be asked, there is only the draft, and it could not be written.
+	assert.deepEqual(
+		documents.lostWithoutFiles().map(({ id }) => id),
+		[opening.id]
+	);
 	await writeFile(path, 'by others');
 	assert.deepEqual(
 		(await documents.lost()).map(({ id }) => id),

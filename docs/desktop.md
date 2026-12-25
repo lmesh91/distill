@@ -74,7 +74,7 @@ A component sees this as a `Desk` (`src/lib/platform/platform.ts`). The site has
 
 - **Opening a file again**, from the menu, by dropping it on the window or by another name of it, gives the same document. If the author has changes that are not in the file, they see those, and the file is one click away. If the file has changed as well, the file opens, and the changes are one click away.
 - **A start** shows the text that was there last. If the author had changed nothing since it was in the file, and the file has something newer, it shows the file. An older text stays in the list, and the author hears of it if it was theirs.
-- **Closing the window** waits until the page has said what it shows, and until files and drafts are written (`desktop/shell/closing.ts`). What is typed meanwhile is written, too. If a draft cannot be, the person can save the document, stay, or close without it, and all documents that this is about are named. If the page is busy for two seconds, or a file takes ten, they are asked whether to wait.
+- **Closing the window** waits until the page has said what it shows, and until files and drafts are written (`desktop/shell/closing.ts`). What is typed meanwhile is written, too. If a draft cannot be, the person can save the document, stay, or close without it, and all documents that this is about are named. If the page is busy for two seconds, or a file takes ten, the person can wait, go back to the document or close anyway. Whatever hangs, they are never stuck.
 - **A full disk** is noticed, the older version stays until the new one is there, and the app goes on trying. Deleting drafts makes room at once.
 - **Saving** puts a new file in the place of the old one, so there is the old text or the new one if the disk is full or the computer stops (`desktop/shell/write.ts`). Where that is not possible, the app says so and asks. It is noted before what will be written, so what a crash leaves is cleared away at the next start, or kept if it is the only copy. Byte order marks and line ends that the author did not touch stay as they were. Extended attributes and access lists do not.
 - **A draft that is damaged** is not deleted. The app says so, and shows where it is.
@@ -89,7 +89,7 @@ Two things in the app are called a sandbox elsewhere, and they have nothing to d
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | What could go wrong    | A mistake in the page lets a document run JavaScript                                                                                                                      | A document contains a program, and Lean runs it. That is no mistake: Lean is made for it     |
 | What stands in the way | Chromium's sandbox, and Electron's settings: no Node in the page, a preload script with a few functions, a content security policy, no navigation, windows or permissions | A sandbox of the system around Lean's processes, where there is one: `desktop/shell/lean.ts` |
-| Where                  | Every system                                                                                                                                                              | Linux with Bubblewrap. macOS, not tried yet. **Not Windows**                                 |
+| Where                  | Every system                                                                                                                                                              | Linux with Bubblewrap, macOS with `sandbox-exec`, Windows with Distill's `confine.exe`       |
 | In the app             | Not mentioned                                                                                                                                                             | The shield in the bar                                                                        |
 
 **The first says nothing about the second.** Lean is a program of its own beside the window, and the window's sandbox does not hold it. In this file, "the sandbox" is the one around Lean.
@@ -98,8 +98,8 @@ Two things in the app are called a sandbox elsewhere, and they have nothing to d
 
 `#eval`, `run_cmd`, macros and tactics in a document run as soon as Lean checks it, with everything that Lean may do. In the app that is somebody's own computer, so:
 
-- **Lean runs in a sandbox where there is one.** It can read itself, write to empty folders that are deleted afterwards, and has no network. Linux has this with [Bubblewrap](https://github.com/containers/bubblewrap), and macOS with `sandbox-exec`. When it starts, the app has Lean try to read and to write a file outside, and only relies on a sandbox in which both fail. So far this has only been seen to work on Linux.
-- **Without one, the app only shows what is not the author's own.** It can be read and edited, but Lean does not get it, so there is no translation and no result. That is always so on Windows. "Check it…" asks whether the person trusts the author. If they agree, nothing holds the document back.
+- **Lean runs in a sandbox where there is one.** It can read itself, write to empty folders that are deleted afterwards, and has no network. Linux has this with [Bubblewrap](https://github.com/containers/bubblewrap), macOS has `sandbox-exec`, and for Windows Distill brings [its own](#the-sandbox-for-windows). When it starts, the app has Lean try to read and to write a file outside, and only relies on a sandbox in which both fail. `desktop.yaml` tests this on all three.
+- **Without one, the app only shows what is not the author's own.** It can be read and edited, but Lean does not get it, so there is no translation and no result. Linux without Bubblewrap is such a case. "Check it…" asks whether the person trusts the author. If they agree, nothing holds the document back.
 - **If the app cannot find out in time,** it only shows any document at all until the person agrees.
 
 The decision is made in one place, `desktop/shell/gate.ts`, where text goes to Lean.
@@ -127,31 +127,24 @@ This goes by words and does not understand the text, so it errs towards asking. 
 
 Lean gets half of the computer's memory for the editor's documents, but at least 2 GB and at most 8 GB, and five minutes for one version of a document. After that the app ends it, says why, and leaves the document as it is. "Check it again" goes on, usually after an edit. After ten seconds the author can also stop it by hand. `desktop/shell/limits.ts` has the numbers.
 
-On Linux and macOS the app looks at the memory of Lean's processes twice a second, so a document can go over the limit for a moment. On every system Lean has a limit of its own as well, which it checks only while it interprets or elaborates. On Windows there is only this one. The computer's processors are not limited.
+On Linux and macOS the app looks at the memory of Lean's processes twice a second, so a document can go over the limit for a moment. On every system Lean has a limit of its own as well, which it checks only while it interprets or elaborates. On Windows the sandbox limits all of them together. The computer's processors are not limited.
 
 ### What the sandbox around Lean leaves open
 
 On Linux, Lean can read the system's libraries (`/usr/lib` and the like), and `/proc/self/mountinfo` tells it in which folder Distill is installed. It cannot see the app's environment, open files or other processes. Its two folders are in memory and hold 64 MB each.
 
-### A plan for Windows
+### The sandbox for Windows
 
-Nothing of this is written or tried. Windows can confine a process without administrator rights, as [Chromium does](https://chromium.googlesource.com/chromium/src/+/b05a42bd3d0e84d55392ae984a69946e56203c71/docs/design/sandbox.md) for its pages, but there is no command for it like `bwrap`, and Node cannot call what is needed.
+Windows can confine a process without administrator rights, but has no command for it. So the app brings one, `desktop/confine/confine.c`, which `npm run lean` compiles on Windows with `gcc`:
 
-**The best choice is an [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer) inside a job object:**
+- `confine allow FOLDER…` puts into the permissions of Lean's folders that the sandbox may read them. Every file has them, so this takes a while. It is done at the first start, and again if Lean does not work in the sandbox, since an update may have brought new files.
+- `confine run --write FOLDER --memory MEGABYTES -- lean.exe …` starts Lean in an [AppContainer](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer) and a [job](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects), and hands on its three streams. The container has no network, and opens only what names it, or what all apps from the store may read, such as Windows itself and `Program Files`. The job limits the memory of all processes together, and ends every one of them when `confine` ends, however that happens.
 
-- An AppContainer has no network unless it is given one, and opens only files whose permissions name it. So Lean gets its own folder to read and an empty one to write to, and nothing of the author's.
-- A job object limits memory as a whole, and ends every process in it when the app ends. That would also replace the weaker memory limit that Windows has now.
+If anything goes wrong, `confine` ends, and Lean is not started. The app then has Lean try to get out, as on the other systems, so a mistake leads to "only shows documents" and not to a false promise.
 
-A restricted token without an AppContainer is the second choice: it does not block the network by itself, and Lean would have to be shown to start with it. The new [`CreateProcessInSandbox`](https://learn.microsoft.com/en-us/windows/win32/secauthz/createprocessinsandbox) would be the simplest, but Microsoft calls it experimental, and it is only for Windows 11.
+`desktop/confine/confine.test.ts` tries with Node what a program could do: read, change and list files, start another process, and reach this computer or the network. Each attempt is first seen to work without the sandbox. It runs on Windows, in the job `confine` of `desktop.yaml`.
 
-**What it takes:**
-
-1. A small program `confine.exe`, a few hundred lines of C++ or Rust. It creates the AppContainer, starts `lean.exe` in it and in a job, and passes on the three pipes. It is a third entry in `CONFINEMENTS`, beside `bwrap` and `sandbox-exec`.
-2. Permission for the AppContainer to read Lean's folder. The installer puts that into the user's own folders, so no administrator is needed, but it has thousands of files, and an installation for all users would need another way.
-3. A compiler for it in `desktop.yaml`, and somebody who reviews it, since it is code that has to be right.
-4. A Windows computer to develop on. The test at the start, which has Lean try to get out, already exists and applies as it is. So a mistake would lead to "only shows documents", and not to a false promise.
-
-The unknown part is whether Lean runs in an AppContainer at all: it maps its library into memory at fixed addresses, and starts processes of its own. That should be tried first, by hand, before anything else is built.
+What it leaves open: drives without permissions, such as many USB sticks, are not protected by them. Windows gives the container a folder for temporary files in `AppData\Local\Packages`, which stays. The clipboard is not blocked by the job, because Windows does not allow that for an app that is in another job.
 
 ## Packages
 
@@ -193,7 +186,7 @@ The workflows have not run yet, and these things need a person in any case:
 
 - **Ubuntu 24.04 and later, from the installed `.deb`:** does the app start, and does the shield say "Programs in documents cannot reach your files"? Ubuntu restricts what Bubblewrap needs. The workflow starts the app with that restriction, and its pictures show the shield, but does not insist on it. If the shield says that they can, the app still works, and only shows what is not the author's own.
 - **macOS:** the steps above, the shield, checking a proof, and saving a file.
-- **Windows:** everything: the start, checking a proof, opening and saving, that a file from somebody else is only shown, that a document with too much memory is stopped, that text is not lost when the disk is full, and that no Lean is left when the app is closed.
+- **Windows:** everything: the start, checking a proof, opening and saving, that a file from somebody else is checked in the sandbox, that a document with too much memory is stopped, that text is not lost when the disk is full, and that no Lean is left when the app is closed.
 
 ### Signing, for later
 

@@ -29,7 +29,8 @@ export function limitsHere(given = process.env.DISTILL_LIMITS): Limits {
 export const memoryOption = ({ memory }: Limits) => `--memory=${memory + library}`;
 /** The same for all of its processes together, where the system keeps to it: a job on Windows. */
 export const memoryOfAll = ({ memory }: Limits) => memory + library;
-export const saysTooMuch = (output: string) => output.includes('excessive memory consumption');
+export const saysTooMuch = (output: string) =>
+	/excessive memory consumption|out of memory/i.test(output);
 
 interface Process {
 	id: number;

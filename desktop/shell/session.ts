@@ -181,7 +181,9 @@ export function startSession(
 					say({ kind: 'message', text });
 					if (!text.includes('$/lean/fileProgress')) return;
 					const { method, params } = JSON.parse(text);
-					if (method === '$/lean/fileProgress' && params.processing.length === 0)
+					// Lean is over with it, or the process for this document has crashed (kind 2).
+					const isDone = params.processing?.every((part: { kind?: number }) => part.kind === 2);
+					if (method === '$/lean/fileProgress' && isDone)
 						deadlines.done(params.textDocument.uri, params.textDocument.version);
 				},
 				onoutput(text) {

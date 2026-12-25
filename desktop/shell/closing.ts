@@ -14,16 +14,26 @@ export interface ClosingOptions {
 	filesAreSaved: () => Promise<unknown>;
 	/** Ends when every draft is written, or cannot be. */
 	draftsAreWritten: () => Promise<unknown>;
-	/** The documents whose last text is nowhere but here. */
+	/** The documents whose last text is nowhere but here, after a look at the files. */
 	lost: () => Promise<Lost[]>;
+	/** The same if the files do not answer: those without a draft that has everything. */
+	lostWithoutFiles: () => Lost[];
 	askAboutLoss: (lost: Lost[]) => Promise<'save' | 'discard' | 'cancel'>;
 	/** Whether it is in a file now. */
 	save: (id: string) => Promise<boolean>;
-	/** The page does not answer, or saving takes very long, such as over a network. `false`: the person closes anyway, and knows what that can cost. */
-	askToWait: (what: 'page' | 'files') => Promise<boolean>;
+	/**
+	 * The page does not answer, or a file takes very long, such as over a network. `close`: the person closes without it, and knows what
+	 * that can cost. The signal says that the question is settled, since the answer has come.
+	 */
+	askToWait: (what: Awaited, signal: AbortSignal) => Promise<'wait' | 'stay' | 'close'>;
 	/** Milliseconds, after which the person is asked. */
-	patience?: { page: number; files: number };
+	patience?: Record<Awaited, number>;
 }
+
+export type Awaited = 'page' | 'files';
+
+/** The person wants to go on with the document. */
+class Stay extends Error {}
 
 const late = Symbol('late');
 /** The page is held, so its text only changes in between if it does not do what it should. */
@@ -32,43 +42,67 @@ const most = 20;
 /**
  * Whether the window can close now. It can in two cases: everything that the page has said last is known to be on the disk, or the person
  * has agreed to lose what is not. Nothing else is a reason, and an error is none: then this throws, and the window stays open.
+ *
+ * Two rules keep it so. Nothing is waited for but in `waitFor`, so the person can always go back or close, whatever hangs. And the last
+ * that happens before `true` is that the page answers and has nothing new.
  */
-export async function mayClose({
-	holdPage,
-	changes,
-	filesAreSaved,
-	draftsAreWritten,
-	lost,
-	askAboutLoss,
-	save,
-	askToWait,
-	patience = { page: 2000, files: 10_000 }
-}: ClosingOptions): Promise<boolean> {
-	/** `false` if the person does not want to wait any longer. */
-	async function waitFor(what: Promise<unknown>, kind: 'page' | 'files'): Promise<boolean> {
+export async function mayClose(options: ClosingOptions): Promise<boolean> {
+	const { changes, lostWithoutFiles, askAboutLoss, askToWait } = options;
+	const patience = options.patience ?? { page: 2000, files: 10_000 };
+	/** What the person does not want to wait for any longer. */
+	const isGivenUp = { page: false, files: false };
+
+	/** What comes out of it, or nothing if the person gives up on it. */
+	async function waitFor<T>(what: Awaited, start: () => Promise<T>): Promise<T | undefined> {
+		if (isGivenUp[what]) return undefined;
+		let isOver = false;
+		const settled = new AbortController();
+		const result = start().finally(() => {
+			isOver = true;
+			settled.abort();
+		});
+		// Whoever waits for it hears of an error, and if nobody does any more, it is none.
+		result.catch(() => {});
 		for (;;) {
-			if ((await Promise.race([what, setTimeout(patience[kind], late)])) !== late) return true;
-			if (!(await askToWait(kind))) return false;
+			const first = await Promise.race([result, setTimeout(patience[what], late)]);
+			if (first !== late) return first as T;
+			const choice = await askToWait(what, settled.signal);
+			if (isOver) return result;
+			if (choice === 'stay') throw new Stay();
+			if (choice === 'close') {
+				isGivenUp[what] = true;
+				return undefined;
+			}
 		}
 	}
-	/** Whether the person has agreed to close without the last words of the page. */
-	let isPageGivenUp = false;
-	for (let round = 0; ; round++) {
-		if (!isPageGivenUp) isPageGivenUp = !(await waitFor(holdPage(), 'page'));
-		// Whatever is written from here on has at least this.
-		const said = changes();
-		await waitFor(filesAreSaved(), 'files');
-		await waitFor(draftsAreWritten(), 'files');
-		const left = await lost();
-		if (left.length > 0) {
-			const choice = await askAboutLoss(left);
-			if (choice !== 'save') return choice === 'discard';
-			for (const { id } of left) if (!(await save(id))) return false;
-			// What was saved is looked at like everything else.
-			continue;
+
+	try {
+		for (let round = 1; ; round++) {
+			await waitFor('page', options.holdPage);
+			// Whatever is written from here on has at least this.
+			const said = changes();
+			await waitFor('files', options.filesAreSaved);
+			await waitFor('files', options.draftsAreWritten);
+			const left = (await waitFor('files', options.lost)) ?? lostWithoutFiles();
+			if (left.length > 0) {
+				const choice = await askAboutLoss(left);
+				if (choice !== 'save') return choice === 'discard';
+				isGivenUp.files = false;
+				for (const { id } of left)
+					if ((await waitFor('files', () => options.save(id))) === false) return false;
+				// What was saved is looked at like everything else.
+				continue;
+			}
+			await waitFor('page', options.holdPage);
+			// Nothing has come since then, so all of it is on the disk.
+			if (changes() === said || isGivenUp.page) return true;
+			if (round % most > 0) continue;
+			const choice = await askToWait('page', new AbortController().signal);
+			if (choice === 'stay') return false;
+			isGivenUp.page = choice === 'close';
 		}
-		// Nothing has come since then, so all of it is on the disk.
-		if (changes() === said || isPageGivenUp) return true;
-		if (round >= most) isPageGivenUp = !(await askToWait('page'));
+	} catch (error) {
+		if (error instanceof Stay) return false;
+		throw error;
 	}
 }

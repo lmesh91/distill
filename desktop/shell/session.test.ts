@@ -58,11 +58,11 @@ async function open(t: TestContext) {
 				});
 		},
 		close: () => send('textDocument/didClose', { textDocument: { uri } }),
-		isDone: (version?: number) =>
+		isDone: (version?: number, processing: object[] = []) =>
 			answer(
 				JSON.stringify({
 					method: '$/lean/fileProgress',
-					params: { textDocument: { uri, version }, processing: [] }
+					params: { textDocument: { uri, version }, processing }
 				})
 			),
 		async isEnded() {
@@ -96,4 +96,12 @@ test('a document that is closed has no time that could end, and one that is open
 	assert.equal(await session.isEnded(), false);
 	session.write(1);
 	assert.equal(await session.isEnded(), true);
+});
+
+test('there is no time for a text whose process has crashed', async (t) => {
+	const session = await open(t);
+	session.write(1);
+	session.isDone(1, [{ kind: 1 }]);
+	session.isDone(1, [{ kind: 2 }]);
+	assert.equal(await session.isEnded(), false);
 });

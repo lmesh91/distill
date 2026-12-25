@@ -156,9 +156,11 @@ export const isComplete = (install: LeanInstall) =>
 
 /** Lean code runs with this, and not with what the environment of the app may hold. */
 function environment({ toolchain, packages }: LeanInstall, scratch: string): NodeJS.ProcessEnv {
-	const { SystemRoot } = process.env;
+	const { SystemRoot, LOCALAPPDATA } = process.env;
 	return {
 		...(SystemRoot && { SystemRoot }),
+		// Windows works out from this where the sandbox has its own folder.
+		...(LOCALAPPDATA && { LOCALAPPDATA }),
 		HOME: scratch,
 		USERPROFILE: scratch,
 		TMPDIR: scratch,
@@ -246,7 +248,8 @@ export async function findConfinement(
 		return 'none';
 	} catch (error) {
 		console.error('The sandbox for Lean cannot be set up', error);
-		return 'none';
+		// Ended because it took too long, so another try can work.
+		return (error as { killed?: boolean }).killed ? 'unknown' : 'none';
 	} finally {
 		await discard(folder);
 	}

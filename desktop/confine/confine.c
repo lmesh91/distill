@@ -24,6 +24,9 @@
 #include <stdlib.h>
 #include <wchar.h>
 
+/* MinGW can be built so that it reads `*` in an argument as names of files. */
+int _dowildcard = 0;
+
 /* What `confine` itself ends with if it could not do its work. */
 #define NOT_RUN 125
 #define NAME L"com.loganmesh.distill.lean"
@@ -62,6 +65,8 @@ static void allow(const wchar_t *path, PSID sid, DWORD rights) {
 	PACL old = NULL, new = NULL;
 	PSECURITY_DESCRIPTOR descriptor = NULL;
 	need_none(GetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &old, NULL, &descriptor), path);
+	/* Everybody is allowed everything then, and a list with the container alone would lock out the person. */
+	if (!old) fail(path, ERROR_INVALID_ACL);
 	EXPLICIT_ACCESS_W access = {
 		.grfAccessPermissions = rights,
 		/* In place of what it was allowed before. */
@@ -98,6 +103,9 @@ static void set_done(const wchar_t *path, PSID sid) {
 	PACL old = NULL;
 	PSECURITY_DESCRIPTOR descriptor = NULL;
 	need_none(GetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &old, NULL, &descriptor), path);
+	SECURITY_DESCRIPTOR_CONTROL control = 0;
+	DWORD revision = 0;
+	need(GetSecurityDescriptorControl(descriptor, &control, &revision), path);
 	if (!old) fail(path, ERROR_INVALID_ACL);
 	DWORD size = old->AclSize + sizeof(ACCESS_ALLOWED_ACE) + GetLengthSid(sid);
 	PACL new = allocate(size);
@@ -118,7 +126,8 @@ static void set_done(const wchar_t *path, PSID sid) {
 	need(InitializeSecurityDescriptor(&marked, SECURITY_DESCRIPTOR_REVISION), path);
 	need(SetSecurityDescriptorDacl(&marked, TRUE, new, FALSE), path);
 	/* Unlike `SetNamedSecurityInfo`, this leaves alone what is in the folder. It would take as long again. */
-	need(SetSecurityDescriptorControl(&marked, SE_DACL_AUTO_INHERITED | SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERITED | SE_DACL_AUTO_INHERIT_REQ), path);
+	const SECURITY_DESCRIPTOR_CONTROL inheritance = SE_DACL_AUTO_INHERITED | SE_DACL_AUTO_INHERIT_REQ;
+	need(SetSecurityDescriptorControl(&marked, inheritance | SE_DACL_PROTECTED, inheritance | (control & SE_DACL_PROTECTED)), path);
 	need(SetFileSecurityW(path, DACL_SECURITY_INFORMATION, &marked), path);
 	free(new);
 	LocalFree(descriptor);
@@ -151,7 +160,10 @@ static wchar_t *command_line(int count, wchar_t **arguments) {
 	return line;
 }
 
-/* The job ends with its last handle, and that is ours alone. Nothing in it can leave it. */
+/*
+ * The job ends with its last handle, and that is ours alone. Nothing in it can leave it. It says nothing about the screen
+ * and the clipboard: with such limits Windows does not start it inside of another job, and the app can be in one.
+ */
 static HANDLE create_job(SIZE_T memory) {
 	HANDLE job = CreateJobObjectW(NULL, NULL);
 	need(job != NULL, L"There is no job");
@@ -162,12 +174,6 @@ static HANDLE create_job(SIZE_T memory) {
 		limits.JobMemoryLimit = memory;
 	}
 	need(SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof limits), L"The job has no limits");
-	JOBOBJECT_BASIC_UI_RESTRICTIONS screen = {
-		.UIRestrictionsClass = JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | JOB_OBJECT_UILIMIT_EXITWINDOWS |
-			JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_HANDLES | JOB_OBJECT_UILIMIT_READCLIPBOARD |
-			JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | JOB_OBJECT_UILIMIT_WRITECLIPBOARD,
-	};
-	need(SetInformationJobObject(job, JobObjectBasicUIRestrictions, &screen, sizeof screen), L"The job has no limits for the screen");
 	return job;
 }
 

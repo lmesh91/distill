@@ -193,7 +193,14 @@ hear(CHANNELS.showDamaged, () => {
 const isMac = process.platform === 'darwin';
 
 function command(label: string, name: Command, accelerator?: string): MenuItemConstructorOptions {
-	return { label, accelerator, click: () => window?.webContents.send(CHANNELS.command, name) };
+	return {
+		label,
+		accelerator,
+		click: () => {
+			// While the window closes, the text of the page stays as it is.
+			if (!isClosing) window?.webContents.send(CHANNELS.command, name);
+		}
+	};
 }
 
 const menu: MenuItemConstructorOptions[] = [
@@ -249,12 +256,17 @@ app.on('web-contents-created', (_event, contents) => {
 	contents.setWindowOpenHandler(() => ({ action: 'deny' }));
 });
 
+let isQuitting = false;
+let isClosing = false;
+
 let asked = 0;
 /** Has the page say what it shows, and take no more words. The order of the messages is kept, so when it answers, that is here. */
 function holdPage(): Promise<void> {
 	return new Promise((resolve) => {
 		const contents = window?.webContents;
 		if (!contents || contents.isCrashed()) return resolve();
+		// A page that has crashed says no more than it has.
+		contents.once('render-process-gone', () => resolve());
 		const number = ++asked;
 		ipcMain.on(CHANNELS.readyToClose, (event, answered) => {
 			if (isPage(event) && answered === number) resolve();
@@ -266,9 +278,6 @@ function holdPage(): Promise<void> {
 const listOf = (names: string[]) =>
 	names.length < 2 ? names.join() : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 
-let isQuitting = false;
-let isClosing = false;
-
 async function closeWindow() {
 	if (isClosing) return;
 	isClosing = true;
@@ -278,6 +287,7 @@ async function closeWindow() {
 		filesAreSaved: documents.settle,
 		draftsAreWritten: drafts.settle,
 		lost: documents.lost,
+		lostWithoutFiles: documents.lostWithoutFiles,
 		async save(id) {
 			const result = await documents.save(id, undefined, false);
 			if (result && 'problem' in result)
@@ -301,14 +311,21 @@ async function closeWindow() {
 			});
 			return (['save', 'cancel', 'discard'] as const)[response];
 		},
-		askToWait: async (what) =>
-			!(await warn(
-				what === 'page' ? 'Distill is still busy.' : 'Distill is still saving.',
-				what === 'page'
-					? 'The document is large, or the computer is slow. If you close now, your last words may be missing.'
-					: 'The disk or the network is slow. If you close now, the file may not have your last changes.',
-				'Close anyway'
-			))
+		async askToWait(what, signal) {
+			const { response } = await dialog.showMessageBox(window!, {
+				type: 'warning',
+				message: what === 'page' ? 'Distill is still busy.' : 'Distill is still saving.',
+				detail:
+					what === 'page'
+						? 'The document is large, or the computer is slow. If you close now, your last words may be missing.'
+						: 'The disk or the network is slow. If you close now, the file may not have your last changes.',
+				buttons: ['Wait', 'Stay open', 'Close anyway'],
+				defaultId: 0,
+				cancelId: 0,
+				signal
+			});
+			return (['wait', 'stay', 'close'] as const)[response];
+		}
 	})
 		.catch(async (error) => {
 			// Nobody knows what is on the disk now, so only the person can say that the window closes.
@@ -328,7 +345,9 @@ async function closeWindow() {
 	ipcMain.removeAllListeners(CHANNELS.readyToClose);
 	isClosing = false;
 	if (!may) {
-		window?.webContents.send(CHANNELS.stay);
+		// It has crashed meanwhile, and its text is kept.
+		if (window?.webContents.isCrashed()) window.webContents.reload();
+		else window?.webContents.send(CHANNELS.stay);
 		return void (isQuitting = false);
 	}
 	window?.destroy();
@@ -361,7 +380,8 @@ function openWindow() {
 		window = undefined;
 	});
 	window.webContents.on('render-process-gone', async (_event, { reason }) => {
-		if (reason === 'clean-exit') return;
+		// `closeWindow` goes on without the page, and has it back if the window stays open.
+		if (reason === 'clean-exit' || isClosing) return;
 		const { response } = await dialog.showMessageBox({
 			type: 'error',
 			message: 'The window of Distill stopped working.',
@@ -371,7 +391,7 @@ function openWindow() {
 			cancelId: 1
 		});
 		if (response === 0) app.quit();
-		else window?.webContents.reload();
+		else if (!isClosing) window?.webContents.reload();
 	});
 	void window.loadURL(`${ORIGIN}/`);
 }

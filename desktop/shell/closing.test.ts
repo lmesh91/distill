@@ -17,6 +17,7 @@ function setup(options: Partial<ClosingOptions>) {
 		filesAreSaved: note('files'),
 		draftsAreWritten: note('drafts'),
 		lost: async () => [],
+		lostWithoutFiles: () => [],
 		save: async () => assert.fail('nothing is saved'),
 		askAboutLoss: async () => assert.fail('nothing is lost'),
 		askToWait: async () => assert.fail('nothing takes long'),
@@ -29,7 +30,7 @@ function setup(options: Partial<ClosingOptions>) {
 test('the page says what it has, and files and drafts are written, before the window closes', async () => {
 	const { did, run } = setup({});
 	assert.equal(await run(), true);
-	assert.deepEqual(did, ['page', 'files', 'drafts']);
+	assert.deepEqual(did, ['page', 'files', 'drafts', 'page']);
 });
 
 test('what is typed while a save takes long is written, too', async () => {
@@ -64,7 +65,7 @@ test('it never closes with something that is not on the disk, unless the person 
 				lost: async () => [],
 				askToWait: async () => {
 					if (!patient) agreed++;
-					return patient;
+					return patient ? 'wait' : 'close';
 				}
 			});
 			assert.equal(await run(), true);
@@ -74,7 +75,10 @@ test('it never closes with something that is not on the disk, unless the person 
 	// The same with a page that says something else each time, for ever.
 	let count = 0;
 	let asked = 0;
-	const endless = setup({ changes: () => ++count, askToWait: async () => ++asked < 3 });
+	const endless = setup({
+		changes: () => ++count,
+		askToWait: async () => (++asked < 3 ? 'wait' : 'close')
+	});
 	assert.equal(await endless.run(), true);
 	assert.equal(asked, 3, 'only the person ends it');
 });
@@ -140,7 +144,7 @@ test('text that cannot be kept is saved, given up, or stays open, for every docu
 
 test('a slow disk or page is waited for as long as the person wants', async () => {
 	let asked = 0;
-	const askToWait = async () => ++asked < 10;
+	const askToWait = async () => (++asked < 10 ? 'wait' : 'close');
 	const slow = setup({ filesAreSaved: () => setTimeout(180), askToWait });
 	assert.equal(await slow.run(), true);
 	assert.ok(asked >= 2, String(asked));
@@ -170,10 +174,99 @@ test('a slow disk or page is waited for as long as the person wants', async () =
 		filesAreSaved: never,
 		askToWait: async (what) => {
 			kinds.push(what);
-			return false;
+			return 'close';
 		}
 	});
 	assert.equal(await given.run(), true);
 	assert.deepEqual(kinds, ['page', 'files']);
-	assert.deepEqual(given.did, ['drafts']);
+	// A draft is a file, too.
+	assert.deepEqual(given.did, []);
+});
+
+test('whatever hangs, the person can go back or close', async () => {
+	const never = () => new Promise<never>(() => {});
+	for (const what of ['holdPage', 'filesAreSaved', 'draftsAreWritten', 'lost', 'save'] as const)
+		for (const choice of ['stay', 'close'] as const) {
+			const asked: string[] = [];
+			const { run } = setup({
+				lost: async () => (what === 'save' ? [one] : []),
+				[what]: never,
+				// Nobody knows what is in the file, and there is no draft.
+				lostWithoutFiles: () => [two],
+				askToWait: async () => (asked.push('wait'), choice),
+				askAboutLoss: async ([{ id }]) => (
+					asked.push(id),
+					what === 'save' && id === 'one' ? 'save' : 'discard'
+				)
+			});
+			assert.equal(await run(), choice === 'close', `${what} ${choice}`);
+			const isAboutFiles = what !== 'holdPage' && choice === 'close';
+			assert.equal(asked.includes('two'), isAboutFiles, `${what}: ${asked}`);
+		}
+});
+
+test('the question goes away when the answer comes, and then it does not matter', async () => {
+	let isSettled = false;
+	const { run } = setup({
+		holdPage: () => setTimeout(120),
+		askToWait: (_what, signal) =>
+			new Promise((resolve) =>
+				signal.addEventListener('abort', () => {
+					isSettled = true;
+					resolve('stay');
+				})
+			)
+	});
+	assert.equal(await run(), true);
+	assert.ok(isSettled);
+});
+
+test('in every order of events, it closes only with what is on the disk or what the person gives up', async () => {
+	const seeds = Number(process.env.SEEDS ?? 300);
+	for (let seed = 1; seed <= seeds; seed++) {
+		let state = seed;
+		const random = (n: number) => {
+			state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+			return (state >>> 16) % n;
+		};
+		/** What the page shows, what it has said, and what is in the draft. Each a number that grows. */
+		let [shown, said, stored] = [1, 0, 0];
+		let isAgreed = false;
+		const happened: string[] = [];
+		const maybe = async (what: string, act: () => void) => {
+			happened.push(what);
+			if (random(6) === 0) shown++;
+			if (random(12) === 0) await setTimeout(random(12));
+			if (random(30) === 0) await new Promise(() => {});
+			if (random(40) === 0) throw new Error('broken');
+			act();
+			// It is not held as it should be.
+			if (random(10) === 0) said = ++shown;
+		};
+		const lost = () => (stored < said ? [one] : []);
+		const { run } = setup({
+			patience: { page: 4, files: 4 },
+			holdPage: () => maybe('hold', () => (said = shown)),
+			changes: () => said,
+			filesAreSaved: () => maybe('files', () => {}),
+			draftsAreWritten: () => maybe('drafts', () => random(4) > 0 && (stored = said)),
+			lost: async () => (await maybe('lost', () => {}), lost()),
+			lostWithoutFiles: lost,
+			save: async () => (await maybe('save', () => (stored = said)), random(5) > 0),
+			askToWait: async (what) => {
+				const choice = (['wait', 'stay', 'close'] as const)[random(3)];
+				happened.push(`${what}: ${choice}`);
+				if (choice === 'close' && what === 'page') isAgreed = true;
+				return choice;
+			},
+			askAboutLoss: async () => {
+				const choice = (['save', 'cancel', 'discard'] as const)[random(3)];
+				happened.push(choice);
+				if (choice === 'discard') isAgreed = true;
+				return choice;
+			}
+		});
+		const closes = await run().catch(() => false);
+		if (closes) assert.ok(isAgreed || stored >= said, `seed ${seed}: ${happened.join(', ')}`);
+	}
 });
