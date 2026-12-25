@@ -50,7 +50,8 @@ await pick(
 	join(out, 'toolchain/lib/lean'),
 	(name) =>
 		(/^(Init|Std|Lean)\./.test(name) && isLibrary(name)) ||
-		/^lib(Init|lean)\w*shared\w*\.(so|dylib)$/.test(name)
+		// On a Mac, Distill's code names Lake's library, although it uses nothing of it, and is not loaded without it.
+		/^lib(Init|lean)\w*shared\w*\.(so|dylib)$|^libLake_shared\.dylib$/.test(name)
 );
 // Windows finds the libraries of a program next to it.
 await pick(
