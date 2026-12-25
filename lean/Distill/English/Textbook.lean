@@ -124,6 +124,8 @@ private def lettersOf (set : Ident) (members : Array Member) (forAll : Syntax) :
   if let some given := forAll[3].getArgs[1]? then
     recordUse given
     if given.getId != set.getId then throwErrorAt given "the laws are about elements of '{set.getId}'"
+    -- So that the page typesets it as the set that it is.
+    liftTermElabM <| Meta.withLocalDeclD set.getId (.sort 1) fun x => Term.addTermInfo' given x
   let mut taken := #[set.getId] ++ members.map (·.name)
   for a in forAll[2].getArgs do
     let x := Name.mkSimple a.getAtomVal
