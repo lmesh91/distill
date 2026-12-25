@@ -6,8 +6,10 @@ export interface Lost {
 }
 
 export interface ClosingOptions {
-	/** The page takes no more words from now on, and says what it shows. Ends when it has. */
-	holdPage: () => Promise<unknown>;
+	/** The page takes no more words from now on, and says what it shows. Ends when it has, or when there is no page any more. */
+	holdPage: () => Promise<'said' | 'gone'>;
+	/** The page has crashed before it could say its last words. */
+	askAboutCrash: () => Promise<'stay' | 'close'>;
 	/** Grows with every text that the page says. */
 	changes: () => number;
 	/** Ends when every file is saved that the person wanted to save. */
@@ -26,6 +28,8 @@ export interface ClosingOptions {
 	 * that can cost. The signal says that the question is settled, since the answer has come.
 	 */
 	askToWait: (what: Awaited, signal: AbortSignal) => Promise<'wait' | 'stay' | 'close'>;
+	/** The person is just being asked something, such as where to save. That takes as long as it takes. */
+	isAsking: () => boolean;
 	/** Milliseconds, after which the person is asked. */
 	patience?: Record<Awaited, number>;
 }
@@ -55,30 +59,40 @@ export async function mayClose(options: ClosingOptions): Promise<boolean> {
 	/** What comes out of it, or nothing if the person gives up on it. */
 	async function waitFor<T>(what: Awaited, start: () => Promise<T>): Promise<T | undefined> {
 		if (isGivenUp[what]) return undefined;
-		let isOver = false;
 		const settled = new AbortController();
-		const result = start().finally(() => {
-			isOver = true;
-			settled.abort();
-		});
+		const { promise: result, resolve, reject } = Promise.withResolvers<T>();
+		const run = () => start().then(resolve, reject);
+		run();
 		// Whoever waits for it hears of an error, and if nobody does any more, it is none.
-		result.catch(() => {});
+		result.catch(() => {}).finally(() => settled.abort());
 		for (;;) {
 			const first = await Promise.race([result, setTimeout(patience[what], late)]);
 			if (first !== late) return first as T;
+			if (options.isAsking()) continue;
 			const choice = await askToWait(what, settled.signal);
-			if (isOver) return result;
+			if (settled.signal.aborted) return result;
 			if (choice === 'stay') throw new Stay();
 			if (choice === 'close') {
 				isGivenUp[what] = true;
 				return undefined;
 			}
+			// A page that was not there yet has not heard the question.
+			if (what === 'page') run();
 		}
+	}
+	/** Whether the page has said what it shows since it was held for the first time. What comes later is only what it should not do. */
+	let hasSaid = false;
+	async function hold() {
+		const answer = await waitFor('page', options.holdPage);
+		if (answer === 'said') hasSaid = true;
+		if (answer !== 'gone' || hasSaid) return;
+		if ((await options.askAboutCrash()) === 'stay') throw new Stay();
+		isGivenUp.page = true;
 	}
 
 	try {
 		for (let round = 1; ; round++) {
-			await waitFor('page', options.holdPage);
+			await hold();
 			// Whatever is written from here on has at least this.
 			const said = changes();
 			await waitFor('files', options.filesAreSaved);
@@ -93,13 +107,12 @@ export async function mayClose(options: ClosingOptions): Promise<boolean> {
 				// What was saved is looked at like everything else.
 				continue;
 			}
-			await waitFor('page', options.holdPage);
+			await hold();
 			// Nothing has come since then, so all of it is on the disk.
-			if (changes() === said || isGivenUp.page) return true;
+			if (changes() === said) return true;
 			if (round % most > 0) continue;
 			const choice = await askToWait('page', new AbortController().signal);
-			if (choice === 'stay') return false;
-			isGivenUp.page = choice === 'close';
+			if (choice !== 'wait') return choice === 'close';
 		}
 	} catch (error) {
 		if (error instanceof Stay) return false;

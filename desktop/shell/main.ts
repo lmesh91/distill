@@ -89,10 +89,21 @@ const toPage = (channel: string, ...values: unknown[]) => {
 	if (window && !window.webContents.isDestroyed()) window.webContents.send(channel, ...values);
 };
 
+/** How many questions about files are open. Nobody is told that something takes long while they are thinking about it. */
+let openQuestions = 0;
+async function asking<T>(ask: () => Promise<T>): Promise<T> {
+	openQuestions++;
+	try {
+		return await ask();
+	} finally {
+		openQuestions--;
+	}
+}
+
 const drafts = createDrafts(join(app.getPath('userData'), 'drafts'), () =>
 	documents.draftsChanged()
 );
-const questions: Questions = {
+const askAboutFiles: Questions = {
 	whichFile: async () =>
 		(await dialog.showOpenDialog(window!, { filters, properties: ['openFile'] })).filePaths[0],
 	whereToSave: async (name) =>
@@ -117,6 +128,12 @@ const questions: Questions = {
 			'Distill may not put a new file into this folder, so it would have to write over the old text. If the disk is full or the computer stops meanwhile, both are lost.',
 			'Save anyway'
 		)
+};
+const questions: Questions = {
+	whichFile: () => asking(askAboutFiles.whichFile),
+	whereToSave: (name) => asking(() => askAboutFiles.whereToSave(name)),
+	mayReplace: (name, isKnown) => asking(() => askAboutFiles.mayReplace(name, isKnown)),
+	mayRisk: (name) => asking(() => askAboutFiles.mayRisk(name))
 };
 const documents = createDocuments(join(app.getPath('userData'), 'documents.json'), questions, {
 	drafts,
@@ -260,18 +277,26 @@ let isQuitting = false;
 let isClosing = false;
 
 let asked = 0;
+/** Ends what `holdPage` still waits for. */
+const notHeld: (() => void)[] = [];
 /** Has the page say what it shows, and take no more words. The order of the messages is kept, so when it answers, that is here. */
-function holdPage(): Promise<void> {
-	return new Promise((resolve) => {
-		const contents = window?.webContents;
-		if (!contents || contents.isCrashed()) return resolve();
-		// A page that has crashed says no more than it has.
-		contents.once('render-process-gone', () => resolve());
-		const number = ++asked;
-		ipcMain.on(CHANNELS.readyToClose, (event, answered) => {
-			if (isPage(event) && answered === number) resolve();
-		});
-		contents.send(CHANNELS.closing, number);
+function holdPage(): Promise<'said' | 'gone'> {
+	const { promise, resolve } = Promise.withResolvers<'said' | 'gone'>();
+	const contents = window?.webContents;
+	if (!contents || contents.isCrashed()) return Promise.resolve('gone');
+	const number = ++asked;
+	const onGone = () => resolve('gone');
+	const onAnswer = (event: IpcMainEvent, answered: number) => {
+		if (isPage(event) && answered === number) resolve('said');
+	};
+	contents.on('render-process-gone', onGone);
+	ipcMain.on(CHANNELS.readyToClose, onAnswer);
+	contents.send(CHANNELS.closing, number);
+	// Also if nobody waits for the answer any more.
+	notHeld.push(onGone);
+	return promise.finally(() => {
+		contents.off('render-process-gone', onGone);
+		ipcMain.off(CHANNELS.readyToClose, onAnswer);
 	});
 }
 
@@ -283,6 +308,19 @@ async function closeWindow() {
 	isClosing = true;
 	const may = await mayClose({
 		holdPage,
+		isAsking: () => openQuestions > 0,
+		async askAboutCrash() {
+			const { response } = await dialog.showMessageBox(window!, {
+				type: 'warning',
+				message: 'The window of Distill stopped working.',
+				detail:
+					'Your text is kept, but what you typed in the last second may be missing. You can open the window again and look.',
+				buttons: ['Open again', 'Close anyway'],
+				defaultId: 0,
+				cancelId: 0
+			});
+			return (['stay', 'close'] as const)[response];
+		},
 		changes: documents.changes,
 		filesAreSaved: documents.settle,
 		draftsAreWritten: drafts.settle,
@@ -291,7 +329,9 @@ async function closeWindow() {
 		async save(id) {
 			const result = await documents.save(id, undefined, false);
 			if (result && 'problem' in result)
-				await dialog.showMessageBox(window!, { type: 'error', message: result.problem });
+				await asking(() =>
+					dialog.showMessageBox(window!, { type: 'error', message: result.problem })
+				);
 			return result !== undefined && 'name' in result;
 		},
 		async askAboutLoss(lost) {
@@ -342,7 +382,7 @@ async function closeWindow() {
 			return response === 1;
 		})
 		.catch(() => false);
-	ipcMain.removeAllListeners(CHANNELS.readyToClose);
+	notHeld.splice(0).forEach((end) => end());
 	isClosing = false;
 	if (!may) {
 		// It has crashed meanwhile, and its text is kept.

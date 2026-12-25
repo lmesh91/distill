@@ -25,6 +25,7 @@ jobs:
         working-directory: desktop
 
   package:
+    needs: confine
     strategy:
       fail-fast: false
       matrix:

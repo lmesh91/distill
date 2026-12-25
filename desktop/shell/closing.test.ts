@@ -12,7 +12,9 @@ function setup(options: Partial<ClosingOptions>) {
 	const did: string[] = [];
 	const note = (what: string) => async () => void did.push(what);
 	const all: ClosingOptions = {
-		holdPage: note('page'),
+		holdPage: async () => (did.push('page'), 'said' as const),
+		askAboutCrash: async () => assert.fail('nothing has crashed'),
+		isAsking: () => false,
 		changes: () => 0,
 		filesAreSaved: note('files'),
 		draftsAreWritten: note('drafts'),
@@ -56,7 +58,7 @@ test('it never closes with something that is not on the disk, unless the person 
 			let stored = 0;
 			let agreed = 0;
 			const { run } = setup({
-				holdPage: async () => void (said = typed),
+				holdPage: async () => ((said = typed), 'said'),
 				changes: () => said,
 				draftsAreWritten: async () => {
 					stored = said;
@@ -155,9 +157,10 @@ test('a slow disk or page is waited for as long as the person wants', async () =
 	let written = 0;
 	const busy = setup({
 		holdPage: async () => {
-			if (changes > 1) return;
+			if (changes > 1) return 'said';
 			await setTimeout(180);
 			changes = 2;
+			return 'said';
 		},
 		changes: () => changes,
 		draftsAreWritten: async () => void (written = changes),
@@ -168,7 +171,7 @@ test('a slow disk or page is waited for as long as the person wants', async () =
 	assert.equal(written, 2);
 
 	const kinds: string[] = [];
-	const never = () => new Promise(() => {});
+	const never = () => new Promise<never>(() => {});
 	const given = setup({
 		holdPage: never,
 		filesAreSaved: never,
@@ -208,7 +211,7 @@ test('whatever hangs, the person can go back or close', async () => {
 test('the question goes away when the answer comes, and then it does not matter', async () => {
 	let isSettled = false;
 	const { run } = setup({
-		holdPage: () => setTimeout(120),
+		holdPage: () => setTimeout(120, 'said' as const),
 		askToWait: (_what, signal) =>
 			new Promise((resolve) =>
 				signal.addEventListener('abort', () => {
@@ -231,7 +234,9 @@ test('in every order of events, it closes only with what is on the disk or what 
 		};
 		/** What the page shows, what it has said, and what is in the draft. Each a number that grows. */
 		let [shown, said, stored] = [1, 0, 0];
-		let isAgreed = false;
+		let [isGone, hasSaid] = [false, false];
+		/** What the person agrees to lose: what the page has not said, or everything that is not stored. */
+		let agreed: 'nothing' | 'last words' | 'all' = 'nothing';
 		const happened: string[] = [];
 		const maybe = async (what: string, act: () => void) => {
 			happened.push(what);
@@ -246,7 +251,23 @@ test('in every order of events, it closes only with what is on the disk or what 
 		const lost = () => (stored < said ? [one] : []);
 		const { run } = setup({
 			patience: { page: 4, files: 4 },
-			holdPage: () => maybe('hold', () => (said = shown)),
+			holdPage: async () => {
+				if (isGone) return 'gone';
+				await maybe('hold', () => {
+					said = shown;
+					hasSaid = true;
+				});
+				if (random(15) === 0) isGone = true;
+				return isGone && random(2) ? 'gone' : 'said';
+			},
+			askAboutCrash: async () => {
+				const choice = (['stay', 'close'] as const)[random(2)];
+				happened.push(`crash: ${choice}`);
+				assert.ok(!hasSaid);
+				// Only the last words, which nobody else has.
+				if (choice === 'close') agreed = 'last words';
+				return choice;
+			},
 			changes: () => said,
 			filesAreSaved: () => maybe('files', () => {}),
 			draftsAreWritten: () => maybe('drafts', () => random(4) > 0 && (stored = said)),
@@ -256,17 +277,63 @@ test('in every order of events, it closes only with what is on the disk or what 
 			askToWait: async (what) => {
 				const choice = (['wait', 'stay', 'close'] as const)[random(3)];
 				happened.push(`${what}: ${choice}`);
-				if (choice === 'close' && what === 'page') isAgreed = true;
+				if (choice === 'close' && what === 'page') agreed = 'last words';
 				return choice;
 			},
 			askAboutLoss: async () => {
 				const choice = (['save', 'cancel', 'discard'] as const)[random(3)];
 				happened.push(choice);
-				if (choice === 'discard') isAgreed = true;
+				if (choice === 'discard') agreed = 'all';
 				return choice;
 			}
 		});
 		const closes = await run().catch(() => false);
-		if (closes) assert.ok(isAgreed || stored >= said, `seed ${seed}: ${happened.join(', ')}`);
+		if (!closes || (agreed as string) === 'all') continue;
+		const all = `seed ${seed}: ${happened.join(', ')}`;
+		assert.ok(stored >= said, all);
+		if (agreed === 'nothing') assert.ok(hasSaid, all);
 	}
+});
+
+test('a page that crashes before it has said its last words is not taken for one that has none', async () => {
+	for (const choice of ['stay', 'close'] as const) {
+		let asked = 0;
+		const { run } = setup({
+			holdPage: () => setTimeout(5, 'gone' as const),
+			askAboutCrash: async () => (asked++, choice)
+		});
+		assert.equal(await run(), choice === 'close');
+		assert.equal(asked, 1);
+	}
+	// It had said everything, and was held since.
+	let held = 0;
+	const after = setup({ holdPage: async () => (held++ ? 'gone' : 'said') });
+	assert.equal(await after.run(), true);
+});
+
+test('a page that has not heard the question is asked again', async () => {
+	let held = 0;
+	const { run } = setup({
+		holdPage: () => (held++ ? Promise.resolve('said') : new Promise(() => {})),
+		askToWait: async () => 'wait'
+	});
+	assert.equal(await run(), true);
+});
+
+test('nobody is told that saving takes long while they choose where to save', async () => {
+	let left = [one];
+	let isAsking = false;
+	const { run } = setup({
+		lost: async () => left,
+		askAboutLoss: async () => 'save',
+		isAsking: () => isAsking,
+		async save() {
+			isAsking = true;
+			await setTimeout(200);
+			isAsking = false;
+			left = [];
+			return true;
+		}
+	});
+	assert.equal(await run(), true);
 });
