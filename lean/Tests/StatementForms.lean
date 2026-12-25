@@ -237,6 +237,23 @@ run_cmd below header do
     let notes ← liftIO <| messages.toList.filter (·.severity == .information) |>.mapM (·.data.toString)
     unless notes.any (fun m => (m.splitOn "same kind of elements").length > 1) == isNoted do throwError "{claim}: {notes}"
 
+-- An index belongs to the letter before it.
+#guard Core.lettersOf "a_nk" == some #["a_n", "k"]
+#guard Core.lettersOf "a_12b'c₁" == some #["a_12", "b'", "c₁"]
+#guard Core.lettersOf "ka_n" == some #["k", "a_n"]
+#guard Core.lettersOf "a_n'x_kε" == some #["a_n'", "x_k", "ε"]
+#guard Core.lettersOf "a_n_k" == some #["a_n_k"]
+#guard ["x", "x₁", "aₙ", "a_n", "a_12", "a'", "ε", "a_n'"].all Core.isOneLetter
+#guard !["nk", "a_nk", "a_", "_", "x_max", "2", "1a", "a.b", ""].any Core.isOneLetter
+
+-- Numerals are about a kind of numbers that the author has defined only if the sentence is.
+run_cmd below header do
+  let own := "def F2 := Fin 2\ninstance (n : Nat) : OfNat F2 n := inferInstanceAs (OfNat (Fin 2) n)\ninstance : Add F2 := inferInstanceAs (Add (Fin 2))\n"
+  for (lines, claim, message) in [("", "4 = 2", "so this is about F2"), ("Let n ∈ ℤ. ", "1 + 1 = 0", "it is left to show")] do
+    let (_, messages) ← (← read).check s!"{own}distill theorem t\n  {lines}Then {claim}.\nproof\n  Then {claim}.\n"
+    let said ← liftIO <| messages.toList.mapM (·.toString)
+    unless messages.hasErrors || said.any (fun m => (m.splitOn message).length > 1) do throwError "{lines}{claim}: {said}"
+
 -- A notation of the author with bars comes before the bar that says "divides", and both can be in one formula.
 run_cmd below header do
   let bars := "def absv (a : Int) : Int := if a < 0 then -a else a\nnotation \"|\" a \"|\" => absv a\n"

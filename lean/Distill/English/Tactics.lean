@@ -37,7 +37,7 @@ private def partOf (sentence part : Syntax) : Syntax :=
 /-- At the start of a proof, introduce what the goal assumes, unless the sentence is about that. -/
 def introduceForSentence (body : Syntax) : TacticM Unit := do
   if ← syncGoalTrackingDecl then
-    introLeadingAmbientBinders
+    introLeadingAmbientBinders body
     if !needsWholeGoal (← getEnv) body then introLeadingPropArrows
 
 private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats do
@@ -314,7 +314,11 @@ private partial def elabSentenceWithSteps (sentence : Syntax) (steps : Array Syn
     | none, _ => elabStrayIndent sentence steps
 
 /-- Tactic elaborator for a single English sentence (or any registered indented section). -/
-@[tactic dtSentence] def elabDtSentence : Tactic := fun stx => withoutNewVariables <| withOptions (distill.inProof.set · true) do
+@[tactic dtSentence] def elabDtSentence : Tactic := fun stx => withoutNewVariables <| do
+  let kinds ← match ← getGoals with
+    | [] => pure []
+    | g :: _ => pure (kindsOfNumbersIn (← instantiateMVars (← g.getType)))
+  withOptions (fun options => distill.kindsAround.set (distill.inProof.set options true) (" ".intercalate (kinds.map toString))) do
   beginSentence
   if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then
     return ← elabSentenceWithSteps stx[0] stx[1].getArgs

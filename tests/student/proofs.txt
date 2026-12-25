@@ -927,3 +927,91 @@ proof
 proof
   Then {2n | n} = {2n | n}.
   Hence 1 = 1.
+
+=== ok index_and_factor
+  Let a_n, k ∈ ℤ. Suppose k = 2.
+  Then a_nk = 2a_n.
+proof
+  Since k = 2, a_nk = 2a_n.
+
+=== ok indices_and_factors
+  Let a_1, a_2, x, y ∈ ℤ. Suppose x = 1 and y = 2.
+  Then a_1x + a_2y = a_1 + 2a_2.
+proof
+  Since x = 1 and y = 2, a_1x + a_2y = a_1 + 2a_2.
+
+=== ok index_power
+  Let a_n, k ∈ ℤ. Suppose a_n = 3 and k = 2.
+  Then a_nk^2 = 12.
+proof
+  Since a_n = 3 and k = 2, a_nk^2 = 12.
+
+=== ok multiples_of_a_letter_with_an_index
+  Let a_n ∈ ℤ. Let S = {a_nk | k ∈ ℤ}.
+  Then 2a_n ∈ S.
+proof
+  We have 2a_n = a_n * 2.
+  Hence 2a_n ∈ S by the definition of S.
+
+=== ok letter_of_a_set_with_an_index
+  Let A be a set of integers.
+  Then {a_n ∈ A | a_n > 0} ⊆ A.
+proof
+  Let a_n ∈ {a_n ∈ A | a_n > 0}.
+  Then a_n ∈ A.
+
+=== ok sums_of_letters_with_indices
+  Let A and B be sets of integers. Let S = {a_1 + b_1 | a_1 ∈ A, b_1 ∈ B}. Suppose 1 ∈ A and 2 ∈ B.
+  Then 3 ∈ S.
+proof
+  Then 3 ∈ S by the definition of S.
+
+=== bad product_with_an_index_is_no_letter
+  Let n, m, a_n, k ∈ ℤ with k > 0. Then m ∈ {a_nk | k > 0}.
+proof
+  Then m ∈ {a_nk | k > 0}.
+
+=== bad index_is_no_factor
+  Let n, a_n ∈ ℤ. Let S = {a_n | n ∈ ℤ}.
+  Then a_n ∈ S.
+proof
+  Then a_n ∈ S by the definition of S.
+
+=== ok name_of_its_own
+  Let a_n, k, a_nk ∈ ℤ. Suppose a_nk = 3.
+  Then a_nk = 3.
+proof
+  Then a_nk = 3.
+
+=== ok empty_set_of_integers
+  Let A be a set of integers. Then A ⊆ A.
+proof
+  Let B = (∅ : Set ℤ). Then B ⊆ A.
+  Hence A ⊆ A.
+
+=== bad number_among_others_in_the_goal
+  Let n ∈ ℕ. Then for all x ∈ ℤ, x + n = n + x.
+proof
+  Let k = 1. Then for all m, m + k ≥ 1.
+  Let x ∈ ℤ. Then x + n = n + x.
+
+=== bad existence_of_what_is_not_there
+  Let n, m ∈ ℤ. Then there is an integer k with n = k and k > m.
+proof
+  Then there is an integer k with n = k and k > m.
+
+=== ok element_of_an_element
+  Let F be a set of sets of integers. Then for all X ∈ F, X ⊆ X.
+proof
+  Let x ∈ X.
+  Then x ∈ X.
+
+=== bad letter_that_is_only_in_a_name
+  Let xy ∈ ℤ. Then 3 ∈ {x ∈ ℤ | xy = xy}.
+proof
+  Then 3 ∈ {x ∈ ℤ | xy = xy}.
+
+=== bad letter_that_is_bound_again
+  Let A be a set of integers. Then 3 ∈ {n ∈ ℤ | A = {n | n ∈ A}}.
+proof
+  Then 3 ∈ {n ∈ ℤ | A = {n | n ∈ A}}.

@@ -24,6 +24,9 @@ namespace Distill.Informalize
 
 open Lean Meta Elab Distill.Core
 
+/-- What Code view has in the place of a step that has no Lean -/
+def unsaidStep : String := "-- Distill cannot say this step in Lean: "
+
 /-- A single atomic proof step extracted from a command's `InfoTree`. -/
 structure ExtractedStep where
   idx : Nat
@@ -770,7 +773,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 if (text.splitOn "sorry").length > 1 then pure (recTactics, none) else
                   let shown? ← shownLean? ctx ti.mctxBefore ti.mctxAfter ti.goalsBefore goalsAfter text
                   -- Nothing is left out in silence.
-                  let some shown := shown? | pure (#[s!"-- Distill cannot say this step in Lean: {" ".intercalate ((raw.split Char.isWhitespace).toStringList.filter (!·.isEmpty))}"], none)
+                  let some shown := shown? | pure (#[s!"{unsaidStep}{" ".intercalate ((raw.split Char.isWhitespace).toStringList.filter (!·.isEmpty))}"], none)
                   pure (if shown.text == text then recTactics else #[shown.text], shown.keepingAll?.map (shown.usedUp, ·))
               let cur ← outRef.get
               outRef.set (cur.push {
@@ -1234,6 +1237,9 @@ private def linesOfWords (tree : InfoTree) (fm : FileMap) (words : Array String)
       return (word, (editorPosition fm (← token.getPos? (canonicalOnly := true))).line - first)
   found.getD #[]
 
+private partial def cannotBeSaid (step : ExtractedStep) : Bool :=
+  step.recordedLeanTactics.any (·.startsWith unsaidStep) || step.children.any cannotBeSaid || step.parts.any cannotBeSaid || step.nested.any cannotBeSaid
+
 /-- Extract all declarations (`theorem`, `lemma`, `example`, `def`, `structure`, `inductive`)
 and their atomic proof steps from one command `InfoTree`. -/
 def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
@@ -1244,7 +1250,8 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   let fm := ctx.fileMap
   let steps := withLaterNames (withTermProofs tree fm (← extractAtomicSteps tree fm))
   let outerOpenGoals := treeHasOpenByGoals tree
-  let outerCitationWarn := (← doubtIn? tree).isSome
+  -- A step that the page cannot say in Lean may not be what Lean has checked, so the whole is not verified.
+  let outerCitationWarn := (← doubtIn? tree).isSome || steps.any cannotBeSaid
   let declNames := findCommandDeclNames tree env
   let provenHere := steps.filterMap (·.ctx.parentDecl?)
   let distillMetas := collectDistillDeclMetas tree

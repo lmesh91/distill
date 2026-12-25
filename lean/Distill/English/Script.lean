@@ -459,8 +459,9 @@ def isCleanProofExpr (e : Expr) : MetaM Bool := do
     | .fvar fv =>
       match lctx.find? fv with
       | some ld =>
-        -- Lean finds a structure by itself, and it needs no name.
-        !ld.isImplementationDetail && (!ld.userName.hasMacroScopes || ld.binderInfo.isInstImplicit) &&
+        -- Lean finds a structure by itself, and it needs no name. So does the type `α` of "Let A and B be sets". If that has to be written after
+        -- all, `provesHere` says no.
+        !ld.isImplementationDetail && (!ld.userName.hasMacroScopes || ld.binderInfo.isInstImplicit || ld.type.isSort) &&
         !(toString ld.userName).startsWith "_distill_cite"
       | none => false
     | .const c _ =>

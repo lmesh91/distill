@@ -365,15 +365,10 @@ where
 /-! ### Products as on paper -/
 
 /-- `a` and `k` for `ak`, if nothing has that name and both of them are numbers, or something else that is no
-function. An index belongs to the letter before it: `ak₁` is `a` times `k₁`. -/
+function. An index belongs to the letter before it (`Core/Letters.lean`): `ak₁` is `a` times `k₁`, and `a_nk` is `a_n` times `k`. -/
 def factorsOf? (x : Ident) : TermElabM (Option (Array Ident)) := do
   let .str .anonymous word := x.getId.eraseMacroScopes | return none
-  if word.length < 2 then return none
-  let mut letters : Array String := #[]
-  for c in word.toList do
-    if c.isAlpha then letters := letters.push c.toString
-    else if letters.isEmpty || c == '_' then return none
-    else letters := letters.modify (letters.size - 1) (·.push c)
+  let some letters := lettersOf word | return none
   if letters.size < 2 then return none
   if (← Term.resolveId? x (withInfo := false)).isSome then return none
   let lctx ← getLCtx

@@ -10,7 +10,7 @@ make is the business of `Textbook.lean`.
 
 namespace Distill.English
 
-open Lean Parser
+open Lean Parser Distill.Core
 
 /-- A list of short items such as "+ and *", "0 and 1" or "a, b, c". It ends before the first word that is no such item, so that
 "+ and * and distinct elements" are two lists. -/
@@ -55,11 +55,11 @@ def symbolsParser : Parser :=
 
 /-- `0`, `1`, `e` -/
 def elementsParser : Parser :=
-  itemsParser (fun w => w.isNat || (!w.isEmpty && isLetter w.front && (w.toList.drop 1).all (fun c => c.isDigit || isSubScriptAlnum c || c == '\''))) "an element"
+  itemsParser (fun w => w.isNat || isOneLetter w) "an element"
 
 /-- `a`, `b₁` -/
 def lettersParser : Parser :=
-  itemsParser (fun w => !w.isEmpty && isLetter w.front && (w.toList.drop 1).all fun c => c.isDigit || isSubScriptAlnum c || c == '\'') "a variable"
+  itemsParser isOneLetter "a variable"
 
 /-- Where the item of a list ends whose `- ` is at `start`, if the last thing in it is no full stop. An item goes on in lines that are further
 in than its `-`. -/

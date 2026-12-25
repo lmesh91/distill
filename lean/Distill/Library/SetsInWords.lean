@@ -23,23 +23,34 @@ scoped syntax (name := setOfAWordAlone) (priority := 1500) "{" inSentenceParser 
 
 open Lean
 
-/-- Whether `e` is about `x`, also in a product such as `nx`. -/
-private partial def mentions (e : Syntax) (x : Name) : Bool := match e with
-  | .ident _ _ y _ => y == x || (x.toString.length == 1 && y.toString.contains x.toString.front)
-  | _ => e.getArgs.any (mentions · x)
+/-- `[x, …] e`: `e`, in which something is said about each of these letters. A letter that is not in it was written for nothing, or something else
+was meant: `k` in `{5 | k ∈ ℤ}`, and `x` in `{x ∈ ℤ | xy = 1}`. -/
+syntax (name := aboutTerm) "distill_about% " term : term
 
-/-- What every set has to say of the letters that it introduces: each of them stands for one thing, and something is said about it. -/
-private def checkLetters (letters : Array Syntax) (said : Syntax) (about : String) : MacroM Unit := do
+open Elab Term in
+@[term_elab aboutTerm] def elabAboutTerm : TermElab := fun stx type? => do
+  let e ← elabTerm stx[1] type?
+  for x in stx[0].getArgs do
+    if x.getId.toString.startsWith "_" then continue
+    let some d := (← getLCtx).findFromUserName? x.getId | continue
+    let isAbout : TermElabM Bool := return (← instantiateMVars e).containsFVar d.fvarId
+    if ← isAbout then continue
+    synthesizeSyntheticMVarsNoPostponing
+    unless ← isAbout do throwErrorAt x "nothing is said about '{x.getId}' in this set"
+  return e
+
+private def about (letters : Array Syntax) (said : Syntax) : Term := ⟨mkNode ``aboutTerm #[mkNullNode letters, said]⟩
+
+/-- Each letter stands for one thing. -/
+private def checkLetters (letters : Array Syntax) : MacroM Unit := do
   for x in letters, i in [0:letters.size] do
     if (letters.extract 0 i).any (·.getId == x.getId) then
       Macro.throwErrorAt x s!"'{x.getId}' is introduced twice here. Say '{x.getId} ∈ A and {x.getId} ∈ B' for an element of both"
-    unless x.getId.toString.startsWith "_" || mentions said x.getId do Macro.throwErrorAt x s!"{about} is the same for every '{x.getId}'"
 
-/-- The set in the notation of `Library/Sets.lean`. What it says is `p`, the last but one part. -/
+/-- The set in the notation of `Library/Sets.lean`. What it says is the last but one part. -/
 private def asFormula (kind : SyntaxNodeKind) : Macro := fun stx => do
-  let p := stx[stx.getNumArgs - 2]
-  checkLetters #[stx[1]] p "what this set says"
-  return mkNode kind (stx.getArgs.set! (stx.getNumArgs - 2) (mkNode ``englishTerm #[mkAtom "distill_english% ", p]))
+  let i := stx.getNumArgs - 2
+  return mkNode kind (stx.getArgs.set! i (about #[stx[1]] (mkNode ``englishTerm #[mkAtom "distill_english% ", stx[i]])))
 
 @[macro setFromInWords] def expandSetFrom : Macro := asFormula ``setFrom
 @[macro setFromColon] def expandSetFromColon : Macro := asFormula ``setFrom
@@ -61,7 +72,8 @@ open Elab Term in
 @[term_elab setOfValues] def elabSetOfValues : TermElab := fun stx type? => do
   let value : Term := ⟨stx[1]⟩
   let members := stx[3].getSepArgs.map fun m => ((⟨m[0]⟩ : Ident), (⟨m[2]⟩ : Term))
-  liftMacroM <| checkLetters (members.map (·.1.raw)) value "this"
+  liftMacroM <| checkLetters (members.map (·.1.raw))
+  let mentions (e : Syntax) (x : Name) : Bool := (e.find? fun s => s.isIdent && (s.getId == x || (Core.lettersOf s.getId.toString).any (·.contains x.toString))).isSome
   let lctx ← getLCtx
   let isFree (y : Name) := !lctx.usesUserName y && !mentions stx y
   let y := mkIdent (([`y, `z, `w, `u, `v].find? isFree).getD (← mkFreshUserName `y))
@@ -74,7 +86,7 @@ open Elab Term in
     let type ← Meta.whnf (← Meta.inferType set)
     if type.isProp then throwErrorAt A "only what '{x}' is an element of can be said here. For more, write '\{y | there is …}'"
     return (x, ← exprToSyntax set, type.isSort)
-  let says ← members.foldrM (init := ← `($y:ident = $value)) fun (x, A, isType) says =>
+  let says ← members.foldrM (init := ← `($y:ident = $(about (members.map (·.1.raw)) value))) fun (x, A, isType) says =>
     if isType then `(∃ $x:ident : $A, $says) else `(∃ $x:ident, $x ∈ $A ∧ $says)
   elabTerm (← `(Set.mk fun $y:ident => $says)) type?
 

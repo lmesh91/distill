@@ -155,6 +155,10 @@ where
     let (fvar, g) ← (← (← getMainGoal).assert h statement pf).intro1P
     let goals ← g.cases fvar #[{ explicit := true, varNames := [name, h] }]
     replaceMainGoal (goals.toList.map (·.mvarId))
-    recordLeanTactic s!"obtain ⟨{name}, {h}⟩ : {← ppExprOneLine statement} := ⟨_, rfl⟩"
+    -- What `(∅ : Set ℤ)` is made of cannot be seen in `∃ B, B = ∅`.
+    let shown ← ppExprOneLine statement
+    let shown ← if v.hasFVar || (shown.splitOn s!"({name} : ").length > 1 then pure shown else
+      pure s!"∃ ({name} : {← ppExprOneLine type}), {name} = {← ppExprOneLine v}"
+    recordLeanTactic s!"obtain ⟨{name}, {h}⟩ : {shown} := ⟨_, rfl⟩"
 
 end Distill.English

@@ -318,9 +318,8 @@ private def formOfLines (lines : Array Syntax) : CommandElabM (Array SettingLine
     else setting := setting.push { line := inWords }
   return (setting, conclusion?)
 
-/-- Whether `x` can be the name of an object that is just there, such as `x`, `x₁` or `A'`. Everything longer may be a word. -/
-def isLetter (x : Name) : Bool :=
-  (x.toString.toList.drop 1).all fun c => c.isDigit || isSubScriptAlnum c || c == '\'' || c == '_'
+/-- Whether `x` can be the name of an object that is just there, such as `x`, `x₁` or `a_n`. Everything longer may be a word. -/
+def isLetter (x : Name) : Bool := isOneLetter x.toString
 
 /-- Whether another line names something that this one does. "Suppose that ¬Q implies ¬P. Then P implies Q" is
 about the same `P` and `Q`, and by itself "if n is even, then n + 1 is odd" is about every `n`. -/

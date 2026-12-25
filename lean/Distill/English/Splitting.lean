@@ -20,7 +20,12 @@ def membershipElemType? (ty : Expr) : MetaM (Option Expr) := do
     return if elemTy.hasExprMVar then none else some elemTy
   catch _ => return none
 
-partial def introLeadingAmbientBinders : TacticM Unit := do
+/-- Whether the sentence takes `X` for granted, as "Let x ∈ X" does. "Let X ∈ F" introduces it, and a sentence without an `X` may call it something else. -/
+private partial def takesForGranted (sentence : Syntax) (x : Name) : Bool := !introduces sentence && (sentence.find? (·.getId == x)).isSome
+where introduces (stx : Syntax) : Bool := (stx.isOfKind ``«term_∈_» && stx[0].getId == x) || stx.getArgs.any introduces
+
+/-- What the goal is about before anything is said of it. `for?` is the sentence that comes next. -/
+partial def introLeadingAmbientBinders (for? : Option Syntax := none) : TacticM Unit := do
   if (← getGoals).isEmpty then return ()
   let g ← getMainGoal
   let name? ← g.withContext do
@@ -30,8 +35,8 @@ partial def introLeadingAmbientBinders : TacticM Unit := do
       let dom ← whnf tw.bindingDomain!
       let isAmbient := dom.isSort || (← membershipElemType? dom).isSome ||
         (dom.isForall && (dom.bindingBody!.isProp || dom.bindingBody!.isSort))
-      -- "For all X ∈ A", where the elements of `A` are sets, too: "Let X ∈ A" introduces `X`.
-      let isMember := match tw.bindingBody!.consumeMData with
+      -- "For all X ∈ A", where the elements of `A` are sets, too
+      let isMember := for?.any (!takesForGranted · tw.bindingName!) && match tw.bindingBody!.consumeMData with
         | .forallE _ fact _ _ => fact.isAppOfArity ``Membership.mem 5 && fact.appArg! == .bvar 0
         | _ => false
       pure (if isAmbient && !isMember then some tw.bindingName! else none)
@@ -40,7 +45,7 @@ partial def introLeadingAmbientBinders : TacticM Unit := do
     let (_, g') ← g.intro nm
     replaceMainGoal [g']
     recordMove `intro [("names", toString nm)] .above
-    introLeadingAmbientBinders
+    introLeadingAmbientBinders for?
 
 partial def introLeadingPropArrows : TacticM Unit := do
   if (← getGoals).isEmpty then return ()
@@ -59,8 +64,8 @@ partial def introLeadingPropArrows : TacticM Unit := do
     recordMove `intro [("names", toString hName)] .above
     introLeadingPropArrows
 
-def introLeadingBindersAndArrows : TacticM Unit := do
-  introLeadingAmbientBinders; introLeadingPropArrows
+def introLeadingBindersAndArrows (for? : Option Syntax := none) : TacticM Unit := do
+  introLeadingAmbientBinders for?; introLeadingPropArrows
 
 def applyRegisteredExt (g : MVarId) : TacticM (Option (List MVarId)) := do
   let lemmas ← g.withContext do extLemmasFor (← whnf (← g.getType))

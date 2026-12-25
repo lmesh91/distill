@@ -1,4 +1,5 @@
 import Distill.Core.Concepts
+import Distill.Core.Letters
 
 /-!
 # The grammar of propositions
@@ -440,7 +441,7 @@ private partial def withPowers (stx : Syntax) : Syntax := match stx with
   | .node info kind args =>
     let args := args.map withPowers
     let isLong (x : Name) : Bool := match x with
-      | .str .anonymous s => s.length ≥ 2 && s.toList.all Char.isAlpha
+      | .str .anonymous s => (lettersOf s).any (·.size ≥ 2)
       | _ => false
     match kind, args with
     | `«term_^_», #[base, sign, exponent] =>
@@ -487,9 +488,7 @@ private def name? (p : String.Pos.Raw) : ReadM (Option Reading) := do
   return some r
 
 /-- `x`, `k₁` or `x'`: a name that cannot be a word with a mistake in it. -/
-private def looksLikeVariable (stx : Syntax) : Bool :=
-  let name := stx.getId.toString
-  !name.isEmpty && (name.toList.drop 1).all fun c => !c.isAlpha
+private def looksLikeVariable (stx : Syntax) : Bool := isOneLetter stx.getId.toString
 
 /-- "x", "x and y" or "x, y, and z", ending as late as possible, with the names before that. -/
 private partial def names (p : String.Pos.Raw) : ReadM (Array Reading) := do

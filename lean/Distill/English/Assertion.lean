@@ -190,7 +190,18 @@ private def withNumbers (stx : Syntax) (type? : Option Expr) (always : Bool) : T
     -- If Lean cannot read it at all, it says why. Otherwise Lean may choose well, but nobody can tell.
     | if ← isReadable then ask literals[0]! (← (sets ++ own).mapM fun K => return toString (← ppExpr K)) else return (stx, #[])
   let mut types : Array (Syntax.Range × Term) := #[]
+  let isAround (n : Name) : TermElabM Bool := do
+    (← getLCtx).decls.toArray.filterMap id |>.anyM fun d => return !d.isImplementationDetail && ((← instantiateMVars d.type).find? (·.isConstOf n)).isSome
   for { place, candidates } in undecided do
+    -- A kind of numbers that the author has defined somewhere is meant if this is about it. "1 + 1 = 0" by itself can be, too.
+    if let #[K] := candidates.filter (·.hasIt) then if let some kind := K.outside?.bind (·.constName?) then
+      let others ← [``Nat, ``Int, ``Rat].anyM isAround
+      if !(← isAround kind) then
+        if others then continue
+        -- It can be about these numbers, and the author has to know that it is.
+        pushInfoLeaf (.ofCustomInfo { stx := place, value := Dynamic.mk CitationWarning.mk })
+        logWarningAt place m!"Nothing says which numbers these are, so this is about {K.name}. For natural numbers, write '({(place.reprint.getD "").trimAscii} : ℕ)'"
+      else if others then ask place #[K.name, "ℕ"]
     match candidates.filter (·.hasIt) with
     | #[K] =>
       let some r := place.getRange? | ask place #[K.name]
@@ -257,6 +268,11 @@ def Unsaid.inside (found : Unsaid) (e : Expr) (isExists := false) : Unsaid := ma
 /-- The steps of a proof -/
 register_option distill.inProof : Bool := { defValue := false, descr := "(internal) this is a sentence of a proof" }
 
+register_option distill.kindsAround : String := { defValue := "", descr := "(internal) the kinds of numbers that the goal of this sentence is about" }
+
+def kindsOfNumbersIn (e : Expr) : List Name :=
+  (guessedNumbers.map (·.1) ++ [``Rat]).filter fun n => (e.find? (·.isConstOf n)).isSome
+
 /-- "Then for all k, k ≥ 0" is true for natural numbers, and the author may mean integers. A statement asks about all of its lines
 (`askForNumbers`), and a proof about each of its sentences, whatever they are for: everything that a sentence claims goes through here. `e` is
 what Lean made of `claim`. -/
@@ -278,9 +294,12 @@ def askInProof (claim : Syntax) (type? : Option Expr) (e : Expr) : TermElabM Uni
     -- "Let m = 3": what comes after it is about this kind of number, too.
     -- Among natural numbers, a 3 is one of them.
     let type ← instantiateMVars (← inferType e)
-    let kindsIn (e : Expr) : List Name := (guessedNumbers.map (·.1) ++ [``Rat]).filter fun n => (e.find? (·.isConstOf n)).isSome
+    let own := (← ownNumbers).toList.filterMap (·.constName?)
+    let kindsIn (e : Expr) : List Name := kindsOfNumbersIn e ++ own.filter fun n => (e.find? (·.isConstOf n)).isSome
     let around ← (← getLCtx).decls.toList.filterMapM fun d? => d?.filter (!·.isImplementationDetail) |>.mapM fun d => return kindsIn (← instantiateMVars d.type)
-    let around := around.flatten.eraseDups
+    -- What is to be shown is around, too.
+    let goal := (distill.kindsAround.get (← getOptions)).splitOn " " |>.filter (!·.isEmpty) |>.map String.toName
+    let around := (around.flatten ++ goal).eraseDups
     let kinds := if type.isMVar then [``Nat] else kindsIn type
     if isGuessed && (around.isEmpty || around != kinds) then
       pushInfoLeaf (.ofCustomInfo { stx := claim, value := Dynamic.mk CitationWarning.mk })

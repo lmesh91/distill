@@ -219,7 +219,8 @@ private def solved? (x : Expr) (equation : Expr) : MetaM (Option Expr) := do
   let some product := r.find? fun s => s.isAppOfArity ``HMul.hMul 6 && (s.appArg! == x || s.appFn!.appArg! == x)
     | do
       -- `l = k + 2`
-      let isSum := r.isAppOfArity ``HAdd.hAdd 6 && (r.appArg! == x) != (r.appFn!.appArg! == x)
+      unless r.isAppOfArity ``HAdd.hAdd 6 do return none
+      let isSum := (r.appArg! == x) != (r.appFn!.appArg! == x)
       let other := if r.appArg! == x then r.appFn!.appArg! else r.appArg!
       if isSum && !other.containsFVar x.fvarId! then return some (← mkAppM ``HSub.hSub #[l, other])
       return none
