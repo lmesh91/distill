@@ -309,10 +309,12 @@ partial def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) 
   let parts := phrase.splitOn " and "
   for i in (List.range parts.length).drop 1 |>.reverse do
     let first := " and ".intercalate (parts.take i)
-    if let some first ← resolveOne? first isDef then
+    if let some first ← (do if let some here ← (if isDef then byNameHere? first else return none) then return some here else resolveOne? first isDef) then
       let rest := " and ".intercalate (parts.drop i)
       let name := ["the definition of ", "definition of "].findSome? (rest.dropPrefix? ·)
-      let rest ← resolveReasonPhrase stx ((name.map (·.toString)).getD rest) name.isSome
+      let isName := (← withMainContext getLCtx).usesUserName (.mkSimple rest.trimAscii.toString)
+      let rest ← resolveReasonPhrase stx ((name.map (·.toString)).getD rest) (name.isSome || (isDef && isName))
+      -- "The definition of S and T" is the definition of both.
       return .several (first.parts ++ rest.parts)
   if let some reason ← byProperty? phrase then return reason
   -- "By definition of divides": Lean has no definition to unfold here that a reader would know. What the
@@ -337,9 +339,13 @@ where
       let isAbout (e : Expr) : Bool := e == x || e.getAppFn == x || (e.isAppOfArity ``Membership.mem 5 && e.getArg! 3 == x)
       let facts ← ((← getLCtx).decls.toArray.filterMap id).filterM fun h => do
         if h.isImplementationDetail || !(← isProp h.type) then return false
-        let said := (← instantiateMVars h.type).consumeMData.getForallBody.consumeMData
-        let some (a, b) := (said.eq?.map (·.2)) <|> said.iff? | return false
-        return (isAbout a && !b.containsFVar d.fvarId) || (isAbout b && !a.containsFVar d.fvarId)
+        let rec saysWhat (said : Expr) : Bool :=
+          let said := said.consumeMData.getForallBody.consumeMData
+          if let some (p, q) := said.and? then saysWhat p || saysWhat q else
+          match (said.eq?.map (·.2)) <|> said.iff? with
+          | some (a, b) => (isAbout a && !b.containsFVar d.fvarId) || (isAbout b && !a.containsFVar d.fvarId)
+          | none => false
+        return saysWhat (← instantiateMVars h.type)
       if facts.isEmpty && !d.isLet then return none
       return some (.nameOf stx name (facts.map (·.fvarId)))
   /-- "By transitivity" is by the definition of "transitive", or by a theorem such as "transitivity of the

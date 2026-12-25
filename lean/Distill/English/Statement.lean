@@ -974,26 +974,10 @@ private def elabEnglishProofDecl (declTag : Name) (cmd body : Syntax) : CommandE
 /-- The tag of the warning that a statement does not say which numbers it is about. -/
 def unsaidNumbersTag : Name := `distill.unsaidNumbers
 
-/-- Objects of a statement that are natural numbers only because Lean had to take something. -/
-private structure Unsaid where
-  /-- They are used without being introduced. -/
-  free : Array Name := #[]
-  /-- "for every n, …" and "there is an n …" -/
-  bound : Array (Name × Bool) := #[]
-  /-- Sets and functions of such numbers. -/
-  about : Array Name := #[]
-  deriving Inhabited
-
-private def Unsaid.isEmpty (u : Unsaid) : Bool := u.free.isEmpty && u.bound.isEmpty && u.about.isEmpty
-
 /-- What a theorem is about, and the types of that. -/
 private def objectsOf : Expr → List (Name × Expr)
   | .forallE x t b _ => (x, t) :: objectsOf b
   | _ => []
-
-/-- Whether something in `type` is a number of a kind that Lean could have chosen, or is about them. -/
-private def hasGuessable (type : Expr) : Bool :=
-  (type.find? fun | .forallE _ t _ _ | .lam _ t _ _ => mentionsGuessed t | _ => false).isSome
 
 /-- The names that have no type. A sentence can have several readings, and a name that has a type in one of them has
 been given one. -/
@@ -1034,26 +1018,12 @@ private partial def unsaidNumbers (binders : Array (TSyntax `Lean.Parser.Term.br
       for d in ← getLCtx do
         if d.isImplementationDetail then continue
         let type ← instantiateMVars d.type
-        if ← isProof d.toExpr then found := inside found type
+        if ← isProof d.toExpr then found := found.inside type
         else if type.isConstOf ``SomeNumber then found := { found with free := found.free.push d.userName }
-        else if hasSome type then found := { found with about := found.about.push d.userName }
-      return inside found (← instantiateMVars claim)
+        else if hasSomeNumber type then found := { found with about := found.about.push d.userName }
+      return found.inside (← instantiateMVars claim)
   finally
     Core.setMessageLog messages
-where
-  hasSome (e : Expr) : Bool := (e.find? (·.isConstOf ``SomeNumber)).isSome
-  /-- The objects that a proposition introduces. -/
-  inside (found : Unsaid) (e : Expr) (isExists := false) : Unsaid := match e with
-    | .forallE x t b _ | .lam x t b _ =>
-      let isNew := !x.hasMacroScopes && !found.bound.any (·.1 == x)
-      let found := if isNew && t.isConstOf ``SomeNumber then { found with bound := found.bound.push (x, isExists) }
-        else if isNew && !t.isSort && hasSome t && !(t.find? (·.isAppOf ``OfNat.ofNat)).isSome then
-          { found with about := found.about.push x } else found
-      inside (inside found t) b
-    | .app f a => inside (inside found f) a (f.isAppOf ``Exists)
-    | .mdata _ e | .proj _ _ e => inside found e
-    | _ => found
-
 /-- In the claim, this is what a definition defines. -/
 def definedName : Name := `«what is defined»
 

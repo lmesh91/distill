@@ -62,13 +62,18 @@ def unexpectedDifferencesIn (tree : InfoTree) : IO (Array (Syntax × Unexpected)
       | none => acc
     | _ => acc).toArray
   let mayRound (e : Expr) : Bool := (e.find? fun e => e.isAppOf ``HSub.hSub || e.isAppOf ``HDiv.hDiv).isSome
+  -- What was read on trial can have parts that were given up, and nobody knows what those are.
+  let isKnown (ctx : ContextInfo) (lctx : LocalContext) (e : Expr) : Bool :=
+    let known (e : Expr) := !(e.hasMVar && (e.find? fun | .mvar m => !ctx.mctx.decls.contains m | _ => false).isSome)
+    known e && lctx.decls.toArray.all fun d? => d?.all fun d => known (instantiateMVarsCore ctx.mctx d.type).1
   let terms := terms.map fun (ctx, ti, r) => (ctx, { ti with expr := (instantiateMVarsCore ctx.mctx ti.expr).1 }, r)
+  let terms := terms.filter fun (ctx, ti, _) => isKnown ctx ti.lctx ti.expr
   let round := terms.filter fun (_, ti, _) => mayRound ti.expr
   let claims := (tree.collectNodesBottomUp fun ctx info _ acc => match info with
     | .ofCustomInfo { stx, value } => match value.get? English.ClaimRead, stx.getRange? (canonicalOnly := true) with
       | some c, some r => if ranges.any (isIn r) then (ctx, c.lctx, (instantiateMVarsCore ctx.mctx c.claim).1, stx, r) :: acc else acc
       | _, _ => acc
-    | _ => acc).toArray
+    | _ => acc).toArray.filter fun (ctx, lctx, e, _) => isKnown ctx lctx e
   -- What is in no claim, such as a value that gets a name
   let others := round.filterMap fun (ctx, ti, r) => if claims.any fun (_, _, _, _, s) => isIn r s then none else some (ctx, ti.lctx, ti.expr, ti.stx, r)
   let mut found := #[]

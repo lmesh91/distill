@@ -394,8 +394,9 @@ private def parseLean (parse : ParserFn) (p stop : String.Pos.Raw) (mustReach : 
     ReadM (Option Reading) := do
   let { parser, state, .. } ← read
   let some fits := (if h : stop ≤ parser.endPos then some (PLift.up h) else none) | return none
+  -- What stands in braces is read as a sentence inside of one, and in a file of Lean it is Lean's.
   let s := runWithin parser state (fun c s =>
-    let s := parse c s
+    let s := adaptUncacheableContextFn (fun c => { c with options := c.options.setBool `distill.inSentence true }) parse c s
     if s.hasError then s else whitespace c s) p stop fits.down
   if s.hasError || !s.recoveredErrors.isEmpty || s.stxStack.size != 1 || s.pos ≤ p then return none
   if mustReach && s.pos < stop then return none
@@ -403,7 +404,7 @@ private def parseLean (parse : ParserFn) (p stop : String.Pos.Raw) (mustReach : 
 
 /-- "a | b" with the sign that is on a keyboard. Lean uses it for other things, such as in `{x | x > 0}`, so only a whole
 formula can be followed by it. -/
-private def withDivides (r : Reading) (stop : String.Pos.Raw) : ReadM Reading := do
+private partial def withDivides (r : Reading) (stop : String.Pos.Raw) : ReadM Reading := do
   let input := (← read).parser.inputString
   let next := r.stop.next input
   if !(r.stop < stop) || r.stop.get input != '|' || next.get input == '|' then return r
@@ -415,8 +416,20 @@ private def withDivides (r : Reading) (stop : String.Pos.Raw) : ReadM Reading :=
     | .node info `«term¬_» #[no, p] => .node info `«term¬_» #[no, last p]
     | .node info kind #[p, sign, q] =>
       if [`«term_∧_», `«term_∨_», `«term_↔_», `Lean.Parser.Term.arrow].contains kind then .node info kind #[p, sign, last q] else divides left
+    -- "∃ k ∈ ℤ, 2 | k" and "∀ k ∈ ℤ, k > 0 → k | n"
+    | .node info kind args =>
+      if args.size > 3 && kind != choiceKind && args[args.size - 2]!.isToken "," then .node info kind (args.set! (args.size - 1) (last args.back!)) else divides left
     | left => divides left
   let stx := last r.stx
+  -- "2 | n ∧ n > 0" goes on after what is divided. What is joined more loosely than `∧` would belong to all of it, and needs parentheses.
+  let next := right.stop
+  if next < stop && next.get input == '∧' then
+    let after := next.next input
+    if let some rest ← parseLean (categoryParser `term 35).fn (← skipSpace after) stop (mustReach := false) then
+      let rest ← withDivides rest stop
+      let sign : Syntax := .atom (.synthetic next after (canonical := true)) "∧"
+      unless [`«term_∨_», `«term_↔_», `Lean.Parser.Term.arrow].contains rest.stx.getKind do
+        return { rest with stx := mkNode `«term_∧_» #[stx, sign, rest.stx] }
   return { right with stx }
 
 /-- In `ak^2`, the exponent belongs to `k`. Lean reads it as belonging to all of `ak`, and only when the names are known
@@ -1261,12 +1274,16 @@ private partial def relationChain (first : Reading) : ReadM (Option Reading) := 
   let stop := (← read).limit
   let rec go (parts : Array Syntax) (last : Reading) : ReadM (Option Reading) := do
     let done := if parts.size == 1 then none else some { last with stx := mkNode dpAnd parts }
-    let .node _ _ #[_, .atom .., right] := last.stx | return done
+    -- In "2 | n ∧ n > 0", the `∧` does not relate `n` to anything.
+    let relates (kind : SyntaxNodeKind) := ![`«term_∧_», `«term_∨_», `«term_↔_», `Lean.Parser.Term.arrow].contains kind
+    let .node _ kind #[_, .atom .., right] := last.stx | return done
+    unless relates kind do return done
     let some start := right.getPos? | return done
     if last.stop ≥ stop || !(← wordAt last.stop).isEmpty then return done
     let some (formulaEnd, _) := (← formulaEnds start).find? (·.2) | return done
     let some next ← parseLean (categoryParser `term 0).fn start formulaEnd (mustReach := false) | return done
-    let .node _ _ #[left, .atom .., _] := next.stx | return done
+    let .node _ kind #[left, .atom .., _] := next.stx | return done
+    unless relates kind do return done
     unless next.stop > last.stop && left.structEq right do return done
     go (parts ++ #[noWords, mkNode dpTerm #[next.stx, noWords]]) next
   go #[mkNode dpTerm #[first.stx, noWords]] first
@@ -1691,10 +1708,11 @@ def propositionParser : Parser where
 
 /-- What a set in braces says of its elements, up to the brace: "n is even and n > 0" in `{n ∈ ℤ | n is even and n > 0}` -/
 def inBracesParser : Parser where
-  fn := readWith "what the elements have in common" dpProp fun p => do
-    let input := (← read).parser.inputString
-    return (← proposition p).filter fun r => r.stop.get input == '}'
+  fn := fun c s => if c.options.getBool `distill.inSentence then inSentence c s else s.mkError "a formula"
   info := { firstTokens := .unknown }
+where inSentence := readWith "what the elements have in common" dpProp fun p => do
+  let input := (← read).parser.inputString
+  return (← proposition p).filter fun r => r.stop.get input == '}'
 
 /-- Facts that something follows from, after "since". -/
 def factsParser : Parser where

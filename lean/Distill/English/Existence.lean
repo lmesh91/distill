@@ -173,14 +173,23 @@ private def obtain : AskingElab := fun ref move prefixReason steps => do
         let isKnown (x : Ident) := lctx.usesUserName x.getId || known.contains x.getId
         let names := if said.isOfKind dpObjects then namesInRelation said[0] |>.map (⟨·⟩) else
           match said[0] with | `($x:ident ∈ $_) => #[x] | _ => #[]
-        if names.isEmpty || names.any (lctx.usesUserName ·.getId) then begins := none
-        let isFact := said.isOfKind dpObjects || names.any isKnown
+        -- "Let n ∈ ℤ and n > 0": the second part is about what the first one introduces.
+        if names.isEmpty && known.isEmpty || names.any (lctx.usesUserName ·.getId) then begins := none
+        let isFact := names.isEmpty || said.isOfKind dpObjects || names.any isKnown
         begins := begins.map (·.push (if isFact then .fact said else .member said[0]))
         known := known ++ names.map (·.getId)
-      if let some items := begins then
-        -- If the goal is about something else, nothing of this has happened.
+      let isThere ← withMainContext do
+        (← knownFacts).anyM fun d => return (← unpacking? d.type e.names e.facts).isSome
+      if let (some items, false) := (begins, isThere) then
+        -- "For all x, y ∈ A" has both objects first, and then what is said of them. If the goal begins with something else, this is no "Let" for it.
         let before ← saveState
-        try return ← introduce items catch _ => restoreState before
+        try return ← introduce items catch error =>
+          let members := items.filterMap fun | .member fact => some fact | _ => none
+          if members.size < 2 then throw error
+          restoreState before
+          let objects : Array (Intro Syntax) := members.map (.object ·[0] none)
+          let facts : Array (Intro Syntax) := items.map fun | .member fact => .fact (mkNode dpTerm #[fact, mkNullNode]) | item => item
+          try return ← introduce (objects ++ facts) catch _ => restoreState before; throw error
   -- "Choose an element x of A" also begins a proof about every element of `A`.
   let isUniversal ← withMainContext do return (← whnf (← getMainTarget)).isForall
   if isUniversal && facts.size == 1 && (!objects.isEmpty || isDescription facts[0]!) && sources.isEmpty && steps.isEmpty then

@@ -68,6 +68,8 @@ syntax (name := ifNewTerm) "distill_ifNewTerm% " term : term
 syntax (name := untypedTerm) "distill_untypedTerm% " term : term
 /-- `[[message]]`: a reading that makes no sense. -/
 syntax (name := failedTerm) "distill_failedTerm% " term : term
+/-- `[x]`: `x`, where the sentence says that it is a number of some kind, and may not be one for a mathematician. -/
+syntax (name := amongTerm) "distill_amongTerm% " term : term
 /-- `[P, T, x, …]`: `P`, where the sentence also says that `x` is an object of type `T`. -/
 syntax (name := ofKindTerm) "distill_ofKindTerm% " term : term
 /-- `[[number]]`: the facts that were found last, joined. -/
@@ -498,30 +500,39 @@ private def isRequest (e : Exception) : Bool :=
 integer, so there would be nothing left of the sentence. Only what is among these numbers for a mathematician, too, says no more than what kind of
 object it is. An operation that is not known here is refused. -/
 private partial def staysNotIn? (e : Expr) : MetaM (Option MessageData) := do
-  let e := e.consumeMData
+  let e := e.consumeMData.headBeta
   let type ← whnfR (← inferType e)
   let isNat := type.isConstOf ``Nat
   unless isNat || type.isConstOf ``Int do return none
   let .const head _ := e.getAppFn | return none
   if head == ``OfNat.ofNat then return none
   let numbers := if isNat then "natural numbers" else "integers"
-  let advice (say : MessageData) : MessageData := m!"this would be true for all {numbers} here, and say nothing. Say {say}"
+  let advice (say : MessageData) : MessageData := m!"Lean's {numbers} have a value for this in any case, so that it is one of them says nothing here. Say {say}"
   let args := e.getAppArgs
   if head == ``HDiv.hDiv && args.size == 6 then
     return some <| advice m!"'{← ppExpr args[5]!} divides {← ppExpr args[4]!}'"
   if head == ``HSub.hSub && args.size == 6 && isNat then
     return some <| advice m!"'{← ppExpr args[5]!} ≤ {← ppExpr args[4]!}'"
   let stays := [``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HPow.hPow, ``HMod.hMod, ``Neg.neg, ``Min.min, ``Max.max, ``Nat.cast, ``Int.cast]
-  if ((← getEnv).getProjectionFnInfo? head).any (·.fromClass) && !stays.contains head then
+  -- `Nat.sub`, `Nat.pred` and `Int.fdiv` are the same without a sign.
+  let ofLean := [``Nat, ``Int].contains head.getPrefix && ![``Nat.succ, ``Nat.gcd, ``Nat.lcm, ``Int.natAbs, ``Int.gcd, ``Int.lcm, ``Int.ofNat].contains head
+  if (((← getEnv).getProjectionFnInfo? head).any (·.fromClass) && !stays.contains head) || ofLean then
     return some <| advice m!"what it has to do with other numbers"
   args.findSomeM? fun x => do if ← isType x then return none else staysNotIn? x
+
+/-- `e`, which `x` stands for, and of which the sentence says what kind of object it is -/
+private def elabAmong (x : Syntax) (e : Expr) : TermElabM Expr := do
+  Term.synthesizeSyntheticMVars
+  if let some message ← staysNotIn? (← instantiateMVars e) then throwErrorAt x message
+  return e
+
+@[term_elab Distill.English.amongTerm] def elabAmongTerm : Term.TermElab := fun stx type? => do
+  elabAmong stx[0] (← Term.elabTerm stx[0] type?)
 
 @[term_elab Distill.English.ofKindTerm] def elabOfKindTerm : Term.TermElab := fun stx type? => do
   let type ← Term.elabType stx[1]
   for x in stx.getArgs.extract 2 stx.getNumArgs do
-    let e ← Term.elabTermEnsuringType x type
-    Term.synthesizeSyntheticMVars
-    if let some message ← staysNotIn? (← instantiateMVars e) then throwErrorAt x message
+    discard <| elabAmong x (← Term.elabTermEnsuringType x type)
   Term.elabTerm stx[0] type?
 
 @[term_elab Distill.English.previousTerm] def elabPreviousTerm : Term.TermElab := fun stx _ => do
@@ -756,6 +767,9 @@ def saysWhatKindHere? (p : Syntax) : TermElabM (Option (Array Ident × Syntax)) 
 /-- `P`, where the sentence also says that these objects have this type. -/
 private def ofKind (P type : Term) (objects : Array Term) : Term :=
   term (mkNode ``ofKindTerm (#[P.raw, type.raw] ++ objects.map (·.raw)))
+
+/-- "x is an integer" -/
+def saysKind (type x : Term) : Term := ofKind (mkCIdent ``True) type #[x]
 
 /-- Mark `body`, which is what `p` means, if `p` does not say the type of every object. -/
 private def untyped (p : Syntax) (body : Term) : Term :=
@@ -1004,7 +1018,9 @@ partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term :
         if d.conditions.isEmpty && !isShared then
           throwErrorAt predicate "this only says what type of object it is, which Lean knows already"
         let object ← match d.type? with
-          | some type => if type.raw.isOfKind ``conceptType then pure (called type.raw[0] s) else `(($s : $type))
+          | some type =>
+            let among := term (mkNode ``amongTerm #[s.raw])
+            if type.raw.isOfKind ``conceptType then pure (called type.raw[0] among) else `(($among : $type))
           | none => pure s
         d.conditions.mapM fun c => return ⟨← c.raw.replaceM fun part =>
           return if part.isIdent && part.getId == x.getId then some object.raw else none⟩

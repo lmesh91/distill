@@ -314,7 +314,7 @@ private partial def elabSentenceWithSteps (sentence : Syntax) (steps : Array Syn
     | none, _ => elabStrayIndent sentence steps
 
 /-- Tactic elaborator for a single English sentence (or any registered indented section). -/
-@[tactic dtSentence] def elabDtSentence : Tactic := fun stx => withoutNewVariables do
+@[tactic dtSentence] def elabDtSentence : Tactic := fun stx => withoutNewVariables <| withOptions (distill.inProof.set · true) do
   beginSentence
   if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then
     return ← elabSentenceWithSteps stx[0] stx[1].getArgs

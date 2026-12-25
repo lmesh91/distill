@@ -265,14 +265,16 @@ export function latexToUnicode(src: string, entries: NotationEntry[] = activeNot
 }
 
 /**
- * What stands between the parts of a formula that Lean has read. Every variable is one of those parts, so what is left of words is
- * English, as in `{n ∈ ℤ | n is even and n > 0}`.
+ * What stands between the parts of a formula that Lean has read, as in `{n ∈ ℤ | n is even and n > 0}`. Words of two letters or more
+ * are English there, and so is "a" before one. Any other letter can be a variable that Lean has not read yet, and names with a dot or a
+ * digit are not words.
  */
-function betweenParts(text: string, entries?: NotationEntry[]): string {
+function betweenParts(text: string): string {
+	const word = String.raw`(?<![\w.'\\])(?:a(?=\s+[A-Za-z]{2})|[A-Za-z]{2,}(?![\w.'(]))`;
 	return text
-		.split(/(\s*\b(?=[A-Za-z\s]*[A-Za-z]{2})[A-Za-z]+(?:\s+[A-Za-z]+)*\b\s*)/)
+		.split(new RegExp(String.raw`(\s*${word}(?:\s+${word})*\s*)`))
 		.map((piece, i) =>
-			i % 2 === 1 ? `\\text{${piece.replace(/\s+/g, ' ')}}` : unicodeToLatex(piece, entries)
+			i % 2 === 1 ? `\\text{${piece.replace(/\s+/g, ' ')}}` : unicodeToLatex(piece)
 		)
 		.filter(Boolean)
 		.join(' ');

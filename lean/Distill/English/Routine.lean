@@ -750,9 +750,12 @@ where search (g : MVarId) (taken : Array Name) : TacticM (Option Script) := do
       found? := found?.map (named ++ ·)
     if found?.isNone then
       restoreState before
-      let (g', substituted) ← withoutNames g
+      -- "S = A ∩ B and A ⊆ B" says what `S` is, too.
+      let (g', parts) ← takeApart g given
+      let (g', substituted) ← withoutNames g'
       unless substituted.isEmpty do
         let start ← saveState
+        let substituted := parts ++ substituted
         found? ← close g' (named ++ substituted)
         if found?.isNone then
           restoreState start

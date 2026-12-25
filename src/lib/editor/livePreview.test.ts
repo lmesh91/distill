@@ -128,6 +128,37 @@ test('words between the parts of a formula are typeset as words, with their spac
 	setActiveMathSpans([]);
 });
 
+test('a letter that Lean has not read is no word, and neither is a name of Lean', () => {
+	const latexOf = (raw: string, known: string) => {
+		const line = `Then ${raw}.`;
+		const at = line.indexOf(known);
+		setActiveMathSpans([
+			{
+				startLine: 5,
+				startCol: at,
+				endLine: 5,
+				endCol: at + known.length,
+				raw: known,
+				latex: known
+			}
+		]);
+		const [formula] = getMathSpansForLine(6, line, undefined, [
+			{ kind: 'text', text: 'Then ' },
+			{ kind: 'math', text: raw },
+			{ kind: 'text', text: '.' }
+		] as TextPart[]);
+		setActiveMathSpans([]);
+		return formula.latex;
+	};
+	assert.equal(
+		latexOf('{n | n is even and k > 0}', 'k > 0'),
+		'\\{n \\mid n \\text{ is even and } k > 0 \\}'
+	);
+	assert.equal(latexOf('f(x) = y + 1', 'y + 1'), 'f(x) = y + 1');
+	assert.doesNotMatch(latexOf('Nat.succ n = y + 1', 'y + 1')!, /text/);
+	assert.match(latexOf('n is a multiple of 3', '3')!, /^n \\text\{ is a multiple of \} 3$/);
+});
+
 test('simple registry symbol mapping and latexToUnicode preserve $-safety and LaTeX commands', () => {
 	setActiveNotations([
 		{ declName: 'Membership.mem', symbol: '∈', latex: '\\in', fixity: 'infix', precedence: 50 },

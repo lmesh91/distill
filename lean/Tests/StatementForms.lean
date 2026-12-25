@@ -223,6 +223,12 @@ run_cmd below header do
   let errors ← ask "distill theorem t\n  Let n be an integer.\n  Suppose that the empty set is unique.\n  Then n + 0 = n.\nproof\n  We have n = n + 1.\n  Hence n + 0 = n.\n"
   unless errors.length == 2 && errors.any (fun e => (e.splitOn "'unique'").length > 1) do throwError "{errors}"
 
+-- What stands in braces is a sentence in a sentence. In a file of Lean it is Lean's, also in a notation.
+notation "Z(" n ")" => {k : Nat | k = n}
+example : (Z(3) : Set Nat) = Set.mk fun k => k = 3 := rfl
+example : ({n | n > 0 ∧ n = 2 ∨ n = 3} : Set Nat) = Set.mk fun n => (n > 0 ∧ n = 2) ∨ n = 3 := rfl
+run_cmd if Parser.runParserCategory (← getEnv) `term "{x : Int | 0 < x < 5}" matches .ok _ then throwError "a chain is no Lean"
+
 -- `ℤ` and `ℝ` are what the file says they are, if it says something.
 run_cmd below header do
   for letter in ["ℤ", "ℝ"] do

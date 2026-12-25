@@ -46,7 +46,11 @@ distill theorem numbers beside one that is said
 proof
   By arithmetic, y > 0.
 
-/-- warning: Nothing says what kind of number n is, so Lean takes natural numbers. Say it, as in "for every integer n" -/
+/--
+warning: Nothing says what kind of number n is, so Lean takes natural numbers. Say it, as in "for every integer n"
+---
+warning: Nothing says what kind of number n is, so Lean takes natural numbers. Say it, as in "for every integer n"
+-/
 #guard_msgs in
 distill theorem number inside
   Let m be an integer.
