@@ -22,7 +22,13 @@ function randomFrom(seed: number) {
 }
 
 const error = (code: string) => Object.assign(new Error(code), { code });
-const sample = 'an example';
+const sample = 'an example\n';
+/** The text of a file as the editor has it, and the rest of it. */
+const textOf = (file: string) => file.replace(/^\ufeff/, '').replaceAll('\r\n', '\n');
+const formOf = (file: string) => ({
+	mark: file.startsWith('\ufeff'),
+	crlf: file.includes('\n') ? file.includes('\r\n') : undefined
+});
 
 class World {
 	readonly random: () => number;
@@ -42,7 +48,20 @@ class World {
 	}
 	chance = (p: number) => this.random() < p;
 	/** The text of a file, as the editor has it. */
-	sourceOf = (path: string) => this.files.get(path)?.replaceAll('\r\n', '\n');
+	sourceOf(path: string) {
+		const file = this.files.get(path);
+		return file === undefined ? undefined : textOf(file);
+	}
+	/** While this is there, the author's files do not answer. */
+	held: PromiseWithResolvers<void> | undefined;
+	/** What the app watches, and the files that were changed since it was told the last time. */
+	watched: { path: string; run: () => void } | undefined;
+	readonly unseen = new Set<string>();
+	/** A second goes by. */
+	tick() {
+		if (this.watched && this.unseen.has(this.watched.path)) this.watched.run();
+		this.unseen.clear();
+	}
 
 	/** A disk for one run of the app. After `end` nothing that it was asked for goes on. */
 	disk(): { disk: Disk; end: () => void } {
@@ -54,6 +73,10 @@ class World {
 		const disk: Disk = {
 			read: async (path) => {
 				await step();
+				if (path.startsWith('/files/') && this.held) {
+					await this.held.promise;
+					await step();
+				}
 				const text = this.files.get(path);
 				if (text === undefined) throw error('ENOENT');
 				return Buffer.from(text);
@@ -104,12 +127,29 @@ async function play(seed: number, steps: number) {
 	/** Others have written to these since the app was started. */
 	const changedNow = new Set<string>();
 	let agreed = '';
-	world.onwrite = (path) => {
+	/** Where the person has said that a document is, and those that the author has written something in. */
+	const placeOf = new Map<string, string>();
+	const authored = new Set<string>();
+	/** The one that is being saved, if the person was not asked for a place. */
+	let saved: string | undefined;
+	world.onwrite = (path, text) => {
 		const old = files.get(path);
-		if (!paths.includes(path) || old === undefined || !world.byOthers.has(path)) return;
-		const isKnown = seen.has(old.replaceAll('\r\n', '\n')) || agreed === path;
+		if (!paths.includes(path)) return;
+		const place = saved === undefined ? undefined : placeOf.get(saved);
+		if (agreed !== path && place !== undefined)
+			assert.equal(path, place, `${saved} goes to another file without a question`);
+		if (old === undefined) return;
+		if (agreed !== path && text !== old) {
+			const [before, after] = [formOf(old), formOf(text)];
+			if (before.crlf === undefined || after.crlf === undefined) after.crlf = before.crlf;
+			assert.deepEqual(after, before, `${path} is written in another form`);
+		}
+		if (!world.byOthers.has(path)) return;
+		const isKnown = seen.has(textOf(old)) || agreed === path;
 		assert.ok(isKnown, `${path} was written over without a question`);
 	};
+	/** What the page has shown, for undo. */
+	const past: { id: string; text: string }[] = [];
 
 	let state: (DeskState & { version: number }) | undefined;
 	let page = { id: '', text: '', version: 0 };
@@ -137,13 +177,22 @@ async function play(seed: number, steps: number) {
 				},
 				mayRisk: async () => true
 			},
-			{ drafts, disk, onstate: (next) => (state = next as typeof state) }
+			{
+				drafts,
+				disk,
+				onstate: (next) => (state = next as typeof state),
+				watch(path, run) {
+					world.watched = { path, run };
+					return () => (world.watched = undefined);
+				}
+			}
 		);
 		return { documents, drafts, end };
 	}
 
 	function show(id: string, text: string) {
 		const isSample = text === sample;
+		past.push({ id, text });
 		page = { id, text, version: page.version + 1 };
 		seen.add(text);
 		if (isSample || text.trim() === '') {
@@ -174,17 +223,22 @@ async function play(seed: number, steps: number) {
 	const kept = () => {
 		const all = new Set<string>();
 		for (const [path, text] of files)
-			if (paths.includes(path)) all.add(text.replaceAll('\r\n', '\n'));
+			if (paths.includes(path)) all.add(textOf(text));
 			else if (path.startsWith('/app/drafts/') && path.endsWith('.json'))
 				all.add(JSON.parse(text).text);
 		return all;
 	};
 
-	/** Everything that was begun is done. Now what is said has to be so, and nothing may be missing. */
-	async function check() {
-		await app.documents.look();
-		await app.drafts.settle();
-		await app.documents.look();
+	/** Whatever was begun is done. Nobody has asked the app to look at anything. */
+	async function rest() {
+		for (let i = 0; i < 3; i++) {
+			await app.documents.settle();
+			await app.drafts.settle();
+		}
+	}
+
+	/** What a person reads in the window is so. */
+	function readBar(): string {
 		assert.ok(
 			state && state.id === page.id && state.version === page.version,
 			'the state is behind'
@@ -192,7 +246,6 @@ async function play(seed: number, steps: number) {
 		const { label, fileName, notices } = state;
 		const { text } = page;
 		const now = fileName === undefined ? undefined : world.sourceOf(`/files/${fileName}`);
-		const all = kept();
 		const isDraft = app.drafts.textOf(page.id) === text;
 		const told = JSON.stringify({ label, fileName, notices, text, now });
 		if (fileName === undefined) {
@@ -204,9 +257,31 @@ async function play(seed: number, steps: number) {
 		if (label === 'Edited')
 			assert.ok(!world.byOthers.has(`/files/${fileName}`) || seen.has(now!), told);
 		for (const notice of notices)
-			if (notice.kind === 'changed' && notice.isKnown)
-				assert.ok(changedNow.has(`/files/${fileName}`), `others are blamed: ${told}`);
+			if (notice.kind === 'changed') {
+				if (notice.isKnown)
+					assert.ok(changedNow.has(`/files/${fileName}`), `others are blamed: ${told}`);
+				if (notice.isEdited) assert.ok(authored.has(page.id), `the author did nothing: ${told}`);
+			}
+		if (fileName !== undefined) placeOf.set(page.id, `/files/${fileName}`);
+		return told;
+	}
 
+	/** Now what is said has to be so, and nothing may be missing. */
+	async function check() {
+		await rest();
+		// If another program has written just now, the app may need a second to see it.
+		if (!state?.fileName || !world.unseen.has(`/files/${state.fileName}`)) readBar();
+		const hasTime = chance(0.8);
+		if (hasTime) {
+			world.tick();
+			await rest();
+			readBar();
+		}
+		const all = kept();
+		const told = JSON.stringify({ page, state });
+		if (!state) return;
+		const { notices } = state;
+		// Somebody closes the window, with or without that second.
 		const lost = new Set((await app.documents.lost()).map(({ id }) => id));
 		for (const [id, document] of mine) {
 			if (all.has(document.text)) {
@@ -215,18 +290,17 @@ async function play(seed: number, steps: number) {
 			} else {
 				safe.delete(id);
 				assert.ok(lost.has(id), `${id} “${document.text}” is lost without a word: ${told}`);
-				assert.ok(
-					state.notices.some(({ kind }) => kind === 'problem'),
-					told
-				);
+				assert.ok(!hasTime || state.notices.some(({ kind }) => kind === 'problem'), told);
 			}
 		}
-		if (lost.size === 0)
+		if (lost.size === 0 && hasTime)
 			assert.ok(!notices.some(({ kind }) => kind === 'problem'), `nothing is wrong: ${told}`);
 	}
 
 	/** What is there after the app has ended, by itself or not. */
 	async function restart(isChecked: boolean) {
+		world.held?.resolve();
+		world.held = undefined;
 		const before = { ...page };
 		const beforeFile = state?.fileName;
 		const wasSafe = isChecked && kept().has(before.text);
@@ -239,11 +313,25 @@ async function play(seed: number, steps: number) {
 			assert.ok(isThere || document.since.size === 0 || !safe.has(id), `${id} is gone`);
 		}
 		state = undefined;
+		world.watched = undefined;
+		world.unseen.clear();
+		// What Distill does not know any more it has to ask for.
+		const wasBehind = !files.has('/app/documents.json');
+		if (wasBehind) placeOf.clear();
 		app = launch();
-		const damaged = await app.documents.load();
+		// The disk with the author's files can need a while.
+		if (chance(0.2)) {
+			world.held = Promise.withResolvers();
+			setImmediate(() => {
+				world.held?.resolve();
+				world.held = undefined;
+			});
+			if (chance(0.5)) await new Promise((resolve) => setImmediate(resolve));
+		}
+		const damaged = await app.documents.load(chance(0.5) ? 0 : 50);
 		assert.deepEqual(damaged, []);
 		const opening = app.documents.opening();
-		if (wasSafe && before.text !== sample && before.text.trim() !== '' && !wasStuck) {
+		if (wasSafe && !wasBehind && before.text !== sample && before.text.trim() !== '' && !wasStuck) {
 			assert.equal(opening && 'source' in opening, true, `“${before.text}” does not open`);
 			const now = beforeFile && world.sourceOf(`/files/${beforeFile}`);
 			assert.ok([before.text, now].includes(opening!.source), `${opening!.source} opens`);
@@ -269,6 +357,9 @@ async function play(seed: number, steps: number) {
 					`${id} is on the disk, and nobody finds it`
 				);
 		}
+		for (const id of safe) if (!mine.has(id)) safe.delete(id);
+		// The page is a new one, and has nothing to undo.
+		past.length = 0;
 		if (opening) follow(opening);
 		else newDocument();
 	}
@@ -280,20 +371,57 @@ async function play(seed: number, steps: number) {
 		if (text === undefined) files.delete(path);
 		else files.set(path, text);
 		world.byOthers.add(path);
+		world.unseen.add(path);
 		changedNow.add(path);
 	}
 
 	const actions: [string, number, () => unknown][] = [
-		['type', 10, () => show(page.id, `text ${++world.count}`)],
+		[
+			'type',
+			10,
+			() => {
+				authored.add(page.id);
+				show(page.id, `text ${++world.count}\n`);
+			}
+		],
+		[
+			'undo or redo',
+			3,
+			() => {
+				const { id, text } = bound(past);
+				// The page has a document that was deleted in the list, and shows it again.
+				authored.add(id);
+				show(id, text);
+			}
+		],
+		[
+			'load the page again',
+			1,
+			() => {
+				past.length = 0;
+				const opening = app.documents.opening();
+				if (opening) follow(opening);
+				else newDocument();
+			}
+		],
 		[
 			'type what is in a file',
 			1,
 			() => {
 				const text = world.sourceOf(bound(paths));
-				if (text) show(page.id, text);
+				if (!text) return;
+				authored.add(page.id);
+				show(page.id, text);
 			}
 		],
-		['delete all', 0.5, () => show(page.id, '')],
+		[
+			'delete all',
+			0.5,
+			() => {
+				authored.add(page.id);
+				show(page.id, '');
+			}
+		],
 		['new', 1, newDocument],
 		['open', 3, () => app.documents.open().then(follow)],
 		['open the file as it is', 1, () => app.documents.openFileOf(page.id).then(follow)],
@@ -312,18 +440,42 @@ async function play(seed: number, steps: number) {
 				const entry = bound(app.documents.list());
 				if (!entry) return;
 				mine.delete(entry.id);
+				safe.delete(entry.id);
 				app.documents.remove(entry.id);
 			}
 		],
-		['save', 4, () => app.documents.save(page.id, page.text, false)],
+		[
+			'save',
+			4,
+			() => {
+				saved = page.id;
+				return app.documents.save(page.id, page.text, false);
+			}
+		],
 		['save as', 1, () => app.documents.save(page.id, page.text, true)],
 		[
 			'another program writes',
 			2,
 			() => {
 				const path = bound(paths);
-				changeFile(path, `by others ${++world.count}${chance(0.3) ? '\r\n' : '\n'}`);
-				if (chance(0.7)) return app.documents.look();
+				const end = chance(0.3) ? '\r\n' : '\n';
+				changeFile(path, `${chance(0.2) ? '\ufeff' : ''}by others ${++world.count}${end}`);
+			}
+		],
+		[
+			'another program changes the line ends, or a mark that nobody sees',
+			1.5,
+			() => {
+				const path = bound(paths);
+				const old = files.get(path);
+				if (old === undefined) return;
+				const { mark, crlf } = formOf(old);
+				const isMark = chance(0.4);
+				const text =
+					(crlf ?? false) !== isMark ? textOf(old) : textOf(old).replaceAll('\n', '\r\n');
+				const by = world.byOthers.has(path);
+				changeFile(path, (mark !== isMark ? '\ufeff' : '') + text);
+				if (!by) seen.add(textOf(old));
 			}
 		],
 		[
@@ -353,11 +505,13 @@ async function play(seed: number, steps: number) {
 			const [name, , run] = actions.find(([, w]) => (at -= w) < 0) ?? actions[0];
 			log.push(name);
 			agreed = '';
+			saved = undefined;
 			const doing = run();
 			const isChecked = !chance(0.3);
 			if (!isChecked && name.startsWith('save')) {
 				// The person goes on while that takes its time.
-				show(page.id, `text ${++world.count}`);
+				authored.add(page.id);
+				show(page.id, `text ${++world.count}\n`);
 				log.push('type meanwhile');
 			}
 			if (isChecked || !name.startsWith('save')) await doing;

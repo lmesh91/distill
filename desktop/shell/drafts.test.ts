@@ -129,3 +129,59 @@ test('a draft that is too large is not taken for one that is kept, and holds up 
 	await drafts.settle();
 	assert.deepEqual(problems, ['full', undefined]);
 });
+
+test('what comes at the very end of a run is written without another reason', async () => {
+	for (let turns = 0; turns < 25; turns++) {
+		const files = new Map<string, string>();
+		const drafts = createDrafts('/drafts', () => {}, {
+			...realDisk,
+			makeFolder: async () => {},
+			async write(path, text) {
+				files.set(path, text);
+				if (files.size > 1) return;
+				void (async () => {
+					for (let i = 0; i < turns; i++) await Promise.resolve();
+					drafts.set(draft('b', 'last'));
+				})();
+			}
+		});
+		drafts.set(draft('a', 'first'));
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(files.size, 2, `after ${turns} turns`);
+	}
+});
+
+test('a draft that did not fit is tried again as soon as another one is deleted', async () => {
+	const files = new Set<string>();
+	const failing = Promise.withResolvers<void>();
+	const drafts = createDrafts('/drafts', () => {}, {
+		...realDisk,
+		makeFolder: async () => {},
+		async write(path) {
+			if (files.size > 0 && !files.has(path)) {
+				// The author deletes the other one while this is being tried.
+				drafts.remove('a');
+				failing.resolve();
+				throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+			}
+			files.add(path);
+		},
+		remove: async (path) => void files.delete(path)
+	});
+	drafts.set(draft('a', 'first'));
+	await drafts.settle();
+	drafts.set(draft('b', 'second'));
+	await failing.promise;
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(drafts.textOf('b'), 'second');
+	assert.equal(drafts.problem(), undefined);
+});
+
+test('a draft whose file has other line ends now is written again', async () => {
+	const { drafts } = await setup('form');
+	drafts.set(draft('a', 'text'));
+	await drafts.settle();
+	drafts.set({ ...draft('a', 'text'), form: { crlf: true } });
+	await drafts.settle();
+	assert.deepEqual((await setup('form')).drafts.all()[0].form, { crlf: true });
+});

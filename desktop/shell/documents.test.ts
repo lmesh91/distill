@@ -112,6 +112,9 @@ test('two drafts of one file: neither writes over what the other one has not see
 	});
 	assert.equal(no.documents.stateOf(newer.id)?.label, 'Saved');
 	no.documents.put(newer.id, 1, 'two', false);
+	// The page has gone back to it, so its file is looked at before anything is said.
+	assert.equal(no.documents.stateOf(newer.id)?.label, undefined);
+	await no.documents.settle();
 	assert.equal(no.documents.stateOf(newer.id)?.label, 'Edited');
 });
 
@@ -491,4 +494,237 @@ test('a notice that was closed comes back only for something new, and equal text
 	assert.equal(documents.stateOf(id)?.label, 'Edited');
 	assert.deepEqual(await documents.save(id, 'three, and more', false), { name: 'closed.lean' });
 	assert.deepEqual(asked, []);
+});
+
+test('other line ends are nobody’s change, and are kept, also after a restart', async () => {
+	const path = join(folder, 'ends.lean');
+	for (const [name, before, after] of [
+		['ends', 'x\ny\n', 'x\r\ny\r\n'],
+		['mark', '\ufeffx\ny\n', 'x\ny\n']
+	]) {
+		await writeFile(path, before);
+		const first = setup(path, { memory: `form-${name}` });
+		const { id } = await openFrom(first);
+		first.documents.put(id, 1, 'x\ny\n', false);
+		await writeFile(path, after);
+		await first.documents.look();
+		assert.equal(first.documents.stateOf(id)?.label, 'Saved');
+		await first.drafts.settle();
+
+		const second = setup(path, { memory: `form-${name}`, yes: false });
+		await second.documents.load();
+		assert.equal(second.documents.stateOf(id)?.label, 'Saved');
+		await second.documents.save(id, 'x\ny\nz\n', false);
+		const ends = after.includes('\r') ? '\r\n' : '\n';
+		assert.equal(await readFile(path, 'utf8'), `x${ends}y${ends}z${ends}`);
+		assert.deepEqual(second.asked, []);
+	}
+	// The author has changed nothing, so a newer file simply opens.
+	await writeFile(path, 'x\ny\n');
+	const first = setup(path, { memory: 'form-newer' });
+	const { id } = await openFrom(first);
+	await writeFile(path, 'x\r\ny\r\n');
+	await first.documents.look();
+	await first.drafts.settle();
+	await writeFile(path, 'x\r\nnew\r\n');
+	const second = setup(path, { memory: 'form-newer' });
+	await second.documents.load();
+	const opening = second.documents.opening()!;
+	assert.equal(opening.source, 'x\nnew\n');
+	assert.notEqual(opening.id, id);
+});
+
+test('if it cannot be written down where a document is, that is said, and the next start asks', async () => {
+	const [path, other] = [join(folder, 'old-place.lean'), join(folder, 'new-place.lean')];
+	await writeFile(path, 'one');
+	let isFull = false;
+	const memory = join(folder, 'forgetful');
+	const disk = {
+		...realDisk,
+		async write(...values: Parameters<typeof realDisk.write>) {
+			if (isFull && values[0] === memory)
+				throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+			return realDisk.write(...values);
+		}
+	};
+	const asked: string[] = [];
+	const run = () => {
+		const drafts = createDrafts(join(folder, 'forgetful-drafts'), () => {}, disk);
+		const questions: Questions = {
+			whichFile: async () => path,
+			whereToSave: async (name) => {
+				asked.push(name);
+				return other;
+			},
+			mayReplace: async () => assert.fail('nobody has changed it'),
+			mayRisk: async () => true
+		};
+		return { drafts, documents: createDocuments(memory, questions, { drafts, disk }) };
+	};
+	const { documents, drafts } = run();
+	const opening = await documents.open();
+	assert.ok(opening && 'id' in opening);
+	const { id } = opening;
+	await documents.settle();
+	const kinds = () => documents.stateOf(id)!.notices.map(({ kind }) => kind);
+	assert.deepEqual(kinds(), []);
+	isFull = true;
+	await documents.save(id, 'two', true);
+	await drafts.settle();
+	assert.equal(documents.stateOf(id)?.label, 'Saved');
+	assert.deepEqual(kinds(), ['record']);
+
+	isFull = false;
+	const later = run();
+	await later.documents.load();
+	assert.equal(later.documents.opening()?.source, 'two');
+	assert.equal(later.documents.stateOf(id)?.label, 'Draft');
+	await later.documents.save(id, 'three', false);
+	assert.equal(asked.length, 2, 'the place is asked for again');
+	assert.equal(await readFile(path, 'utf8'), 'one');
+	assert.equal(await readFile(other, 'utf8'), 'three');
+});
+
+test('a file that takes long at the start does not take the page away from what it shows', async () => {
+	const path = join(folder, 'slow-start.lean');
+	await writeFile(path, 'one');
+	const first = setup(path);
+	const { id } = await openFrom(first);
+	await first.drafts.settle();
+	await writeFile(path, 'newer');
+	const answers = Promise.withResolvers<void>();
+	const drafts = createDrafts(join(folder, `${first.memory}-drafts`), () => {});
+	const states: (string | undefined)[] = [];
+	const documents = createDocuments(
+		join(folder, first.memory),
+		{
+			whichFile: async () => path,
+			whereToSave: async () => path,
+			mayReplace: async () => true,
+			mayRisk: async () => true
+		},
+		{
+			drafts,
+			onstate: (state) => states.push(`${state.id === id} ${state.label}`),
+			disk: {
+				...realDisk,
+				async read(place) {
+					if (place === path) await answers.promise;
+					return realDisk.read(place);
+				}
+			}
+		}
+	);
+	await documents.load(20);
+	assert.deepEqual(documents.opening(), { id, source: 'one' });
+	documents.put(id, 1, 'one', false);
+	assert.equal(states.at(-1), 'true undefined');
+	answers.resolve();
+	await documents.settle();
+	await documents.settle();
+	assert.equal(states.at(-1), 'true File changed');
+});
+
+test('a text is a draft before the person has said where it is to be saved', async () => {
+	const drafts = createDrafts(join(folder, 'before-dialog'), () => {});
+	const never = () => new Promise<never>(() => {});
+	const documents = createDocuments(
+		join(folder, 'before-dialog.json'),
+		{ whichFile: never, whereToSave: never, mayReplace: never, mayRisk: never },
+		{ drafts }
+	);
+	void documents.save('mine', 'words', false);
+	await drafts.settle();
+	assert.equal(drafts.textOf('mine'), 'words');
+});
+
+test('what Distill has saved can be opened again, however large it is', async () => {
+	const path = join(folder, 'large.lean');
+	const text = 'x'.repeat(5_100_000);
+	await writeFile(path, text);
+	const all = setup(path);
+	assert.deepEqual(await all.documents.open(), { problem: 'large.lean is too large for Distill.' });
+	await all.documents.save('mine', `${text}y`, false);
+	await all.documents.look();
+	assert.equal(all.documents.stateOf('mine')?.label, 'Saved');
+	assert.ok('source' in (await all.documents.openAt(path))!);
+});
+
+test('a file that is gone for the second time is said again', async () => {
+	const path = join(folder, 'gone-twice.lean');
+	await writeFile(path, 'one');
+	const all = setup(path);
+	const { documents } = all;
+	const { id } = await openFrom(all);
+	for (let i = 0; i < 2; i++) {
+		await rm(path);
+		await documents.look();
+		const [notice] = documents.stateOf(id)!.notices;
+		assert.equal(notice?.kind, 'missing');
+		documents.dismiss(notice);
+		assert.deepEqual(documents.stateOf(id)!.notices, []);
+		await writeFile(path, 'one');
+		await documents.look();
+	}
+});
+
+test('before the window closes, files are looked at that hold the only copy', async () => {
+	const path = join(folder, 'only-copy.lean');
+	await writeFile(path, 'one');
+	await writeFile(join(folder, 'no-folder'), '');
+	const drafts = createDrafts(join(folder, 'no-folder'), () => {});
+	const documents = createDocuments(
+		join(folder, 'only-copy.json'),
+		{
+			whichFile: async () => path,
+			whereToSave: async () => path,
+			mayReplace: async () => true,
+			mayRisk: async () => true
+		},
+		{ drafts }
+	);
+	const opening = await documents.open();
+	assert.ok(opening && 'id' in opening);
+	await drafts.settle();
+	assert.deepEqual(await documents.lost(), []);
+	await writeFile(path, 'by others');
+	assert.deepEqual(
+		(await documents.lost()).map(({ id }) => id),
+		[opening.id]
+	);
+});
+
+test('after going back to another document its file is watched, and not the one before', async () => {
+	const [one, two] = [join(folder, 'watch-one.lean'), join(folder, 'watch-two.lean')];
+	await writeFile(one, 'one');
+	await writeFile(two, 'two');
+	let watched: { path: string; run: () => void } | undefined;
+	const documents = createDocuments(
+		join(folder, 'watching'),
+		{
+			whichFile: async () => one,
+			whereToSave: async () => one,
+			mayReplace: async () => true,
+			mayRisk: async () => true
+		},
+		{
+			drafts: createDrafts(join(folder, 'watching-drafts'), () => {}),
+			watch(path, run) {
+				watched = { path, run };
+				return () => (watched = undefined);
+			}
+		}
+	);
+	const opening = await documents.openAt(one);
+	assert.ok('id' in opening!);
+	await documents.openAt(two);
+	assert.equal(watched?.path, two);
+	documents.put(opening.id, 1, 'one', false);
+	assert.equal(watched?.path, one);
+	await documents.settle();
+	assert.equal(documents.stateOf(opening.id)?.label, 'Saved');
+	await writeFile(one, 'by others');
+	watched?.run();
+	await documents.settle();
+	assert.equal(documents.stateOf(opening.id)?.label, 'File changed');
 });

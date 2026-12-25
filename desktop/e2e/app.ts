@@ -883,6 +883,29 @@ test('a page that is busy is asked about before the window closes', async (t) =>
 	await later.close();
 });
 
+test('who goes back to another document learns what has become of its file', async (t) => {
+	const [one, two] = [join(folder, 'back-one.lean'), join(folder, 'back-two.lean')];
+	await writeFile(one, 'import Distill\n\n-- one\n');
+	await writeFile(two, 'import Distill\n\n-- two\n');
+	const { app, page, close } = await start(t, 'back');
+	await settle(page);
+	await openFile(app, page, one);
+	await openFile(app, page, two);
+	await writeFile(one, 'import Distill\n\n-- from another computer\n');
+	const label = (text: string) =>
+		page.locator('.file-state', { hasText: new RegExp(`^${text}$`) }).waitFor({ timeout: 5000 });
+	await choose(app, 'Undo');
+	await until('it is the first one', async () => (await sourceOf(page)).includes('-- one'), 5000);
+	await label('File changed');
+	await notice(page, 'back-one.lean was changed by another program');
+	await choose(app, 'Redo');
+	await label('Saved');
+	await rm(one);
+	await choose(app, 'Undo');
+	await label('Not saved');
+	await close();
+});
+
 test('the bar is right about a file whose text the author has deleted', async (t) => {
 	const path = join(folder, 'emptied.lean');
 	await writeFile(path, 'import Distill\n\n-- lecture\n');

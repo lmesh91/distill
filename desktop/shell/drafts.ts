@@ -5,6 +5,10 @@ import type { DraftProblem } from '../../src/lib/platform/platform.ts';
 import { isFull, realDisk, type Disk } from './disk.ts';
 import { isCopy } from './write.ts';
 
+const isSame = (a: Draft | undefined, b: Draft) =>
+	a?.text === b.text &&
+	(a.form === b.form || JSON.stringify(a.form ?? {}) === JSON.stringify(b.form ?? {}));
+
 /** What the author has in a document, for when the app is opened again. */
 export interface Draft {
 	id: string;
@@ -123,9 +127,8 @@ export function createDrafts(folder: string, onchange: () => void, disk: Disk = 
 		textOf: (id: string) => kept.get(id)?.text,
 		problem: () => problem,
 		set(draft: Draft) {
-			const { text } =
-				wanted.get(draft.id) ?? (wanted.has(draft.id) ? {} : kept.get(draft.id)) ?? {};
-			if (text === draft.text) return;
+			const last = wanted.has(draft.id) ? wanted.get(draft.id) : kept.get(draft.id);
+			if (isSame(last, draft)) return;
 			wanted.set(draft.id, draft);
 			void start();
 		},
