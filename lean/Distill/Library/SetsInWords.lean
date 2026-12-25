@@ -55,7 +55,6 @@ private def asFormula (kind : SyntaxNodeKind) : Macro := fun stx => do
 @[macro setFromInWords] def expandSetFrom : Macro := asFormula ``setFrom
 @[macro setFromColon] def expandSetFromColon : Macro := asFormula ``setFrom
 @[macro setOfInWords] def expandSetOf : Macro := asFormula ``setBuilderOf
-@[macro setInWords] def expandSet : Macro := asFormula ``setBuilder
 
 private def isAWord : Macro := fun stx =>
   Macro.throwErrorAt stx[1] s!"'{stx[1].getId}' could be a product. Use one letter for the elements of a set"
@@ -89,5 +88,16 @@ open Elab Term in
   let says ← members.foldrM (init := ← `($y:ident = $(about (members.map (·.1.raw)) value))) fun (x, A, isType) says =>
     if isType then `(∃ $x:ident : $A, $says) else `(∃ $x:ident, $x ∈ $A ∧ $says)
   elabTerm (← `(Set.mk fun $y:ident => $says)) type?
+
+open Elab Term in
+/-- `{x | x > 0}`, and `{a_n | n ∈ ℕ}` for a sequence `a`, where `a_n` is no letter but a value. -/
+@[term_elab setInWords] def elabSetInWords : TermElab := fun stx type? => do
+  if (← valueOfSequence? ⟨stx[1]⟩).isSome then
+    let said := mainReading stx[3]
+    let said := if said.isOfKind dpTerm then said[0] else said
+    if let `($x:ident ∈ $A) := said then
+      let member := mkNode ``setMember #[x, mkAtom " ∈ ", A]
+      return ← elabTerm (mkNode ``setOfValues #[stx[0], stx[1], stx[2], mkNullNode #[member], stx[4]]) type?
+  elabTerm (← liftMacroM <| asFormula ``setBuilder stx) type?
 
 end Distill

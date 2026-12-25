@@ -158,8 +158,6 @@ private partial def findSentenceDotPos (input : String) (startPos endPos : Strin
 
 /-- Set while a statement in English is read. In the header of a Lean theorem, a name that is not known stands for
 any object, and has to go on doing so. -/
-register_option distill.given : String := { defValue := "", descr := "(internal) the names of the objects that this statement is about: 'Let n ∈ ℕ'" }
-register_option distill.knownBefore : Nat := { defValue := 0, descr := "(internal) how much was known before this sentence of a proof" }
 register_option distill.onPaper : Bool := { defValue := false, descr := "(internal) `ak` can be a product" }
 
 /-- Textbook function-application notation `P(x)` (no space before `(`) inside `Distill.English`. -/

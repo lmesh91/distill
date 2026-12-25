@@ -319,8 +319,8 @@ private partial def elabSentenceWithSteps (sentence : Syntax) (steps : Array Syn
     | [] => pure []
     | g :: _ => pure (kindsOfNumbersIn (← instantiateMVars (← g.getType)))
   let known ← match ← getGoals with
-    | [] => pure 0
-    | g :: _ => pure (← g.getDecl).lctx.numIndices
+    | [] => pure 1
+    | g :: _ => pure ((← g.getDecl).lctx.numIndices + 1)
   withOptions (fun options => distill.knownBefore.set (distill.kindsAround.set (distill.inProof.set options true) (" ".intercalate (kinds.map toString))) known) do
   beginSentence
   if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then

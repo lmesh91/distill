@@ -305,10 +305,14 @@ run_cmd below header do
       ["Let a_n ∈ ℕ with a_n > 0.", "Then for all n ∈ ℕ, a_n > 0."], ["Let x_1 ∈ ℕ.", "Suppose for all n ∈ ℕ, x_n = 2n.", "Then for all n ∈ ℕ, x_n = 0."],
       ["Let S = {x_n + n | n ∈ ℕ}.", "Then S = S."], ["Let a_k ∈ ℤ.", "Let S = {a_kk | k ∈ ℤ}.", "Then S = S."],
       ["Then there exists a_n ∈ ℕ such that for all n ∈ ℕ, a_n ≥ 0."], ["Let f be a function from ℤ to ℤ.", "Suppose f_n(x) > n for all n, x ∈ ℤ.", "Then f_n(3) > 2."],
+      ["Let a_ij, k ∈ ℕ.", "Suppose for all i, j ∈ ℕ, a_ij = i.", "Then 1 = 1."], ["Let a_nk ∈ ℕ.", "Suppose for all n ∈ ℕ, a_nk > n.", "Then 1 = 1."],
+      ["Let a be a function from ℕ to ℤ.", "Suppose for all k ∈ ℕ, a_m_k > k.", "Then for all k ∈ ℕ, a_m_k > 5."],
+      ["Let n ∈ ℕ.", "Then 2^2n = 4n."],
       -- This is about the product, and not about something new with that name.
       ["Let a_n, k ∈ ℚ.", "Suppose a_nk ∈ ℤ.", "Then a_nk ∈ ℤ."],
       -- Words
-      ["Let s, i, n, x ∈ ℤ.", "Suppose x = 0.", "Then sin(x) = 0."], ["Let d, e, t, a ∈ ℤ.", "Then deta = adet."]] do
+      ["Let s, i, n, x ∈ ℤ.", "Suppose x = 0.", "Then sin(x) = 0."], ["Let d, e, t, a ∈ ℤ.", "Then deta = adet."],
+      ["Let l, n, x, y ∈ ℤ.", "Then ln(x + y) = ln(x) + ln(y)."]] do
     let (_, messages) ← (← read).check (theoremOf lines)
     unless messages.hasErrors do throwError "{lines} was read"
   for (said, plain) in [
@@ -316,6 +320,13 @@ run_cmd below header do
         ["Let a be a function from ℕ to ℤ.", "Suppose that for all n ∈ ℕ, a(n) > n.", "Then for all n ∈ ℕ, a(n) > 0."]),
       (["Let a be a function from ℕ to ℤ.", "Let n ∈ ℕ and k ∈ ℤ.", "Then a_nk = ka_n and a₁ = aₙ."],
         ["Let a be a function from ℕ to ℤ.", "Let n ∈ ℕ and k ∈ ℤ.", "Then a(n) * k = k * a(n) and a(1) = a(n)."]),
+      (["Let a be a function from ℕ to ℤ and let n be a function from ℕ to ℕ.", "Suppose for all k ∈ ℕ, a_n_k > k.", "Then a_n_3 > 3."],
+        ["Let a be a function from ℕ to ℤ and let n be a function from ℕ to ℕ.", "Suppose for all k ∈ ℕ, a(n(k)) > k.", "Then a(n(3)) > 3."]),
+      (["Let a be a function from ℕ to ℤ.", "Let n ∈ ℕ and k ∈ ℤ.", "Then a_n(k + 1) ∈ {a_m | m ∈ ℕ}."],
+        ["Let a be a function from ℕ to ℤ.", "Let n ∈ ℕ and k ∈ ℤ.", "Then a(n) * (k + 1) ∈ {a(m) | m ∈ ℕ}."]),
+      (["Let x_max ∈ ℕ.", "Then for all m, a ∈ ℕ, m + a + x_max = 3."], ["Let x ∈ ℕ.", "Then for all m, a ∈ ℕ, m + a + x = 3."]),
+      (["Let l, n, x, y ∈ ℤ.", "Then ln = 1 and nx(l + y) = 2."], ["Let l, n, x, y ∈ ℤ.", "Then l * n = 1 and n * x * (l + y) = 2."]),
+      (["Let n, k ∈ ℕ.", "Then 2^nk = 1."], ["Let n, k ∈ ℕ.", "Then 2^(n * k) = 1."]),
       -- With one `n`, there is one `a_n`.
       (["Let a_n, n ∈ ℕ.", "Then a_n + n = n + a_n."], ["Let a, b ∈ ℕ.", "Then a + b = b + a."]),
       (["Then for all n ∈ ℕ, for all x_n ∈ ℕ, x_n = x_n."], ["Then for all n ∈ ℕ, for all x ∈ ℕ, x = x."]),
@@ -324,5 +335,12 @@ run_cmd below header do
       (["Let a_n, b_n, k, n ∈ ℤ.", "Then a_n^2b_n = 1 and n^2k = 1 and a_n^2k^3 = 1."], ["Let a_n, b_n, k, n ∈ ℤ.", "Then a_n^2 * b_n = 1 and n^2 * k = 1 and a_n^2 * k^3 = 1."])] do
     let (a, b) := (← meaningOf said, ← meaningOf plain)
     unless a == b do throwError "{said} says\n{a}\nand not\n{b}"
+  -- In a proof, too. What was there before the sentence is known, and a step about it has its Lean.
+  for (statement, proof, isRight) in [("Let n, x_n ∈ ℕ with x_n = 1 and n = 1. Then n = 1.", "Then for all n ∈ ℕ, x_n = 1.\n  Then n = 1.", false),
+      ("Let x_n ∈ ℕ with x_n = 0. Then for all n ∈ ℕ, n + 0 = n.", "Let n ∈ ℕ.\n  Then x_n + x_n = 0.\n  Then n + 0 = n.", true)] do
+    let (trees, messages) ← (← read).check s!"distill theorem t\n  {statement}\nproof\n  {proof}\n"
+    unless messages.hasErrors != isRight do throwError "{proof}: {← liftIO <| messages.toList.mapM (·.toString)}"
+    let doc ← liftIO <| Distill.inspectTreesWithMessages trees messages
+    if isRight && doc.declarations.any (·.steps.any fun s => ((s.leanSource?.getD "").splitOn "cannot say").length > 1) then throwError "{proof}: a step has no Lean"
 
 end Distill.Tests.StatementForms
