@@ -24,8 +24,8 @@ distill latex Set "\\mathcal{P}(#1)"
 
 -- Set builder notation, {x | p x}
 -- Only where `Distill` is open: other libraries have a notation of their own that looks the same.
-scoped syntax "{" ident " | " term "}" : term
-scoped syntax "{" ident " : " term " | " term "}" : term
+scoped syntax (name := setBuilder) "{" ident " | " term "}" : term
+scoped syntax (name := setBuilderOf) "{" ident " : " term " | " term "}" : term
 
 macro_rules
   | `({ $x:ident | $p }) => `(Set.mk fun $x:ident => $p)
@@ -37,11 +37,11 @@ scoped syntax (name := setFrom) "{" ident " ∈ " term " | " term "}" : term
 open Lean Elab Term in
 @[term_elab setFrom] def elabSetFrom : TermElab := fun stx type? => do
   let `({ $x:ident ∈ $A | $p }) := stx | throwUnsupportedSyntax
-  let isType ← withoutModifyingState do
-    let A ← elabTerm A none
-    return (← Meta.whnf (← Meta.inferType A)).isSort
-  if isType then elabTerm (← `(Set.mk fun ($x:ident : $A) => $p)) type?
-  else elabTerm (← `(Set.mk fun $x:ident => $x ∈ $A ∧ $p)) type?
+  -- The `x` in `{x ∈ A | p}` is one that `A` does not know: if `A` mentions an `x`, that is another one.
+  let A ← elabTerm A none
+  let set ← exprToSyntax A
+  if (← Meta.whnf (← Meta.inferType A)).isSort then elabTerm (← `(Set.mk fun ($x:ident : $set) => $p)) type?
+  else elabTerm (← `(Set.mk fun $x:ident => $x ∈ $set ∧ $p)) type?
 
 -- `y ∈ {x | p x}` says `p y`.
 attribute [distill_name set builder notation, distill_unfold Membership.mem] Set.mk

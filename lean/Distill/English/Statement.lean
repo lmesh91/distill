@@ -171,7 +171,11 @@ private partial def simplerLines (known : Array Name) (line : Syntax) : CommandE
     for more in line[line.getNumArgs - 2].getArgs do
       let said := more[1]
       lines := lines ++ (← if said.isOfKind ``lmLet then letPart said[1] else
-        if said.isOfKind ``lmObjects then letPart said[0] else
+        if said.isOfKind ``lmObjects then
+          match factAbout? (known ++ (lines.flatMap objectsOfLine).map (·.getId)) said[0] with
+          | some fact => pure #[(mkNode ``dsSuppose #[mkAtom "Suppose ", mkNullNode, ← fact, mkAtom "."]).raw]
+          | none => letPart said[0]
+        else
         pure #[(mkNode ``dsSuppose #[mkAtom "Suppose ", said[1], said[2], mkAtom "."]).raw])
     return ← lines.flatMapM (simplerLines known)
   if line.isOfKind ``dsThenBelow then return #[(mkNode ``dsThen #[line[0], line[2], line[3]]).raw]
@@ -197,6 +201,17 @@ private partial def simplerLines (known : Array Name) (line : Syntax) : CommandE
   return #[(mkNode ``dsLet #[mkAtom "Let ", object, mkAtom "."]).raw,
     (mkNode ``dsSuppose #[mkAtom "Suppose ", mkNullNode, values, mkAtom "."]).raw]
 where
+  /-- "Let n ∈ ℤ and n > 0" introduces one object, and the second part is a fact about it. -/
+  factAbout? (known : Array Name) (part : Syntax) : Option (CommandElabM Term) := do
+    if part.isOfKind ``lpValue then
+      guard (known.contains part[0].getId)
+      return `($(⟨part[0]⟩):ident = $(⟨part[2]⟩))
+    guard (part.isOfKind ``lpObjects)
+    let d ← part.find? (·.isOfKind dnpDescribed)
+    guard (d[0].getNumArgs + d[1].getNumArgs + d[2].getNumArgs + d[4].getNumArgs == 0 && d[3].getNumArgs == 1)
+    let names := namesInRelation d
+    guard (!names.isEmpty && names.all (known.contains ·.getId))
+    return pure ⟨d[3][0]⟩
   letPart (part : Syntax) : CommandElabM (Array Syntax) := do
     if part.isOfKind ``lpBe then
       discard <| simplerLines known part
@@ -257,12 +272,17 @@ types cannot say anything else, so whatever an author writes that does not fit i
 private structure SettingLine where
   line : Syntax
 
+private partial def describedIn (stx : Syntax) : Array Syntax :=
+  (if stx.isOfKind dnpDescribed then #[stx] else #[]) ++ stx.getArgs.flatMap describedIn
+
 /-- Sort lines into what is given and what is concluded. -/
 private def formOfLines (lines : Array Syntax) : CommandElabM (Array SettingLine × Option Syntax) := do
   -- `ℝ` is in no file without a library. Without this, the author hears that nobody knows what `x` is in "x ∈ ℝ".
-  let introduced := lines.flatMap fun line => if line.isOfKind ``dsLetBe then extractVarList line[1] else #[]
+  let introduced := lines.flatMap fun line => (if line.isOfKind ``dsLetBe then extractVarList line[1] else #[]) ++
+    (describedIn line).flatMap fun d => (namesOf d).map mkIdent
+  let ofFile ← runTermElabM fun _ => return (← getLCtx).decls.toArray.filterMap (·.map (·.userName))
   for line in lines do for x in line.topDown do if x.isIdent && [`ℝ, `ℂ].contains x.getId then
-    if !introduced.any (·.getId == x.getId) && (← resolveGlobalName x.getId).isEmpty then
+    if !introduced.any (·.getId == x.getId) && !ofFile.contains x.getId && (← resolveGlobalName x.getId).isEmpty then
       throwErrorAt x (noSuchNumbers x.getId)
   let mut setting : Array SettingLine := #[]
   let mut conclusion? : Option Syntax := none
@@ -608,6 +628,20 @@ private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
       -- The theorem goes on without this sentence making sense, so that its proof stays where it is.
       logErrorAt place message
       return claim
+    -- The first line without a meaning is the one with the mistake. What comes after it would be said to be wrong because of it.
+    if n < binders.size then
+      modify ({ · with messages := {} })
+      try
+        runTermElabM fun _ => Term.withoutErrToSorry <| Term.withAutoBoundImplicit <| Term.elabBinders (binders.extract 0 (n + 1)) fun _ =>
+          Term.synthesizeSyntheticMVars
+      catch e => logException e
+      let mistakes := (← get).messages.toList.filter (·.severity == .error)
+      modify ({ · with messages := now })
+      if let some mistake := mistakes[0]? then
+        -- What Lean calls `?m` is no help.
+        if ((← mistake.data.toString).splitOn "?m").length > 1 then break
+        modify ({ · with messages := messages.add mistake })
+        return claim
   -- If only the claim makes no sense, the proof below it is still the proof of this theorem.
   let isOnlyTheClaim ← try discard <| typeOfBinders binders (← `(True)); pure true catch _ => pure false
   modify ({ · with messages := now })
@@ -1093,8 +1127,10 @@ private def checkNames (statement : Syntax) (type : Expr) : CommandElabM Unit :=
 
 /-- The same for the symbols -/
 def checkSymbols (statement : Syntax) (type : Expr) : CommandElabM Unit := do
-  if isAboutTypes type && (tokensOf statement).any (["set", "sets"].contains ·) then
-    logErrorAt ((statement.getArgs.reverse.find? (·.getPos?.isSome)).getD statement) "for sets that functions go from or to, it cannot be said yet whether they are the same set"
+  if isAboutTypes type && (tokensOf statement).any (["set", "sets", "ℕ", "ℤ", "ℚ"].contains ·) then
+    logErrorAt ((statement.getArgs.reverse.find? (·.getPos?.isSome)).getD statement) (if (tokensOf statement).any ["set", "sets"].contains
+      then m!"for sets that functions go from or to, it cannot be said yet whether they are the same set"
+      else "these are all numbers of a kind, and it cannot be said yet whether they are the same as something else")
   if let some message ← liftTermElabM (twoMeanings? type) then
     logErrorAt (statement.getArgs.back?.getD statement) message
 

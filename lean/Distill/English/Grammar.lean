@@ -410,10 +410,13 @@ private def withDivides (r : Reading) (stop : String.Pos.Raw) : ReadM Reading :=
   let some right ← parseLean (categoryParser `term 51).fn (← skipSpace next) stop (mustReach := false) | return r
   let sign : Syntax := .atom (.synthetic r.stop next (canonical := true)) "∣"
   let divides (left : Syntax) := mkNode `«term_∣_» #[left, sign, right.stx]
-  -- "¬ a | b" denies all of it.
-  let stx := match r.stx with
-    | .node info `«term¬_» #[no, left] => .node info `«term¬_» #[no, divides left]
+  -- "¬ a | b" denies all of it, and "n > 0 ∧ 2 | n" says two things.
+  let rec last (left : Syntax) : Syntax := match left with
+    | .node info `«term¬_» #[no, p] => .node info `«term¬_» #[no, last p]
+    | .node info kind #[p, sign, q] =>
+      if [`«term_∧_», `«term_∨_», `«term_↔_», `Lean.Parser.Term.arrow].contains kind then .node info kind #[p, sign, last q] else divides left
     | left => divides left
+  let stx := last r.stx
   return { right with stx }
 
 /-- In `ak^2`, the exponent belongs to `k`. Lean reads it as belonging to all of `ak`, and only when the names are known
@@ -1686,15 +1689,11 @@ def propositionParser : Parser where
   fn := readWith "a proposition" dpProp proposition
   info := { firstTokens := .unknown }
 
-/-- What a set in braces says of its elements, up to the brace, where that is more than a formula: "n is even and n > 0" in
-`{n ∈ ℤ | n is even and n > 0}`. A formula is for Lean to read, except that "|" can say "divides". -/
+/-- What a set in braces says of its elements, up to the brace: "n is even and n > 0" in `{n ∈ ℤ | n is even and n > 0}` -/
 def inBracesParser : Parser where
   fn := readWith "what the elements have in common" dpProp fun p => do
     let input := (← read).parser.inputString
-    let found := (← proposition p).filter fun r => r.cost < unknownCost && r.stop.get input == '}'
-    let some first := (best found)[0]? | return #[]
-    if first.stx.isOfKind dpTerm && (← parseLean (categoryParser `term 0).fn p first.stop (mustReach := true)).isSome then return #[]
-    return found
+    return (← proposition p).filter fun r => r.stop.get input == '}'
   info := { firstTokens := .unknown }
 
 /-- Facts that something follows from, after "since". -/

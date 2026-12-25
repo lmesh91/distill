@@ -165,15 +165,22 @@ private def obtain : AskingElab := fun ref move prefixReason steps => do
   if objects.isEmpty && sources.isEmpty && steps.isEmpty && !facts.any isDescription then
     if ← withMainContext do return (← whnf (← getMainTarget)).isForall then
       let claims := facts.flatMap fun fact => let said := mainReading fact; if said.isOfKind dpAnd then listItems said else #[said]
-      let known ← withMainContext getLCtx
-      let begins? (said : Syntax) : Option (Intro Syntax) := do
-        if said.isOfKind dpObjects then
-          guard (!(namesInRelation said[0]).any (known.usesUserName ·.getId))
-          return .fact said
-        let `($x:ident ∈ $_) := said[0] | none
-        guard (!known.usesUserName x.getId)
-        return .member said[0]
-      if let some begins := claims.mapM begins? then return ← introduce begins
+      let lctx ← withMainContext getLCtx
+      -- "Let x ∈ A and x ∈ B" begins with an `x`, and then supposes something about it.
+      let mut known : Array Name := #[]
+      let mut begins : Option (Array (Intro Syntax)) := some #[]
+      for said in claims do
+        let isKnown (x : Ident) := lctx.usesUserName x.getId || known.contains x.getId
+        let names := if said.isOfKind dpObjects then namesInRelation said[0] |>.map (⟨·⟩) else
+          match said[0] with | `($x:ident ∈ $_) => #[x] | _ => #[]
+        if names.isEmpty || names.any (lctx.usesUserName ·.getId) then begins := none
+        let isFact := said.isOfKind dpObjects || names.any isKnown
+        begins := begins.map (·.push (if isFact then .fact said else .member said[0]))
+        known := known ++ names.map (·.getId)
+      if let some items := begins then
+        -- If the goal is about something else, nothing of this has happened.
+        let before ← saveState
+        try return ← introduce items catch _ => restoreState before
   -- "Choose an element x of A" also begins a proof about every element of `A`.
   let isUniversal ← withMainContext do return (← whnf (← getMainTarget)).isForall
   if isUniversal && facts.size == 1 && (!objects.isEmpty || isDescription facts[0]!) && sources.isEmpty && steps.isEmpty then

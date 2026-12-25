@@ -419,7 +419,7 @@ private partial def applyCitedReason (allFactExprs : Array Expr) (reason : Resol
     TacticM (Array String × Array Name) := do
   let env ← getEnv
   match reason with
-  | .none | .method .. => return (#[], #[])
+  | .none | .method .. | .nameOf .. => return (#[], #[])
   | .choice options =>
     for option in options do
       let s ← saveState
@@ -734,6 +734,11 @@ def auditReason (claimType : Expr) (reason : ResolvedReason) (pf : Expr) :
       Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
       let claimPp ← inWords claimType
       logWarningAt rStx m!"This gives '{← named declName}' as the reason that {claimPp}, but it is not needed for that."
+  | .nameOf rStx name facts =>
+    let used := exprFVarIds pf
+    if !facts.isEmpty && !facts.any used.contains then
+      Elab.pushInfoLeaf (.ofCustomInfo { stx := rStx, value := Dynamic.mk CitationWarning.mk })
+      logWarningAt rStx m!"This gives the definition of {name} as the reason that {← inWords claimType}, but it is not needed for that."
   | .definition rStx declName about? =>
     if let some fact := about? then
       if !(exprFVarIds pf).contains fact then

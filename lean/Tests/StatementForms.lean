@@ -223,6 +223,18 @@ run_cmd below header do
   let errors ← ask "distill theorem t\n  Let n be an integer.\n  Suppose that the empty set is unique.\n  Then n + 0 = n.\nproof\n  We have n = n + 1.\n  Hence n + 0 = n.\n"
   unless errors.length == 2 && errors.any (fun e => (e.splitOn "'unique'").length > 1) do throwError "{errors}"
 
+-- `ℤ` and `ℝ` are what the file says they are, if it says something.
+run_cmd below header do
+  for letter in ["ℤ", "ℝ"] do
+    for (before, lines) in [(s!"variable ({letter} : Type) [Add {letter}]\n", s!"Let x ∈ {letter}.\n  Then x + x = x + x."),
+        ("", s!"Let {letter} be a set of integers.\n  Then {letter} ⊆ {letter}."), ("", s!"For every set {letter} of integers, {letter} ⊆ {letter}.")] do
+      let (trees, messages) ← (← read).check s!"{before}distill theorem t\n  {lines}\nproof\n  This is clear.\n"
+      let errors ← liftIO <| messages.toList.filter (·.severity == .error) |>.mapM (·.toString)
+      if errors.any fun e => (e.splitOn "has no meaning").length > 1 then throwError "{lines}: {errors}"
+      let doc ← liftIO <| Distill.inspectTreesWithMessages trees messages
+      let some d := doc.declarations[0]? | throwError "{lines}: nothing was read. {errors}"
+      if (d.englishText.splitOn "Let x be an integer").length > 1 then throwError "{lines}: the letter was taken for the integers"
+
 -- The same in a proof
 run_cmd below header do
   for (proof, isRight) in [("Let m and n be two integers.\n  Then: m + n = n + m.", true), ("Let m and n be any integers.\n  Hence: m + n = n + m.", true),

@@ -494,9 +494,34 @@ private def isRequest (e : Exception) : Bool :=
   let isNew ← stx[0].getArgs.allM fun x => return !(← getLCtx).usesUserName x.getId
   Term.elabTerm (if isNew then stx[1] else stx[2]) type?
 
+/-- "a / b ∈ ℤ" says that `b` divides `a`, and "n - m ∈ ℕ" that `m ≤ n`. For Lean, the quotient of integers is rounded and is always an
+integer, so there would be nothing left of the sentence. Only what is among these numbers for a mathematician, too, says no more than what kind of
+object it is. An operation that is not known here is refused. -/
+private partial def staysNotIn? (e : Expr) : MetaM (Option MessageData) := do
+  let e := e.consumeMData
+  let type ← whnfR (← inferType e)
+  let isNat := type.isConstOf ``Nat
+  unless isNat || type.isConstOf ``Int do return none
+  let .const head _ := e.getAppFn | return none
+  if head == ``OfNat.ofNat then return none
+  let numbers := if isNat then "natural numbers" else "integers"
+  let advice (say : MessageData) : MessageData := m!"this would be true for all {numbers} here, and say nothing. Say {say}"
+  let args := e.getAppArgs
+  if head == ``HDiv.hDiv && args.size == 6 then
+    return some <| advice m!"'{← ppExpr args[5]!} divides {← ppExpr args[4]!}'"
+  if head == ``HSub.hSub && args.size == 6 && isNat then
+    return some <| advice m!"'{← ppExpr args[5]!} ≤ {← ppExpr args[4]!}'"
+  let stays := [``HAdd.hAdd, ``HSub.hSub, ``HMul.hMul, ``HPow.hPow, ``HMod.hMod, ``Neg.neg, ``Min.min, ``Max.max, ``Nat.cast, ``Int.cast]
+  if ((← getEnv).getProjectionFnInfo? head).any (·.fromClass) && !stays.contains head then
+    return some <| advice m!"what it has to do with other numbers"
+  args.findSomeM? fun x => do if ← isType x then return none else staysNotIn? x
+
 @[term_elab Distill.English.ofKindTerm] def elabOfKindTerm : Term.TermElab := fun stx type? => do
   let type ← Term.elabType stx[1]
-  for x in stx.getArgs.extract 2 stx.getNumArgs do discard <| Term.elabTermEnsuringType x type
+  for x in stx.getArgs.extract 2 stx.getNumArgs do
+    let e ← Term.elabTermEnsuringType x type
+    Term.synthesizeSyntheticMVars
+    if let some message ← staysNotIn? (← instantiateMVars e) then throwErrorAt x message
   Term.elabTerm stx[0] type?
 
 @[term_elab Distill.English.previousTerm] def elabPreviousTerm : Term.TermElab := fun stx _ => do
@@ -659,6 +684,16 @@ def typeOfMember? (relation : Syntax) : TermElabM (Option Term) := do
   match ← attempt type with
   | .ok _ => return some s
   | .error _ => return none
+
+/-- "∃ k ∈ ℤ, P" says what kind of object `k` is, and no set is there for it to be in. -/
+private partial def withKinds (stx : Syntax) : TermElabM Syntax := do
+  match stx with
+  | `(∃ $x:ident ∈ $T, $P) => if (← typeOfMember? (← `($x ∈ $T))).isSome then return ← `(∃ $x:ident : $T, $(⟨← withKinds P⟩))
+  | `(∀ $x:ident ∈ $T, $P) => if (← typeOfMember? (← `($x ∈ $T))).isSome then return ← `(∀ $x:ident : $T, $(⟨← withKinds P⟩))
+  | _ => pure ()
+  match stx with
+  | .node info kind args => return .node info kind (← args.mapM withKinds)
+  | _ => return stx
 
 /-- What `A ⊆ X` says that `A` is, if `X` is a type: the same as "a subset of X". -/
 private def typeOfSubset? (relation : Syntax) : TermElabM (Option Term) := do
@@ -892,6 +927,7 @@ partial def meaning (stx : Syntax) (hasWords := false) : TermElabM Term := do
   if let `($x ∈ $_) := stx then
     if let some type ← typeOfMember? stx then return ofKind (← `(True)) type #[x]
   let stx ← liftMacroM (asClaim stx)
+  let stx ← withKinds stx
   return if hasWords then term (mkNode ``formulaTerm #[stx]) else formula stx
 
 /-- `make` for each noun phrase in a list, around `body?`. -/

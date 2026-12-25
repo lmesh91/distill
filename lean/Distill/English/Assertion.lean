@@ -265,8 +265,10 @@ private def placeOf (m : Message) : TermElabM Syntax := do
     if let some x := ((← error.toMessageData.toString).dropPrefix? "Unknown identifier `").bind (·.dropSuffix? "`") then
       throwErrorAt error.getRef "nothing above says what '{x}' is"
     -- Lean takes a letter that nobody has introduced for something that comes before everything else. So it cannot be in a set from above.
+    -- That is what is wrong only if Lean does not know what something is: an unknown word is a mistake of its own.
+    let isAboutUnknown := ((← error.toMessageData.toString).splitOn "?m").length > 1
     for d in ← getLCtx do
-      if !d.isImplementationDetail && (← instantiateMVars d.type).getAppFn.isMVar then
+      if isAboutUnknown && !d.isImplementationDetail && (← instantiateMVars d.type).getAppFn.isMVar then
         if let some place := claim.find? fun | .ident _ _ x _ => x.eraseMacroScopes == d.userName.eraseMacroScopes | _ => false then
           throwErrorAt place "nothing above says what '{d.userName.eraseMacroScopes}' is"
     -- Something that is no claim makes sense by itself.

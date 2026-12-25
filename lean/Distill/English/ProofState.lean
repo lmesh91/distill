@@ -226,6 +226,8 @@ inductive ResolvedReason where
   /-- "By injectivity of f" is also about the fact `about?`, which says that `f` is injective. -/
   | definition (stx : Syntax) (declName : Name) (about? : Option FVarId := .none)
   | theoremRef (stx : Syntax) (declName : Name)
+  /-- "By the definition of S", for an `S` of this proof. One of these facts says what it is. -/
+  | nameOf (stx : Syntax) (name : Name) (facts : Array FVarId)
   /-- A method such as arithmetic. Several can have the same name, and are tried in turn. -/
   | method (stx : Syntax) (phrase : String) (methods : Array Method)
   /-- "by the definition of subset and arithmetic" -/
@@ -294,7 +296,7 @@ partial def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) 
      pLow == "the induction hypothesis" || pLow == "induction hypothesis" ||
      pLow == "inductive hypothesis" || pLow == "our assumption" || pLow == "our hypothesis" then
     return .none
-  if isDef && (← isNameHere phrase) then return .none
+  if isDef then if let some reason ← byNameHere? phrase then return reason
   if let some reason ← resolveOne? phrase isDef then return reason
   -- "The definition of an odd number" is the definition of "odd", and says what is odd.
   if isDef then
@@ -319,18 +321,27 @@ partial def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) 
     let nodes := (getConcepts (← getEnv)).nodes
     if (phrase :: adjectivesOf phrase).any fun word => [WordClass.verb, .adjective, .noun].any fun c =>
         nodes.contains (nextWord c.key word) then return .none
+  if isDef && (← withMainContext getLCtx).usesUserName (.mkSimple phrase.trimAscii.toString) then
+    throwErrorAt stx "nothing here says what '{phrase}' is"
   throwErrorAt stx "unknown Distill concept or theorem '{phrase}'"
 where
-  /-- "By the definition of S", after "Let S = {x ∈ A | x > 0}": what is known here says what `S` is, as an assumption does. -/
-  isNameHere (phrase : String) : TacticM Bool := do
-    let g :: _ ← getGoals | return false
+  /-- "By the definition of S", after "Let S = {x ∈ A | x > 0}", "f(x) = x + 1 for all x" or "x ∈ S if and only if x > 0". -/
+  byNameHere? (phrase : String) : TacticM (Option ResolvedReason) := do
+    let g :: _ ← getGoals | return none
     g.withContext do
-      let some d := (← getLCtx).findFromUserName? (.mkSimple phrase.trimAscii.toString) | return false
-      if d.isImplementationDetail then return false
-      if d.isLet then return true
-      if (← getLCtx).decls.toArray.filterMap id |>.any fun h => !h.isImplementationDetail &&
-        (h.type.consumeMData.eq?.any fun (_, a, b) => a == d.toExpr && !b.containsFVar d.fvarId) then return true
-      throwErrorAt stx "nothing here says what '{phrase}' is"
+      let name := Name.mkSimple phrase.trimAscii.toString
+      let some d := (← getLCtx).findFromUserName? name | return none
+      if d.isImplementationDetail then return none
+      let x := d.toExpr
+      -- `S`, `f y` and `y ∈ S`
+      let isAbout (e : Expr) : Bool := e == x || e.getAppFn == x || (e.isAppOfArity ``Membership.mem 5 && e.getArg! 3 == x)
+      let facts ← ((← getLCtx).decls.toArray.filterMap id).filterM fun h => do
+        if h.isImplementationDetail || !(← isProp h.type) then return false
+        let said := (← instantiateMVars h.type).consumeMData.getForallBody.consumeMData
+        let some (a, b) := (said.eq?.map (·.2)) <|> said.iff? | return false
+        return (isAbout a && !b.containsFVar d.fvarId) || (isAbout b && !a.containsFVar d.fvarId)
+      if facts.isEmpty && !d.isLet then return none
+      return some (.nameOf stx name (facts.map (·.fvarId)))
   /-- "By transitivity" is by the definition of "transitive", or by a theorem such as "transitivity of the
   order". "By injectivity of f" also says that `f` is injective, which has to be known. -/
   byProperty? (phrase : String) : TacticM (Option ResolvedReason) := do

@@ -616,15 +616,16 @@ place of the name, everywhere. Numbers are left to arithmetic. -/
 private def withoutNames (g : MVarId) : TacticM (MVarId × Script) := do
   let mut g := g
   let mut script : Script := #[]
-  let decls ← g.withContext do return (← getLCtx).decls.toArray.filterMap id
-  for d in decls do
-    let isName ← g.withContext do
-      let some d := (← getLCtx).find? d.fvarId | return false
-      if d.isImplementationDetail || !(← isProp d.type) then return false
-      let some (T, a, b) := (← instantiateMVars d.type).consumeMData.eq? | return false
-      return ![``Nat, ``Int, ``Rat].any T.isConstOf && a.isFVar && !b.isFVar && !b.containsFVar a.fvarId!
-    unless isName do continue
-    if let some [g'] ← run? g s!"subst {d.userName}" then g := g'; script := script.push (.tactic s!"subst {d.userName}" #[d.userName])
+  let isName (d : LocalDecl) : MetaM Bool := do
+    if d.isImplementationDetail || !(← isProp d.type) then return false
+    let some (T, a, b) := (← instantiateMVars d.type).consumeMData.eq? | return false
+    return ![``Nat, ``Int, ``Rat].any T.isConstOf && a.isFVar && !b.isFVar && !b.containsFVar a.fvarId!
+  -- What is left has other facts each time: "Let A = {1, 2} and B = {x ∈ A | x > 1}".
+  repeat
+    let some d ← g.withContext do ((← getLCtx).decls.toArray.filterMap id).findM? (isName ·) | break
+    let some [g'] ← run? g s!"subst {d.userName}" | break
+    g := g'
+    script := script.push (.tactic s!"subst {d.userName}" #[d.userName])
   return (g, script)
 
 /-- Close `g` by a routine step, and return the Lean for it. Definitions are unfolded only if it cannot

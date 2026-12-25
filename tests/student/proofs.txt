@@ -478,8 +478,20 @@ proof
 proof
   Since x ∈ A, x ∈ A ∪ B.
 
-=== bad let_the_same_twice
+=== ok let_x_and_suppose_something_of_it
   Let A and B be sets. Let x ∈ A and x ∈ B.
+  Then x ∈ A ∩ B.
+proof
+  Since x ∈ A and x ∈ B, x ∈ A ∩ B.
+
+=== ok let_n_and_bound
+  Let n ∈ ℤ and n > 3.
+  Then n > 2.
+proof
+  Since n > 3, n > 2.
+
+=== bad let_the_same_twice
+  Let A and B be sets. Let x ∈ A and let x ∈ B.
   Then x ∈ A ∪ B.
 proof
   Since x ∈ A, x ∈ A ∪ B.
@@ -497,3 +509,106 @@ proof
 proof
   Let x ∈ A and y ∈ B.
   Since x ∈ A, x ∈ B.
+
+=== bad quotient_is_no_integer
+  For all a, b ∈ ℤ with b ≠ 0, a/b ∈ ℤ.
+proof
+  Let a, b ∈ ℤ.
+  Suppose b ≠ 0.
+  Therefore, a/b ∈ ℤ.
+
+=== bad half_is_an_integer
+  Let x be an integer.
+  Then x/2 is an integer.
+proof
+  Then x/2 ∈ ℤ.
+
+=== bad difference_is_natural
+  Let n ∈ ℕ. Then n - 5 ∈ ℕ.
+proof
+  Then n - 5 ∈ ℕ.
+
+=== bad half_as_a_step
+  Let n be an integer. Then n = n.
+proof
+  We have (n + 1)/2 + 1 ∈ ℤ.
+  Hence n = n.
+
+=== ok sums_are_integers
+  Let a, b ∈ ℤ. Then a * b - 2 * a ∈ ℤ.
+proof
+  Then a * b - 2 * a ∈ ℤ.
+
+=== bad letter_of_the_set_inside
+  Let B be a set of integers. Let x be an integer.
+  Let S = {x ∈ B ∪ {x} | x > 5}.
+  Then 7 ∈ S.
+proof
+  Then 7 ∈ S by the definition of S.
+
+=== bad letter_of_the_set_inside_words
+  Let B be a set of integers. Let x be an integer.
+  Let S = {x ∈ B ∪ {x} | x is a multiple of 7}.
+  Then 7 ∈ S.
+proof
+  Then 7 ∈ S by the definition of S.
+
+=== bad definition_of_something_else
+  Let A be a set of integers, let S = {x ∈ A | x > 0}, and let n be an integer with n = 3.
+  Then S ⊆ A.
+proof
+  Let x ∈ S.
+  Then x ∈ A by the definition of n.
+
+=== ok definition_by_every_value
+  Let f be a function from ℤ to ℤ such that for all integers x, f(x) = x + 1.
+  Then f(2) = 3.
+proof
+  Then f(2) = 3 by the definition of f.
+
+=== ok definition_by_its_elements
+  Let S be a set of integers such that for all integers x, x ∈ S if and only if x > 0.
+  Then 2 ∈ S.
+proof
+  Then 2 ∈ S by the definition of S.
+
+=== ok one_name_in_another
+  Let n be an integer. Let A = {n, 1} and let B = {x ∈ A | x = n}.
+  Then n ∈ B.
+proof
+  Then n ∈ B by the definition of B.
+
+=== bad set_of_numbers_as_object
+  Suppose ℕ = ℤ.
+  Then ℕ = ℤ.
+proof
+  Then ℕ = ℤ.
+
+=== ok words_in_a_set
+  Let S = {n ∈ ℤ | n is a multiple of 6 and n > 0} and T = {n ∈ ℤ | n is a multiple of 3}.
+  Then S ⊆ T.
+proof
+  Let x ∈ S.
+  Then x is a multiple of 6 by the definition of S.
+  Hence x is a multiple of 3.
+  Hence x ∈ T.
+
+=== bad words_in_a_set_wrong_way
+  Let S = {n ∈ ℤ | n is a multiple of 6 or n > 0} and T = {n ∈ ℤ | n is a multiple of 3}.
+  Then S ⊆ T.
+proof
+  Let x ∈ S.
+  Hence x ∈ T.
+
+=== bad unknown_word_in_a_set
+  Let S = {n ∈ ℤ | n is a blorp multiple of 3}.
+  Then S ⊆ S.
+proof
+  Then S ⊆ S.
+
+=== ok let_member_and_fact_in_proof
+  Let A and B be sets.
+  Then for all x ∈ A, if x ∈ B, then x ∈ A ∩ B.
+proof
+  Let x ∈ A and x ∈ B.
+  Hence x ∈ A ∩ B.
