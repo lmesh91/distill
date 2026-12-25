@@ -174,11 +174,12 @@ private partial def simplerLines (known : Array Name) (line : Syntax) : CommandE
         pure #[(mkNode ``dsSuppose #[mkAtom "Suppose ", said[1], said[2], mkAtom "."]).raw])
     return ← lines.flatMapM (simplerLines known)
   if line.isOfKind ``dsThenBelow then return #[(mkNode ``dsThen #[line[0], line[2], line[3]]).raw]
-  if line.isOfKind ``dsLetBe || line.isOfKind ``lpBe then
-    let (names, count) := if line.isOfKind ``dsLetBe then (line[1], line[3]) else (line[0], line[2])
-    let isCount := [("two", 2), ("three", 3), ("four", 4)].find? (hasWord count [·.1])
-    if let some (word, n) := isCount then if (extractVarList names).size != n then
-      throwErrorAt count "this says '{word}', and the number of names is {(extractVarList names).size}"
+  if line.isOfKind ``lpBe then checkCount line[2] (extractVarList line[0]).size
+  if line.isOfKind ``dsLetBe then
+    checkCount line[3] (extractVarList line[1]).size
+    for next in line[5].getArgs do
+      if let some i := next.getArgs.findIdx? fun s => !(extractVarList s).isEmpty then
+        checkCount (mkNullNode (next.getArgs.extract (i + 1) (next.getNumArgs - 1))) (extractVarList next[i]).size
   if line.isOfKind ``dsLetWithKind then
     return #[(mkNode ``dsLet #[mkAtom "Let ", phraseWithKind line[1] line[4], mkAtom "."]).raw]
   if line.isOfKind ``dsLetEach then

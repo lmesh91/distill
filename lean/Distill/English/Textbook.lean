@@ -424,10 +424,15 @@ private def elabRules (stx body : Syntax) (preface : Preface) : CommandElabM Uni
     let called := match writtenWords rule[3] with | w :: rest => if w.toLower == "the" && !rest.isEmpty then rest else w :: rest | [] => []
     let writtenAs := called
     -- "No tree is a binary tree" does not name a tree.
-    let nobody := ["nothing", "something", "everything", "anything", "none", "neither", "either", "each", "every", "no", "some", "any", "all", "both", "it", "this", "that", "what", "there"]
+    let nobody := ["no", "some", "every", "any"].flatMap (fun w => ["body", "thing", "one"].map (w ++ ·)) ++ ["none", "one", "neither", "either", "each", "every", "no", "some", "any", "all", "both", "it", "this", "that", "what", "there"]
     let called ← match called with
       -- "A leaf is a tree."
-      | [a, word] => pure (if ["a", "an"].contains a.toLower then [word] else called)
+      | [a, word] =>
+        if !["a", "an"].contains a.toLower then pure called else
+          -- "An integer is an expression" is about every integer. That is another kind of rule, which is not read yet.
+          if one.contains word || (getConcepts (← getEnv)).nodes.contains (nextWord WordClass.noun.key word) then
+            throwErrorAt rule[3] "'{word}' is a kind of object already. If each of them is meant, say how it is written, as in 'If n is an integer, then num(n) is …'"
+          pure [word]
       | _ => pure called
     if (called.length > 1 && called == writtenWords rule[3]) || called.any (nobody.contains ·.toLower) then
       throwErrorAt rule[3] "'{" ".intercalate called}' is not one name. Use one word, or say 'the', as in 'The empty tree is a binary tree.'"
@@ -440,6 +445,8 @@ private def elabRules (stx body : Syntax) (preface : Preface) : CommandElabM Uni
       | throwErrorAt rule[3] "nothing says what kind of objects '{" ".intercalate called}' is about. Start with 'If …'"
     unless arguments.size == objects.size && (arguments.toList.map (·.getAtomVal)).eraseDups.length == objects.size do
       throwErrorAt rule[3] "'{" ".intercalate called}' has to be about every object of this rule, once"
+    if (Parser.getTokenTable (← getEnv)).find? name.toString |>.isSome then
+      throwErrorAt rule[3] "'{name}' is a word of Lean, so nothing else can have this name. Use another one"
     -- Below the definition, the name is written without anything before it, so it cannot stand for something else already.
     if preface.name?.isNone && !(← resolveGlobalName name).isEmpty then
       throwErrorAt rule[3] "'{" ".intercalate called}' is the name of something else already. Use another name"

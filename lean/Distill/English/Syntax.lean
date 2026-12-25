@@ -981,7 +981,8 @@ def distillProofBlock.formatter : PrettyPrinter.Formatter :=
 /-- "Let A, B, and C be sets.", "Let n be an integer and m a natural number." -/
 scoped syntax (name := dsLetBe)
   atomic("Let " distill_var_list &" be ") (&"a " <|> &"an " <|> &"two " <|> &"three " <|> &"four ")? descriptionParser
-  (atomic((", ")? " and " (&"let ")? distill_var_list ((&"be " (&"a " <|> &"an ")?) <|> &"a " <|> &"an ")) descriptionParser)*
+  (atomic((", ")? " and " (&"let ")? distill_var_list
+    ((&"be " (&"a " <|> &"an " <|> &"two " <|> &"three " <|> &"four ")?) <|> &"a " <|> &"an ")) descriptionParser)*
   distillPeriod : distill_stmt_line
 /-- "Let f : ℤ → ℤ be the function given by f(n) = 2 * n + 1", also in a proof -/
 scoped syntax (name := functionPhrase)

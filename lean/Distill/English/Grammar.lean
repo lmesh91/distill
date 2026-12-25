@@ -324,7 +324,9 @@ private def pause? (p : String.Pos.Raw) : ReadM (Option Reading) := do
   let c ← read
   -- The next thing is somewhere else: atoms go over the space after them.
   let after := p + ":"
-  let isBeforeList := (bulletAt? c.parser.inputString (← skipSpace after)).isSome
+  let next ← skipSpace after
+  let isOnNextLine := (after.extract c.parser.inputString next).any (· == '\n')
+  let isBeforeList := isOnNextLine && (bulletAt? c.parser.inputString next).isSome
   return if after < c.limit && (after.get c.parser.inputString).isWhitespace && !isBeforeList then some colon else none
 
 private def joined (parts : Array Syntax) : Syntax :=
@@ -1404,7 +1406,9 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
       (if isGiven then some { stx := noWords, stop := for_.stop } else none) | return #[]
     let start := { quantifier with stx := joined #[for_.stx, quantifier.stx] }
     flat <$> (← objects quantifier.stop #[] isGiven).mapM fun ds => do
-      let comma? ← pause? ds.stop
+      -- In "for all h: P", nobody says what `h` is, and `P` could be its type.
+      let isSaid := ds.stx.getArgs.back?.any fun d => d.isOfKind dnpDescribed && (d[1].getNumArgs > 0 || d[3].getNumArgs > 0)
+      let comma? ← if isSaid then pause? ds.stop else sign? ds.stop ","
       if comma?.isNone && (← wordAt ds.stop) != "there" then return #[]
       let start' := comma?.elim ds.stop (·.stop)
       let have? ← oneOf? start' [["we", "have", "that"], ["we", "have"], ["it", "holds", "that"]]

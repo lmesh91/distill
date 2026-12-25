@@ -125,6 +125,12 @@ private def ambientType? (type : Expr) : MetaM (Option Expr) := do
     if t.isSort && !t.isProp then if ← isDefEq type t then return some d.toExpr
   return none
 
+/-- "Two" before one name, or before three, is a mistake that the author has to know about. -/
+def checkCount [Monad m] [MonadError m] (words : Syntax) (names : Nat) : m Unit := do
+  let counts := [("two", 2), ("three", 3), ("four", 4), ("five", 5)]
+  if let some (word, n) := counts.find? fun (w, _) => (words.find? fun s => s.isAtom && s.getAtomVal.trimAscii == w).isSome then
+    if n != names then throwErrorAt words "this says '{word}', and the number of names is {names}"
+
 /-- What to say about words that no concept has. -/
 private def unknownWords (env : Environment) (node : Syntax) (isNoun : Bool) : String :=
   let words := wordsOf node
@@ -831,6 +837,8 @@ partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term := withRef
   | ``dpNot => `(¬ $(← sub 1 false))
   | ``dpNeither => `(¬ $(← sub 1 false) ∧ ¬ $(← sub 3 false))
   | ``dpForEvery =>
+    let named := p[1].getArgs.filter (·.isOfKind dnpDescribed) |>.flatMap namesOf
+    unless named.isEmpty do checkCount p[0] named.size
     quantified p[1] (some (← sub 2)) fun d body? => do forEvery d (← body?.getDM `(True))
   | ``dpExists =>
     let words := p[0].getArgs.toList.map (·.getAtomVal)

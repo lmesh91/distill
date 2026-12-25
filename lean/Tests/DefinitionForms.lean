@@ -94,6 +94,8 @@ run_cmd do
 run_cmd do
   let (errors, _) ← outcome (even "A positive integer n is even if there exists an integer k such that n = 2 * k.") `even
   unless errors.length == 1 && errors.all fun e => (e.splitOn "put the rest after 'if'").length > 1 do throwError "{errors}"
+  let (errors, _) ← outcome (even "An integer n is Not even if n = 1.") `even
+  unless errors.any fun e => (e.splitOn "Leave out 'not'").length > 1 do throwError "{errors}"
   let (errors, _) ← outcome (even "An integer n is not even if n = 1.") `even
   unless errors.any fun e => (e.splitOn "Leave out 'not'").length > 1 do throwError "{errors}"
 
@@ -113,7 +115,7 @@ run_cmd do
   for name in ["Leaf", "A leaf", "The empty tree", "0"] do
     let (errors, _) ← outcome (tree name) `Tree
     unless errors.isEmpty do throwError "{name}: {errors}"
-  for name in ["Nothing", "Something", "Neither", "No leaf", "Every leaf", "The nothing"] do
+  for name in ["Nothing", "Nobody", "Something", "Neither", "An integer", "A tree", "A function", "A variable", "No leaf", "Every leaf", "The nothing"] do
     let (errors, _) ← outcome (tree name) `Tree
     if errors.isEmpty then throwError "'{name}' is taken for a name"
 

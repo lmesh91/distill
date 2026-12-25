@@ -37,6 +37,8 @@ run_cmd below header do
       (["For all integers n: n + 0 = n."], ["For all integers n, n + 0 = n."]),
       (["Let n be an integer.", "If n > 0, then: n ≥ 0."], ["Let n be an integer.", "If n > 0, then n ≥ 0."]),
       (["Let A and B be two sets.", "Then A ⊆ A ∪ B."], ["Let A and B be sets.", "Then A ⊆ A ∪ B."]),
+      (["Let A be a set and let B and C be two sets.", "Then A ⊆ A ∪ B."], ["Let A be a set and let B and C be sets.", "Then A ⊆ A ∪ B."]),
+      (["For any two integers m and n: (m) + n = n + m."], ["For all integers m and n, (m) + n = n + m."]),
       (["Let X be a set.", "Let f be a mapping from X to X.", "Then f = f."], ["Let X be a set.", "Let f be a function from X to X.", "Then f = f."]),
       (["Let n be an integer, and suppose that n > 0.", "Then n ≥ 0."], ["Let n be an integer.", "Suppose that n > 0.", "Then n ≥ 0."])] do
     let (a, b) := (← meaningOf said, ← meaningOf plain)
@@ -53,6 +55,12 @@ run_cmd below header do
     unless errors.isEmpty do throwError "{lines}: {errors}"
   let errors ← ask ["Let A and B be three sets.", "Then A ⊆ A ∪ B."]
   unless errors.any fun e => (e.splitOn "this says 'three', and the number of names is 2").length > 1 do throwError "{errors}"
+  for lines in [["Let A be a set and let B and C be three sets.", "Then A ⊆ A ∪ B."], ["For any three integers m and n, m + n = n + m."],
+      ["Let n = 2 and let B and C be three sets.", "Then B ⊆ B ∪ C."]] do
+    let errors ← ask lines
+    unless errors.any fun e => (e.splitOn "this says 'three', and the number of names is 2").length > 1 do throwError "{lines}: {errors}"
+  let errors ← ask ["Then if for all h: P, then Q."]
+  if errors.isEmpty || errors.any fun e => (e.splitOn "recursion").length > 1 then throwError "{errors}"
   let errors ← ask ["Let A = A ∪ A.", "Then A = A."]
   unless errors.any fun e => (e.splitOn "this uses A to say what A is").length > 1 do throwError "{errors}"
 
@@ -115,6 +123,26 @@ run_cmd do
   -- Relations on a set
   isTrue "  Let X be a set.\n  Let R be a relation on X.\n  Suppose that for all x, y ∈ X, if x R y, then y R x.\n  Then for all x, y ∈ X, if x R y, then y R x."
     "example : ∀ (X : Type) (R : X → X → Prop), (∀ x y, R x y → R y x) → ∀ x y, R x y → R y x := @t"
+
+/-! ## "Let x ∈ A."
+
+A theorem in Lean has `x : α` and `x ∈ A`. In English that is one sentence, if `A` says what its elements are. What is written has to be the theorem. -/
+
+run_cmd below header do
+  for (lean, says, isShort) in [
+      ("theorem t {α : Type} (A B : Set α) (x : α) (h : x ∈ A) (k : x ∈ B) : x ∈ A ∩ B := ⟨h, k⟩", "Let x ∈ A.", true),
+      ("theorem t {α : Type} (f : α → Set α) (y x : α) (h : x ∈ f y) : x ∈ f y := h", "Let x ∈ f y.", true),
+      ("theorem t {α β : Type} (A : Set α) (x : β) (h : x ∈ (∅ : Set β)) : x ≠ x := h.elim", "Let x ∈ ∅.", false),
+      ("theorem t {α β : Type} (A : Set α) (p : Prop) (x : β) (h : x ∈ {_y : β | p}) : p := h", "Let x ∈ {", false),
+      ("theorem t {α : Type} (x : α) (A : Set α) (h : x ∈ A) : ∃ y, y ∈ A := ⟨x, h⟩", "Let x ∈ A.", false),
+      ("theorem t {α : Type} (A : Set α) (x : α) (h : x ∈ A) : (⟨x, h⟩ : {y // y ∈ A}).1 = x := rfl", "Let x ∈ A.", false)] do
+    let (trees, messages) ← (← read).check lean
+    if messages.hasErrors then throwError "{lean}: {← liftIO <| messages.toList.mapM (·.toString)}"
+    let doc ← liftIO <| Distill.inspectTreesWithMessages trees messages
+    let some d := doc.declarations.back? | throwError "{lean}: no declaration"
+    let english := d.fullEnglish?.getD d.englishText
+    unless ((english.splitOn says).length > 1) == isShort do throwError "{lean}\n{english}"
+    unless d.englishHeader? matches some (.exact ..) do throwError "{lean}\nis not what this says:\n{english}"
 
 /-! ## Half a sentence, and mistakes in a statement -/
 

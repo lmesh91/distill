@@ -286,7 +286,7 @@ def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onP
   let binders := rawBinders ++ (← plainBinders (stx[4].getArgs ++ subject) (explicitBinders := true))
   let notationClauses := stx[5].getArgs ++ stx[7].getArgs ++ stx[9].getArgs
   let returnType? : Option Term := if stx[6].getNumArgs >= 2 then some ⟨stx[6][1]⟩ else none
-  if let some word := body.find? fun s => s.isOfKind ``definedWord && (s.reprint.getD "").trimAscii == "not" then
+  if let some word := body.find? fun s => s.isOfKind ``definedWord && (s.reprint.getD "").trimAscii.toString.toLower == "not" then
     throwErrorAt word "a definition says what a word means, and what is not so follows from it. Leave out 'not'"
   let english? ← readDefinition? body binders
   let defined ← match english? with

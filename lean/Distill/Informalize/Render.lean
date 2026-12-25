@@ -141,7 +141,9 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
   let partDecls ← part.mapM (·.fvarId!.getDecl)
   let memberOf ← partDecls.zipIdx.filterMapM fun (d, i) => do
     unless !inOrder && typeVars.any (d.type == .fvar ·.fvarId) && !structures.any (fun (g, _, _) => d.type == .fvar g) do return none
-    let isKnown (set : Expr) := !(partDecls.extract i).any (set.containsFVar ·.fvarId)
+    -- `∅` does not say what its elements are, and `A` does.
+    let isKnown (set : Expr) := !(partDecls.extract i).any (set.containsFVar ·.fvarId) &&
+      decls.any fun o => o.fvarId != d.fvarId && set.containsFVar o.fvarId && d.type.fvarId?.any o.type.containsFVar
     let found? := partDecls.findSome? fun h => match h.type.getAppFnArgs with
       | (``Membership.mem, #[_, _, _, set, x]) => if x == .fvar d.fvarId && isKnown set && !body.containsFVar h.fvarId then some (h.fvarId, h.type) else none
       | _ => none
