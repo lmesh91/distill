@@ -20,7 +20,7 @@ run_cmd do
   unless said == "A field is a commutative ring K that is also a division ring." do throwError said
 
 run_cmd do
-  let e ← liftTermElabM (explain .definition "field" ``Field)
+  let e ← liftTermElabM («explain» .definition "field" ``Field)
   let some said := e.meaning?.map text | throwError "nothing is said"
   let expected := "A field is a set K with binary operations + and * and distinct elements 0 and 1 such that for all a, b, c ∈ K:
   Addition.

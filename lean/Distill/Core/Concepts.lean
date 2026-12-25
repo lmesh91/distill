@@ -536,7 +536,8 @@ def registerName (decl : Name) (phrase : String) (kind? : Option ConceptKind := 
   registerDistillName decl phrase (kind? := kind?)
   let isType ← MetaM.run' <| forallTelescope (← getConstInfo decl).type fun xs t => do
     -- "a ring" for `class IsRing (R : Type)`. What a class such as `IsTrans α r` says of two things is a property.
-    let isAboutOne ← return (← xs.filterM fun x => return (← x.fvarId!.getBinderInfo).isExplicit).size == 1
+    let explicit ← xs.filterM fun x => return (← x.fvarId!.getBinderInfo).isExplicit
+    let isAboutOne := explicit.size == 1
     return t.isSort && (!t.isProp || isClass (← getEnv) decl && isAboutOne)
   if isType then MetaM.run' (registerConceptOf (some .noun) phrase decl)
 
