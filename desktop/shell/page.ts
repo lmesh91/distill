@@ -19,10 +19,11 @@ const TYPES: Record<string, string> = {
 	'.woff2': 'font/woff2'
 };
 
-/** Only what is in the app can run. Its own inline scripts are known by what they say. */
+/** Only what is in the app can run. Its own inline scripts are known by what they say, with the line ends that a browser reads them with. */
 function policy(html: string): string {
 	const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
-		([, script]) => `'sha256-${createHash('sha256').update(script).digest('base64')}'`
+		([, script]) =>
+			`'sha256-${createHash('sha256').update(script.replace(/\r\n?/g, '\n')).digest('base64')}'`
 	);
 	return [
 		"default-src 'none'",

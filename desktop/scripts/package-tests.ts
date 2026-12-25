@@ -8,6 +8,7 @@ import { appendFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const everywhere = [
+	'Lean checks a document of Distill in the sandbox',
 	'someone writes a proof, Lean checks it, and it is still there the next time',
 	'a document is saved to a file, and saved there again',
 	'text that cannot be kept is not lost without a word, neither at once nor when the window closes',
@@ -28,7 +29,15 @@ rmSync(report, { force: true });
 // What a test says is seen at once, so that it is known which one does not end.
 const tests = spawn(
 	process.execPath,
-	['--test', '--test-reporter=tap', '--test-timeout=300000', 'e2e/words.ts', 'e2e/app.ts'],
+	[
+		'--test',
+		'--test-reporter=tap',
+		'--test-timeout=300000',
+		'--test-force-exit',
+		'e2e/lean.ts',
+		'e2e/words.ts',
+		'e2e/app.ts'
+	],
 	{ cwd: desktop, stdio: ['ignore', 'pipe', 'inherit'] }
 );
 let stdout = '';

@@ -26,7 +26,8 @@ import type { Bridge } from '../shell/bridge.ts';
 
 const desktop = resolve(import.meta.dirname, '..');
 const folder = await mkdtemp(join(tmpdir(), 'distill-app-test-'));
-after(() => rm(folder, { recursive: true, force: true, maxRetries: 5 }));
+// Windows keeps a file for a moment after its program has ended.
+after(() => rm(folder, { recursive: true, force: true, maxRetries: 10 }).catch(console.error));
 
 const leanFolder = process.env.DISTILL_APP
 	? join(

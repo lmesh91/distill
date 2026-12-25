@@ -22,6 +22,12 @@ test('the page runs its own scripts and no others', async () => {
 		policy
 	);
 	assert.match(policy, /default-src 'none'/);
+	// Git gives files on Windows other line ends.
+	const policyOf = async (script: string) => {
+		await writeFile(join(root, 'lines.html'), `<script>${script}</script>`);
+		return (await servePage(root, `${ORIGIN}/lines.html`)).headers.get('Content-Security-Policy');
+	};
+	assert.equal(await policyOf('a()\r\nb()\r\n'), await policyOf('a()\nb()\n'));
 	assert.ok(!/script-src[^;]*unsafe/.test(policy));
 	assert.equal((await servePage(root, `${ORIGIN}/a.js`)).status, 200);
 });
