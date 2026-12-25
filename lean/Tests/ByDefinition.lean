@@ -134,12 +134,20 @@ else wrote. -/
 
 run_cmd below header do
  for lines in ["Let G be a group. Let e be an identity element of G.\n  Then e = 1.", "Let G be a group.\n  Let e ∈ G.\n  Then 2 ≠ 1.",
-     "Let G be a group.\n  Let e ∈ G.\n  Then e * e = 2e.", "Let G be a group.\n  Let e ∈ G.\n  Then e + e = e.", "Let G be a group.\n  Let e ∈ G.\n  Suppose that 2 = 1.\n  Then e = 1.",
+     "Let G be a group.\n  Let e ∈ G.\n  Then e + e = e.", "Let G be a group.\n  Let e ∈ G.\n  Suppose that 2 = 1.\n  Then e = 1.",
      "Let G be a group.\n  Let e ∈ G.\n  Then e * f = 1.", "Let G be a group.\n  Let e ∈ G.\n  Then e is nilpotent.", "Let G be a group.\n  Let e ∈ G.\n  Then G."] do
   let source := s!"distill theorem uniqueness\n  {lines}\nproof\n  By the definition of group, e = e * 1.\n  Hence e = 1."
   let (trees, messages) ← (← read).check source
   let doc ← liftIO <| Distill.inspectTreesWithMessages trees messages
   let found := doc.declarations.map fun d => (toString d.declName, d.role, d.span.startLine)
   unless found.size == 1 && found[0]!.1 == "uniqueness" && found[0]!.2.1 == "theorem" do throwError "{lines}\n{found}"
+
+-- `2e` is the start of a number such as `2e5`, so Lean cannot read this to its end. It has no declaration then, and the page has the text itself.
+-- `scripts/test-review-browser.py` looks at the page.
+run_cmd below header do
+  let source := "distill theorem uniqueness\n  Let G be a group.\n  Let e ∈ G.\n  Then e * e = 2e.\nproof\n  By the definition of group, e = e * 1.\n  Hence e = 1."
+  let (trees, messages) ← (← read).check source
+  let doc ← liftIO <| Distill.inspectTreesWithMessages trees messages
+  unless doc.declarations.isEmpty && messages.hasErrors do throwError "{doc.declarations.map (·.englishText)}"
 
 end Distill.Tests.ByDefinition

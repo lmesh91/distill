@@ -960,7 +960,32 @@ theorem zero_add' [MyRing R] (a : R) : 0 + a = a := by
     print("[PASS] definitions read like a textbook, and an edit of one reaches the Lean")
 
 
+HALF_TYPED = ["Then n + 0 = n", "Then n + 0 =", "Then", "Then n * n = 2e.", "Then n + 0 = n foo.", "Suppose that n is nice.\n  Then n + 0 = n"]
+
+
+def check_half_typed(page):
+    """While a sentence is not finished, the page has what the author wrote and nothing else, and typing on changes only that line."""
+    for said in HALF_TYPED:
+        source = "import Distill\nopen Distill Distill.English\n\ndistill theorem first\n  Let n be an integer.\n  " + said
+        source += "\nproof\n  We have n + 0 = n.\n\ndistill theorem second\n  Let m be an integer.\n  Then m = m.\nproof\n  Hence m = m.\n"
+        load(page, source)
+        show(page, "document")
+        lines = ty.editor_state(page, "document")["lines"]
+        shown = [line.strip() for line in lines if line.strip()]
+        written = [line.strip() for line in source.splitlines() if line.strip()]
+        assert shown == written, f"{said!r}: the page has {shown}"
+        at = next(i for i, line in enumerate(lines) if line.strip() == said.splitlines()[-1].strip())
+        ty.put_cursor(page, "document", at)
+        page.keyboard.press("End")
+        page.keyboard.type(" x")
+        settle(page)
+        now, want = ty.source_of(page).rstrip(), source.replace(said + "\nproof", said + " x\nproof").rstrip()
+        assert now == want, f"{said!r}: typing on made {now!r}"
+        print(f"[PASS] half typed: {said!r}")
+
+
 CHECKS = {
+    "half typed": check_half_typed,
     "declarations": check_declarations,
     "consumers": check_consumers,
     "spaces in a text": check_spaces,
