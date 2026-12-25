@@ -25,3 +25,6 @@ __pycache__/
 
 # Jobs and the timing log of scripts/dev
 .dev/
+
+# Left behind when the tests of the Lean server are stopped
+.lean-test-*

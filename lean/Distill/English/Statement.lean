@@ -335,6 +335,10 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
       let xs := d.names
       if let some c := d.structure? then
         for x in xs do
+          -- `Int` would be another set here, and "an integer" the same as before.
+          let isKind ← (← resolveGlobalName x.getId).anyM fun (c, _) => do
+            return ((← getEnv).find? c).any fun info => info.type.getForallBody.isSort && !info.type.getForallBody.isProp
+          if isKind then throwErrorAt x "'{x.getId}' is a kind of object already, so it cannot be any set here. Use a letter"
           unless before.contains x.getId do binders := binders.push (← `(bracketedBinder| ($x : Type _)))
           for operation in operationsOf env c do
             let known := binders
@@ -644,6 +648,39 @@ private def signedStatement (preface : Preface) (lines : Array Syntax) :
   let (binders, claim) ← lowerStatementLines lines
   preface.sign binders claim
 
+/-- "Let P be a poset. Suppose that P is a spot." can give `P` two relations `≤`, and Lean takes the last one from there on. For a reader
+there is one, so somebody has to say how they belong together. The same is wrong for a statement that Distill writes. -/
+private def twoMeanings? (type : Expr) : MetaM (Option MessageData) := forallTelescope type fun xs _ => do
+  let env ← getEnv
+  let structures ← xs.filterM fun x => return (← isClass? (← inferType x)).isSome
+  for x in structures, i in [0:structures.size] do
+    let t ← inferType x
+    let some set := t.getAppArgs.back? | continue
+    unless set.isFVar do continue
+    for y in structures.extract (i + 1) structures.size do
+      let u ← inferType y
+      unless u.getAppArgs.back? == some set do continue
+      let from? (cls : Name) (z : Expr) : MetaM (Option Expr) := do
+        let others := structures.filter (· != z)
+        withTheReader Meta.Context (fun c => { c with localInstances := c.localInstances.filter fun i => !others.contains i.fvar }) do
+          try return (← trySynthInstance (← mkAppM cls #[set])).toOption catch _ => return none
+      -- Everything that is one operation, with a usual symbol or as a part of what these are made of
+      let parts ← [t, u].flatMapM fun t => match t.getAppFn.constName? with
+        | some cls => return (← getAllParentStructures cls).toList.filter fun c => (onlyField? env c).isSome
+        | none => pure []
+      let more := [``Union, ``Inter, ``SDiff, ``HasSubset, ``HasSSubset, ``Append, ``Mod, ``Max, ``Min, ``HasEquiv, ``Complement, ``AndOp, ``OrOp, ``XorOp]
+      for cls in (symbolClasses.map (·.1) ++ more ++ parts).eraseDups do
+        let (some a, some b) := (← from? cls x, ← from? cls y) | continue
+        unless ← isDefEq a b do
+          let symbol := (symbolClasses.find? (·.1 == cls)).elim "an operation" fun (_, symbol, _) => s!"'{symbol}'"
+          return some <| ← addMessageContextFull m!"'{set}' has two meanings of {symbol} here, one as {← inWords' t} and one as {← inWords' u}. For a reader \
+            it is one. Use something that is both, or give one of them another set"
+  return none
+where inWords' (t : Expr) : MetaM String := do
+  match ← conceptOf? t [.ofType] with
+  | some said => return (withArticle said.one).source
+  | none => return s!"'{← ppExprClean t}'"
+
 /-- What the command `stx` states, which is a theorem, a lemma or an example in English. It must have `modifiers`. -/
 def typeOfStatement (modifiers : WrittenModifiers) (stx : Syntax) : CommandElabM Expr := do
   let (preface, inner) := if stx.isOfKind ``distillModified then (Preface.read stx, stx[stx.getNumArgs - 1]) else ({}, stx)
@@ -653,7 +690,9 @@ def typeOfStatement (modifiers : WrittenModifiers) (stx : Syntax) : CommandElabM
     | ``distillExampleCmd => pure inner[2]
     | _ => throwUnsupportedSyntax
   let (binders, claim) ← signedStatement preface lines.getArgs
-  typeOfBinders binders claim
+  let type ← typeOfBinders binders claim
+  if let some message ← liftTermElabM (twoMeanings? type) then throwErrorAt stx message
+  return type
 
 /-- Build a `Lean.Parser.Term.byTactic` node carrying `proofKw`'s source info so downstream
 extraction and incremental tactic snapshots see the exact `proof` keyword position. -/
@@ -883,36 +922,12 @@ private def checkNames (statement : Syntax) (type : Expr) : CommandElabM Unit :=
   let place := (statement.getArgs.reverse.find? mentions).getD statement
   logErrorAt place m!"'{x}' stands for two things in this statement. Give one of them another name"
 
-/-- "Let P be a poset. Suppose that P is a spot." gives `P` two relations `≤`, and Lean takes the last one from there on. For a reader
-there is one, so somebody has to say how they belong together. -/
 private def checkSymbols (statement : Syntax) (type : Expr) : CommandElabM Unit := do
-  let twice? ← runTermElabM fun _ => forallTelescope type fun xs _ => do
-    let structures ← xs.filterM fun x => return (← isClass? (← inferType x)).isSome
-    for x in structures, i in [0:structures.size] do
-      let t ← inferType x
-      let some set := t.getAppArgs.back? | continue
-      unless set.isFVar do continue
-      for y in structures.extract (i + 1) structures.size do
-        let u ← inferType y
-        unless u.getAppArgs.back? == some set do continue
-        let from? (cls : Name) (z : Expr) : MetaM (Option Expr) := do
-          let others := structures.filter (· != z)
-          withTheReader Meta.Context (fun c => { c with localInstances := c.localInstances.filter fun i => !others.contains i.fvar }) do
-            try return (← trySynthInstance (← mkAppM cls #[set])).toOption catch _ => return none
-        for (cls, symbol, _) in symbolClasses do
-          let (some a, some b) := (← from? cls x, ← from? cls y) | continue
-          unless ← isDefEq a b do return some (symbol, ← inWords' t, ← inWords' u, ← ppExpr set)
-    return none
-  let some (symbol, one, other, set) := twice? | return
-  logErrorAt (statement.getArgs.back?.getD statement) m!"'{set}' has two meanings of '{symbol}' here, one as {one} and one as {other}. For a reader \
-    it is one. Use something that is both, or give one of them another set"
-where inWords' (t : Expr) : MetaM String := do
-  match ← conceptOf? t [.ofType] with
-  | some said => return (withArticle said.one).source
-  | none => return s!"'{← ppExprClean t}'"
+  if let some message ← liftTermElabM (twoMeanings? type) then
+    logErrorAt (statement.getArgs.back?.getD statement) message
 
 /-- The messages so far, each once. A sentence is read several times, and says what is wrong with it each time. -/
-private def saidOnce : CommandElabM MessageLog := do
+def saidOnce : CommandElabM MessageLog := do
   let mut seen : Array (Position × String) := #[]
   let mut log : MessageLog := {}
   for m in (← get).messages.toList do
@@ -963,7 +978,7 @@ private def elabDistillTheoremLike
     checkNames stx[3] info.type
     checkSymbols stx[3] info.type
     runTermElabM fun _ => askForNumbers stx[3] binders concl info.type
-  liftCoreM (registerName fullName title (some kind))
+  if (← getEnv).contains fullName then liftCoreM (registerName fullName title (some kind))
 
 /-- Command elaborator for `distill theorem <title> ... proof ...`. -/
 @[command_elab distillTheoremCmd, incremental]

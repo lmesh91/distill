@@ -1,3 +1,4 @@
+import Distill.Core.Determined
 import Distill.Core.Operations
 import Distill.Informalize.Members
 import Distill.Informalize.Groups
@@ -28,9 +29,6 @@ structure TextbookText where
 def TextbookText.signature (t : TextbookText) : String :=
   String.join (t.before.toList.map (" " ++ ·)) ++ if t.names.isEmpty then "" else s!" \{{" ".intercalate t.names.toList}}"
 
-private def titleOf (env : Environment) (name : Name) : String :=
-  ((findByDecl? env name).map (·.phrase)).getD (wordsOfName name)
-
 private def articleFor (words : String) : String := (indefiniteArticle words).capitalize
 
 /-- "binary operation" and `+` for `Add K`, and "element" and `0` for `Zero K`. -/
@@ -52,18 +50,28 @@ private def plain (s : String) : Phrase := s
 
 private def list (items : List String) : String := (listPhrases (items.map plain)).source
 
+/-- "there exist x, y ∈ K such that x ≠ y", for elements of the set that the definition is about -/
+private partial def sayExists? (claim : Expr) (names : Array Phrase := #[]) (set? : Option Expr := none) : MetaM (Option Phrase) := do
+  if let (``Exists, #[K, .lam x _ body _]) := claim.consumeMData.getAppFnArgs then
+    if K.isFVar && (← inferType K).isSort && set?.all (· == K) then
+      return ← withLocalDeclD x.eraseMacroScopes K fun a => do sayExists? (body.instantiate1 a) (names.push (← formulaPhrase a)) K
+  let some K := set? | return none
+  let xs := names.toList.map (·.source) |> ", ".intercalate
+  return say "there {exist} {xs} such that {claim}" [("exist", if names.size == 1 then "exists" else "exist"),
+    ("xs", mathPhrase s!"{xs} ∈ {(← formulaPhrase K).source}"), ("claim", ← sayProp claim)]
+
 /-- "If P and Q, then R" for `P → Q → R` -/
 private partial def sayLaw (claim : Expr) (premises : Array Phrase) : MetaM Phrase := do
   if claim.isArrow then if ← isProp claim.bindingDomain! then
     return ← sayLaw claim.bindingBody! (premises.push (← sayProp claim.bindingDomain!))
-  let said ← sayProp claim
+  let said ← (← sayExists? claim).getDM (sayProp claim)
   if premises.isEmpty then return said.capitalize
   return say "If {premises}, then {claim}" [("premises", listPhrases premises.toList), ("claim", said)]
 
 /-- What is said of `0` and `1` in a definition is about the elements that it gives. So `(0 : K) ≠ 1` is "0 ≠ 1" there. The text is
 read again, and that way too. -/
 private def aboutGiven (set : String) (elements : Array String) (p : Phrase) : Phrase :=
-  let source (s : String) := elements.foldl (init := s) fun s n => s.replace s!"({n} : {set})" n
+  let source (s : String) := elements.foldl (init := s) fun s n => (s.replace s!"({n} : {set})" n).replace s!"({n}⁻¹ : {set})" s!"{n}⁻¹"
   let picture (s : String) := ["\\neq", "="].foldl (init := s) fun s r => s.replace s!"\\mathrel\{{r}_\{{set}}}" r
   let parts (text : RichText) : RichText := text.map fun
     | .math s latex? => .math (source s) (latex?.map picture)
@@ -112,7 +120,7 @@ private def saySet? (ind : InductiveVal) (operations? : Option OperationClass) :
         else return none
       if given.isEmpty || laws.isEmpty then return none
       let set := toString (← K.fvarId!.getUserName)
-      let title := titleOf env ind.name
+      let some title := wordsFor? env ind.name | return none
       -- `0 ≠ 1` as the first law is "distinct elements 0 and 1".
       let numeral? (e : Expr) : Option String := do
         let (``OfNat.ofNat, #[_, .lit (.natVal n), _]) := e.getAppFnArgs | none
@@ -186,7 +194,7 @@ private def sayIs? (ind : InductiveVal) : MetaM (Option TextbookText) := do
         for a in names do unless letters.contains a do letters := letters.push a
         laws := laws.push (f, names, type)
       let set := toString (← K.fvarId!.getUserName)
-      let title := titleOf env ind.name
+      let some title := wordsFor? env ind.name | return none
       let others := nouns.toList.drop 1 |>.map fun said => withArticle said.one
       let also : Phrase := if others.isEmpty then "" else " that is also " ++ listPhrases others
       let withGiven : Phrase := if given.isEmpty then "" else " with " ++ listPhrases ((sayGiven given).map plain)
@@ -201,6 +209,60 @@ private def sayIs? (ind : InductiveVal) : MetaM (Option TextbookText) := do
           | n :: rest => withLocalDeclD n K fun a => inside rest (type.bindingBody!.instantiate1 a)
         return ("  ", say "- {claim}." [("claim", ← inside names.toList type)])
       return some { title, lines := #[("  ", start ++ " such that" ++ forAll ++ ":")] ++ said, names := laws.map (toString ·.1) }
+
+/-- A definition by everything that a class has, wherever it has it from, and the names of what follows from that. "A group is a set G with a
+binary operation *, an element 1, and a unary operation ⁻¹ such that …" for Mathlib's `Group`, which extends `DivInvMonoid`, which extends
+others that no reader has heard of. The text does not make the same declaration, so somebody has to see that it says the same: `describes`
+in `English/Textbook.lean`. -/
+def sayInFull? (name : Name) : MetaM (Option (TextbookText × Array Name)) := do
+  let env ← getEnv
+  let some (.inductInfo ind) := env.find? name | return none
+  unless isClass env name && isStructure env name && ind.numParams == 1 do return none
+  forallBoundedTelescope ind.type (some 1) fun params result => do
+    let #[K] := params | return none
+    unless (← inferType K).isSort && !result.isProp && (← K.fvarId!.getBinderInfo).isExplicit do return none
+    withLocalDecl `inst .instImplicit (← mkAppM name #[K]) fun self => do
+      let { said, computed } ← determinedBy (← partsOf self)
+      let mut given : Array (String × Array String) := #[]
+      for f in said.filter (!·.isLaw) do
+        -- Something that is written with a symbol
+        let some (kind, symbol) ← symbolClasses.findSomeM? fun (cls, _) => do
+            let some cls ← (try some <$> mkAppM cls #[K] catch _ => pure none) | return none
+            let some inst ← synthInstance? cls | return none
+            let some field := onlyField? env cls.getAppFn.constName! | return none
+            unless ← withReducibleAndInstances (isDefEq (← mkProjection inst field) f.value) do return none
+            symbolOf? cls inst K
+          | return none
+        given := match given.findIdx? (·.1 == kind) with
+          | some i => given.modify i fun (kind, symbols) => (kind, symbols.push symbol)
+          | none => given.push (kind, #[symbol])
+      -- "with binary operations + and *, elements 0 and 1, and a unary operation -"
+      let order := ["binary operation", "relation", "element", "unary operation"]
+      given := (given.qsort fun a b => (order.idxOf a.1) < (order.idxOf b.1)).map fun (kind, symbols) =>
+        (kind, if kind == "element" then symbols.qsort (· < ·) else if symbols.contains "+" then #["+"] ++ symbols.filter (· != "+") else symbols)
+      let laws := said.filter (·.isLaw)
+      if given.isEmpty || laws.isEmpty then return none
+      let set := toString (← K.fvarId!.getUserName)
+      let elements := given.flatMap fun (kind, symbols) => if kind == "element" then symbols else #[]
+      let mut letters : Array Name := #[]
+      let mut lines := #[]
+      for law in laws do
+        let mut names := #[]
+        let mut type := law.type
+        while type.isForall && type.bindingDomain! == K && type.bindingInfo!.isExplicit do
+          names := names.push type.bindingName!.eraseMacroScopes
+          type := type.bindingBody!
+        for a in names do unless letters.contains a do letters := letters.push a
+        let rec inside (names : List Name) (type : Expr) : MetaM Phrase := match names with
+          | [] => sayLaw type #[]
+          | n :: rest => withLocalDeclD n K fun a => inside rest (type.bindingBody!.instantiate1 a)
+        lines := lines.push (("  ", say "- {claim}." [("claim", aboutGiven set elements (← inside names.toList law.type))]) : String × Phrase)
+      let some title := wordsFor? env name | return none
+      let forAll : Phrase := if letters.isEmpty then "" else
+        " for all " ++ mathPhrase s!"{", ".intercalate (letters.toList.map toString)} ∈ {set}"
+      let first := say "{A} {title} is a set {set} with {things} such that{forAll}:" [("A", articleFor title), ("title", title), ("set", mathPhrase set),
+        ("things", listPhrases ((sayGiven given).map plain)), ("forAll", forAll)]
+      return some ({ title, lines := #[("  ", first)] ++ lines }, (computed.filter (!·.isLaw)).map (·.name))
 
 /-- "An interval consists of integers a and b such that a ≤ b." -/
 private def sayRecord? (ind : InductiveVal) : MetaM (Option TextbookText) := do
@@ -224,7 +286,7 @@ private def sayRecord? (ind : InductiveVal) : MetaM (Option TextbookText) := do
         let some noun ← typeNoun? type | return none
         let phrase : Phrase := noun.many ++ " " ++ listPhrases (names.toList.map mathPhrase)
         return some phrase).mapM id | return none
-    let title := titleOf env ind.name
+    let some title := wordsFor? env ind.name | return none
     let start := say "{A} {title} consists of {objects}" [("A", articleFor title), ("title", title), ("objects", listPhrases objects.toList)]
     let lines ← match laws with
       | #[] => pure #[("  ", start ++ ".")]
@@ -237,7 +299,7 @@ private def sayRecord? (ind : InductiveVal) : MetaM (Option TextbookText) := do
 private def sayRules? (ind : InductiveVal) : MetaM (Option TextbookText) := do
   let env ← getEnv
   unless ind.numParams == 0 && ind.numIndices == 0 && ind.type == .sort 1 do return none
-  let one := titleOf env ind.name
+  let some one := wordsFor? env ind.name | return none
   let many := pluralize one
   let mut lines : Array (String × Phrase) := #[("  ", (s!"The {many} are defined inductively by the following rules:" : Phrase))]
   for c in ind.ctors do

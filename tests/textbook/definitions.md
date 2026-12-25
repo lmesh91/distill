@@ -33,9 +33,9 @@ Distributivity.
 - a · (b + c) = a · b + a · c.
 
 ```lean
-example [Field K] : (0 : K) ≠ 1 := Field.distinct
-example [Field K] (a b c : K) : a * (b + c) = a * b + a * c := Field.distributivity1 a b c
-example [Field K] (a : K) (h : a ≠ 0) : ∃ x, a * x = 1 := Field.multiplication4 a h
+example [Field K] : (0 : K) ≠ 1 := Field.fieldDistinct
+example [Field K] (a b c : K) : a * (b + c) = a * b + a * c := Field.fieldDistributivity1 a b c
+example [Field K] (a : K) (h : a ≠ 0) : ∃ x, a * x = 1 := Field.fieldMultiplication4 a h
 ```
 
 ```distill
@@ -64,8 +64,8 @@ A group is a set G with a binary operation ·, an element 1 and a unary operatio
 - a · a⁻¹ = 1 and a⁻¹ · a = 1.
 
 ```lean
-example [Group G] (a : G) : a * a⁻¹ = 1 := (Group.law3 a).1
-example [Group G] (a b c : G) : (a * b) * c = a * (b * c) := Group.law1 a b c
+example [Group G] (a : G) : a * a⁻¹ = 1 := (Group.groupLaw3 a).1
+example [Group G] (a b c : G) : (a * b) * c = a * (b * c) := Group.groupLaw1 a b c
 ```
 
 ```distill
@@ -150,7 +150,7 @@ A partially ordered set is a set P with a relation ≤ such that for all a, b, c
 - If a ≤ b and b ≤ c, then a ≤ c.
 
 ```lean
-example [PartiallyOrderedSet P] (a b : P) (h : a ≤ b) (k : b ≤ a) : a = b := PartiallyOrderedSet.law2 a b h k
+example [PartiallyOrderedSet P] (a b : P) (h : a ≤ b) (k : b ≤ a) : a = b := PartiallyOrderedSet.partiallyOrderedSetLaw2 a b h k
 ```
 
 ```distill

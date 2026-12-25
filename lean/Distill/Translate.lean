@@ -235,8 +235,14 @@ def resolveAtomInTrees (trees : Array InfoTree) (params : ResolveAtomParams) : I
     { kind := params.kind, title := params.title, leanName? := some params.leanName }
   let some ctx := trees.reverse.findSome? commandContext? | return unknown
   let name := params.leanName.toName
-  try ctx.runMetaM {} do
-    let explanation ← explain params.kind params.title name
+  try
+   let explanation ← ctx.runMetaM {} (explain params.kind params.title name)
+   -- A class of a library, with all that it has from others
+   if explanation.meaning?.isNone && isClass ctx.env name then
+     if let some (said, _) ← sayAgainInFull? ctx name then
+       let lines := said.lines.toList.map (·.2.text)
+       return { explanation with meaning? := some (Array.flatten (lines.intersperse #[.text "\n"]).toArray) }
+   ctx.runMetaM {} do
     -- What a theorem says, unless its author has said it better.
     let some (.thmInfo info) := (← getEnv).find? name | return explanation
     if explanation.doc?.isSome then return explanation

@@ -95,21 +95,21 @@ private def oneElement (distinct : String) : String := s!"@[instance_reducible] 
   toMul := ⟨fun _ _ => ()⟩
   toZero := ⟨()⟩
   toOne := ⟨()⟩
-{distinct}  addition1 := by intros; rfl
-  addition2 := by intros; rfl
-  addition3 := by intros; rfl
-  addition4 := by intro; exact ⟨(), rfl⟩
-  multiplication1 := by intros; rfl
-  multiplication2 := by intros; rfl
-  multiplication3 := by intros; rfl
-  multiplication4 := by intros; exact ⟨(), rfl⟩
-  distributivity1 := by intros; rfl
+{distinct}  fieldAddition1 := by intros; rfl
+  fieldAddition2 := by intros; rfl
+  fieldAddition3 := by intros; rfl
+  fieldAddition4 := by intro; exact ⟨(), rfl⟩
+  fieldMultiplication1 := by intros; rfl
+  fieldMultiplication2 := by intros; rfl
+  fieldMultiplication3 := by intros; rfl
+  fieldMultiplication4 := by intros; exact ⟨(), rfl⟩
+  fieldDistributivity1 := by intros; rfl
 "
 
 run_cmd do
   let mut wrong := #[]
-  for (elements, first, law) in [("distinct elements", "", "distinct"), ("elements", "  - (0 : K) ≠ 1.\n", "law1"),
-      ("elements", "  - 0 ≠ 1.\n", "law1"), ("elements", "  - 1 ≠ 0.\n", "law1"), ("elements", "  - ¬ (0 = 1).\n", "law1")] do
+  for (elements, first, law) in [("distinct elements", "", "fieldDistinct"), ("elements", "  - (0 : K) ≠ 1.\n", "fieldLaw1"),
+      ("elements", "  - 0 ≠ 1.\n", "fieldLaw1"), ("elements", "  - 1 ≠ 0.\n", "fieldLaw1"), ("elements", "  - ¬ (0 = 1).\n", "fieldLaw1")] do
     let source := field elements first
     let distinct := if has first "1 ≠ 0" then "1 ≠ (0 : K)" else "(0 : K) ≠ 1"
     let problems ← problemsOf (source ++ s!"example [Field K] : {distinct} := Field.{law}\n")
@@ -136,7 +136,7 @@ private def places : List (String × String × String) := [
   We define it n to mean that CLAIM.", "example : it 0 = (CLAIM) := rfl"),
   ("a law of a set", "distill def thing
   A thing is a set K with an element 0 such that:
-  - CLAIM.", "example [Thing K] : CLAIM := Thing.law1 K"),
+  - CLAIM.", "example [Thing K] : CLAIM := Thing.thingLaw1 K"),
   ("a condition", "distill def thing
   A thing consists of an integer x such that CLAIM.", "example (i : Thing) : CLAIM := i.law"),
   ("one of several conditions", "distill def thing
@@ -212,7 +212,7 @@ private def fromLean : List (String × String) := [
   - (a + b) + c = a + (b + c).
   - a + b = b + a.
   - a + 0 = a.
-  - There exists b such that a + b = 0."),
+  - There exists b ∈ R such that a + b = 0."),
   ("class OrderedSet (P : Type u) extends LE P where
   refl : ∀ a : P, a ≤ a
   trans : ∀ a b c : P, a ≤ b → b ≤ c → a ≤ c",

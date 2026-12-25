@@ -29,7 +29,7 @@ def asserted (place : Syntax) (P : Term) : Term :=
 private def has (cls : Name) (K : Expr) : MetaM Bool := do
   try return (← trySynthInstance (← mkAppM cls #[K])) matches .some _ catch _ => return false
 
-/-- The sets in context that a numeral could be about: `R` after "Let R be a ring". -/
+/-- The sets in context that a numeral could be about: `R` after "Let R be a ring", or inside "for every ring R". -/
 private def carriers : MetaM (Array Expr) := do
   let mut found := #[]
   for d in ← getLCtx do
@@ -41,21 +41,36 @@ private def carriers : MetaM (Array Expr) := do
     if ← symbolClasses.anyM (has ·.1 d.toExpr) then found := found.push d.toExpr
   return found
 
-/-- Kinds of objects that the author has defined and that have all of these `numbers`, such as the natural numbers of a first chapter -/
-private def ownNumbers (numbers : Array Nat) : MetaM (Array Expr) := do
+/-- Kinds of objects that the author has defined and that have numerals, such as the natural numbers of a first chapter -/
+private def ownNumbers : MetaM (Array Expr) := do
   let env ← getEnv
+  let u ← mkFreshLevelMVar
+  let α ← mkFreshExprMVar (mkSort (.succ u))
+  let n ← mkFreshExprMVar (mkConst ``Nat)
   let mut found : Array Expr := #[]
-  for n in numbers, i in [0:numbers.size] do
-    let u ← mkFreshLevelMVar
-    let α ← mkFreshExprMVar (mkSort (.succ u))
-    let mut these := #[]
-    for inst in (← SynthInstance.getInstances (mkApp2 (mkConst ``OfNat [u]) α (mkRawNatLit n))).map (·.val) do
-      let some name := inst.getAppFn.constName? | continue
-      if isOfLibrary env name then continue
-      let .app (.app (.const ``OfNat _) type) _ ← inferType inst | continue
-      if type.isConst && !these.contains type then these := these.push type
-    found := if i == 0 then these else found.filter these.contains
+  for inst in (← SynthInstance.getInstances (mkApp2 (mkConst ``OfNat [u]) α n)).map (·.val) do
+    let some name := inst.getAppFn.constName? | continue
+    if isOfLibrary env name then continue
+    let .app (.app (.const ``OfNat _) type) _ ← inferType inst | continue
+    if type.isConst && !found.contains type then found := found.push type
   return found
+
+/-- Something that a numeral could be about, where the numeral is. -/
+private structure Candidate where
+  /-- How the author writes it. -/
+  name : String
+  /-- A set that is known outside of the claim, or a kind of objects. Otherwise it is found by its name, if it has one. -/
+  outside? : Option Expr
+  name? : Option Name
+  /-- Whether the numeral is an element of it. -/
+  hasIt : Bool
+  deriving Inhabited
+
+/-- A numeral for which Lean would choose a kind of number by itself -/
+private structure Undecided where
+  place : Syntax
+  candidates : Array Candidate
+  deriving Inhabited
 
 private partial def literalsIn (stx : Syntax) : Array Syntax :=
   if stx.isOfKind numLitKind || stx.isOfKind scientificLitKind then #[stx] else stx.getArgs.flatMap literalsIn
@@ -64,41 +79,58 @@ private partial def literalsIn (stx : Syntax) : Array Syntax :=
 private partial def exponentsIn (stx : Syntax) : Array Syntax :=
   (if stx.isOfKind `«term_^_» then literalsIn stx[2] else #[]) ++ stx.getArgs.flatMap exponentsIn
 
-/-- The numerals in `stx` for which Lean would choose a kind of number by itself, and whether it can be told at all.
+/-- The numerals in `stx` for which Lean would choose a kind of number by itself. Nothing if it cannot be told.
 
 This does not look at what has been elaborated, since then it has been chosen: "if P, then Q" and "either P or Q" have to be finished before
 the sentence around them. So the claim is read once with `SomeNumber` in the place of every such choice. Whatever has that type then was
-not determined by anything that the author wrote. -/
-private def undecidedIn (stx : Syntax) : TermElabM (Option (Array Syntax)) := do
+not determined by anything that the author wrote.
+
+What a numeral could be about is decided where it is. In "for every ring R, 1 + 1 ≠ 0", there is no `R` around the sentence. -/
+private def undecidedIn (stx : Syntax) (type? : Option Expr) (own : Array Expr) : TermElabM (Option (Array Undecided)) := do
   let exponents := (exponentsIn stx).filterMap (·.getRange?)
   let literals := (literalsIn stx).filter fun s => s.getRange?.any (!exponents.contains ·)
   if literals.isEmpty then return some #[]
+  let outside ← getLCtx
   let saved ← saveState
   try withSomeNumber do
     Core.resetMessageLog
     discard getResetInfoTrees
     withEnableInfoTree true <| Elab.withSaveInfoContext <| Term.withoutErrToSorry do
-      discard <| Term.elabTermEnsuringType stx (mkSort .zero)
+      discard <| Term.elabTermEnsuringType stx type?
       Term.synthesizeSyntheticMVarsNoPostponing
     if (← Core.getMessageLog).hasErrors then return none
     let state := (← getInfoState).substituteLazy.get
-    let mut chosen : Std.HashSet String.Pos.Raw := {}
+    let mut found : Array Undecided := #[]
     for tree in state.trees do
-      let found ← tree.foldInfoM (init := #[]) fun ctx info found => pure (found.push (ctx, info))
-      for (_, info) in found do
+      let infos ← tree.foldInfoM (init := #[]) fun _ info found => pure (found.push info)
+      for info in infos do
         let .ofTermInfo info := info | continue
-        unless literals.any (·.getRange? == info.stx.getRange?) do continue
-        let isSome ← try withLCtx info.lctx #[] do return (← instantiateMVars (← inferType info.expr)).isConstOf ``SomeNumber
-          catch _ => pure false
-        if isSome then if let some r := info.stx.getRange? then chosen := chosen.insert r.start
-    return some (literals.filter fun s => s.getRange?.any (chosen.contains ·.start))
+        let some place := literals.find? (·.getRange? == info.stx.getRange?) | continue
+        let candidatesHere : TermElabM (Option (Array Candidate)) := withLCtx info.lctx #[] do
+            unless (← instantiateMVars (← inferType info.expr)).isConstOf ``SomeNumber do return none
+            let given ← info.lctx.decls.toArray.filterMap id |>.filterMapM fun d => do
+              return (← isClass? (← instantiateMVars d.type)).map fun cls => ({ className := cls, fvar := d.toExpr } : LocalInstance)
+            withTheReader Meta.Context ({ · with localInstances := given }) do
+              some <$> ((← carriers) ++ own).mapM fun K => do
+                let hasIt ← match place.isNatLit? with
+                  | some n => pure ((← trySynthInstance (← mkAppM ``OfNat #[K, mkRawNatLit n])) matches .some _)
+                  | none => pure false
+                let name? ← K.fvarId?.mapM (·.getUserName)
+                return { name := toString (← ppExpr K), hasIt, name? := name?.filter (!·.hasMacroScopes)
+                         outside? := if K.fvarId?.all outside.contains then some K else none : Candidate }
+        let candidates? ← candidatesHere
+        let some candidates := candidates? | continue
+        -- The same place can be read several times.
+        found := match found.findIdx? (·.place.getRange? == place.getRange?) with
+          | some i => found.modify i fun u => { u with candidates := u.candidates ++ candidates.filter fun c => !u.candidates.any (·.name == c.name) }
+          | none => found.push { place, candidates }
+    return some found
   catch _ => return none
   finally saved.restore
 
-private def ask (place : Syntax) (sets : Array Expr) (reason : String := "") : TermElabM α := do
+private def ask (place : Syntax) (names : Array String) (reason : String := "") : TermElabM α := do
   let number := (place.reprint.getD "").trimAscii.toString
-  let names := " or ".intercalate (← sets.toList.mapM fun K => return s!"'{← ppExpr K}'")
-  let about := if sets.isEmpty then "" else s!" It could be about {names}{reason}."
+  let about := if names.isEmpty then "" else s!" It could be about {" or ".intercalate (names.toList.map fun K => s!"'{K}'")}{reason}."
   throwErrorAt place "this does not say which number '{number}' is.{about} If it is a natural number, write '({number} : Nat)'"
 
 /-- For definitions: nobody reads "2 + 2 ≠ 2" as a law about natural numbers, if the definition is about something else. -/
@@ -110,6 +142,7 @@ private def lacking (claim : Syntax) : TermElabM (Array (Expr × String × Strin
   let sets ← (← getLCtx).decls.toArray.filterMap id |>.filterMapM fun d => do
     let type ← instantiateMVars d.type
     return if !d.isImplementationDetail && type.isSort && !type.isProp then some d.toExpr else none
+  let sets := sets ++ (← ownNumbers)
   let numbers := ((literalsIn claim).filterMap (·.isNatLit?)).toList.eraseDups.filter (· > 1)
   let mut absent : Array (Expr × Expr × String × String) := #[]
   for K in sets do
@@ -130,37 +163,52 @@ private def lacking (claim : Syntax) : TermElabM (Array (Expr × String × Strin
   let saved ← saveState
   try withEnableInfoTree false (go missing.toList #[]) catch _ => return #[] finally saved.restore
 
-/-- `stx` with the kind of number that a reader takes each numeral for, where Lean would choose. With `always`, there has to be one that a
-reader takes it for. Without, Lean's choice is as good as any if the sentence is about numbers only. -/
-private def withNumbers (stx : Syntax) (always : Bool) : TermElabM Syntax := do
+/-- `stx` with the kind of number that a reader takes each numeral for, where Lean would choose, and these numerals. With `always`, there has
+to be one that a reader takes it for. Without, Lean's choice is as good as any if there is nothing else that the numeral could be about.
+`type?` is the type of `stx`, if it is known. -/
+private def withNumbers (stx : Syntax) (type? : Option Expr) (always : Bool) : TermElabM (Syntax × Array Undecided) := do
   let literals := literalsIn stx
-  if literals.isEmpty then return stx
-  let numbers := (literals.filterMap (·.isNatLit?)).toList.eraseDups.toArray
+  if literals.isEmpty then return (stx, #[])
   let sets ← carriers
-  let own ← ownNumbers numbers
-  if sets.isEmpty && own.isEmpty && !always then return stx
-  let some undecided ← undecidedIn stx
+  let own ← ownNumbers
+  -- A set can be introduced in the sentence itself.
+  let introduces := stx.find? (·.isOfKind ``Parser.Term.instBinder)
+  if sets.isEmpty && own.isEmpty && introduces.isNone && !always then return (stx, #[])
+  let some undecided ← undecidedIn stx type? own
     -- Lean may choose well, but nobody can tell.
-    | if always || literals.any (·.isNatLit?.isNone) || !(← lacking stx).isEmpty then return stx else ask literals[0]! (sets ++ own)
-  if undecided.isEmpty then return stx
-  let K ← match sets ++ own with
-    | #[K] => pure K
-    | several => ask undecided[0]! several
-  for l in undecided do
-    let some n := l.isNatLit? | ask l #[K]
-    unless (← trySynthInstance (← mkAppM ``OfNat #[K, mkRawNatLit n])) matches .some _ do ask l #[K] s!", which has no element that is called {n}"
-  let type ← Term.exprToSyntax K
-  let places := undecided.filterMap (·.getRange?)
-  stx.replaceM fun s => do
-    unless s.isOfKind numLitKind && s.getRange?.any places.contains do return none
+    | if always || literals.any (·.isNatLit?.isNone) || (type?.isSome && !(← lacking stx).isEmpty) then return (stx, #[]) else
+        ask literals[0]! (← (sets ++ own).mapM fun K => return toString (← ppExpr K))
+  let mut types : Array (Syntax.Range × Term) := #[]
+  for { place, candidates } in undecided do
+    match candidates.filter (·.hasIt) with
+    | #[K] =>
+      let some r := place.getRange? | ask place #[K.name]
+      -- What was made while the claim was read on trial is gone.
+      match K.outside?, K.name? with
+      | some K, _ => types := types.push (r, ← Term.exprToSyntax K)
+      | none, some name => types := types.push (r, mkIdent name)
+      | none, none => ask place #[K.name]
+    | #[] =>
+      -- In "if 1 + 1 ≠ 0, then P for every ring R", a reader takes the numerals for elements of `R`, and `R` is not there yet.
+      if candidates.isEmpty && !always && !introduces.isSome then continue
+      ask place (candidates.map (·.name)) <| match candidates, place.isNatLit? with
+        | #[_], some n => s!", which has no element that is called {n}" | _, _ => ""
+    | several => ask place (several.map (·.name))
+  let chosen := types
+  let claim ← stx.replaceM fun s => do
+    unless s.isOfKind numLitKind do return none
+    let some r := s.getRange? | return none
+    let some (_, type) := chosen.find? (·.1 == r) | return none
     return some (← `(($(⟨s⟩) : $type))).raw
+  return (claim, undecided.filter fun u => chosen.any fun (r, _) => u.place.getRange? == some r)
 
 /-- Whether Lean is still looking for an operation on a set that has none. -/
 private def looksForOperation : TermElabM Bool := do
   (← getThe Term.State).pendingMVars.anyM fun m => do
     let type ← instantiateMVars (← m.getType)
     let some K := type.getAppArgs[0]? | return false
-    return type.isApp && K.isFVar && (← inferType K).isSort
+    let env ← getEnv
+    return type.isApp && (← inferType K).isSort && (K.isFVar || K.constName?.any fun c => !isOfLibrary env c)
 
 private def placeOf (m : Message) : TermElabM Syntax := do
   let map ← getFileMap
@@ -168,11 +216,14 @@ private def placeOf (m : Message) : TermElabM Syntax := do
   return .atom (.synthetic start (m.endPos.elim start map.ofPosition) (canonical := true)) ""
 
 @[term_elab assertionTerm] def elabAssertion : Term.TermElab := fun stx _ => do
-  let claim ← withNumbers stx[0] (distill.sayNumbers.get (← getOptions))
+  let (claim, chosen) ← withNumbers stx[0] (mkSort .zero) (distill.sayNumbers.get (← getOptions))
   let checkOperations : TermElabM Unit := do
     let missing ← lacking claim
     let some (K, _) := missing[0]? | return
     let symbols := (missing.filter (·.1 == K)).map (·.2)
+    -- Then it may be that the numerals are not about this set after all.
+    if let some u := chosen[0]? then if !distill.sayNumbers.get (← getOptions) then
+      ask u.place #[toString (← ppExpr K)] s!", which has no {" and no ".intercalate (symbols.toList.map fun (s, _) => s!"'{s}'")}"
     let hint := if distill.sayNumbers.get (← getOptions) then
       s!". Say in the first sentence of the definition that it is a set with {" and ".intercalate (symbols.toList.map fun (s, kind) => s!"{kind} {s}")}" else ""
     throwErrorAt stx "'{K}' has no {" and no ".intercalate (symbols.toList.map fun (s, _) => s!"'{s}'")} here{hint}"
@@ -205,5 +256,15 @@ private def placeOf (m : Message) : TermElabM Syntax := do
     let some what := what? | throw error
     throwErrorAt stx "this is {what}, and a sentence has to say something about it here"
   return e
+
+/-- `[v]`: `v`, which a sentence gives a name to -/
+syntax (name := valueTerm) "distill_valueTerm% " term : term
+
+/-- In "Let x = 1 + 1", there is no claim, and the question which numbers these are is the same. -/
+@[term_elab valueTerm] def elabValue : Term.TermElab := fun stx type? => do
+  Term.elabTerm (← withNumbers stx[0] type? false).1 type?
+
+/-- `v`, as a value that a sentence gives -/
+def valued (v : Term) : Term := ⟨mkNode ``valueTerm #[v]⟩
 
 end Distill.English

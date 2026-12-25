@@ -320,7 +320,10 @@ def translateCommand (cache : RenderCache) (tree : InfoTree) (hasErrors : Bool)
     let stx := (commandOf? tree).getD .missing
     kinds.filter fun kind =>
       (stx.find? fun | .ident _ _ x _ => x.components.contains (.mkSimple kind.getString!) | _ => false).isSome ||
-        extracted.any fun d => (d.declType.find? (·.isConstOf kind)).isSome
+        extracted.any fun d => (d.declType.find? fun
+          -- With its operations by their names: `Ops.add a b`
+          | .const c _ => c == kind || (c.getPrefix == kind && d.ctx.env.isProjectionFn c)
+          | _ => false).isSome
   -- With the commands above it, it can be one definition.
   let group? ← do
     let #[d] := extracted | pure none

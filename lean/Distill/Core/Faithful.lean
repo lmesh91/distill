@@ -257,6 +257,18 @@ def Sentences.declaration (before : Environment) (name : Name) (aboves : List St
     | .other => pure ()
   return if isRead then .same { source := text } else .unread text
 
+/-- Sentences that say everything about `name`, but in one definition where Lean has several. `describes` is what finds out. -/
+def Sentences.description? (text : String) (describes : Syntax → CommandElabM Bool) : CommandElabM (Option Sentences) := do
+  try
+    let some #[stx] ← commandsOf text | return none
+    let messages := (← get).messages
+    modify ({ · with messages := {} })
+    let isRight ← describes stx
+    let hasErrors := (← get).messages.hasErrors
+    modify ({ · with messages })
+    return if isRight && !hasErrors then some (.same { source := text }) else none
+  catch _ => return none
+
 /-- Read words for something that Lean can say already. `valueOf` is what reads them. -/
 def Sentences.words (value : Expr) (text : String) (valueOf : Syntax → CommandElabM Expr) : CommandElabM Sentences := do
   let isSame ← try

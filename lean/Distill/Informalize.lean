@@ -168,6 +168,12 @@ private def renderOrShowAsLean (d : ExtractedDecl) (ps : PlannedStep) (isFirstBr
       action := .opaque ps.primaryStep?.isNone none, source
       children := #[], groupedChildren := #[], generatedChildren := #[], trace := #[] }
 
+/-- The class `name` as one definition that says everything about it, if there is one that does. The last part is what only Lean needs. -/
+def sayAgainInFull? (ctx : ContextInfo) (name : Name) : IO (Option (TextbookText × Core.Sentences × Array Name)) := do
+  let some (said, computed) ← try ctx.runMetaM {} (sayInFull? name) catch _ => pure none | return none
+  let text := "\n".intercalate (s!"distill def {said.title}" :: said.lines.toList.map fun (space, line) => space ++ line.source)
+  return (← English.readDescriptionAgain ctx name text).map fun header => (said, header, computed)
+
 /-- Informalize one `ExtractedDecl` into its `InteractiveDecl`, with canonical formalizable
 `Distill.English` source text. -/
 def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
@@ -231,6 +237,10 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
           return some (text, said.lines.mapIdx fun i (_, line) => { line := i + 1, text := line.text }, header)
       return none
     let sentences? ← sayMembers
+    -- What is spread over several classes in Lean is one definition for a reader. This is only to read, and not to edit.
+    let inFull? ← if sentences?.isSome || d.headerOrigin == .english || d.role != "structure" then pure none else sayAgainInFull? d.ctx d.declName
+    let sentences? := sentences? <|> inFull?.map fun (said, header, _) =>
+      (header.text, said.lines.mapIdx fun i (_, line) => { line := i + 1, text := line.text }, header)
     let engSource := (sentences?.map (·.1)).getD engSource
     let source := (engSource.splitOn "\n").toArray
     -- In a header that Lean wrote, each member starts its own line.
@@ -271,7 +281,8 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       statement? := some stmtUi
       englishHeader?
       leanHeader? := leanSource?
-      leanDetails? := englishHeader?.bind (·.above?)
+      leanDetails? := englishHeader?.bind (·.above?) <|> inFull?.bind fun (_, _, computed) => if computed.isEmpty then none else
+        some s!"-- Lean also has {" and ".intercalate (computed.toList.map toString)}, which the text determines."
       fullEnglish? := some engSource
       attachedNotations := attached
       verification

@@ -56,7 +56,7 @@ where
       let found? ← if i.isInstImplicit then (match ← trySynthInstance type with | .some inst => pure (some inst) | _ => pure none)
         else variable? x type
       let some found := found? | throwAutoBoundImplicitLocal x
-      unless ← isDefEq (← inferType found) type do throwError "'{x}' has become something else"
+      unless ← isDefEq (← inferType found) type do throwError "nothing above says what '{x}' is"
       go left (body.instantiate1 found)
     | _, e => instantiateMVars e
 

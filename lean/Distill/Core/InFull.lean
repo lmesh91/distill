@@ -1,4 +1,4 @@
-import Distill.Core.Registry
+import Distill.Core.Concepts
 
 /-!
 # A definition in full
@@ -53,11 +53,14 @@ assumption, and every operation has to be compared. -/
 def readInFull (name : Name) : MetaM DescribedInFull := do
   let env ← getEnv
   let info ← getConstInfo name
-  if (← collectAxioms name).contains ``sorryAx then throwError "'{name}' is not proved"
+  if let some other := (← collectAxioms name).find? fun a => ![``propext, ``Classical.choice, ``Quot.sound].contains a then
+    throwError if other == ``sorryAx then m!"'{name}' is not proved" else m!"'{name}' needs '{other}', which nobody has proved"
   forallTelescope info.type fun xs body => do
     let (``Distill.InFull, #[C, text, has]) := body.getAppFnArgs | throwError "'{name}' has to say 'InFull (…) (…)'"
     let some set := xs[0]? | throwError "'{name}' has to be about any set"
     unless (← inferType set).isSort do throwError "'{name}' has to begin with the set that it is about"
+    unless (← inferType set) matches .sort (.succ (.param _)) | .sort (.param _) do
+      throwError "'{name}' has to be about a set in any universe, as in 'Type u'"
     let operations := xs.extract 1 xs.size
     for x in operations do
       unless (← x.fvarId!.getBinderInfo).isInstImplicit && (← inferType x).getAppArgs == #[set] do
@@ -100,7 +103,9 @@ def writtenDefinition? (env : Environment) (name : Name) : Option RichText :=
     let (own, other) := (← words name, ← words found.definition)
     let first ← text[0]?
     let .text s := first | some text
-    some (text.set! 0 (.text (s.replace other own)))
+    let rest ← ["A ", "An "].findSome? (s.dropPrefix? ·)
+    let rest ← rest.toString.dropPrefix? other
+    some (text.set! 0 (.text s!"{(indefiniteArticle own).capitalize} {own}{rest}"))
 
 end Core
 end Distill

@@ -50,6 +50,10 @@ def readDeclarationAgain (ctx : ContextInfo) (before? : Option Environment) (nam
     else modifiers.isSame (if stx.isOfKind ``distillModified then (Preface.read stx).modifiers else {})
   return (← readingAt ctx <| Sentences.declaration before name aboves text hasModifiers others).getD (.unread text)
 
+/-- Whether `text` describes the class `name` in full: see `describes`. -/
+def readDescriptionAgain (ctx : ContextInfo) (name : Name) (text : String) : IO (Option Sentences) :=
+  return (← readingAt ctx <| Sentences.description? text (describes · name)).join
+
 /-- The English `text` for words that mean `value`. -/
 def readWordsAgain (ctx : ContextInfo) (value : Expr) (text : String) : IO Sentences :=
   return (← readingAt ctx <| Sentences.words value text valueOfWords).getD (.unread text)

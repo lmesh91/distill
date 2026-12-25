@@ -1,3 +1,4 @@
+import Distill.Core.Determined
 import Distill.English.Definitions
 import Distill.English.TextbookGrammar
 
@@ -197,6 +198,12 @@ private def operationsBefore (preface : Preface) (setBinder : Binder) (said : Ar
 /-- `PartiallyOrderedSet` for "partially ordered set" -/
 private def nameOfWords (words : String) : Name := .mkSimple (String.join ((words.splitOn " ").map String.capitalize))
 
+/-- The names that Lean needs for laws, if nobody has chosen any. Two definitions can be parts of a third one, so each has names of its own. -/
+private def Member.of (m : Member) (definition : Name) : Member :=
+  { m with name := .mkSimple (definition.toString.decapitalize ++ m.name.toString.capitalize) }
+
+private def Member.isDistinct (m : Member) : Bool := m.name.toString.startsWith "distinct"
+
 /-- `K → K → K` for `Add K`: what such a class consists of -/
 private def typeOfOperation (setBinder : Binder) (cls : Term) : CommandElabM Term :=
   runTermElabM fun _ => Term.elabBinders #[setBinder] fun _ => do
@@ -241,13 +248,15 @@ private def elabSet (stx body : Syntax) (preface : Preface) : CommandElabM Unit 
   let mut g : Given := {}
   for given in body[7].getSepArgs do g ← readGiven set setBinder g given
   let letters ← lettersOf set g.members body[10]
-  let distinct := (g.members.filter fun m => m.name.toString.startsWith "distinct").size
+  let distinct := (g.members.filter fun m => m.isDistinct).size
   let named := lawNames preface
   let laws ← readLaws (← g.binders setBinder) set letters (named.extract distinct) body[12].getArgs
   -- "distinct elements 0 and 1" is the first law.
   let renamed := g.members.foldl (init := (#[], 0)) fun (members, i) m =>
-    if m.name.toString.startsWith "distinct" then (members.push { m with name := named[i]?.getD m.name }, i + 1) else (members.push m, i)
-  g := { g with members := renamed.1 }
+    if m.isDistinct then (members.push { m with name := named[i]?.getD m.name }, i + 1) else (members.push m, i)
+  let name := preface.name?.getD (nameOfWords (extractTitlePhrase stx[2]))
+  let laws := if named.isEmpty then laws.map (·.of name) else laws
+  g := { g with members := if named.isEmpty then renamed.1.map fun m => if m.isDistinct then m.of name else m else renamed.1 }
   let othersBefore ← match preface.operations? with
     | none => pure #[]
     | some operations => declareOperations set setBinder g.classes operations
@@ -260,8 +269,37 @@ private def elabSet (stx body : Syntax) (preface : Preface) : CommandElabM Unit 
     | none => g.classes.mapM (textOf ·)
   let shape ← if !before.isEmpty then pure s!" {" ".intercalate (← before.toList.mapM fun b => return s!"[{← textOf (nameAndType b).2}]")} : Prop"
     else pure <| if parents.isEmpty then "" else s!" extends {", ".intercalate parents.toList}"
-  let name := preface.name?.getD (nameOfWords (extractTitlePhrase stx[2]))
   declareMembers stx preface s!"class {name} ({set.getId} : Type u){shape} where" (g.members ++ laws) othersBefore
+
+/-- Whether the text `stx` describes the class `name` in full: it gives the same operations, says each of its laws and no others, and what it leaves
+out is determined by that (`Core/Determined.lean`). The text would be another declaration, since Mathlib builds a ring from twenty classes. -/
+def describes (stx : Syntax) (name : Name) : CommandElabM Bool := onPaper <|
+    withScope (fun scope => { scope with opts := distill.sayNumbers.set scope.opts true }) do
+  unless stx.isOfKind ``distillTextbook && stx[3].getNumArgs == 0 && stx[4].isOfKind ``tbSet do return false
+  let body := stx[4]
+  let set : Ident := ⟨body[5]⟩
+  let setBinder ← `(bracketedBinder| ($set : Type _))
+  let mut g : Given := {}
+  for given in body[7].getSepArgs do g ← readGiven set setBinder g given
+  unless g.members.isEmpty do return false
+  let known := #[setBinder, ← `(bracketedBinder| [$(mkCIdent name) $set])]
+  let letters ← lettersOf set #[] body[10]
+  let laws ← readLaws known set letters #[] body[12].getArgs
+  runTermElabM fun _ => Term.elabBinders known fun xs => do
+    let some self := xs.back? | return false
+    let { said, .. } ← determinedBy (← partsOf self)
+    let (hasLaws, has) := said.partition (·.isLaw)
+    withReducibleAndInstances do
+      let operations ← g.classes.mapM fun cls => do
+        let cls ← instantiateMVars (← Term.elabType cls)
+        let some field := onlyField? (← getEnv) (cls.getAppFn.constName?.getD .anonymous) | throwError "this is no operation"
+        mkProjection (← synthInstance cls) field
+      let types ← laws.mapM fun law => do instantiateMVars (← Term.elabType law.type)
+      -- Each has to be there on the other side, too.
+      let same (a b : Expr) : TermElabM Bool := withNewMCtxDepth (isDefEq a b)
+      return operations.size == has.size && types.size == hasLaws.size &&
+        (← operations.allM fun o => has.anyM (same o ·.value)) && (← has.allM fun f => operations.anyM (same · f.value)) &&
+        (← types.allM fun t => hasLaws.anyM (same t ·.type)) && (← hasLaws.allM fun l => types.anyM (same · l.type))
 
 /-- "A commutative ring is a ring R such that for all a, b ∈ R:" and "A field is a commutative ring K that is also a division ring." -/
 private def elabIs (stx body : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
@@ -282,17 +320,15 @@ private def elabIs (stx body : Syntax) (preface : Preface) : CommandElabM Unit :
   if nouns.size > 1 && (claims?.isSome || g.classes.size > nouns.size) then
     throwErrorAt nouns[1]! "with laws or operations after it, only one kind of structure can be named here. Define what is both of them first"
   let letters ← match claims? with | some said => lettersOf set g.members said[2] | none => pure #[]
-  let distinct := (g.members.filter fun m => m.name.toString.startsWith "distinct").size
+  let distinct := (g.members.filter fun m => m.isDistinct).size
   let named := lawNames preface
   let laws ← match claims? with
     | some said => readLaws (← g.binders setBinder) set letters (named.extract distinct) said[4].getArgs
     | none => pure #[]
   let parents ← g.classes.mapM (textOf ·)
   let name := preface.name?.getD (nameOfWords (extractTitlePhrase stx[2]))
-  -- What it begins with has a `law1`, too. An author does not see these names, and nobody has to choose them.
-  let own (m : Member) : Member := { m with name := .mkSimple (name.toString.decapitalize ++ m.name.toString.capitalize) }
-  let laws := if named.isEmpty then laws.map own else laws
-  if named.isEmpty then g := { g with members := g.members.map fun m => if m.name.toString.startsWith "distinct" then own m else m }
+  let laws := if named.isEmpty then laws.map (·.of name) else laws
+  if named.isEmpty then g := { g with members := g.members.map fun m => if m.isDistinct then m.of name else m }
   declareMembers stx preface s!"class {name} ({set.getId} : Type u) extends {", ".intercalate parents.toList} where" (g.members ++ laws)
 
 /-- "An interval consists of integers a and b such that a ≤ b." -/
@@ -409,6 +445,8 @@ private def elabTextbook (stx : Syntax) (preface : Preface) : CommandElabM Unit 
   else if body.isOfKind ``tbConsists then elabConsists stx body preface
   else if body.isOfKind ``tbRules then elabRules stx body preface
   else throwUnsupportedSyntax
+  let said ← saidOnce
+  modify ({ · with messages := said })
 
 @[command_elab distillTextbook]
 def elabDistillTextbook : CommandElab := fun stx => elabTextbook stx {}

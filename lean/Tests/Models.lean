@@ -39,13 +39,13 @@ private def field (law : String) := s!"distill def special field
 
 /-- `Fin 2` with `count` laws after the one that says that 0 and 1 are different -/
 private def twoElements (count : Nat) : String :=
-  let laws := (List.range count).map fun i => s!"  law{i + 1} := by decide\n"
+  let laws := (List.range count).map fun i => s!"  specialFieldLaw{i + 1} := by decide\n"
   "@[instance_reducible] def two : SpecialField (Fin 2) where
   toAdd := ⟨fun a b => a + b⟩
   toMul := ⟨fun a b => a * b⟩
   toZero := ⟨0⟩
   toOne := ⟨1⟩
-  distinct := by decide
+  specialFieldDistinct := by decide
 " ++ String.join laws
 
 run_cmd do
@@ -130,6 +130,46 @@ run_cmd do
     if (← errorsOf (field s!"  - {law}.\n")).isEmpty then wrong := wrong.push s!"a law: {law}"
   report wrong
 
+/-! ## Where the set comes from
+
+The next review found that a set can be introduced in the sentence itself. There is no `R` around "For every ring R, 1 + 1 ≠ 0", and
+that was a verified theorem about natural numbers. So what a numeral can be about is decided where the numeral is. -/
+
+run_cmd do
+  let mut wrong := #[]
+  let after := "
+open Lean Elab Command in
+run_cmd do
+  let some info := (← getEnv).find? `t | throwError \"no theorem\"
+  if (info.type.find? fun e => e.isAppOf ``OfNat.ofNat && (e.getAppArgs[0]?.any (·.isConstOf ``Nat))).isSome then throwError \"natural numbers\"
+"
+  let about (lines : List String) := ring ++ "distill theorem t\n" ++ String.join (lines.map (s!"  {·}\n")) ++ "proof\n  Proof omitted.\n"
+  -- These are about the ring.
+  for lines in [["For every ring R, 1 + 1 ≠ 0."], ["For all rings R, 1 + 1 ≠ 0."], ["For every ring R, if 1 + 1 = 0, then 0 = 1."],
+      ["For every ring R, 0 is not equal to 1 + 1."], ["Let P be a proposition.", "Suppose that if 1 + 1 ≠ 0, then P for every ring R.", "Then P."],
+      ["For every ring R, 1 divides 0."], ["For every ring R, either 1 = 0 or 1 ≠ 0."]] do
+    let errors ← errorsOf (about lines ++ after)
+    -- Another reading is no mistake, if it asks.
+    unless errors.isEmpty || errors.any (fun e => (e.splitOn "does not say which number").length > 1) do wrong := wrong.push s!"{lines}: {errors}"
+  -- Nobody can know what these are about.
+  for lines in [["Let R be a ring.", "Then for every ring S, 1 + 1 ≠ 0."], ["Let R be a ring.", "Suppose that 1 + 1 ≠ 0.", "Then for every ring S, 1 + 1 ≠ 0."],
+      ["Let R and S be rings.", "Then 1 + 1 ≠ 0."], ["For every ring R, for every ring S, 1 = 1."], ["For every ring R, 2 ≠ 0."]] do
+    let errors ← errorsOf (about lines)
+    unless errors.any (fun e => (e.splitOn "does not say which number").length > 1) do wrong := wrong.push s!"nobody is asked: {lines}: {errors}"
+  -- In a proof, too, and for a name that is given to something
+  let steps (lines : List String) := ring ++ "distill theorem t\n  Let R be a ring.\n  Let a ∈ R.\n  Then a = a.\nproof\n" ++ String.join (lines.map (s!"  {·}\n"))
+  for lines in [["Let x = 1 + 1.", "Then x ≠ 0.", "Then a = a."], ["Then 1 + 1 ≠ 0.", "Then a = a."], ["Letting x = 1 + 1, x ≠ 0.", "Then a = a."]] do
+    if (← errorsOf (steps lines)).isEmpty then wrong := wrong.push s!"proved: {lines}"
+  -- A kind of numbers that the file has defined, but not all of the numerals
+  let bits := "distill def bits\n  The bits are defined inductively by the following rules:\n  - 0 is a bit.\n  - If n is a bit, then S(n) is a bit.\n"
+  for claim in ["0 ≠ 1", "0 + 0 = 0 and 0 ≠ 1", "0 < 1"] do
+    if (← errorsOf (bits ++ s!"distill theorem t\n  Then {claim}.\nproof\n  Then {claim}.\n")).isEmpty then wrong := wrong.push s!"after bits: {claim}"
+  -- Numbers are still numbers.
+  for claim in ["2 + 2 = 4", "there exists a natural number n such that n = 3", "for every integer n, n + 0 = n"] do
+    let errors ← errorsOf (ring ++ s!"distill theorem t\n  Then {claim}.\nproof\n  Proof omitted.\n")
+    unless errors.isEmpty do wrong := wrong.push s!"numbers: {claim}: {errors}"
+  report wrong
+
 /-! ## An exponent is a natural number
 
 Nobody has to say that. The base is still a number of the ring. -/
@@ -166,6 +206,22 @@ run_cmd do
 distill def spot\n  A spot is a set P with a relation ≤ such that for all a, b ∈ P:\n  - If a ≤ b, then b ≤ a.\n"
   if (← errorsOf (orders ++ "distill theorem t\n  Let P be a poset.\n  Let a, b ∈ P.\n  Suppose that a ≤ b.\n  Suppose that P is a spot.\n  Then b ≤ a.\nproof\n  Proof omitted.\n")).isEmpty then
     wrong := wrong.push "two meanings of ≤"
+  let bands (symbol : String) := s!"distill def left band\n  A left band is a set P with a binary operation {symbol} such that for all a, b ∈ P:\n  - a {symbol} b = a.
+distill def commutative band\n  A commutative band is a set P with a binary operation {symbol} such that for all a, b ∈ P:\n  - a {symbol} b = b {symbol} a.
+distill theorem t\n  Let P be a left band.\n  Suppose that P is a commutative band.\n  Let a, b ∈ P.\n  Then a {symbol} b = b {symbol} a.\nproof\n  Proof omitted.\n"
+  for symbol in ["*", "∩", "∪", "\\", "<", "++"] do
+    let relation (s : String) := if symbol == "<" then (s.replace "binary operation" "relation").replace "a < b = a" "a < b" |>.replace "a < b = b < a" "if a < b, then b < a" else s
+    let errors ← errorsOf (relation (bands symbol))
+    unless errors.any fun e => (e.splitOn "two meanings").length > 1 do wrong := wrong.push s!"two meanings of {symbol}: {errors}"
+  for name in ["Int", "Nat", "Bool"] do
+    if (← errorsOf (orders ++ s!"distill theorem t\n  Suppose that {name} is a poset.\n  Then 1 = 1.\nproof\n  Proof omitted.\n")).isEmpty then
+      wrong := wrong.push s!"another {name}"
+  -- Two definitions that know nothing of each other
+  let errors ← errorsOf "distill def adder\n  An adder is a set G with a binary operation + such that for all a, b ∈ G:\n  - a + b = b + a.
+distill def multiplier\n  A multiplier is a set G with a binary operation * such that for all a, b ∈ G:\n  - a * b = b * a.
+distill def near ring\n  A near ring is an adder R that is also a multiplier.
+distill theorem t\n  Let R be a near ring.\n  Let a, b ∈ R.\n  Then a * b = b * a and a + b = b + a.\nproof\n  Proof omitted.\n"
+  unless errors.isEmpty do wrong := wrong.push s!"both: {errors}"
   for right in ["Then for all x ∈ P, x ≤ x.", "Then for every x ∈ P, there exists y ∈ P such that x ≤ y."] do
     let errors ← errorsOf (orders ++ s!"distill theorem t\n  Let P be a poset.\n  {right}\nproof\n  Proof omitted.\n")
     unless errors.isEmpty do wrong := wrong.push s!"{right}: {errors}"
@@ -180,7 +236,7 @@ private def sample (law : String) := s!"distill def sample
 
 private def empty := "@[instance_reducible] def nothing : Sample Empty where
   toLE := ⟨fun a _ => a.elim⟩
-  law1 := by intro a; exact a.elim
+  sampleLaw1 := by intro a; exact a.elim
 "
 
 run_cmd do
@@ -192,7 +248,7 @@ run_cmd do
   let errors ← errorsOf "distill def pointed
   A pointed is a set K with an element 0 and a relation ≤ such that for all a, b ∈ K:
   - 0 ≤ 0.
-example [Pointed K] : (0 : K) ≤ 0 := Pointed.law1
+example [Pointed K] : (0 : K) ≤ 0 := Pointed.pointedLaw1
 "
   unless errors.isEmpty do wrong := wrong.push s!"quantified without need: {errors}"
   report wrong

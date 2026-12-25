@@ -142,7 +142,7 @@ where
       | _ => (value, none)
     let v ← Term.withoutErrToSorry <| Term.withSynthesize do
       let type? ← type?.mapM fun T => Term.elabType T
-      Term.elabTermEnsuringType value type?
+      Term.elabTermEnsuringType (valued ⟨value⟩) type?
     let v := (← instantiateMVars v).consumeMData
     let type ← inferType v
     let h ← mkFreshHypName s!"h{name}"

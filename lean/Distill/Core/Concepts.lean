@@ -282,6 +282,8 @@ def conceptOfName? (env : Environment) (decl : Name) : Option Concept := do
   let words := (wordsOfName decl).splitOn " "
   -- `S` is a letter, and no word.
   guard <| (words.any (·.length > 2)) && words.all fun w => !w.isEmpty && w.front.isAlpha
+  -- "integer a" is an integer that is called `a`, also if there is an `IntegerA`.
+  guard <| (words.getLast?.any (·.length > 1))
   let singular := words.toArray.map FormPart.word
   let key := words.foldl nextWord WordClass.noun.key
   guard <| ((st.nodes[key]?).elim #[] (·.done)).isEmpty
@@ -298,6 +300,17 @@ where onlyInstances : Expr → Bool
   | .forallE _ _ b .instImplicit => onlyInstances b
   | .sort _ => true
   | _ => false
+
+/-- The words for `name`, for a definition that is written like one in a textbook: the ones that somebody has given to it, or else its name.
+Nothing if these words mean something else already. "The natural numbers are defined inductively by …" would be about `Nat` for a reader. -/
+def wordsFor? (env : Environment) (name : Name) : Option String :=
+  match findByDecl? env name with
+  | some entry => entry.phrase
+  | none => do
+    let words := wordsOfName name
+    guard <| (words.splitOn " ").any (·.length > 2)
+    guard <| (((getConcepts env).nodes[(words.splitOn " ").foldl nextWord WordClass.noun.key]?).elim #[] (·.done)).isEmpty
+    return words
 
 def conceptById? (env : Environment) (id : Name) : Option Concept :=
   (getConcepts env).byId.get? id <|> conceptOfName? env id
