@@ -28,7 +28,8 @@ def isUsualNumbers (type : Expr) : Bool :=
 /-- Libraries whose instances agree with each other. -/
 private def libraries : List Name := [`Init, `Std, `Lean, `Batteries, `Mathlib, `Distill]
 
-private def isOfLibrary (env : Environment) (c : Name) : Bool :=
+/-- Whether `c` is from Lean or a library, and not from the author. -/
+def isOfLibrary (env : Environment) (c : Name) : Bool :=
   (env.getModuleIdxFor? c).any fun i => libraries.contains env.header.moduleNames[i]!.getRoot
 
 /-- Instances that are written out, as `⟨fun a b => 7⟩`, say something of their own. -/

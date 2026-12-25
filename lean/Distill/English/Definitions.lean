@@ -441,23 +441,29 @@ def introductionOf (objects : Syntax) : Syntax := mkNode ``dsLet #[mkAtom "Let "
 
 /-- Declare what `src` says, and record what it is in Lean. -/
 def declareSaid (stx : Syntax) (preface : Preface) (fullName : Name) (title : String) (kind : ConceptKind) (role src : String)
-    (othersBefore : Array String := #[]) : CommandElabM Unit := do
+    (othersBefore : Array String := #[]) (after : Array String := #[]) : CommandElabM Unit := do
   let before ← getEnv
   for other in othersBefore do elabCommandString stx other
   if (← get).messages.hasErrors then return
   -- Those that somebody can use, and not what Lean makes of them.
-  let others : Array Name := (← getEnv).constants.foldStage2 (fun names n _ =>
-    if before.contains n || n.isInternal then names else names.push n) #[]
-  let others := if othersBefore.isEmpty then #[] else others
+  let addedSince (old : Environment) : CommandElabM (Array Name) := do
+    let keep (names : Array Name) (n : Name) (_ : ConstantInfo) := if old.contains n || n.isInternal then names else names.push n
+    return (← getEnv).constants.foldStage2 keep #[]
+  let others ← addedSince before
   elabCommandString stx (preface.modifiers.show ++ src)
   if (← get).messages.hasErrors || !(← getEnv).contains fullName then return
   liftCoreM (registerName fullName title (some kind))
+  let declared ← getEnv
+  for other in after do elabCommandString stx other
+  if (← get).messages.hasErrors then return
+  let others := others ++ (← addedSince declared)
   if let some fullSpan := mkRpcSpan? (← getFileMap) (preface.start?.getD stx) stx then
     let metaVal : DistillDeclMeta := {
       declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some role
       leanText? := ← Faithful.first? before fullName preface.modifiers ((id :: moreTypes ++ [allArguments]).map fun options =>
         return String.join (← othersBefore.toList.mapM fun other => return (← textOfKept other options) ++ "\n\n") ++
-          preface.modifiers.show #[s!"distill_name {title}"] ++ (← textOfKept src options)) others }
+          preface.modifiers.show #[s!"distill_name {title}"] ++ (← textOfKept src options) ++
+          String.join (← after.toList.mapM fun other => return "\n\n" ++ (← textOfKept other options))) others }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
 
 /-! ## Operations of a type -/

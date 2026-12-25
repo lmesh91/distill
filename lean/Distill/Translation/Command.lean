@@ -232,7 +232,7 @@ def extractWordSpans (tree : InfoTree) (table : SymbolTable) : IO (Array WordSpa
   let mut spans := #[]
   let mut table := table
   for (range, id) in names do
-    let some c := (getConcepts ctx.env).byId.get? id | continue
+    let some c := conceptById? ctx.env id | continue
     let (start, stop) := (editorPosition fm range.start, editorPosition fm range.stop)
     let raw := String.Pos.Raw.extract fm.source range.start range.stop
     unless areTelling (raw.splitOn " ") do continue

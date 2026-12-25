@@ -120,7 +120,8 @@ partial def conceptOf? (e : Expr) (senses : List Sense) (accept : Concept → Bo
   for c in concepts do
     if senses.contains c.sense && accept c then
       if let some said ← c.saidOf? e then return some said
-  return none
+  let some c := conceptOfName? env key | return none
+  if senses.contains c.sense && accept c then c.saidOf? e else return none
 
 end
 
@@ -670,7 +671,7 @@ private def asWritten (new : Expr) (xs : Array Expr) : MetaM Expr := do
 /-- What `name` means: a definition, or a concept that a library gives words and a meaning. -/
 private def sayMeaning? (name : Name) : MetaM (Option Phrase) := do
   let env ← getEnv
-  if let some c := (getConcepts env).byId.get? name then
+  if let some c := conceptById? env name then
     -- What Lean takes for a kind of object says less than its description.
     if c.sense == .type && c.doc?.isSome then return none
     return ← lambdaTelescope c.value fun _ body => do
@@ -686,7 +687,7 @@ private def sayMeaning? (name : Name) : MetaM (Option Phrase) := do
 
 /-- Everything there is to say about `name`, called `title`. -/
 def explain (kind : AtomKind) (title : String) (name : Name) : MetaM Explanation := do
-  let info ← match (getConcepts (← getEnv)).byId.get? name with
+  let info ← match conceptById? (← getEnv) name with
     | some c => c.hoverInfo title
     | none => constHoverInfo kind title name
   let meaning? ← try sayMeaning? name catch _ => pure none

@@ -167,6 +167,7 @@ def ppExprClean (e : Expr) : MetaM String := do
     withLCtx (← if rename then withReadableNames lctx else pure (relevantLCtx lctx e)) #[] do
       withOptions (fun o => o.setBool `pp.universes false |>.setBool `pp.explicit (o.getBool `pp.explicit false)) do
         let e ← asRead e (renames := true)
+        if hasRegrouping e then try return (← PrettyPrinter.ppTerm ⟨← showGrouping (← PrettyPrinter.delab e)⟩).pretty catch _ => pure ()
         return (← ppExpr e).pretty
   let printOnce : MetaM String := do
     let source ← print

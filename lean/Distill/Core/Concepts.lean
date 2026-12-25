@@ -1,4 +1,5 @@
 import Distill.Core.Registry
+import Distill.Core.UsualInstances
 
 /-!
 # Concepts: nouns, adjectives and verbs
@@ -253,6 +254,64 @@ def conceptsSaid (env : Environment) (key : String) : Array Concept :=
   let st := getConcepts env
   (((st.nodes[key]?).elim #[] (·.done)).filterMap fun (id, _) => st.byId[id]?)
 
+/-! ## Names that are words
+
+An author of Lean who writes `class Field` or `structure Point` has said what these are called. So "field" and "point" are words for them,
+if nobody has given that word to something else. Nothing is stored for that: a name is looked up when a word is not known, and the other
+way around. -/
+
+/-- "partially ordered set" for `PartiallyOrderedSet` and `partially_ordered_set`, and "ring" for a class `IsRing` -/
+def wordsOfName (name : Name) : String :=
+  let spaced := name.getString!.toList.foldl (init := "") fun s c =>
+    if c == '_' then s ++ " " else if c.isUpper && !s.isEmpty && !s.endsWith " " then s ++ " " ++ c.toLower.toString else s ++ c.toLower.toString
+  ((spaced.dropPrefix? "is ").map (·.toString)).getD spaced
+
+/-- The concept that the name of `decl` gives, for a type without parameters or a class of structures on a type. -/
+def conceptOfName? (env : Environment) (decl : Name) : Option Concept := do
+  let .inductInfo info ← env.find? decl | none
+  guard <| !isOfLibrary env decl && !decl.isInternal && !decl.hasMacroScopes && (decl matches .str ..)
+  let st := getConcepts env
+  guard <| ((st.byHead.getD decl #[]).filterMap st.byId.get?).isEmpty
+  let words := (wordsOfName decl).splitOn " "
+  -- `S` is a letter, and no word.
+  guard <| (words.any (·.length > 2)) && words.all fun w => !w.isEmpty && w.front.isAlpha
+  let singular := words.toArray.map FormPart.word
+  let key := words.foldl nextWord WordClass.noun.key
+  guard <| ((st.nodes[key]?).elim #[] (·.done)).isEmpty
+  let plural := singular.modify (singular.size - 1) fun | .word w => .word (pluralize w) | p => p
+  let concept : Concept := { id := decl, wordClass := .noun, sense := .type, decl? := decl, singular, plural
+                             value := .const decl (info.levelParams.map .param), levelParams := info.levelParams }
+  match info.type with
+  | .sort l => if l.isZero then none else some concept
+  | .forallE x (.sort l) rest .default =>
+    guard <| isClass env decl && !l.isZero && onlyInstances rest
+    some { concept with sense := .ofType, subjects := #[x] }
+  | _ => none
+where onlyInstances : Expr → Bool
+  | .forallE _ _ b .instImplicit => onlyInstances b
+  | .sort _ => true
+  | _ => false
+
+def conceptById? (env : Environment) (id : Name) : Option Concept :=
+  (getConcepts env).byId.get? id <|> conceptOfName? env id
+
+/-- What the words, with a capital letter for each, are the name of in one of these namespaces: `Field` for "field", and also for
+"fields". The result says whether that was the plural. -/
+def nameOfWords? (env : Environment) (namespaces : List Name) (words : List String) : Option (Name × Bool) := do
+  let last ← words.getLast?
+  -- What has this plural
+  let drop (n : Nat) := (last.dropEnd n).toString
+  let singulars := ([drop 1, drop 2, drop 3 ++ "y", drop 4 ++ "ex", drop 4 ++ "ix"]).filter fun w => !w.isEmpty && pluralize w == last
+  let try? (words : List String) : Option Name := do
+    let camel := String.join (words.map String.capitalize)
+    [camel, "Is" ++ camel, "_".intercalate words, "_".intercalate (words.map String.capitalize)].findSome? fun name =>
+      namespaces.findSome? fun ns => do
+        let decl := ns ++ .mkSimple name
+        let c ← conceptOfName? env decl
+        guard <| c.singular == words.toArray.map FormPart.word
+        return decl
+  ((try? words).map (·, false)) <|> singulars.findSome? fun w => (try? (words.dropLast ++ [w])).map (·, true)
+
 /-- Whether a concept was named in this file. -/
 def Concept.isLocal (env : Environment) (c : Concept) : Bool :=
   c.decl?.any fun d => (env.getModuleIdxFor? d).isNone
@@ -445,7 +504,7 @@ def registerConceptOf (wordClass? : Option WordClass) (form : String) (decl : Na
 def registerName (decl : Name) (phrase : String) (kind? : Option ConceptKind := none) : CoreM Unit := do
   registerDistillName decl phrase (kind? := kind?)
   let isType ← MetaM.run' <| forallTelescope (← getConstInfo decl).type fun _ t =>
-    return t.isSort && !t.isProp
+    return t.isSort && (!t.isProp || isClass (← getEnv) decl)
   if isType then MetaM.run' (registerConceptOf (some .noun) phrase decl)
 
 /-- The concepts that a declaration has words for. -/

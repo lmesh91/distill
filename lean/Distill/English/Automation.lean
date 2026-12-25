@@ -409,6 +409,16 @@ private def clearAdmittedHyps (mvarId : MVarId) : MetaM MVarId := do
       try g ← g.clear d.fvarId catch _ => pure ()
   return g
 
+/-- The laws of a structure or a class, as theorems about it. -/
+private def lawsOf (name : Name) : MetaM (Array Name) := do
+  let env ← getEnv
+  (getStructureFieldsFlattened env name).filterMapM fun field => do
+    let some owner := findField? env name field | return none
+    let some info := getFieldInfo? env owner field | return none
+    let isLaw ← forallTelescopeReducing (← getConstInfo info.projFn).type fun _ type => isProp type
+    return if isLaw then some info.projFn else none
+
+
 /-- Layer 2: Unfold an explicitly cited definition or apply/rewrite an explicitly cited theorem. -/
 private partial def applyCitedReason (allFactExprs : Array Expr) (reason : ResolvedReason) :
     TacticM (Array String × Array Name) := do
@@ -430,7 +440,23 @@ private partial def applyCitedReason (allFactExprs : Array Expr) (reason : Resol
       let (steps, defs) ← applyCitedReason allFactExprs part
       done := (done.1 ++ steps, done.2 ++ defs)
     return done
-  | .definition _ declName _ =>
+  | .definition stx declName _ =>
+    -- "By the definition of a field, a · b = b · a": the definition consists of laws, and this is one of them.
+    if isStructure env declName then
+      for law in ← lawsOf declName do
+        let s ← saveState
+        let done ← applyCitedReason allFactExprs (.theoremRef stx law)
+        if !done.1.isEmpty && (← getGoals).isEmpty then return done
+        restoreState s
+        -- A law such as "if a ≤ b and b ≤ c, then a ≤ c" needs facts, and they say what `b` is.
+        let lean := s!"solve_by_elim only [{law}, *]"
+        let .ok tactic := Parser.runParserCategory env `tactic lean | continue
+        try
+          withEnableInfoTree false <| withoutRecover <| evalTactic tactic
+          pruneSolvedGoals
+          if (← getGoals).isEmpty then return (#[lean], #[law])
+        catch _ => pure ()
+        restoreState s
     let label := (findByDecl? env declName).map (·.phrase) |>.getD (toString declName)
     let unfoldNames := expandUnfoldNames env declName
     let mut didUnfold := false

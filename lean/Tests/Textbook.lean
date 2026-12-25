@@ -33,21 +33,23 @@ private structure Section where
   title : String
   text : String
   lean? : Option String
+  /-- What a reader does next: a theorem in English that uses the words and symbols of the definition. -/
+  use? : Option String
 
 /-- Each heading with its definition as the author of a document would write it: a paragraph is a line. -/
 private def sectionsOf (page : String) : List Section :=
   ((("\n" ++ page).splitOn "\n## ").drop 1).map fun part =>
     let (title, rest) := match part.splitOn "\n" with | t :: rest => (t, "\n".intercalate rest) | [] => ("", "")
-    let (body, lean?) := match rest.splitOn "```" with
-      | body :: lean :: _ => (body, some (lean.dropPrefix "lean\n").toString)
-      | _ => (rest, none)
+    let pieces := rest.splitOn "```"
+    let block (kind : String) := (pieces.find? (·.startsWith (kind ++ "\n"))).map fun b => (b.dropPrefix (kind ++ "\n")).toString
+    let (body, lean?, use?) := (pieces.headD "", block "lean", block "distill")
     let paragraphs := (body.splitOn "\n\n").flatMap fun p =>
       let lines := (p.splitOn "\n").map (·.trimAscii.toString) |>.filter (!·.isEmpty)
       -- An item of a list can go on in the next line.
       lines.foldl (init := []) fun found line =>
         if line.startsWith "- " || found.isEmpty then found ++ [line] else found.dropLast ++ [found.getLast! ++ " " ++ line]
     let text := paragraphs.filter fun p => !(p.startsWith "Later:")
-    { title, text := "\n".intercalate (s!"distill def {title.decapitalize}" :: text.map ("  " ++ ·)) ++ "\n", lean? }
+    { title, text := "\n".intercalate (s!"distill def {title.decapitalize}" :: text.map ("  " ++ ·)) ++ "\n", lean?, use? }
 
 run_cmd do
   let page ← IO.FS.readFile "../tests/textbook/definitions.md"
@@ -59,6 +61,11 @@ run_cmd do
       read := read + 1
       let problems ← problemsOf (s.text ++ "\n" ++ lean)
       unless problems.isEmpty do wrong := wrong.push s!"[{s.title}] {problems}\n{s.text}"
+      match s.use? with
+      | some use =>
+        let problems ← problemsOf (s.text ++ "\n" ++ use)
+        unless problems.isEmpty do wrong := wrong.push s!"[{s.title}] cannot be used: {problems}\n{use}"
+      | none => wrong := wrong.push s!"[{s.title}] needs a theorem in English that uses it"
     | none => if (← problemsOf s.text).isEmpty then wrong := wrong.push s!"[{s.title}] is read now. Say below it what follows from it."
   report wrong
   if read < 7 then throwError "only {read} definitions were found"
@@ -202,7 +209,7 @@ private def fromLean : List (String × String) := [
   exists_neg : ∀ a : R, ∃ b : R, a + b = 0",
 "distill def ring'
   A ring' is a set R with binary operations + and * and elements 0 and 1 such that for all a, b, c ∈ R:
-  - a + b + c = a + (b + c).
+  - (a + b) + c = a + (b + c).
   - a + b = b + a.
   - a + 0 = a.
   - There exists b such that a + b = 0."),

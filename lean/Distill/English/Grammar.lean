@@ -177,6 +177,8 @@ def dcSlot : SyntaxNodeKind := `Distill.English.dcSlot
 def dcNames : SyntaxNodeKind := `Distill.English.dcNames
 /-- Words that should be a concept but are not. -/
 def dcUnknown : SyntaxNodeKind := `Distill.English.dcUnknown
+/-- The declaration whose name the words before it are -/
+def dcNamed : SyntaxNodeKind := `Distill.English.dcNamed
 
 def WordClass.kind : WordClass → SyntaxNodeKind
   | .noun => dcNoun
@@ -560,9 +562,36 @@ private partial def ofThem (their : Reading) : ReadM (Array Reading) := do
 
 /-- The concepts whose words are at `p`, and whether each can be the type of an object. -/
 private partial def concept (wordClass : WordClass) (p : String.Pos.Raw)
-    (canName : Bool := false) (isBase : Option Bool := none) : ReadM (Array (Reading × Bool)) :=
-  go wordClass.key #[] p 0 canName
+    (canName : Bool := false) (isBase : Option Bool := none) : ReadM (Array (Reading × Bool)) := do
+  let found ← go wordClass.key #[] p 0 canName
+  if found.isEmpty && wordClass == .noun then named p else return found
 where
+  /-- Words that are the name of a structure, a class or an inductive type: see `Core/Concepts.lean`. The longest name counts. -/
+  named (p : String.Pos.Raw) : ReadM (Array (Reading × Bool)) := do
+    let { parser, .. } ← read
+    let mut words : Array String := #[]
+    let mut parts : Array Syntax := #[]
+    let mut pos := p
+    let mut found : Option (Name × Array Syntax × String.Pos.Raw) := none
+    let rec inside : Name → List Name
+      | .anonymous => [.anonymous]
+      | n => n :: inside n.getPrefix
+    let namespaces := inside parser.currNamespace ++ parser.openDecls.filterMap fun | .simple ns _ => some ns | _ => none
+    for _ in [0:6] do
+      let word ← wordAt pos
+      if word.isEmpty then break
+      let atom ← atomTo pos (pos + word)
+      words := words.push (if words.isEmpty then word.decapitalize else word)
+      parts := parts.push atom.stx
+      pos := atom.stop
+      if let some (decl, isPlural) := nameOfWords? parser.env namespaces words.toList then
+        if isBase.all (· == isPlural) then found := some (decl, parts, pos)
+    let some (decl, said, stop) := found | return #[]
+    let isType := (conceptOfName? parser.env decl).any (·.sense == .type)
+    let node := said.push (mkNode dcNamed #[mkIdent decl])
+    let plain := #[({ stx := mkNode dcNoun node, stop }, isType)]
+    if !canName then return plain
+    return plain ++ (← names stop).map fun called => ({ stx := mkNode dcNoun (node.push (mkNode dcNames called.stx.getArgs)), stop := called.stop }, isType)
   go (key : String) (parts : Array Syntax) (p : String.Pos.Raw) (cost : Nat) (canName : Bool) :
       ReadM (Array (Reading × Bool)) := do
     let concepts := (← read).concepts

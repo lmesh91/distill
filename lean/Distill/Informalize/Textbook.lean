@@ -28,18 +28,8 @@ structure TextbookText where
 def TextbookText.signature (t : TextbookText) : String :=
   String.join (t.before.toList.map (" " ++ ·)) ++ if t.names.isEmpty then "" else s!" \{{" ".intercalate t.names.toList}}"
 
-/-- "partially ordered set" for `PartiallyOrderedSet` and `partially_ordered_set` -/
-private def wordsOfName (name : Name) : String :=
-  let letters := name.getString!.toList
-  let spaced := letters.foldl (init := "") fun s c =>
-    if c == '_' then s ++ " " else if c.isUpper && !s.isEmpty && !s.endsWith " " then s ++ " " ++ c.toLower.toString else s ++ c.toLower.toString
-  spaced
-
 private def titleOf (env : Environment) (name : Name) : String :=
-  ((findByDecl? env name).map (·.phrase)).getD <|
-    -- `IsRing R` says that `R` is a ring.
-    let words := wordsOfName name
-    ((words.dropPrefix? "is ").map (·.toString)).getD words
+  ((findByDecl? env name).map (·.phrase)).getD (wordsOfName name)
 
 private def articleFor (words : String) : String := if "aeiou".contains words.front then "An" else "A"
 

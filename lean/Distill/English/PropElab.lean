@@ -1,3 +1,4 @@
+import Distill.English.Assertion
 import Distill.English.Mismatch
 import Lean
 import Distill.Core.Moves
@@ -79,6 +80,7 @@ syntax (name := goalWordTerm) "distill_goalWord% " ident : term
 
 /-- The concepts whose words are in this node. -/
 def conceptsOf (env : Environment) (node : Syntax) : Array Concept := Id.run do
+  if let some named := node.getArgs.find? (·.isOfKind dcNamed) then return (conceptOfName? env named[0].getId).toArray
   let wordClass := if node.isOfKind dcNoun then WordClass.noun
     else if node.isOfKind dcAdjective then .adjective
     else if node.isOfKind dcOperation then .operation else .verb
@@ -749,7 +751,7 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
     let isPredicate := [dvAdjectives, dvNoun, dvHas, dvVerb, dvSatisfies].any stx[5][1].isOfKind
     conditions := conditions.push <| ←
       -- A name that is new in "such that a n < ε whenever n ≥ N" is any number.
-      if isPredicate then said stx[5][1] (names.map (⟨·.raw⟩)) else propToTerm stx[5][1] true
+      if isPredicate then said stx[5][1] (names.map (⟨·.raw⟩)) else (asserted stx[5][1] ·) <$> propToTerm stx[5][1] true
   return { names, type?, structure?, conditions, own, isOpenType }
 
 /-- The meaning of a node of the grammar. With `general`, names that are not known in "if P, then Q"
@@ -1003,6 +1005,8 @@ def mainReading (p : Syntax) : Syntax := Id.run do
 /-- Translate a proposition in English to a Lean term. With `autoGeneralize` (in proof steps), names
 that are not known in "if P, then Q" stand for any object. -/
 def distillPropToTerm (p : Syntax) (autoGeneralize : Bool := true) : TermElabM Term := do
+  return asserted p (← distillFormulaToTerm p autoGeneralize)
+where distillFormulaToTerm (p : Syntax) (autoGeneralize : Bool) : TermElabM Term := do
   let p := if p.isOfKind ``dpProposition then p[0] else p
   if !(isRanked p || isGrammarNode p) then return ← meaning p
   return untyped p (← nameObjects (← propToTerm p autoGeneralize))

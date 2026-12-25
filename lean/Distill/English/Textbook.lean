@@ -117,17 +117,10 @@ private partial def oneByOne (claim : Expr) : Expr := match claim with
     | none => .forallE x p (oneByOne q) i
   | e => e
 
-/-- In the definition of a field `K`, "0 ≠ 1" is about the elements 0 and 1 of `K` that it has just been given. Without this, Lean
-takes numerals that nothing says more about for natural numbers. -/
-private def numeralsOf (K claim : Expr) : TermElabM Unit := do
-  Term.synthesizeSyntheticMVars (postpone := .yes)
-  let claim ← instantiateMVars claim
-  for m in (← getMVars claim) do
-    let type ← instantiateMVars (← m.getType)
-    if let (``OfNat, #[α, n]) := type.getAppFnArgs then
-      if α.isMVar && (← trySynthInstance (← mkAppM ``OfNat #[K, n])) matches .some _ then discard <| isDefEq α K
+/-- What the law `claim` says in Lean, below `known`. The `letters` stand for any elements of the set.
 
-/-- What the law `claim` says in Lean, below `known`. The `letters` stand for any elements of the set. -/
+A law is only quantified over the letters in it, if that makes no difference. "For all a ∈ K, there exists b ∈ K such that b ≤ b" holds if
+`K` is empty, and without `a` it does not. So `a` can only go if `K` has an element all the same: one that is given, or another letter. -/
 private def readLaw (known : Array Binder) (set? : Option Ident) (letters : Array Ident) (claim : Syntax) : CommandElabM Term :=
   runTermElabM fun _ => Term.elabBinders known fun xs => do
     let rec withLetters (K : Expr) (rest : List Ident) (found : Array Expr) : TermElabM Term := match rest with
@@ -136,11 +129,14 @@ private def readLaw (known : Array Binder) (set? : Option Ident) (letters : Arra
         Term.addTermInfo' x a (isBinder := true)
         withLetters K rest (found.push a)
       | [] => do
-        let claim ← Term.withoutErrToSorry <| Term.elabType (← distillPropToTerm claim)
-        if set?.isSome then numeralsOf K claim
+        let claim ← Term.withoutErrToSorry <| Term.elabTermEnsuringType (← distillPropToTerm claim) (mkSort .zero)
         Term.synthesizeSyntheticMVarsNoPostponing
         let claim := oneByOne (← instantiateMVars claim).consumeMData
-        keep (← mkForallFVars (found.filter fun a => claim.containsFVar a.fvarId!) claim)
+        let used := found.filter fun a => claim.containsFVar a.fvarId!
+        let hasElement ← if !used.isEmpty then pure true else xs.anyM fun x => do
+          let type ← inferType x
+          return type == K || type.isAppOf ``Zero || type.isAppOf ``One
+        keep (← mkForallFVars (if hasElement then used else found) claim)
     let K? ← match set? with
       | none => pure none
       | some set => xs.findM? fun x => return (← x.fvarId!.getUserName) == set.getId
@@ -301,6 +297,7 @@ private def elabRules (stx body : Syntax) (preface : Preface) : CommandElabM Uni
   let shortName := preface.name?.getD (.mkSimple (camel one).capitalize)
   let fullName := (← getCurrNamespace) ++ shortName
   let mut constructors : Array String := #[]
+  let mut said : Array (List String × Name) := #[]
   let mut words : Array (Name × String) := #[]
   for rule in rules do
     unless rule.isOfKind ``trRule do throwErrorAt rule "expected a rule, such as 'If n is a natural number, then S(n) is a natural number.'"
@@ -310,8 +307,10 @@ private def elabRules (stx body : Syntax) (preface : Preface) : CommandElabM Uni
       let type ← kindNamed premise one (mkIdent shortName) (writtenWords premise[3])
       objects := objects ++ premise[0].getArgs.map (·, type)
     let called := match writtenWords rule[3] with | w :: rest => if w.toLower == "the" && !rest.isEmpty then rest else w :: rest | [] => []
+    let writtenAs := called
     let called := (match called with | ["0"] => ["zero"] | ["1"] => ["one"] | words => words)
     let name := Name.mkSimple (match called with | [w] => if w.length == 1 then w else w.decapitalize | _ => camel called)
+    said := said.push (writtenAs, name)
     let arguments := ((rule[4].getArgs.find? (·.isOfKind nullKind)).map (·.getArgs)).getD #[]
     -- The rule can introduce them in another order than `node(l, n, r)` has.
     let some inOrder := arguments.mapM fun a => objects.find? (·.1.getAtomVal == a.getAtomVal)
@@ -323,7 +322,14 @@ private def elabRules (stx body : Syntax) (preface : Preface) : CommandElabM Uni
     if let #[x] := arguments then if rule[2].getNumArgs > 1 then
       words := words.push (fullName ++ name, " ".intercalate (writtenWords rule[2][1]) ++ s!" of \{{x.getAtomVal}}")
   let src := "\n".intercalate (s!"inductive {shortName} where" :: constructors.toList)
-  declareSaid stx preface fullName (" ".intercalate one) .inductive_ "definition" src
+  -- After "0 is a natural number" and "S(n) is a natural number", `0` and `S(n)` are what it says there. A name that a line above gives
+  -- is for Lean, where they have their full names.
+  let numerals := said.filterMap fun (words, name) => match words with
+    | [n] => n.toNat?.map fun n => s!"instance : OfNat {shortName} {n} := ⟨{shortName}.{name}⟩"
+    | _ => none
+  let others := said.filterMap fun (words, name) => if (words.head?.bind (·.toNat?)).isSome then none else some (toString name)
+  let exported := if others.isEmpty || preface.name?.isSome then #[] else #[s!"export {shortName} ({" ".intercalate others.toList})"]
+  declareSaid stx preface fullName (" ".intercalate one) .inductive_ "definition" src (after := numerals ++ exported)
   if (← get).messages.hasErrors then return
   for (c, form) in words do liftTermElabM (registerConceptOf (some .operation) form c)
 

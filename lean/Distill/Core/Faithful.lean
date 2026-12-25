@@ -140,7 +140,7 @@ text gives back. What attributes do cannot be compared, so `hasModifiers` says w
 should.
 
 One definition for a reader can be several declarations in Lean, such as the operations of a ring, the instances that give them their
-symbols, and the laws. `others` are the ones before `name`. The text then has to declare all of them, each the same for whoever uses it,
+symbols, and the laws. `others` are all except `name`. The text then has to declare all of them, each the same for whoever uses it,
 and there may be nothing that only one of the two has. -/
 private def readDeclaration (before : Environment) (name : Name) (source : String) (hasModifiers : Syntax → Bool)
     (others : Array Name := #[]) : CommandElabM Likeness := do
@@ -156,7 +156,7 @@ private def readDeclaration (before : Environment) (name : Name) (source : Strin
       let some first := commands[0]? | return .other
       -- What follows it can give it a symbol or a name, and is no declaration.
       if others.isEmpty && commands.toList.tail.any (·.isOfKind ``Parser.Command.declaration) then return .other
-      let first := if others.isEmpty then first else commands.back?.getD first
+      let hasThem := if others.isEmpty then hasModifiers first else commands.any hasModifiers
       for stx in commands do withRef .missing <| elabCommand stx
       if (← get).messages.hasErrors then return .other
       let again ← getEnv
@@ -169,7 +169,7 @@ private def readDeclaration (before : Environment) (name : Name) (source : Strin
       for other in others do
         unless (← compareInterfaces env again other) == .sameUse do return .other
       let found ← compareInterfaces env again name
-      return if found == .sameUse && !hasModifiers first then .sameMeaning else found
+      return if found == .sameUse && !hasThem then .sameMeaning else found
   catch _ => return .other
   finally set saved
 

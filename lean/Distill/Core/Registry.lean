@@ -2,6 +2,7 @@ import Lean
 import Distill.Core.Document
 import Distill.Core.LatexRules
 import Distill.Core.HiddenConversions
+import Distill.Core.Regrouping
 
 /-!
 # Distill Core Registry (`@[distill_name]`, `@[distill_unfold]`, `@[distill_ext]`)
@@ -797,8 +798,13 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
   let unexpected ← unexpectedInstances e
   let unclear ← IO.mkRef ({} : Std.HashMap Expr (Option String))
   let clear ← IO.mkRef ({} : Std.HashSet Expr)
+  let grouped ← IO.mkRef (#[] : Array Expr)
   let rec go (e : Expr) (outerPrec : Nat) : MetaM String := do
     let e := e.consumeMData
+    -- In `(a + b) + c = a + (b + c)`, all of the parentheses are shown.
+    let parts := regrouped e
+    unless parts.isEmpty do grouped.modify (· ++ parts)
+    let outerPrec := if (← grouped.get).contains e then 1024 else outerPrec
     let asItIs (e : Expr) : MetaM String := do
       clear.modify (·.insert e)
       let said ← go e 0

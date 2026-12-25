@@ -45,7 +45,7 @@ private def addFact (type pf : Expr) : TacticM (Expr × Name) := withMainContext
 /-- Split the goal into the cases of `about`. -/
 private def splitInto (ref about : Syntax) (count : Option Nat) (steps : Array Syntax) :
     TacticM Unit := do
-  let e ← withMainContext do instantiateMVars (← Tactic.elabTerm (← distillPropToTerm about) none)
+  let e ← withMainContext do instantiateMVars (← Tactic.elabTerm (← distillPropToTerm.distillFormulaToTerm about true) none)
   let isFact ← withMainContext do Meta.isProp e
   -- What the cases are about is known, or it has to be shown.
   let mut e := e

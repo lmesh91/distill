@@ -61,6 +61,27 @@ Before a build, compile the file that you changed by itself: `lake env lean Dist
 
 `run.sh NAME COMMAND` runs anything else in the foreground. All of these write to `.dev/timing.tsv` in the main worktree, and `scripts/dev/timing.sh` adds up what each commit waited.
 
+## Review before a push
+
+**Nothing is pushed, not even to `ci/*`, before a reviewer that did not write it has tried to break it.** A change is reviewed as a whole, once it is committed and the light suites pass.
+
+1. Start an agent with a fresh context. It gets what the change is meant to do, `CONSTITUTION.md` and the diff. **It does not get the author's reasons why the change is right**, what was tried, or which cases the author has thought of. It works in a copy of its own (`/tmp/review-TOPIC`) and changes nothing in the worktrees.
+   The reviewers take turns with these roles. A change to how English is understood gets the second one always, and a large change gets two:
+   - *Architecture*: patches for one case, two places that have to agree, something that a later feature can break without a test.
+   - *Mathematical fidelity*: countermodels, and formulations that mean the same or nearly the same.
+   - *A beginner*: somebody in a first proof course, in the browser, who has never seen Lean. Are the words the ones of a textbook? Does the message say what to do?
+   - *An adversary*: mutations of the code that no test notices, input that nobody expects, two features at once.
+2. It has to attack, and not only to read:
+   - **Meaning before the first expression.** Does Lean say what the English says? Later checks compare with what was understood, so they cannot see a mistake there. Try sentences where Lean decides something by itself: numerals, types of variables, unused variables, implicit arguments, words that are taken.
+   - **Models.** For a definition or a theorem: the empty type, one element, two elements (where 2 = 0), a type with a strange instance. A wrong model that Lean accepts without `sorry` is the best finding.
+   - **The next thing a person does.** Use a new definition in a theorem, with the notation that it introduced. Edit it on the page. Go back to Lean.
+   - **Neighbours.** If a mistake is possible in laws, is it possible in assumptions, claims, proofs, instances? Is there one place where it can be ruled out for all of them?
+   - **The architecture.** Is this a patch for one case? What will the next feature have to know about it?
+3. **A finding is a demonstration**: input that can be run (a file, a countermodel without `sorry`, a mutation, steps in the browser with a screenshot), what happens, and what should happen. An opinion about the architecture names the change that would go wrong. The author runs each one. A real one is fixed before the push, or written in `KNOWN_ISSUES.md` if it is not from this change. Each stays as a test.
+4. A fix that changes more than a few lines is reviewed again.
+
+`docs/scaling/REVIEWS.md` has a line for each review: what it found, what was real, what it cost, and what somebody else found later that it had missed. **What it missed decides how the next one is done.** When Astra, Logan or anybody else finds something in a change that was reviewed, find out why the review did not: was the role missing, was the attack not on the list, did the instructions lead away from it, or was it tried and misjudged? Write that down there, and change the instructions so that it would be found. If a kind of attack finds nothing in five reviews in a row, take it out.
+
 ## Checks
 
 ```bash

@@ -217,7 +217,8 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
         let signature := s!"distill_signature {name}{said.signature}"
         let short (n : Name) := toString ((privateToUserName n).replacePrefix d.ctx.currNamespace .anonymous)
         let aboves := match group? with
-          | none => [#[], #[signature]]
+          -- Without the name, what the rules make can be used by its short name, and in the Lean it cannot.
+          | none => if d.role == "inductive" then [#[signature]] else [#[], #[signature]]
           | some { operations, .. } =>
             let names (ns : Array Name) := s!"\{{" ".intercalate (ns.toList.map short)}}"
             -- Lean makes up names for the instances, or the author has.
