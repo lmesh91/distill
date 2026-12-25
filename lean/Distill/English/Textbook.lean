@@ -147,9 +147,10 @@ private def readLaw (known : Array Binder) (set? : Option Ident) (letters : Arra
         let known ← (xs ++ used).mapM fun x => x.fvarId!.getUserName
         if let some x := takenTwice? known.toList claim then
           throwErrorAt place "'{x}' stands for two things in this definition. Give one of them another name"
-        let hasElement ← if !used.isEmpty then pure true else xs.anyM fun x => do
-          let type ← inferType x
-          return type == K || type.isAppOf ``Zero || type.isAppOf ``One
+        -- `0` is an element, also if it comes with a ring that the definition begins with.
+        let hasElement ← if !used.isEmpty || found.isEmpty then pure true else
+          xs.anyM (fun x => return (← inferType x) == K) <||> [``Zero, ``One].anyM fun cls => do
+            return (← synthInstance? (← mkAppM cls #[K])).isSome
         keep (← mkForallFVars (if hasElement then used else found) claim)
     let K? ← match set? with
       | none => pure none
