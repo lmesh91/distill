@@ -116,7 +116,10 @@ const isWithin = (page: Page, name: string) =>
 
 async function picture(page: Page, name: string) {
 	if (process.env.SCREENSHOTS)
-		await page.screenshot({ path: join(process.env.SCREENSHOTS, `${name}.png`) });
+		await page
+			.screenshot({ path: join(process.env.SCREENSHOTS, `${name}.png`) })
+			.catch(console.error);
+	// Only for people to look at. Some systems have no picture for a moment.
 }
 
 async function reload(app: ElectronApplication, page: Page) {

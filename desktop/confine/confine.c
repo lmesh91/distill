@@ -60,8 +60,11 @@ static PSID container(void) {
 	return sid;
 }
 
-/* Let the container do `rights` with `path`, and with all that is in there or will be, or nothing any more if there are none. */
-static void allow(const wchar_t *path, PSID sid, DWORD rights) {
+/*
+ * Let the container do `rights` with `path`, and with all that is in there or will be. `is_again`: each file is given what it has
+ * from its folder, also if nothing changes for the folder. A file that was moved there has not got it.
+ */
+static void allow(const wchar_t *path, PSID sid, DWORD rights, BOOL is_again) {
 	PACL old = NULL, new = NULL;
 	PSECURITY_DESCRIPTOR descriptor = NULL;
 	need_none(GetNamedSecurityInfoW(path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, &old, NULL, &descriptor), path);
@@ -70,12 +73,14 @@ static void allow(const wchar_t *path, PSID sid, DWORD rights) {
 	EXPLICIT_ACCESS_W access = {
 		.grfAccessPermissions = rights,
 		/* In place of what it was allowed before. */
-		.grfAccessMode = rights ? SET_ACCESS : REVOKE_ACCESS,
+		.grfAccessMode = SET_ACCESS,
 		.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT,
 		.Trustee = { .TrusteeForm = TRUSTEE_IS_SID, .TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP, .ptstrName = (LPWSTR)sid },
 	};
 	need_none(SetEntriesInAclW(1, &access, old, &new), path);
-	need_none(SetNamedSecurityInfoW((LPWSTR)path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, new, NULL), path);
+	if (is_again)
+		need_none(TreeResetNamedSecurityInfoW((LPWSTR)path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, new, NULL, TRUE, NULL, ProgressInvokeNever, NULL), path);
+	else need_none(SetNamedSecurityInfoW((LPWSTR)path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, NULL, NULL, new, NULL), path);
 	LocalFree(new);
 	LocalFree(descriptor);
 }
@@ -240,9 +245,7 @@ int wmain(int argc, wchar_t **argv) {
 		PSID sid = container();
 		for (int i = first; i < argc; i++) {
 			if (!is_again && is_done(argv[i], sid)) continue;
-			/* Windows only looks at what is in a folder if something changes for the folder. */
-			if (is_again) allow(argv[i], sid, 0);
-			allow(argv[i], sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE);
+			allow(argv[i], sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE, is_again);
 			set_done(argv[i], sid);
 		}
 		return 0;
@@ -263,6 +266,6 @@ int wmain(int argc, wchar_t **argv) {
 	}
 	if (i + 1 >= argc) wrong();
 	PSID sid = container();
-	if (folder) allow(folder, sid, FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE);
+	if (folder) allow(folder, sid, FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE, FALSE);
 	return run(sid, memory, argc - i - 1, argv + i + 1);
 }

@@ -38,6 +38,8 @@ const env = {
 const inside = (code: string, args: string[] = [], options: string[] = []) =>
 	run(confine, ['run', '--write', scratch, ...options, '--', node, '-e', code, ...args], {
 		env,
+		// Windows does not start a program from a folder that it may not see, and neither the sandbox another one.
+		cwd: scratch,
 		timeout: 60_000
 	});
 const tries = `
@@ -144,8 +146,9 @@ test('a program and what it has started end with the sandbox', only, async (t) =
 			return false;
 		}
 	};
-	const child = spawn(confine, ['run', '--', node, '-e', code], {
-		env
+	const child = spawn(confine, ['run', '--write', scratch, '--', node, '-e', code], {
+		env,
+		cwd: scratch
 	});
 	t.after(() => child.kill());
 	child.stderr.on('data', (d) => t.diagnostic(String(d)));
