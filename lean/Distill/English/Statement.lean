@@ -173,6 +173,12 @@ private partial def simplerLines (known : Array Name) (line : Syntax) : CommandE
       lines := lines ++ (← if said.isOfKind ``lmLet then letPart said[1] else
         pure #[(mkNode ``dsSuppose #[mkAtom "Suppose ", said[1], said[2], mkAtom "."]).raw])
     return ← lines.flatMapM (simplerLines known)
+  if line.isOfKind ``dsThenBelow then return #[(mkNode ``dsThen #[line[0], line[2], line[3]]).raw]
+  if line.isOfKind ``dsLetBe || line.isOfKind ``lpBe then
+    let (names, count) := if line.isOfKind ``dsLetBe then (line[1], line[3]) else (line[0], line[2])
+    let isCount := [("two", 2), ("three", 3), ("four", 4)].find? (hasWord count [·.1])
+    if let some (word, n) := isCount then if (extractVarList names).size != n then
+      throwErrorAt count "this says '{word}', and the number of names is {(extractVarList names).size}"
   if line.isOfKind ``dsLetWithKind then
     return #[(mkNode ``dsLet #[mkAtom "Let ", phraseWithKind line[1] line[4], mkAtom "."]).raw]
   if line.isOfKind ``dsLetEach then
@@ -191,6 +197,7 @@ private partial def simplerLines (known : Array Name) (line : Syntax) : CommandE
 where
   letPart (part : Syntax) : CommandElabM (Array Syntax) := do
     if part.isOfKind ``lpBe then
+      discard <| simplerLines known part
       return #[(mkNode ``dsLetBe #[mkAtom "Let ", part[0], part[1], part[2], part[3], mkNullNode, mkAtom "."]).raw]
     if part.isOfKind ``lpObjects then return #[(mkNode ``dsLet #[mkAtom "Let ", part[0], mkAtom "."]).raw]
     unless part.isOfKind ``lpValue do throwErrorAt part "expected something like 'x be an integer', 'x ∈ A' or 'x = 2'"

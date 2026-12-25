@@ -980,7 +980,7 @@ def distillProofBlock.formatter : PrettyPrinter.Formatter :=
 
 /-- "Let A, B, and C be sets.", "Let n be an integer and m a natural number." -/
 scoped syntax (name := dsLetBe)
-  atomic("Let " distill_var_list &" be ") (&"a " <|> &"an ")? descriptionParser
+  atomic("Let " distill_var_list &" be ") (&"a " <|> &"an " <|> &"two " <|> &"three " <|> &"four ")? descriptionParser
   (atomic((", ")? " and " (&"let ")? distill_var_list ((&"be " (&"a " <|> &"an ")?) <|> &"a " <|> &"an ")) descriptionParser)*
   distillPeriod : distill_stmt_line
 /-- "Let f : ℤ → ℤ be the function given by f(n) = 2 * n + 1", also in a proof -/
@@ -1012,12 +1012,14 @@ scoped syntax (name := dsSuppose)
 scoped syntax (name := dsThen)
   ("Then " <|> atomic((&"Prove " <|> &"Show " <|> &"Verify " <|> &"Check " <|> &"Deduce ") &"that ") <|>
     atomic("We " (&"will ")? (&"prove " <|> &"show ") &"that ")) distill_prop distillPeriod : distill_stmt_line
+/-- "Then:", with the formula on a line of its own -/
+scoped syntax (name := dsThenBelow) atomic("Then " ":") distill_prop distillPeriod : distill_stmt_line
 /-- What "Let" can say, where a sentence says several such things -/
 declare_syntax_cat distill_let_part (behavior := both)
 /-- "A = {1, 2, 3}" -/
 scoped syntax (name := lpValue) atomic(ident " = ") formulaParser : distill_let_part
 /-- "A and B be sets" -/
-scoped syntax (name := lpBe) atomic(distill_var_list &" be ") (&"a " <|> &"an ")? descriptionParser : distill_let_part
+scoped syntax (name := lpBe) atomic(distill_var_list &" be ") (&"a " <|> &"an " <|> &"two " <|> &"three " <|> &"four ")? descriptionParser : distill_let_part
 /-- "x ∈ A" -/
 scoped syntax (name := lpObjects) (priority := low) objectsParser : distill_let_part
 /-- What can come after "Let …, and" -/

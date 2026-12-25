@@ -86,22 +86,6 @@ private def unfinishedItem? (input : String) (map : FileMap) (start : String.Pos
         last := ch
   return if last == '.' then none else some stop
 
-/-- Where `- `, `1. `, `(1) ` or `(i) ` ends, if there is one at `p`. -/
-private def bulletAt? (input : String) (p : String.Pos.Raw) : Option String.Pos.Raw := Id.run do
-  let isSpace (q : String.Pos.Raw) := q.get input == ' '
-  if p.get input == '-' then
-    let q := p.next input
-    return if isSpace q then some q else none
-  let isBracketed := p.get input == '('
-  let mut q := if isBracketed then p.next input else p
-  let start := q
-  while !q.atEnd input && (q.get input).isAlphanum do q := q.next input
-  let word := start.extract input q
-  let isNumber := word.isNat || (word != "" && word.length ≤ 4 && word.toList.all ("ivx".contains ·)) || (isBracketed && word.length == 1)
-  unless isNumber && ((if isBracketed then ")" else ".)").contains (q.get input)) do return none
-  q := q.next input
-  return if isSpace q then some q else none
-
 /-- What is before a law: `- `, or a number. Without the full stop of the law above, `-` would be a minus. So that is looked for before the law
 is read. -/
 def bullet : Parser where

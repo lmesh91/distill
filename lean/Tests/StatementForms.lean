@@ -33,6 +33,11 @@ run_cmd below header do
       (["Prove that if n is an integer, then n + 0 = n."], ["Then if n is an integer, then n + 0 = n."]),
       (["Let A and B be sets, and let x ∈ A.", "Then x ∈ A ∪ B."], ["Let A and B be sets.", "Let x ∈ A.", "Then x ∈ A ∪ B."]),
       (["Let X be a set and let U, V ⊆ X.", "Then U ∩ V ⊆ X."], ["Let X be a set.", "Let U, V ⊆ X.", "Then U ∩ V ⊆ X."]),
+      (["Let n be an integer.", "Then:", "  n + 0 = n."], ["Let n be an integer.", "Then n + 0 = n."]),
+      (["For all integers n: n + 0 = n."], ["For all integers n, n + 0 = n."]),
+      (["Let n be an integer.", "If n > 0, then: n ≥ 0."], ["Let n be an integer.", "If n > 0, then n ≥ 0."]),
+      (["Let A and B be two sets.", "Then A ⊆ A ∪ B."], ["Let A and B be sets.", "Then A ⊆ A ∪ B."]),
+      (["Let X be a set.", "Let f be a mapping from X to X.", "Then f = f."], ["Let X be a set.", "Let f be a function from X to X.", "Then f = f."]),
       (["Let n be an integer, and suppose that n > 0.", "Then n ≥ 0."], ["Let n be an integer.", "Suppose that n > 0.", "Then n ≥ 0."])] do
     let (a, b) := (← meaningOf said, ← meaningOf plain)
     unless a == b do throwError "{said} is not {plain}:\n{a}\n{b}"
@@ -46,6 +51,8 @@ run_cmd below header do
       ["Let n be an integer and let m = 2 * n.", "Then m = n + n."]] do
     let errors ← ask lines
     unless errors.isEmpty do throwError "{lines}: {errors}"
+  let errors ← ask ["Let A and B be three sets.", "Then A ⊆ A ∪ B."]
+  unless errors.any fun e => (e.splitOn "this says 'three', and the number of names is 2").length > 1 do throwError "{errors}"
   let errors ← ask ["Let A = A ∪ A.", "Then A = A."]
   unless errors.any fun e => (e.splitOn "this uses A to say what A is").length > 1 do throwError "{errors}"
 

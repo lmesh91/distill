@@ -299,6 +299,34 @@ private def sign? (p : String.Pos.Raw) (sign : String) : ReadM (Option Reading) 
     return some (← atomTo p (p + sign))
   return none
 
+/-- Where `- `, `1. `, `(1) ` or `(i) ` ends, if there is one at `p`. -/
+def bulletAt? (input : String) (p : String.Pos.Raw) : Option String.Pos.Raw := Id.run do
+  let isSpace (q : String.Pos.Raw) := q.get input == ' '
+  if p.get input == '-' then
+    let q := p.next input
+    return if isSpace q then some q else none
+  let isBracketed := p.get input == '('
+  let mut q := if isBracketed then p.next input else p
+  let start := q
+  while !q.atEnd input && (q.get input).isAlphanum do q := q.next input
+  let word := start.extract input q
+  let isNumber := word.isNat || (word != "" && word.length ≤ 4 && word.toList.all ("ivx".contains ·)) || (isBracketed && word.length == 1)
+  unless isNumber && ((if isBracketed then ")" else ".)").contains (q.get input)) do return none
+  q := q.next input
+  return if isSpace q then some q else none
+
+/-- What ends the first part of a sentence: a comma, or a colon before a formula, as in "For every integer n: P" and "If P, then: Q". A type
+comes after a colon, too, so both ways to read it are tried where a name is before it. Before a list of laws,
+it does not end anything: `- a` is no negative number there. -/
+private def pause? (p : String.Pos.Raw) : ReadM (Option Reading) := do
+  if let some comma ← sign? p "," then return some comma
+  let some colon ← sign? p ":" | return none
+  let c ← read
+  -- The next thing is somewhere else: atoms go over the space after them.
+  let after := p + ":"
+  let isBeforeList := (bulletAt? c.parser.inputString (← skipSpace after)).isSome
+  return if after < c.limit && (after.get c.parser.inputString).isWhitespace && !isBeforeList then some colon else none
+
 private def joined (parts : Array Syntax) : Syntax :=
   mkNullNode (parts.flatMap fun p => if p.isOfKind nullKind then p.getArgs else #[p])
 
@@ -1336,6 +1364,10 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
       let start := comma?.elim a.stop (·.stop)
       let then? ← words? start ["then"]
       if then?.isNone && (needsThen || comma?.isNone) then return #[]
+      -- "If P, then: Q"
+      let then? ← then?.mapM fun t => do
+        let some colon ← pause? t.stop | return t
+        return if (← sign? t.stop ":").isSome then { colon with stx := joined #[t.stx, colon.stx] } else t
       let have? ← oneOf? (then?.elim start (·.stop))
         [["we", "have", "that"], ["we", "have"], ["we", "get", "that"], ["we", "get"], ["it", "follows", "that"]]
       let separator := joined (comma?.toArray.map (·.stx) ++ then?.toArray.map (·.stx) ++ have?.toArray.map (·.stx))
@@ -1372,7 +1404,7 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
       (if isGiven then some { stx := noWords, stop := for_.stop } else none) | return #[]
     let start := { quantifier with stx := joined #[for_.stx, quantifier.stx] }
     flat <$> (← objects quantifier.stop #[] isGiven).mapM fun ds => do
-      let comma? ← sign? ds.stop ","
+      let comma? ← pause? ds.stop
       if comma?.isNone && (← wordAt ds.stop) != "there" then return #[]
       let start' := comma?.elim ds.stop (·.stop)
       let have? ← oneOf? start' [["we", "have", "that"], ["we", "have"], ["it", "holds", "that"]]

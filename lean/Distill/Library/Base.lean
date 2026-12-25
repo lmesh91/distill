@@ -30,6 +30,10 @@ distill noun "relation[ on {α}]" (α : Sort u) := α → α → Prop
 distill noun "predicate[ on {α}]" (α : Sort u) := α → Prop
 /-- It gives one object of the second kind for each object of the first kind. -/
 distill noun "function[ from {α} to {β}]" (α : Sort u) (β : Sort v) := α → β
+/-- It gives one object of the second kind for each object of the first kind. -/
+distill noun "mapping[ from {α} to {β}]" (α : Sort u) (β : Sort v) := α → β
+/-- It gives one object of the second kind for each object of the first kind. -/
+distill noun "map[ from {α} to {β}]" (α : Sort u) (β : Sort v) := α → β
 distill noun List "list[ of {1}]"
 /-- A kind of object, such as the natural numbers. -/
 distill noun "type" := Type
@@ -101,6 +105,7 @@ distill adjective Function.Injective "injective"
 distill adjective Function.Injective "one-to-one"
 distill adjective Function.Surjective "surjective"
 distill noun Equivalence "equivalence relation"
+distill noun "equivalence relation on {α}" (α : Type u) (R : α → α → Prop) := Equivalence R
 distill phrase "{p} is equivalent to {q}" (p q : Prop) := p ↔ q
 distill phrase "{p} and {q} are equivalent" (p q : Prop) := p ↔ q
 
