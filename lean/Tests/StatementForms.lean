@@ -313,6 +313,8 @@ run_cmd below header do
       ["Let a be a function from ℕ to ℤ.", "Let A be a set of integers with 3 ∈ A.", "Then 3 ∈ {a_n | a_n ∈ A}."],
       ["Let a be a function from ℕ to ℤ.", "Then 5 ∈ {a_n ∈ ℤ | a_n > 0}."], ["Let a be a function from ℕ to ℤ.", "Then for all a_n ∈ ℤ, a_n = a_n."],
       ["Let a be a function from ℕ to ℕ.", "Suppose for all n ∈ ℕ, a_2n = n + 1.", "Then 1 = 2."],
+      ["Let a be a function from ℕ to ℕ → ℤ.", "Let i, j ∈ ℕ.", "Then a_{ij} = a_{ji}."], ["Let a be a function from ℕ to ℤ.", "Let i, j ∈ ℕ.", "Then a_{ij} = a_{ji}."],
+      ["Let a_ijk ∈ ℕ.", "Suppose for all i ∈ ℕ, a_ijk ≥ i.", "Then 1 = 1."],
       ["Let f be a function from ℤ to ℤ.", "Then f_2(3) = 3 * f(2)."], ["Let k, l, n, x ∈ ℤ.", "Then kln(x) = 1."],
       -- This is about the product, and not about something new with that name.
       ["Let a_n, k ∈ ℚ.", "Suppose a_nk ∈ ℤ.", "Then a_nk ∈ ℤ."],
@@ -332,6 +334,10 @@ run_cmd below header do
         ["Let a be a function from ℕ to ℤ.", "Let n ∈ ℕ and k ∈ ℤ.", "Then a(n) * (k + 1) ∈ {a(m) | m ∈ ℕ}."]),
       (["Let a be a function from ℕ to ℤ.", "Suppose for all n ∈ ℕ, a_{n + 1} = 2a_n + a_{2n}.", "Then a_{12} = 3a_{0}."],
         ["Let a be a function from ℕ to ℤ.", "Suppose for all n ∈ ℕ, a(n + 1) = 2 * a(n) + a(2 * n).", "Then a(12) = 3 * a(0)."]),
+      (["Let a be a function from ℕ to ℤ.", "Let k ∈ ℤ.", "Then a₁k = 1 and a_1a_2 = 2."], ["Let a be a function from ℕ to ℤ.", "Let k ∈ ℤ.", "Then a(1) * k = 1 and a(1) * a(2) = 2."]),
+      (["Let f be a function from ℤ to ℤ.", "Let x, y ∈ ℤ.", "Then x^2(y + 1) = 1 and x^2f(x) = 2."],
+        ["Let f be a function from ℤ to ℤ.", "Let x, y ∈ ℤ.", "Then x^2 * (y + 1) = 1 and x^2 * f(x) = 2."]),
+      (["Let x_n' ∈ ℕ.", "Then for all n ∈ ℕ, n + x_n' = 3."], ["Let x ∈ ℕ.", "Then for all n ∈ ℕ, n + x = 3."]),
       (["Let x_new ∈ ℕ.", "Then for all n ∈ ℕ, n + x_new = 3."], ["Let x ∈ ℕ.", "Then for all n ∈ ℕ, n + x = 3."]),
       (["Let x_max ∈ ℕ.", "Then for all m, a ∈ ℕ, m + a + x_max = 3."], ["Let x ∈ ℕ.", "Then for all m, a ∈ ℕ, m + a + x = 3."]),
       (["Let l, n, x, y ∈ ℤ.", "Then ln = 1 and nx(l + y) = 2."], ["Let l, n, x, y ∈ ℤ.", "Then l * n = 1 and n * x * (l + y) = 2."]),
@@ -343,6 +349,9 @@ run_cmd below header do
         ["Let f be a function from ℤ to ℤ.", "Let k, x, a_n ∈ ℤ.", "Then k * f(x) = 2 and a_n * f(x) = 3."])] do
     let (a, b) := (← meaningOf said, ← meaningOf plain)
     unless a == b do throwError "{said} says\n{a}\nand not\n{b}"
+  -- In Lean, `f_` is a name, and what comes after it is its argument.
+  let (_, messages) ← (← read).check "def f_ (s : Set Nat) : Set Nat := s\nexample (f : Nat → Set Nat) : f_ {3} = {3} := rfl\nexample (g : Nat → Set Nat → Nat) (a_ : Set Nat → Nat) : g (a_ {3}) {3} = g (a_ {3}) {3} := rfl"
+  if messages.hasErrors then throwError "{← liftIO <| messages.toList.mapM (·.toString)}"
   -- In a proof, too. What was there before the sentence is known, and a step about it has its Lean.
   for (statement, proof, isRight) in [("Let n, x_n ∈ ℕ with x_n = 1 and n = 1. Then n = 1.", "Then for all n ∈ ℕ, x_n = 1.\n  Then n = 1.", false),
       ("Let x_n ∈ ℕ with x_n = 0. Then for all n ∈ ℕ, n + 0 = n.", "Let n ∈ ℕ.\n  Then x_n + x_n = 0.\n  Then n + 0 = n.", true)] do

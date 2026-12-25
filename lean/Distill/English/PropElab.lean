@@ -409,7 +409,7 @@ def checkIndex (x : Syntax) : TermElabM Unit := do
     let some n := n? | continue
     if n.index ≤ d.index || n.isImplementationDetail || isGiven n then continue
     let .str .anonymous letter := n.userName | continue
-    if dependsOn word letter (fun c => lctx.usesUserName (.mkSimple c)) then
+    if dependsOn word letter then
       throwErrorAt x "'{word}' is one object here, which was there before '{letter}', so it is the same for every '{letter}'. If it depends on '{letter}', introduce '{base}' as a function first, as in 'Let {base} be a function from ℕ to …', and '{word}' is its value"
 
 /-- Whether nobody reads `word` as a product of letters: it is a word of mathematics, or starts or ends with one that this file has defined. -/
@@ -432,10 +432,11 @@ def factorsOf? (x : Ident) (isApplied : Bool := false) : TermElabM (Option (Arra
   if letters.size < 2 then return none
   if (← Term.resolveId? x (withInfo := false)).isSome then return none
   let lctx ← getLCtx
-  for letter in letters do
+  for letter in letters, next in letters.toList.tail.map some ++ [none] do
     let some d := lctx.findFromUserName? (.mkSimple letter) | do
       unless (← valueOfSequence? (mkIdentFrom x (.mkSimple letter))).isSome do return none
-      if letter != letters.back! then if let some (a, index) := indexOf? letter then if index.isNat then
+      -- `a_2n`, and not `a₂n` or `a_1a_2`
+      if letter.contains '_' && next.any (·.length == 1) then if let some (a, index) := indexOf? letter then if index.isNat then
         throwErrorAt x "it is not clear how far the index of '{a}' goes in '{word}'. Write '{a}_\{…}' for all of the index, or '{letter} * …'"
       continue
     if d.isAuxDecl then return none
@@ -553,8 +554,12 @@ private def factorsOfApp? (stx : Syntax) : TermElabM (Option (Array Term)) := do
   Term.elabTerm (← product (factors.pop.push (← `($(factors.back!) ^ $exponent)))) type?
 
 /-- `n^2k`: on paper, one sees how far the exponent goes. -/
-@[term_elab Distill.English.powerTimes] def elabPowerTimes : Term.TermElab := fun stx _ => do
+@[term_elab Distill.English.powerTimes] def elabPowerTimes : Term.TermElab := fun stx type? => do
   let (base, exponent, rest) := (stx[0], stx[2], stx.getArgs.back!)
+  -- `x^2(y + 1)` and `x^2f(x)` can only be products.
+  let isClear := rest.isOfKind ``Lean.Parser.Term.paren || rest.isOfKind `Distill.English.fnAppNoSpace
+  if isClear && base.isNatLit?.isNone then
+    return ← Term.elabTerm (← product #[← `(distill_paperPower% $(⟨base⟩) $(⟨exponent⟩)), ⟨rest⟩]) type?
   throwErrorAt stx "this could be '{base}^({exponent}{rest})' or '{base}^{exponent} * {rest}'. Say which"
 
 /-- `a_{n + 1}` is `a(n + 1)` for a sequence, and `ka_{n + 1}` is `k` times that. -/
@@ -570,7 +575,13 @@ private def factorsOfApp? (stx : Syntax) : TermElabM (Option (Array Term)) := do
     | none => pure false
   unless isSequence do
     throwErrorAt stx[0] "nothing above says that '{a}' is a function. Introduce it, as in 'Let {a} be a function from ℕ to …', and '{a}_\{{index}}' is its value"
+  if index.raw.isIdent then if (← Term.resolveId? index (withInfo := false)).isNone then
+    let word := index.raw.getId.eraseMacroScopes.toString
+    if (lettersOf word).all (·.size != 1) || word.length > 1 then
+      throwErrorAt index "'{word}' could be one index, several, or a product. Write '{a}({", ".intercalate ((lettersOf word).getD #[word]).toList})' for several, or say with '*' that it is a product"
   let value ← `(($a $index))
+  if (← withoutModifyingState do whnf (← inferType (← Term.elabTerm value none))).isForall then
+    throwErrorAt stx[0] "'{a}' has more than one argument. Write it with all of them, as in '{a}(i, j)'"
   let first := String.join letters.pop.toList
   if first.isEmpty then return ← Term.elabTerm value type?
   Term.elabTerm (← product #[⟨(mkIdentFrom stx[0] (.mkSimple first)).raw⟩, value]) type?
