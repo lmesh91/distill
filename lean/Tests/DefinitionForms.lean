@@ -94,5 +94,27 @@ run_cmd do
 run_cmd do
   let (errors, _) ← outcome (even "A positive integer n is even if there exists an integer k such that n = 2 * k.") `even
   unless errors.length == 1 && errors.all fun e => (e.splitOn "put the rest after 'if'").length > 1 do throwError "{errors}"
+  let (errors, _) ← outcome (even "An integer n is not even if n = 1.") `even
+  unless errors.any fun e => (e.splitOn "Leave out 'not'").length > 1 do throwError "{errors}"
+
+-- Which numbers a definition is about is asked as in a theorem.
+run_cmd do
+  let lower (value : String) := s!"distill def lower\n  Let n be an integer.\n  We define the lower set of n to be {value}.\n"
+  for text in [lower "{m | m < 1}", "distill def lonely\n  An integer n is lonely if for all m, if m < 1, then m = 0.\n",
+      "distill def lonely\n  Let n be an integer.\n  We say that n is lonely if there is no m such that m < 0.\n"] do
+    let (errors, _) ← outcome text `lower
+    unless errors.any fun e => (e.splitOn "Nothing says what kind of number m is").length > 1 do throwError "{text}\n{errors}"
+  let (errors, what?) ← outcome (lower "{m : Int | m < 1}") `Lower
+  unless errors.isEmpty do throwError "{what?}\n{errors}"
+
+-- The name of what a rule makes. "Nothing is a tree" makes nothing.
+run_cmd do
+  let tree (rule : String) := s!"distill def tree\n  The trees are defined inductively by the following rules:\n  - {rule} is a tree.\n  - If l and r are trees, then node(l, r) is a tree.\n"
+  for name in ["Leaf", "A leaf", "The empty tree", "0"] do
+    let (errors, _) ← outcome (tree name) `Tree
+    unless errors.isEmpty do throwError "{name}: {errors}"
+  for name in ["Nothing", "Something", "Neither", "No leaf", "Every leaf", "The nothing"] do
+    let (errors, _) ← outcome (tree name) `Tree
+    if errors.isEmpty then throwError "'{name}' is taken for a name"
 
 end Distill.Tests.DefinitionForms

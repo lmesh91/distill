@@ -293,7 +293,7 @@ private def formOfLines (lines : Array Syntax) : CommandElabM (Array SettingLine
 
 /-- Whether `x` can be the name of an object that is just there, such as `x`, `x₁` or `A'`. Everything longer may be a word. -/
 def isLetter (x : Name) : Bool :=
-  (x.toString.toList.drop 1).all fun c => c.isDigit || isSubScriptAlnum c || c == '\''
+  (x.toString.toList.drop 1).all fun c => c.isDigit || isSubScriptAlnum c || c == '\'' || c == '_'
 
 /-- Whether another line names something that this one does. "Suppose that ¬Q implies ¬P. Then P implies Q" is
 about the same `P` and `Q`, and by itself "if n is even, then n + 1 is odd" is about every `n`. -/
@@ -320,8 +320,8 @@ private partial def tokensOf (stx : Syntax) : Array String := match stx with
 
 In "Let A be a set of integers. Let x ∈ A.", a set is a collection of things that are there without it. In "Let X and Y be sets. Let f be a function
 from X to Y.", it is all that there is, and for Lean a type. An author uses one word for both. So a statement is read the first way, and only if that
-makes no sense, with these sets as types. Then `x ∈ X` and `A ⊆ X` keep their meaning. Whether two such sets are the same does not, since types with as
-many elements can be the same: `asksWhetherTypesAreEqual`. With `X ∩ Y`, the second way makes no sense either. -/
+makes no sense, with these sets as types. Then `x ∈ X` and `A ⊆ X` keep their meaning. What is said of the set itself does not, such as whether it is the same as another one,
+since types with as many elements can be the same: `isAboutTypes`. With `X ∩ Y`, the second way makes no sense either. -/
 private def setsWithFunctions (lines : Array Syntax) : Array Name := Id.run do
   let mut found : Array String := #[]
   for line in lines do
@@ -336,9 +336,10 @@ private def setsWithFunctions (lines : Array Syntax) : Array Name := Id.run do
       if isInType && (at' 1 == "→" || at' 1 == "->") then found := found ++ #[at' 0, at' 2]
   return found.map (·.toName)
 
-/-- Whether `e` says that two types are the same. -/
-def asksWhetherTypesAreEqual (e : Expr) : Bool :=
-  (e.find? fun e => (e.isAppOfArity ``Eq 3 || e.isAppOfArity ``Ne 3) && e.appFn!.appFn!.appArg!.isSort && e.appFn!.appFn!.appArg! != .sort .zero).isSome
+/-- Whether `e` is about types as if they were objects. `X = Y`, `X ∈ {Y}` and `{X} ⊆ {Y}` all have to say somewhere that the things they are about are
+types, so `Type` is an argument there. In `X → Y` and `x : X`, it is none. -/
+def isAboutTypes (e : Expr) : Bool :=
+  (e.find? fun | .app _ (.sort u) => !u.isZero | _ => false).isSome
 
 /-- What is given, as binders, and the conclusion as a term, if there is one. -/
 private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax) (explicitBinders : Bool := false)
@@ -441,8 +442,8 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
       for item in ← facts.flatMapM (oneForEach known) do
         let itemTerm ← propAfter known item (autoGeneralize := !(← sharesNames known allLines line item))
         -- "Let A be a set. Suppose that x ∈ A." Lean would put `x` before `A`, where nobody knows yet what the elements of `A` are.
-        let rec isElement (x : Name) (fact : Syntax) : Bool :=
-          if let .node _ _ #[inner] := fact then isElement x inner else fact.isOfKind ``«term_∈_» && fact[0].isIdent && fact[0].getId == x
+        let isElement (x : Name) (fact : Syntax) : Bool := (fact.find? fun s =>
+          (s.isOfKind ``«term_∈_» || s.isOfKind ``«term_∉_») && s[0].isIdent && s[0].getId == x).isSome
         if binders.any fun b => (tokensOf b).contains "Type" then
           let before := binders
           let news ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders before fun _ => unknownNames.unknownIn itemTerm
@@ -568,6 +569,14 @@ private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
         runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders (binders.extract 0 n) fun _ => mismatch? line
       catch _ => break
     if let some (place, message) := found? then
+      -- "'x' is an element of ?m.1" says that nobody knows what `x` is.
+      let isAboutUnknown := (((← message.toString).splitOn "?m").length > 1)
+      let unknown ← if !isAboutUnknown then pure #[] else
+        runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders (binders.extract 0 n) fun _ => unknownNames.unknownIn ⟨place⟩
+      let place? := unknown[0]?.bind fun x => place.find? fun | .ident _ _ y _ => x == y | _ => false
+      let (place, message) := match place? with
+        | some x => (x, m!"nothing above says what '{x.getId}' is")
+        | none => (place, message)
       modify ({ · with messages })
       -- The theorem goes on without this sentence making sense, so that its proof stays where it is.
       logErrorAt place message
@@ -601,15 +610,15 @@ private def lowerStatementLines (lines : Array Syntax) :
       catch _ => return none
       finally set saved
     if (← makesSense? #[]).isNone then
-      if (← makesSense? withFunctions).any asksWhetherTypesAreEqual then
+      if (← makesSense? withFunctions).any isAboutTypes then
         throwErrorAt conclusion "for sets that functions go from or to, it cannot be said yet whether they are the same set"
       -- If neither makes sense, then what is wrong is said about this one, since a function goes from a type to a type.
       let (binders, some concl) ← lowerForm setting conclusion (asTypes := withFunctions) | unreachable!
       let claim ← checkFits binders concl saved.messages
       let messages ← (← get).messages.toList.mapM fun m => do
         let text ← m.data.toString
-        let isAboutTypes := ["ype mismatch", "failed to synthesize"].any fun s => (text.splitOn s).length > 1
-        return if m.severity == .error && isAboutTypes then
+        let isOfLean := ["ype mismatch", "failed to synthesize"].any fun s => (text.splitOn s).length > 1
+        return if m.severity == .error && isOfLean then
           { m with data := "this cannot be read yet. A set that functions go from or to can be used for its elements and for its subsets so far" } else m
       modify ({ · with messages := messages.foldl (·.add ·) {} })
       return (binders, claim)
@@ -978,13 +987,13 @@ where
 
 /-- "If a + b > 10, then a > 5 or b > 5" does not say which numbers it is about. Lean takes natural numbers, and
 the author has to know that, because it can be another theorem than the one that was meant. -/
-private def askForNumbers (statement : Syntax) (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder))
+def askForNumbers (statement : Syntax) (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder))
     (claim : Term) (type : Expr) : TermElabM Unit := do
   let some first := statement.getArgs[0]? | return
   -- A name that nobody has introduced can stand for anything, and so can `ℤ` in a file that does not know it.
-  let isSymbol (x : Name) (t : Expr) := t.isSort && ["ℕ", "ℤ", "ℚ", "ℝ", "ℂ"].contains x.toString
-  if let some x := objectsOf type |>.find? fun (x, t) => isSymbol x t then
-    logWarningAt first m!"'{x.1}' has no meaning in this file, so this is about any type of that name. Say which \
+  let isSymbol (x : Name) := ["ℕ", "ℤ", "ℚ", "ℝ", "ℂ"].contains x.toString
+  if let some x := objectsOf type |>.find? fun (x, _) => isSymbol x then
+    logWarningAt first m!"'{x.1}' has no meaning in this file, so this is about anything of that name. Say which \
       numbers in words, or add a line such as{indentD m!"notation \"ℤ\" => Int"}"
     pushInfoLeaf (.ofCustomInfo { stx := first, value := Dynamic.mk CitationWarning.mk })
   if !hasGuessable type then return
@@ -1049,7 +1058,7 @@ private def checkNames (statement : Syntax) (type : Expr) : CommandElabM Unit :=
 
 /-- The same for the symbols -/
 def checkSymbols (statement : Syntax) (type : Expr) : CommandElabM Unit := do
-  if asksWhetherTypesAreEqual type && (tokensOf statement).any (["set", "sets"].contains ·) then
+  if isAboutTypes type && (tokensOf statement).any (["set", "sets"].contains ·) then
     logErrorAt ((statement.getArgs.reverse.find? (·.getPos?.isSome)).getD statement) "for sets that functions go from or to, it cannot be said yet whether they are the same set"
   if let some message ← liftTermElabM (twoMeanings? type) then
     logErrorAt (statement.getArgs.back?.getD statement) message

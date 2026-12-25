@@ -104,7 +104,7 @@ def titleWords : List String := ["associativity", "associative", "commutativity"
   "neutral", "unit", "zero", "inverse", "inverses", "negative", "negatives", "reciprocal", "reciprocals", "opposite", "opposites", "additive", "multiplicative",
   "addition", "multiplication", "scalar", "left", "right", "reflexivity", "reflexive", "symmetry", "symmetric", "antisymmetry", "antisymmetric",
   "asymmetry", "irreflexivity", "transitivity", "transitive", "totality", "trichotomy", "comparability", "idempotence", "idempotency", "idempotent", "absorption",
-  "cancellation", "closure", "existence", "uniqueness", "nontriviality", "compatibility", "homogeneity", "additivity", "linearity", "positivity", "triangle", "inequality",
+  "cancellation", "closure", "existence", "uniqueness", "nontriviality", "compatibility", "homogeneity", "additivity", "linearity", "bilinearity", "positivity", "monotonicity", "monotone", "unital", "units", "scalars", "jacobi", "leibniz", "divisors", "modular", "triangle", "inequality",
   "law", "laws", "axiom", "property", "rule", "rules", "axioms", "order", "element", "elements", "operation", "of", "the", "an", "and"]
 
 /-- "Associativity: ". It is a name, so somebody has to say that it has been read: see `Understood.lean`. -/

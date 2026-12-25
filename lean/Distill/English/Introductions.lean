@@ -48,7 +48,9 @@ private def nameStrongObject (name : Name) (type? : Option Syntax) : TacticM Boo
 private def checkTypeOf (x : Name) (type : Syntax) : TacticM Unit := withMainContext do
   let known ← instantiateMVars (← getLocalDeclFromUserName x).type
   let said ← Term.withoutErrToSorry <| Tactic.elabTerm type none
-  unless ← isDefEq known said do throwErrorAt type "'{x}' is an element of {known} in this induction, and not of {said}"
+  unless ← isDefEq known said do 
+    let kind (t : Expr) : MessageData := if t.isConstOf ``Nat then "a natural number" else if t.isConstOf ``Int then "an integer" else m!"an element of {t}"
+    throwErrorAt type "'{x}' is {kind known} in this induction, and not {kind said}"
 
 private def introduceObject (xId : Ident) (type? : Option Syntax) : TacticM Unit := do
   introduce

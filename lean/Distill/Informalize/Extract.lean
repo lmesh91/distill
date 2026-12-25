@@ -769,7 +769,8 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 let text := "\n".intercalate recTactics.toList
                 if (text.splitOn "sorry").length > 1 then pure (recTactics, none) else
                   let shown? ← shownLean? ctx ti.mctxBefore ti.mctxAfter ti.goalsBefore goalsAfter text
-                  let some shown := shown? | pure (#[], none)
+                  -- Nothing is left out in silence.
+                  let some shown := shown? | pure (#[s!"-- Distill cannot say this step in Lean: {" ".intercalate ((raw.split Char.isWhitespace).toStringList.filter (!·.isEmpty))}"], none)
                   pure (if shown.text == text then recTactics else #[shown.text], shown.keepingAll?.map (shown.usedUp, ·))
               let cur ← outRef.get
               outRef.set (cur.push {

@@ -88,7 +88,7 @@ run_cmd below header do
 run_cmd below header do
   let sets := ["Let X and Y be sets.", "Let f be a function from X to Y."]
   for lines in [["Then X ≠ Y."], ["Then X and Y are equal."], ["Then X is equal to Y."], ["Suppose that X = Y.", "Then f = f."], ["Then X = Y or f = f."],
-      ["Then if X = Y, then f = f."]] do
+      ["Then if X = Y, then f = f."], ["Suppose that Y ∈ {X}.", "Then X ∈ {Y}."], ["Then {X} ≠ {Y}."], ["Then {X} ⊆ {Y}."], ["Then {X, Y} = {Y, X}."]] do
     let (_, messages) ← (← read).check (theoremOf (sets ++ lines))
     unless messages.hasErrors do throwError "{lines} is read"
   let (_, messages) ← (← read).check "distill def same\n  Let X and Y be sets.\n  Let f be a function from X to Y.\n  We say that f is same if X = Y.\n"
@@ -108,6 +108,10 @@ run_cmd do
   -- Nobody says that `x` is given, and everybody understands it. It is an element of what `A` has elements of.
   isTrue "  Let A be a set.\n  Suppose that x ∈ A.\n  Then x ∈ A."
     "example : ∀ (A : Set Nat) {x : Nat}, x ∈ A → x ∈ A := @t Nat"
+  isTrue "  Let A and B be sets.\n  Suppose that x ∈ A or x ∈ B.\n  Then x ∈ A ∪ B."
+    "example : ∀ (A B : Set Nat) {x : Nat}, x ∈ A ∨ x ∈ B → x ∈ A ∪ B := @t Nat"
+  isTrue "  Suppose that A ⊆ B.\n  Suppose that x_1 ∈ A.\n  Then x_1 ∈ B."
+    "example : ∀ (A B : Set Nat) (x : Nat), A ⊆ B → x ∈ A → x ∈ B := fun A B x h k => t h k"
   -- Relations on a set
   isTrue "  Let X be a set.\n  Let R be a relation on X.\n  Suppose that for all x, y ∈ X, if x R y, then y R x.\n  Then for all x, y ∈ X, if x R y, then y R x."
     "example : ∀ (X : Type) (R : X → X → Prop), (∀ x y, R x y → R y x) → ∀ x y, R x y → R y x := @t"
@@ -128,6 +132,14 @@ run_cmd below header do
   -- A mistake in the proof is still reported below a mistake in the statement, and the mistake in the statement once.
   let errors ← ask "distill theorem t\n  Let n be an integer.\n  Suppose that the empty set is unique.\n  Then n + 0 = n.\nproof\n  We have n = n + 1.\n  Hence n + 0 = n.\n"
   unless errors.length == 2 && errors.any (fun e => (e.splitOn "'unique'").length > 1) do throwError "{errors}"
+
+-- What the author says about the number of an induction
+run_cmd below header do
+  let induction (step : String) := s!"distill theorem t\n  For every natural number n, n + 0 = n.\nproof\n  We use induction on n.\n  Base case: When n = 0, 0 + 0 = 0.\n  Inductive step: {step}\n    Then k + 1 + 0 = k + 1.\n"
+  for (step, isRight) in [("Let k be a natural number and suppose k + 0 = k.", true), ("Let k be an integer and suppose k + 0 = k.", false),
+      ("Assume that k + 0 = k for some natural number k.", true), ("Assume that k + 0 = k for some integer k.", false)] do
+    let (_, messages) ← (← read).check (induction step)
+    unless messages.hasErrors != isRight do throwError "{step}: {← liftIO <| messages.toList.mapM (·.toString)}"
 
 -- It is what it was said to be, and nobody has to believe it.
 run_cmd do

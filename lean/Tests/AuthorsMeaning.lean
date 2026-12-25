@@ -97,7 +97,7 @@ proof
   By arithmetic, y = n + 2.
 
 /--
-warning: 'ℤ' has no meaning in this file, so this is about any type of that name. Say which numbers in words, or add a line such as
+warning: 'ℤ' has no meaning in this file, so this is about anything of that name. Say which numbers in words, or add a line such as
   notation "ℤ" => Int
 -/
 #guard_msgs in

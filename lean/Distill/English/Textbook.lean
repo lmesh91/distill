@@ -424,7 +424,12 @@ private def elabRules (stx body : Syntax) (preface : Preface) : CommandElabM Uni
     let called := match writtenWords rule[3] with | w :: rest => if w.toLower == "the" && !rest.isEmpty then rest else w :: rest | [] => []
     let writtenAs := called
     -- "No tree is a binary tree" does not name a tree.
-    if called.length > 1 && called == writtenWords rule[3] then
+    let nobody := ["nothing", "something", "everything", "anything", "none", "neither", "either", "each", "every", "no", "some", "any", "all", "both", "it", "this", "that", "what", "there"]
+    let called ← match called with
+      -- "A leaf is a tree."
+      | [a, word] => pure (if ["a", "an"].contains a.toLower then [word] else called)
+      | _ => pure called
+    if (called.length > 1 && called == writtenWords rule[3]) || called.any (nobody.contains ·.toLower) then
       throwErrorAt rule[3] "'{" ".intercalate called}' is not one name. Use one word, or say 'the', as in 'The empty tree is a binary tree.'"
     let called := (match called with | ["0"] => ["zero"] | ["1"] => ["one"] | words => words)
     let name := Name.mkSimple (match called with | [w] => if w.length == 1 then w else w.decapitalize | _ => camel called)

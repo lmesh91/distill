@@ -286,6 +286,8 @@ def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onP
   let binders := rawBinders ++ (← plainBinders (stx[4].getArgs ++ subject) (explicitBinders := true))
   let notationClauses := stx[5].getArgs ++ stx[7].getArgs ++ stx[9].getArgs
   let returnType? : Option Term := if stx[6].getNumArgs >= 2 then some ⟨stx[6][1]⟩ else none
+  if let some word := body.find? fun s => s.isOfKind ``definedWord && (s.reprint.getD "").trimAscii == "not" then
+    throwErrorAt word "a definition says what a word means, and what is not so follows from it. Leave out 'not'"
   let english? ← readDefinition? body binders
   let defined ← match english? with
     | some d => match returnType?, d.type? with
@@ -325,6 +327,13 @@ def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onP
   unless english?.isNone do
     let introduced := binders.flatMap fun b => if b.raw.isOfKind ``Lean.Parser.Term.instBinder then #[] else b.raw[1].getArgs.map (·.getId)
     checkWords #[body] introduced info.type
+    -- "the lower set of n is {m | m < 1}" does not say what kind of number `m` is.
+    if let .inl value := defined.value then
+      let isClaim ← runTermElabM fun _ => forallTelescope info.type fun _ t => return t.isProp
+      let claim ← if isClaim then pure value else match defined.type? with
+        | some type => `(($value : $type) = ($value : $type))
+        | none => `(($value : _) = $value)
+      runTermElabM fun _ => askForNumbers (mkNullNode (stx[4].getArgs ++ subject ++ #[body])) binders claim (info.value?.getD info.type)
   if let some (wordClass?, form) := defined.form? then
     withRef body <| liftTermElabM (registerConceptOf wordClass? form fullName)
   -- "even" is already its name, so `Even` is not needed as another one.

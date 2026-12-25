@@ -36,6 +36,11 @@ run_cmd do
       ("a name that is not there", claim.1, claim.2, "have h1 : a = 1 := h7", some "have h1 : "),
       ("too much", claim.1, claim.2, "omega", some "have h1 : "),
       ("too little", "theorem t (a : Int) (h : a = 1) : a = 1", "exact h", "have h1 := h", some "exact "),
+      ("another thing to show", claim.1, claim.2, "have h1 : a = 1 := h\nexfalso", some "have h1 : "),
+      ("no proof", claim.1, claim.2, "have h1 : a = 1 := sorry", some "have h1 : "),
+      ("other numbers", "theorem t (a : Int) : (1 : Int) + 1 = 2", "have h1 : (1 : Int) + 1 = 2 := rfl\n  exact h1", "have h1 : 1 + 1 = 2 := rfl", some "have h1 : "),
+      ("another value", "theorem t : ∃ n : Int, n > 5", "let n : Int := 6\n  exact ⟨n, by decide⟩", "let n : Int := 7", none),
+      ("not equal, in other words", "theorem t (a : Int) (h : ¬a = 1) : a ≠ 1 ∧ True", "have h1 : a ≠ 1 := h\n  exact ⟨h1, trivial⟩", "have h1 : ¬a = 1 := h", some "have h1 : ¬a = 1 := h"),
       ("a guess", "theorem t (a : Int) (h : a = 1) : 1 = a", "exact h.symm", "assumption", some "exact ")] do
     let found := (← through statement proof text).map (·.text)
     let isExpected := match found, expected? with
@@ -56,5 +61,19 @@ run_cmd below "open Distill Distill.Set Distill.English\nset_option linter.unuse
     if let some problem ← codeViewProblem? (← read) (source ++ more ++ rest) then throwError "{what}: {problem}"
     let lean ← codeViewOf (← read) (source ++ more ++ rest)
     unless ((lean.splitOn "rcases id ").length > 1) == keeps do throwError "{what}:\n{lean}"
+
+/-! ## "Suppose for contradiction that a ≠ b"
+
+Lean writes ¬a = b for what is supposed then. The step was left out of Code view without a word, and the page still said "Verified". -/
+
+run_cmd below "open Distill Distill.Set Distill.English\nset_option linter.unusedVariables false\n" do
+  for (statement, suppose, rest) in [
+      ("Let n be an integer.\n  Suppose that n + n = 0.\n  Then n = 0.", "n ≠ 0", "Then n + n ≠ 0."),
+      ("Let n be an integer.\n  Suppose that n + n = 0.\n  Then n = 0.", "it is not the case that n = 0", "Then n + n ≠ 0."),
+      ("Let A be a set.\n  Let x, y ∈ A.\n  Suppose that x = y.\n  Then y = x.", "y ≠ x", "Then x ≠ y.")] do
+    let source := s!"distill theorem t\n  {statement}\nproof\n  Suppose for contradiction that {suppose}.\n  {rest}\n  This is a contradiction."
+    let found ← (← read).messagesOf source
+    unless found.isEmpty do throwError "{suppose}: {found}"
+    if let some problem ← codeViewProblem? (← read) source then throwError "{suppose}: {problem}"
 
 end Distill.Tests.ShownLean

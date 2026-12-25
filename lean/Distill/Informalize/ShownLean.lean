@@ -28,13 +28,19 @@ private def leftIn (g : MVarId) : MetaM Left := g.withContext do
     | .fvar x => (decls.find? (·.fvarId == x)).map fun d => .const d.userName.eraseMacroScopes []
     | .mdata _ e => some e
     | _ => none
-  let print (e : Expr) : MetaM String := return (← ppExpr e).pretty 100000
+  -- `a ≠ b` and `¬a = b` are said in the same words.
+  let asSaid (e : Expr) : Expr := e.replace fun e => if e.isAppOfArity ``Ne 3 then some (mkNot (mkAppN (.const ``Eq e.getAppFn.constLevels!) e.getAppArgs)) else none
+  let byName (e : Expr) : MetaM Expr := asSaid <$> byName e
+  let print (e : Expr) : MetaM String := return (← withOptions (·.setBool `pp.numericTypes true) (ppExpr (asSaid (← instantiateMVars e)))).pretty 100000
   let mut (known, texts) := ({}, {})
   for d in decls do
     -- A later one hides an earlier one with its name.
     unless d.userName.hasMacroScopes do
-      known := known.insert d.userName (← byName d.type)
-      texts := texts.insert d.userName (← print d.type)
+      -- "Let m = 6": what `m` is matters as well.
+      let isObject := !(← isProp d.type)
+      let whole := if let some v := (if isObject then d.value? else none) then .letE `v d.type v (.bvar 0) false else d.type
+      known := known.insert d.userName (← byName whole)
+      texts := texts.insert d.userName (← print whole)
   return { known, texts, toShow := ← byName (← g.getType), text := ← print (← g.getType) }
 
 /-- The names that a later step does not find, or `none` if something else is left. There can be more than is needed, such as a fact that was taken
@@ -59,7 +65,7 @@ private def leftBy? (goals : List MVarId) (text : String) : MetaM (Option (List 
       Tactic.setGoals goals
       Tactic.withoutRecover (Tactic.evalTactic stx[1])
       Tactic.pruneSolvedGoals
-    if (← Core.getMessageLog).hasErrors then return none
+    if (← Core.getMessageLog).hasErrors || (← instantiateMVars (.mvar first)).hasSorry then return none
     some <$> left.mapM leftIn
   catch _ => return none
 
