@@ -213,6 +213,22 @@ private def fromLean : List (String × String) := [
   An ordered set is a set P with a relation ≤ such that for all a, b, c ∈ P:
   - a ≤ a.
   - If a ≤ b and b ≤ c, then a ≤ c."),
+  -- The operations are given, and the class says what they do.
+  ("class IsRing (R : Type u) [Add R] [Mul R] [Zero R] [One R] : Prop where
+  add_comm : ∀ a b : R, a + b = b + a
+  mul_add : ∀ a b c : R, a * (b + c) = a * b + a * c
+  distinct : (0 : R) ≠ 1",
+"distill def ring
+  A ring is a set R with binary operations + and * and elements 0 and 1 such that for all a, b, c ∈ R:
+  - a + b = b + a.
+  - a * (b + c) = a * b + a * c.
+  - 0 ≠ 1."),
+  ("class IsBoolean (R : Type u) [Add R] [Mul R] [Zero R] [One R] : Prop where
+  zero_ne_one : (0 : R) ≠ 1
+  mul_self : ∀ a : R, a * a = a",
+"distill def boolean
+  A boolean is a set R with binary operations + and * and distinct elements 0 and 1 such that for all a ∈ R:
+  - a * a = a."),
   ("structure Interval where\n  lo : Int\n  hi : Int\n  ordered : lo ≤ hi",
     "distill def interval\n  An interval consists of integers lo and hi such that lo ≤ hi."),
   ("structure Point where\n  x : Int\n  n : Nat", "distill def point\n  A point consists of an integer x and a natural number n."),

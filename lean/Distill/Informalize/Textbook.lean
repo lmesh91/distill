@@ -20,6 +20,12 @@ structure TextbookText where
   lines : Array (String × Phrase)
   /-- The names of the laws, for the line that only Lean reads. -/
   names : Array String := #[]
+  /-- `[Add K]`, for operations that the class is about, and which are no part of it. -/
+  before : Array String := #[]
+
+/-- What the line above the text says that only Lean needs, after the name of the declaration. -/
+def TextbookText.signature (t : TextbookText) : String :=
+  String.join (t.before.toList.map (" " ++ ·)) ++ if t.names.isEmpty then "" else s!" \{{" ".intercalate t.names.toList}}"
 
 /-- "partially ordered set" for `PartiallyOrderedSet` and `partially_ordered_set` -/
 private def wordsOfName (name : Name) : String :=
@@ -29,7 +35,10 @@ private def wordsOfName (name : Name) : String :=
   spaced
 
 private def titleOf (env : Environment) (name : Name) : String :=
-  ((findByDecl? env name).map (·.phrase)).getD (wordsOfName name)
+  ((findByDecl? env name).map (·.phrase)).getD <|
+    -- `IsRing R` says that `R` is a ring.
+    let words := wordsOfName name
+    ((words.dropPrefix? "is ").map (·.toString)).getD words
 
 private def articleFor (words : String) : String := if "aeiou".contains words.front then "An" else "A"
 
@@ -60,20 +69,35 @@ private partial def sayLaw (claim : Expr) (premises : Array Phrase) : MetaM Phra
   if premises.isEmpty then return said.capitalize
   return say "If {premises}, then {claim}" [("premises", listPhrases premises.toList), ("claim", said)]
 
+/-- What is said of `0` and `1` in a definition is about the elements that it gives. So `(0 : K) ≠ 1` is "0 ≠ 1" there. The text is
+read again, and that way too. -/
+private def aboutGiven (set : String) (elements : Array String) (p : Phrase) : Phrase :=
+  let source (s : String) := elements.foldl (init := s) fun s n => s.replace s!"({n} : {set})" n
+  let picture (s : String) := ["\\neq", "="].foldl (init := s) fun s r => s.replace s!"\\mathrel\{{r}_\{{set}}}" r
+  let parts (text : RichText) : RichText := text.map fun
+    | .math s latex? => .math (source s) (latex?.map picture)
+    | part => part
+  { text := parts p.text, source := source p.source, sourceText? := p.sourceText?.map parts }
+
 /-- "A field is a set K with …", for a class on a type. -/
 private def saySet? (ind : InductiveVal) : MetaM (Option TextbookText) := do
   let env ← getEnv
-  unless isClass env ind.name && ind.numParams == 1 do return none
-  forallBoundedTelescope ind.type (some 1) fun params _ => do
-    let #[K] := params | return none
+  unless isClass env ind.name do return none
+  forallBoundedTelescope ind.type (some ind.numParams) fun params result => do
+    let some K := params[0]? | return none
+    let before := params.extract 1 params.size
+    unless ← before.allM fun x => return (← x.fvarId!.getBinderInfo).isInstImplicit do return none
+    -- With operations that are given, it can only have laws, and otherwise it has the operations.
+    unless before.isEmpty || result.isProp do return none
     unless (← inferType K).isSort && (← K.fvarId!.getBinderInfo).isExplicit do return none
     forallTelescope (← instantiateForall (← getConstInfo ind.ctors[0]!).type params) fun fields _ => do
       let mut given : Array (String × Array String) := #[]
       let mut laws : Array (Name × Array Name × Expr) := #[]
       let mut letters : Array Name := #[]
-      for x in fields do
+      for x in before ++ fields do
         let d ← x.fvarId!.getDecl
         if d.binderInfo.isInstImplicit then
+          if !before.isEmpty && !before.contains x then return none
           let some (kind, symbol) ← symbolOf? d.type x K | return none
           given := match given.back? with
             | some (kind', symbols) => if kind == kind' then given.pop.push (kind, symbols.push symbol) else given.push (kind, #[symbol])
@@ -90,20 +114,32 @@ private def saySet? (ind : InductiveVal) : MetaM (Option TextbookText) := do
       if given.isEmpty || laws.isEmpty then return none
       let set := toString (← K.fvarId!.getUserName)
       let title := titleOf env ind.name
+      -- `0 ≠ 1` as the first law is "distinct elements 0 and 1".
+      let numeral? (e : Expr) : Option String := do
+        let (``OfNat.ofNat, #[_, .lit (.natVal n), _]) := e.getAppFnArgs | none
+        some (toString n)
+      let isDistinct : Bool := (do
+        let ("element", #[a, b]) ← given.back? | none
+        let (_, _, first) ← laws[0]?
+        let (``Ne, #[_, l, r]) := first.getAppFnArgs | none
+        guard <| (← numeral? l) == a && (← numeral? r) == b && laws.size > 1).isSome
+      let elements := given.flatMap fun (kind, symbols) => if kind == "element" then symbols else #[]
       let things := given.toList.map fun (kind, symbols) => match symbols.size, kind with
         | 1, "element" => s!"an element {symbols[0]!}"
         | 1, _ => s!"a {kind} {symbols[0]!}"
+        | _, "element" => s!"{if isDistinct then "distinct " else ""}elements {list symbols.toList}"
         | _, _ => s!"{kind}s {list symbols.toList}"
       let forAll : Phrase := if letters.isEmpty then "" else
         " for all " ++ mathPhrase s!"{", ".intercalate (letters.toList.map toString)} ∈ {set}"
       let first := say "{A} {title} is a set {set} with {things} such that{forAll}:" [("A", articleFor title), ("title", title), ("set", mathPhrase set),
         ("things", listPhrases (things.map plain)), ("forAll", forAll)]
-      let said ← laws.mapM fun (_, names, type) => do
+      let said ← (if isDistinct then laws.extract 1 else laws).mapM fun (_, names, type) => do
         let rec inside (names : List Name) (type : Expr) : MetaM Phrase := match names with
           | [] => sayLaw type #[]
           | n :: rest => withLocalDeclD n K fun a => inside rest (type.bindingBody!.instantiate1 a)
-        return ("  ", say "- {claim}." [("claim", ← inside names.toList type)])
-      return some { title, lines := #[("  ", first)] ++ said, names := laws.map (toString ·.1) }
+        return ("  ", say "- {claim}." [("claim", aboutGiven set elements (← inside names.toList type))])
+      return some { title, lines := #[("  ", first)] ++ said, names := laws.map (toString ·.1)
+                    before := ← before.mapM fun x => return s!"[{← ppExpr (← inferType x)}]" }
 
 /-- "An interval consists of integers a and b such that a ≤ b." -/
 private def sayRecord? (ind : InductiveVal) : MetaM (Option TextbookText) := do

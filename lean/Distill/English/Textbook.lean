@@ -163,7 +163,24 @@ private def readLaws (known : Array Binder) (set? : Option Ident) (letters : Arr
   return laws
 
 private def lawNames (preface : Preface) : Array Name :=
-  (preface.binders[0]?.map fun b => b.raw[1].getArgs.map (·.getId)).getD #[]
+  ((preface.binders.find? (·.raw.isOfKind ``Lean.Parser.Term.implicitBinder)).map fun b => b.raw[1].getArgs.map (·.getId)).getD #[]
+
+/-- In Lean, a class of laws can have the operations as part of it, or can be about a set that has them already: `class IsField (K) [Add K]
+[Mul K] : Prop`. A reader sees no difference, so a line above the definition says it: `@[distill_signature IsField [Add K] [Mul K]]`.
+These have to be the operations that the text gives, each of them once. The result is in the order of that line. -/
+private def operationsBefore (preface : Preface) (setBinder : Binder) (said : Array Term) : CommandElabM (Array Binder) := do
+  let before := preface.binders.filter (·.raw.isOfKind ``Lean.Parser.Term.instBinder)
+  if before.isEmpty then return #[]
+  let isSaid ← runTermElabM fun _ => Term.elabBinders #[setBinder] fun _ => do
+    let said ← said.mapM fun c => Term.elabType c
+    before.mapM fun b => do
+      let type ← Term.withoutErrToSorry (Term.elabType (nameAndType b).2)
+      said.findIdxM? fun c => withReducible (isDefEq c type)
+  for b in before, found? in isSaid do
+    if found?.isNone then throwErrorAt b "the definition below does not say that there is such an operation"
+  unless isSaid.toList.eraseDups.length == said.size && before.size == said.size do
+    throwErrorAt before[0]! "this has to have every operation that the definition below gives, once"
+  return before
 
 /-- `PartiallyOrderedSet` for "partially ordered set" -/
 private def nameOfWords (words : String) : Name := .mkSimple (String.join ((words.splitOn " ").map String.capitalize))
@@ -189,10 +206,16 @@ private def elabSet (stx body : Syntax) (preface : Preface) : CommandElabM Unit 
   let distinct := (g.members.filter fun m => m.name.toString.startsWith "distinct").size
   let named := lawNames preface
   let laws ← readLaws (← g.binders setBinder) set letters (named.extract distinct) body[12].getArgs
+  -- "distinct elements 0 and 1" is the first law.
+  let renamed := g.members.foldl (init := (#[], 0)) fun (members, i) m =>
+    if m.name.toString.startsWith "distinct" then (members.push { m with name := named[i]?.getD m.name }, i + 1) else (members.push m, i)
+  g := { g with members := renamed.1 }
+  let before ← operationsBefore preface setBinder g.classes
   let parents ← g.classes.mapM (textOf ·)
-  let extending := if parents.isEmpty then "" else s!" extends {", ".intercalate parents.toList}"
+  let shape ← if !before.isEmpty then pure s!" {" ".intercalate (← before.toList.mapM fun b => return s!"[{← textOf (nameAndType b).2}]")} : Prop"
+    else pure <| if parents.isEmpty then "" else s!" extends {", ".intercalate parents.toList}"
   let name := preface.name?.getD (nameOfWords (extractTitlePhrase stx[2]))
-  declareMembers stx preface s!"class {name} ({set.getId} : Type u){extending} where" (g.members ++ laws)
+  declareMembers stx preface s!"class {name} ({set.getId} : Type u){shape} where" (g.members ++ laws)
 
 /-- "An interval consists of integers a and b such that a ≤ b." -/
 private def elabConsists (stx body : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do

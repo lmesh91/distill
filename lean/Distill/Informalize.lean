@@ -213,9 +213,8 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       if let some said ← try d.ctx.runMetaM {} (sayTextbook? d.declName) catch _ => pure none then
         let text := "\n".intercalate (s!"distill def {said.title}" :: said.lines.toList.map fun (space, line) => space ++ line.source)
         let (modifiers, _) ← linesAbove d
-        let names := if said.names.isEmpty then "" else s!" \{{" ".intercalate said.names.toList}}"
         let name := (privateToUserName d.declName).replacePrefix d.ctx.currNamespace .anonymous
-        let aboves := [#[], #[s!"distill_signature {name}{names}"]].map fun line => (modifiers.show line).trimAsciiEnd.toString
+        let aboves := [#[], #[s!"distill_signature {name}{said.signature}"]].map fun line => (modifiers.show line).trimAsciiEnd.toString
         let header ← English.readDeclarationAgain d.ctx before? d.declName modifiers aboves text
         if header matches .exact .. then
           return some (text, said.lines.mapIdx fun i (_, line) => { line := i + 1, text := line.text }, header)
