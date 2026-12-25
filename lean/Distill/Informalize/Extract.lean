@@ -86,6 +86,8 @@ structure ExtractedDecl where
   bodySpan? : Option RpcSpan := none
   stepStarts : Array SourcePlace := #[]
   comments : Array SourcePlace := #[]
+  /-- The comments inside of the header, as they are written. If English takes its place, they go above it. -/
+  headerComments : Array String := #[]
   headerOrigin : StepSourceMode := .lean
   isTermProof : Bool := false
   endsUnfinished : Bool := false
@@ -1073,6 +1075,40 @@ private def commentsAfter (tree : InfoTree) (fm : FileMap) (span : RpcSpan) : Ar
         found := found.push <| blank.foldl (init := trailing.startPos) fun p c => p + c
     return found
 
+/-- The comments in the text between two words of Lean -/
+private partial def commentsIn (text : String) : List String := go text.toList []
+where
+  go : List Char → List String → List String
+    | '-' :: '-' :: rest, found =>
+      go (rest.dropWhile (· != '\n')) ((String.ofList ('-' :: '-' :: rest.takeWhile (· != '\n'))).trimAsciiEnd.toString :: found)
+    | '/' :: '-' :: rest, found =>
+      let (inside, rest) := block rest 1 ['-', '/']
+      go rest (String.ofList inside.reverse :: found)
+    | _ :: rest, found => go rest found
+    | [], found => found.reverse
+  /-- Up to the end of the comment. There can be comments in it. -/
+  block : List Char → Nat → List Char → List Char × List Char
+    | '-' :: '/' :: rest, depth, seen => if depth == 1 then ('/' :: '-' :: seen, rest) else block rest (depth - 1) ('/' :: '-' :: seen)
+    | '/' :: '-' :: rest, depth, seen => block rest (depth + 1) ('-' :: '/' :: seen)
+    | c :: rest, depth, seen => block rest depth (c :: seen)
+    | [], _, seen => (seen, [])
+
+/-- The comments between the first word of the declaration in `span` and the end of its `header`. -/
+private def commentsOfHeader (tree : InfoTree) (fm : FileMap) (span header : RpcSpan) : Array String :=
+  (declarationAt tree fm span).flatMap fun stx => Id.run do
+    let mut found := #[]
+    let stop? := stx.getTailPos?
+    for part in stx.topDown do
+      let info := match part with | .atom info _ | .ident info .. => info | _ => .none
+      let .original _ _ trailing stop := info | continue
+      let place := fm.utf8PosToLspPos stop
+      if place.line > header.endLine || (place.line == header.endLine && place.character > header.endChar) then continue
+      -- What is in the lines below the declaration is not in it.
+      let text := trailing.toString
+      let isLast := some stop == stop? || (place.line == header.endLine && place.character == header.endChar)
+      found := found ++ (commentsIn (if isLast then (text.splitOn "\n").headD "" else text)).toArray
+    return found
+
 /-- The steps in `span` that can start a line of their own: those of a sequence, and the alternatives of a
 case split. Something after the sequence, such as a closing parenthesis, would be left behind, so then its
 steps are not among them. The first step after a `·` belongs to it. -/
@@ -1265,6 +1301,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           bodySpan?
           stepStarts := stepStarts tree fm span
           comments := commentsAfter tree fm span
+          headerComments := if headerOrigin == .lean then commentsOfHeader tree fm span (headerSpan?.getD span) else #[]
           headerOrigin
           modifiers := if headerOrigin == .lean then (writtenDetails tree fm span).1 else (meta?.bind (·.modifiers?)).getD {}
           signature := (writtenDetails tree fm span).2

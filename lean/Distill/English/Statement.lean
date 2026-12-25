@@ -290,6 +290,37 @@ private def sharesNames (binders : Array (TSyntax `Lean.Parser.Term.bracketedBin
   let unknown ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => unknownNames claim
   return unknown.any others.contains
 
+/-- The words and names in `stx`, one after another -/
+private partial def tokensOf (stx : Syntax) : Array String := match stx with
+  | .atom _ s => #[s.trimAscii.toString]
+  | .ident _ _ x _ => #[x.eraseMacroScopes.toString]
+  | .node _ _ args => args.flatMap tokensOf
+  | .missing => #[]
+
+/-- The sets that functions go from and to, or that relations are on, if nothing else is done with them than to take elements and subsets.
+
+Such a set is a type for Lean: "Let X and Y be sets. Let f be a function from X to Y." is about any two types. This is the same statement, since
+nothing says what else there would be outside of `X`. With `X ∩ Z` or `X ⊆ Z`, there is something, and `X` is a set of these things. -/
+private def setsWithFunctions (lines : Array Syntax) : Array Name := Id.run do
+  let mut found : Array String := #[]
+  for line in lines do
+    let tokens := tokensOf line
+    for i in [0:tokens.size] do
+      let at' (k : Nat) := tokens[i + k]?.getD ""
+      if at' 0 == "from" && ["to", "into", "onto"].contains (at' 2) then found := found ++ #[at' 1, at' 3]
+      if ["relation", "relations", "operation", "operations"].contains (at' 0) then
+        if at' 1 == "on" then found := found.push (at' 2) else if at' 2 == "on" then found := found.push (at' 3)
+      if at' 1 == "→" || at' 1 == "->" then found := found ++ #[at' 0, at' 2]
+  let setSigns := ["∩", "∪", "\\", "∆", "×"]
+  let isInOther (x : String) : Bool := lines.any fun line => Id.run do
+    let tokens := tokensOf line
+    for i in [0:tokens.size] do
+      if tokens[i]! != x then continue
+      let (before, after) := (if i == 0 then "" else tokens[i - 1]!, tokens[i + 1]?.getD "")
+      if setSigns.contains before || setSigns.contains after || ["⊆", "⊂", "⊇", "="].contains after || ["⊇", "="].contains before then return true
+    return false
+  return (found.filter fun x => !isInOther x).map (·.toName)
+
 /-- What is given, as binders, and the conclusion as a term, if there is one. -/
 private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax) (explicitBinders : Bool := false)
     (before : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]) :
@@ -297,6 +328,7 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
   let mut introductions : Array (Syntax × Option Described) := #[]
   let mut earlier := before
   let lines := setting.map (·.line)
+  let asTypes := setsWithFunctions (lines ++ conclusion?.toArray)
   -- "Suppose P and Q" is two lines, if one of them says what kind some objects are.
   let lines := lines.flatMap fun line =>
     if !line.isOfKind ``dsSuppose then #[line] else
@@ -336,8 +368,12 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
       -- What was introduced before decides whether "element of X" is about a type or a set.
       let d ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ =>
         introducedByName names phrase
-      introductions := introductions.push (line, some d)
-      for x in d.names do earlier := earlier.push (← objectBinder d x)
+      let isPlainSet := d.isOpenType && d.structure?.isNone && d.conditions.isEmpty && (tokensOf phrase).all (["set", "sets", "a", "any"].contains ·)
+      let (types, others) := if isPlainSet then d.names.partition (asTypes.contains ·.getId) else (#[], d.names)
+      let parts ← types.mapM fun x => return { d with names := #[x], type? := some (← `(Type _)), isOpenType := false }
+      for d in if others.isEmpty then parts else parts.push { d with names := others } do
+        introductions := introductions.push (line, some d)
+        for x in d.names do earlier := earlier.push (← objectBinder d x)
   let allLines := lines ++ conclusion?.toArray
   let mut binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
   let mut usedNames : Array Name := #[]

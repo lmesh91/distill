@@ -49,6 +49,34 @@ run_cmd below header do
   let errors ← ask ["Let A = A ∪ A.", "Then A = A."]
   unless errors.any fun e => (e.splitOn "this uses A to say what A is").length > 1 do throwError "{errors}"
 
+/-! ## Sets with functions
+
+For Lean, a set that functions go from or to is a type, and its subsets are sets of that type. If something else is done with the set, it is not. -/
+
+run_cmd do
+  let isTrue (statement lean : String) : CommandElabM Unit := do
+    let source := header ++ statement ++ "\nproof\n  Proof omitted.\n" ++ lean ++ "\n"
+    let s ← liftIO <| IO.processCommands (Parser.mkInputContext source "functions.lean") {} (Command.mkState (← getEnv) {} {})
+    let errors ← s.commandState.messages.toList.filter (·.severity == .error) |>.mapM (·.data.toString)
+    unless errors.isEmpty do throwError "{statement}\n{errors}"
+  isTrue "distill theorem t\n  Let X and Y be sets and let f be a function from X to Y.\n  Then f = f."
+    "example : ∀ (X : Type 1) (Y : Type 3) (f : X → Y), f = f := @t"
+  isTrue "distill theorem t\n  Let X, Y and Z be sets.\n  Let f : X → Y.\n  Let g : Y → Z.\n  Suppose that f and g are injective.\n  Then g ∘ f is injective."
+    "example : ∀ (X Y Z : Type) (f : X → Y) (g : Y → Z), Function.Injective f → Function.Injective g → Function.Injective (g ∘ f) := @t"
+  isTrue "distill theorem t\n  Let X and Y be sets.\n  Let f : X → Y.\n  Let A, B ⊆ X.\n  Let x ∈ A.\n  Then x ∈ A ∪ B."
+    "example : ∀ (X Y : Type) (_ : X → Y) (A B : Set X) {x : X}, x ∈ A → x ∈ A ∪ B := @t"
+  isTrue "distill theorem t\n  Let X be a set.\n  Let f be a function from X to X.\n  Then for all x ∈ X, there exists y ∈ X such that f(x) = y."
+    "example : ∀ (X : Type) (f : X → X) (x : X), ∃ y, f x = y := @t"
+  -- Nothing here goes from one set to another.
+  isTrue "distill theorem t\n  Let A, B and C be sets.\n  Suppose that A ⊆ B and B ⊆ C.\n  Then A ⊆ C."
+    "example : ∀ (A B C : Set Nat), A ⊆ B → B ⊆ C → A ⊆ C := @t Nat"
+
+run_cmd below header do
+  -- `X ∩ Y` is about things that both have, so `X` is more than a type. That is not read yet, and never read wrongly.
+  for claim in ["X ∩ Y ⊆ X", "X = Y", "X ⊆ Y"] do
+    let (_, messages) ← (← read).check (theoremOf ["Let X and Y be sets.", "Let f be a function from X to Y.", s!"Then {claim}."])
+    unless messages.hasErrors do throwError "{claim} is read"
+
 -- It is what it was said to be, and nobody has to believe it.
 run_cmd do
   let source := header ++ "distill theorem t\n  Let n be an integer and let m = 2 * n.\n  Then m = n + n.\nproof\n  Then m = n + n.\n"

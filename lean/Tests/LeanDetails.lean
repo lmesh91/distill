@@ -60,6 +60,24 @@ run_cmd do
     unless binders a.type == binders c.type && (← doc? env) == (← doc? env'') && isSimp env == isSimp env'' do
       throwError "the Lean for it is\n{lean}"
 
+-- A comment that somebody wrote in the statement goes above the English that takes its place.
+run_cmd do
+  for (source, comments) in [
+      ("theorem aa (n : Nat) /- one -/ (h : n = 1) : n = 1 := by -- two\n  exact h", ["/- one -/", "-- two"]),
+      ("theorem aa (n : Nat) -- one\n    (h : n = 1) : -- \"two\"\n    n = 1 := by\n  -- in the proof\n  exact h", ["-- one", "-- \"two\""]),
+      ("theorem aa (n : Nat) /- one\n two /- three -/ -/ : \"-- no\" = \"-- no\" := by\n  rfl", ["/- one\n two /- three -/ -/"]),
+      ("def aa (n : Nat) : Nat := -- one\n  n * n -- two\n-- below\n", ["-- one", "-- two"]),
+      ("class Aa (M : Type u) extends Mul M where\n  -- one\n  comm : ∀ a b : M, a * b = b * a /- two -/\n  idem : ∀ a : M, a * a = a", ["-- one", "/- two -/"]),
+      ("structure Aa where\n  a : Int -- one\n  b : Int\n  le : a ≤ b", ["-- one"]),
+      ("inductive Aa where\n  | leaf -- one\n  | node (l r : Aa)", ["-- one"])] do
+    let (_, doc, errors) ← run source
+    unless errors.isEmpty do throwError "{source}\n{errors}"
+    let some d := doc.declarations[0]? | throwError "nothing in {source}"
+    let above := d.leanDetails?.getD ""
+    unless above.startsWith ("\n".intercalate comments) do throwError "{source}\nhas above it\n{above}"
+    if (above.splitOn "below").length > 1 || (above.splitOn "in the proof").length > 1 || (above.splitOn "-- no").length > 1 then
+      throwError "{source}\ntakes something else for its comment:\n{above}"
+
 -- An assumption is found by what it says, wherever it is now, and what is gone does no harm.
 run_cmd do
   let (_, _, errors) ← run "@[distill_signature two {a : Nat} (h2 : b = c) (h1 : a = b) (gone : a = 7)] distill theorem names

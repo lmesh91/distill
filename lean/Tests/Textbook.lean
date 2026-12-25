@@ -36,26 +36,24 @@ private structure Section where
   /-- What a reader does next: a theorem in English that uses the words and symbols of the definition. -/
   use? : Option String
 
-/-- Each heading with its definition as the author of a document would write it: a paragraph is a line. -/
-private def sectionsOf (page : String) : List Section :=
-  ((("\n" ++ page).splitOn "\n## ").drop 1).map fun part =>
+/-- Each heading with the block that has its definition. What is written around the blocks is for people. A line that goes on is one line. -/
+private def sectionsOf (page : String) : Except String (List Section) :=
+  ((("\n" ++ page).splitOn "\n## ").drop 1).mapM fun part => do
     let (title, rest) := match part.splitOn "\n" with | t :: rest => (t, "\n".intercalate rest) | [] => ("", "")
-    let pieces := rest.splitOn "```"
-    let block (kind : String) := (pieces.find? (·.startsWith (kind ++ "\n"))).map fun b => (b.dropPrefix (kind ++ "\n")).toString
-    let (body, lean?, use?) := (pieces.headD "", block "lean", block "distill")
-    let paragraphs := (body.splitOn "\n\n").flatMap fun p =>
-      let lines := (p.splitOn "\n").map (·.trimAscii.toString) |>.filter (!·.isEmpty)
-      -- An item of a list can go on in the next line.
-      lines.foldl (init := []) fun found line =>
-        if line.startsWith "- " || found.isEmpty then found ++ [line] else found.dropLast ++ [found.getLast! ++ " " ++ line]
-    let text := paragraphs.filter fun p => !(p.startsWith "Later:")
-    { title, text := "\n".intercalate (s!"distill def {title.decapitalize}" :: text.map ("  " ++ ·)) ++ "\n", lean?, use? }
+    -- Every second piece is a block.
+    let blocks := (rest.splitOn "```").zipIdx.filterMap fun (b, i) => if i % 2 == 1 then some b else none
+    let block (kind : String) := (blocks.find? (·.startsWith (kind ++ "\n"))).map fun b => (b.dropPrefix (kind ++ "\n")).toString
+    let some text := block "text" | throw s!"'{title}' has no block that begins with ```text"
+    let lines := (text.splitOn "\n").filter (·.trimAscii.toString != "")
+    let whole := lines.foldl (init := []) fun found line =>
+      if line.startsWith " " && !found.isEmpty then found.dropLast ++ [found.getLast! ++ " " ++ line.trimAscii.toString] else found ++ [line]
+    return { title, text := "\n".intercalate (s!"distill def {title.decapitalize}" :: whole.map ("  " ++ ·)) ++ "\n", lean? := block "lean", use? := block "distill" }
 
 run_cmd do
   let page ← IO.FS.readFile "../tests/textbook/definitions.md"
   let mut wrong := #[]
   let mut read : Nat := 0
-  for s in sectionsOf page do
+  for s in ← ofExcept (sectionsOf page) do
     match s.lean? with
     | some lean =>
       read := read + 1

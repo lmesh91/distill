@@ -632,6 +632,16 @@ def typeOfMember? (relation : Syntax) : TermElabM (Option Term) := do
   | .ok _ => return some s
   | .error _ => return none
 
+/-- What `A ⊆ X` says that `A` is, if `X` is a type: the same as "a subset of X". -/
+private def typeOfSubset? (relation : Syntax) : TermElabM (Option Term) := do
+  let `($_ ⊆ $X) := relation | return none
+  if (← typeOfMember? (← `(x ∈ $X))).isNone then return none
+  let key := nextSlot (["subset", "of"].foldl nextWord WordClass.noun.key)
+  for c in conceptsSaid (← getEnv) key do
+    if let .lam _ _ (.app (.const kind _) (.bvar 0)) _ := c.value then
+      if c.sense == .type then return some (← `($(mkCIdent kind) $X))
+  return none
+
 /-- The words say something of all of these objects together: "x and y are equal". -/
 private def isAboutAll (env : Environment) (concept : Syntax) (objects : Nat) : Bool :=
   objects > 1 && (conceptsOf env concept).any (·.subjects.size == objects)
@@ -754,7 +764,7 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
       conditions := conditions.push (says a names)
     else conditions := conditions ++ names.map (says a #[·])
   if let some r := relation? then if !isTyped then
-    if let some t ← typeOfMember? r then type? := type? <|> some t else conditions := conditions ++ related
+    if let some t := (← typeOfMember? r) <|> (← typeOfSubset? r) then type? := type? <|> some t else conditions := conditions ++ related
   let own := conditions.size
   if stx[5].getNumArgs > 0 then
     let isPredicate := [dvAdjectives, dvNoun, dvHas, dvVerb, dvSatisfies].any stx[5][1].isOfKind

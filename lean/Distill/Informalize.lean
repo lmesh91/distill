@@ -174,6 +174,10 @@ def sayAgainInFull? (ctx : ContextInfo) (name : Name) : IO (Option (TextbookText
   let text := "\n".intercalate (s!"distill def {said.title}" :: said.lines.toList.map fun (space, line) => space ++ line.source)
   return (← English.readDescriptionAgain ctx name text).map fun header => (said, header, computed)
 
+/-- What goes above the English if it takes the place of the Lean, with the comments that the author has written there -/
+private def withComments (d : ExtractedDecl) (details? : Option String) : Option String :=
+  if d.headerComments.isEmpty then details? else some ("\n".intercalate (d.headerComments.toList ++ details?.toList))
+
 /-- Informalize one `ExtractedDecl` into its `InteractiveDecl`, with canonical formalizable
 `Distill.English` source text. -/
 def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
@@ -281,7 +285,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       statement? := some stmtUi
       englishHeader?
       leanHeader? := leanSource?
-      leanDetails? := englishHeader?.bind (·.above?) <|> inFull?.bind fun (_, _, computed) => if computed.isEmpty then none else
+      leanDetails? := withComments d <| englishHeader?.bind (·.above?) <|> inFull?.bind fun (_, _, computed) => if computed.isEmpty then none else
         some s!"-- Lean also has {" and ".intercalate (computed.toList.map toString)}, which the text determines."
       fullEnglish? := some engSource
       attachedNotations := attached
@@ -346,7 +350,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       statementSource? := d.writtenStatement? <|> stmtUi.sourceText?
       englishHeader? := english?
       leanHeader?
-      leanDetails? := english?.bind (·.above?)
+      leanDetails? := withComments d (english?.bind (·.above?))
       fullEnglish?
       attachedNotations := attached
       verification
