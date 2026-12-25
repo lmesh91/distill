@@ -314,6 +314,8 @@ run_cmd below header do
       ["Let a be a function from ℕ to ℤ.", "Then 5 ∈ {a_n ∈ ℤ | a_n > 0}."], ["Let a be a function from ℕ to ℤ.", "Then for all a_n ∈ ℤ, a_n = a_n."],
       ["Let a be a function from ℕ to ℕ.", "Suppose for all n ∈ ℕ, a_2n = n + 1.", "Then 1 = 2."],
       ["Let a be a function from ℕ to ℕ → ℤ.", "Let i, j ∈ ℕ.", "Then a_{ij} = a_{ji}."], ["Let a be a function from ℕ to ℤ.", "Let i, j ∈ ℕ.", "Then a_{ij} = a_{ji}."],
+      ["Let x_n' ∈ ℕ.", "Suppose for all n ∈ ℕ, x_n' > n.", "Then x_n' > 7."], ["Let a_ijkl ∈ ℕ.", "Suppose for all i, j, k, l ∈ ℕ, a_ijkl > i.", "Then a_ijkl > 7."],
+      ["Let a be a function from ℕ to ℕ.", "Let n' ∈ ℕ.", "Then a_2n' = 1."],
       ["Let a_ijk ∈ ℕ.", "Suppose for all i ∈ ℕ, a_ijk ≥ i.", "Then 1 = 1."],
       ["Let f be a function from ℤ to ℤ.", "Then f_2(3) = 3 * f(2)."], ["Let k, l, n, x ∈ ℤ.", "Then kln(x) = 1."],
       -- This is about the product, and not about something new with that name.
@@ -337,7 +339,6 @@ run_cmd below header do
       (["Let a be a function from ℕ to ℤ.", "Let k ∈ ℤ.", "Then a₁k = 1 and a_1a_2 = 2."], ["Let a be a function from ℕ to ℤ.", "Let k ∈ ℤ.", "Then a(1) * k = 1 and a(1) * a(2) = 2."]),
       (["Let f be a function from ℤ to ℤ.", "Let x, y ∈ ℤ.", "Then x^2(y + 1) = 1 and x^2f(x) = 2."],
         ["Let f be a function from ℤ to ℤ.", "Let x, y ∈ ℤ.", "Then x^2 * (y + 1) = 1 and x^2 * f(x) = 2."]),
-      (["Let x_n' ∈ ℕ.", "Then for all n ∈ ℕ, n + x_n' = 3."], ["Let x ∈ ℕ.", "Then for all n ∈ ℕ, n + x = 3."]),
       (["Let x_new ∈ ℕ.", "Then for all n ∈ ℕ, n + x_new = 3."], ["Let x ∈ ℕ.", "Then for all n ∈ ℕ, n + x = 3."]),
       (["Let x_max ∈ ℕ.", "Then for all m, a ∈ ℕ, m + a + x_max = 3."], ["Let x ∈ ℕ.", "Then for all m, a ∈ ℕ, m + a + x = 3."]),
       (["Let l, n, x, y ∈ ℤ.", "Then ln = 1 and nx(l + y) = 2."], ["Let l, n, x, y ∈ ℤ.", "Then l * n = 1 and n * x * (l + y) = 2."]),

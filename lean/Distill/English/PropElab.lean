@@ -405,11 +405,13 @@ def checkIndex (x : Syntax) : TermElabM Unit := do
   if !isGiven d then if let some a := lctx.findFromUserName? (.mkSimple base) then
     if a.index < d.index && (← isFunctionHere a) then
       throwErrorAt x "'{word}' is the value of '{base}' at '{index}', so it cannot stand for something new here. Use another letter"
-  for n? in lctx.decls do
-    let some n := n? | continue
-    if n.index ≤ d.index || n.isImplementationDetail || isGiven n then continue
-    let .str .anonymous letter := n.userName | continue
-    if dependsOn word letter then
+  let later := lctx.decls.toArray.filterMap fun n? => do
+    let n ← n?
+    guard (n.index > d.index && !n.isImplementationDetail && !isGiven n)
+    let .str .anonymous letter := n.userName | none
+    return letter
+  for letter in later do
+    if dependsOn word letter later.contains then
       throwErrorAt x "'{word}' is one object here, which was there before '{letter}', so it is the same for every '{letter}'. If it depends on '{letter}', introduce '{base}' as a function first, as in 'Let {base} be a function from ℕ to …', and '{word}' is its value"
 
 /-- Whether nobody reads `word` as a product of letters: it is a word of mathematics, or starts or ends with one that this file has defined. -/
@@ -436,7 +438,8 @@ def factorsOf? (x : Ident) (isApplied : Bool := false) : TermElabM (Option (Arra
     let some d := lctx.findFromUserName? (.mkSimple letter) | do
       unless (← valueOfSequence? (mkIdentFrom x (.mkSimple letter))).isSome do return none
       -- `a_2n`, and not `a₂n` or `a_1a_2`
-      if letter.contains '_' && next.any (·.length == 1) then if let some (a, index) := indexOf? letter then if index.isNat then
+      if letter.contains '_' then if let some next := next then if let some (a, index) := indexOf? letter then if index.isNat then
+       if (← valueOfSequence? (mkIdentFrom x (.mkSimple next))).isNone then
         throwErrorAt x "it is not clear how far the index of '{a}' goes in '{word}'. Write '{a}_\{…}' for all of the index, or '{letter} * …'"
       continue
     if d.isAuxDecl then return none
