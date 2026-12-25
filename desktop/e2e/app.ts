@@ -481,7 +481,15 @@ test('a document that takes too much memory or time is stopped, and the author g
 /** Close the window as a person does, and say whether it went away. */
 async function closeWindow(app: ElectronApplication, wait = 3000) {
 	const ended = new Promise((resolve) => app.process().once('exit', () => resolve(true)));
-	app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close()).catch(() => {});
+	// On a Mac the app stays when its window is closed.
+	const isMac = process.platform === 'darwin';
+	app
+		.evaluate(
+			({ app: self, BrowserWindow }, quits) =>
+				quits ? self.quit() : BrowserWindow.getAllWindows()[0].close(),
+			isMac
+		)
+		.catch(() => {});
 	return Promise.race([ended, setTimeout(wait, false)]);
 }
 
@@ -673,6 +681,8 @@ test('opening a file does not hide what the author has changed in it, and does n
 
 	await rename(path, `${path}.moved`);
 	await openFile(app, page, `${path}.moved`);
+	// The text is the same as before.
+	await until('it is the other file', async () => (await page.title()).includes('.moved'));
 	await rename(`${path}.moved`, path);
 	await page.evaluate(() => window.dispatchEvent(new Event('focus')));
 	await notice(page, 'mine.lean.moved is not where it was');

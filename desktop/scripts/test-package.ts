@@ -10,6 +10,8 @@ import { join, resolve } from 'node:path';
 const everywhere = [
 	'someone writes a proof, Lean checks it, and it is still there the next time',
 	'a document is saved to a file, and saved there again',
+	'text that cannot be kept is not lost without a word, neither at once nor when the window closes',
+	'a save that takes long is finished before the app ends',
 	'a document that takes too much memory or time is stopped, and the author goes on',
 	'Lean can be started again, and a page that is loaded again has a Lean of its own',
 	'the page can only reach what it is given, and the app asks nothing of the network',
