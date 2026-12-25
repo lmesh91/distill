@@ -153,6 +153,14 @@ private def relationLines (known : Array Name) (line : Syntax) : CommandElabM (A
   return #[(mkNode ``dsLet #[mkAtom "Let ", object, mkAtom "."]).raw,
     (mkNode ``dsSuppose #[mkAtom "Suppose ", mkNullNode, ← `(∀ $(⟨x⟩):ident $(⟨y⟩):ident, $related ↔ $condition), mkAtom "."]).raw]
 
+/-- See `recordUse`. -/
+structure NameOfDefined where
+  deriving TypeName
+
+/-- This word was used, but not in what Lean reads: it names what is defined, or says that `X` is a set where Lean has a type. See `English/Understood.lean`. -/
+def recordUse (x : Syntax) : CommandElabM Unit :=
+  pushInfoLeaf (.ofCustomInfo { stx := x, value := Dynamic.mk NameOfDefined.mk })
+
 /-- The lines that a line stands for. There are more ways to begin a sentence than things to say: after this, a line
 introduces objects (`dsLetBe`, `dsLet`), supposes facts (`dsSuppose`) or concludes (`dsThen`, `dsClaim`). -/
 private partial def simplerLines (known : Array Name) (line : Syntax) : CommandElabM (Array Syntax) := do
@@ -373,6 +381,7 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
         introducedByName names phrase
       let isPlainSet := d.isOpenType && d.structure?.isNone && d.conditions.isEmpty && (tokensOf phrase).all (["set", "sets", "a", "any"].contains ·)
       let (types, others) := if isPlainSet then d.names.partition (asTypes.contains ·.getId) else (#[], d.names)
+      unless types.isEmpty do for noun in phrase.topDown do if noun.isOfKind dcNoun then for word in noun.getArgs do if word.isAtom then recordUse word
       let parts ← types.mapM fun x => return { d with names := #[x], type? := some (← `(Type _)), isOpenType := false }
       for d in if others.isEmpty then parts else parts.push { d with names := others } do
         introductions := introductions.push (line, some d)
@@ -425,10 +434,12 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
       for item in ← facts.flatMapM (oneForEach known) do
         let itemTerm ← propAfter known item (autoGeneralize := !(← sharesNames known allLines line item))
         -- "Let A be a set. Suppose that x ∈ A." Lean would put `x` before `A`, where nobody knows yet what the elements of `A` are.
+        let rec isElement (x : Name) (fact : Syntax) : Bool :=
+          if let .node _ _ #[inner] := fact then isElement x inner else fact.isOfKind ``«term_∈_» && fact[0].isIdent && fact[0].getId == x
         if binders.any fun b => (tokensOf b).contains "Type" then
           let before := binders
           let news ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders before fun _ => unknownNames.unknownIn itemTerm
-          for x in news do if isLetter x then
+          for x in news do if isLetter x && isElement x itemTerm then
             usedNames := usedNames.push x
             binders := binders.push (← `(bracketedBinder| {$(mkIdent x) : _}))
         let hNm := freshHypName (deriveHypBaseFromSyntax itemTerm.raw) usedNames

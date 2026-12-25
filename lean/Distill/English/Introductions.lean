@@ -44,13 +44,21 @@ private def nameStrongObject (name : Name) (type? : Option Syntax) : TacticM Boo
   modifyGoalTracking fun gt => { gt with strongObjects := gt.strongObjects.filter (· != x) }
   return true
 
+/-- The number of an induction has its type already, and the author can only be right or wrong about it. -/
+private def checkTypeOf (x : Name) (type : Syntax) : TacticM Unit := withMainContext do
+  let known ← instantiateMVars (← getLocalDeclFromUserName x).type
+  let said ← Term.withoutErrToSorry <| Tactic.elabTerm type none
+  unless ← isDefEq known said do throwErrorAt type "'{x}' is an element of {known} in this induction, and not of {said}"
+
 private def introduceObject (xId : Ident) (type? : Option Syntax) : TacticM Unit := do
   introduce
   -- Also if `x` was known already
   unless (← getGoals).isEmpty do withMainContext do
     if let some d := (← getLCtx).findFromUserName? xId.getId then Term.addTermInfo' xId d.toExpr
 where introduce : TacticM Unit := do
-  if ← nameInductionObject xId.getId xId then return ()
+  if ← nameInductionObject xId.getId xId then
+    if let some type := type? then checkTypeOf xId.getId type
+    return ()
   withMainContext do
     let g ← getMainGoal
     let goal := g
@@ -127,6 +135,7 @@ partial def introduceFact (propStx : Syntax) : TacticM Unit := do
   if let some (phrase, facts) := saidOfSome? propStx then
     if let some d ← observing? (withMainContext (introduced #[] phrase)) then
       if h : d.names.size = 1 then if ← nameInductionObject d.names[0].getId propStx then
+          if let some type := d.type? then checkTypeOf d.names[0].getId type
         for condition in d.conditions do
           let claim ← withMainContext do instantiateMVars (← Tactic.elabTermEnsuringType condition (mkSort Level.zero))
           discard <| withMainContext (proveClaimWithAudit claim #[] .none)

@@ -184,6 +184,7 @@ private def readLaws (known : Array Binder) (set? : Option Ident) (letters : Arr
       recordUse line[0]
       counts := counts.insert (.mkSimple heading) count
       heading := line[0].getId.toString.toLower
+      unless titleWords.contains heading do throwErrorAt line[0] "'{line[0].getId}' is not a heading that is known here, such as 'Addition'"
       -- The same heading again goes on where it was.
       count := (counts.find? (.mkSimple heading)).getD 0
     else
@@ -422,6 +423,9 @@ private def elabRules (stx body : Syntax) (preface : Preface) : CommandElabM Uni
       objects := objects ++ premise[0].getArgs.map (·, type)
     let called := match writtenWords rule[3] with | w :: rest => if w.toLower == "the" && !rest.isEmpty then rest else w :: rest | [] => []
     let writtenAs := called
+    -- "No tree is a binary tree" does not name a tree.
+    if called.length > 1 && called == writtenWords rule[3] then
+      throwErrorAt rule[3] "'{" ".intercalate called}' is not one name. Use one word, or say 'the', as in 'The empty tree is a binary tree.'"
     let called := (match called with | ["0"] => ["zero"] | ["1"] => ["one"] | words => words)
     let name := Name.mkSimple (match called with | [w] => if w.length == 1 then w else w.decapitalize | _ => camel called)
     said := said.push (writtenAs, name)

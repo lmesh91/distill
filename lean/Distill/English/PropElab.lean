@@ -237,7 +237,7 @@ private def onlyOne? (xs : Array (TermElabM Expr)) (tooMany : Array Expr → Ter
   return (some e, errors)
 
 /-- Show the definition of a word when the reader points at it. -/
-private def addConceptInfo (node : Syntax) (c : Concept) : TermElabM Unit := do
+def addConceptInfo (node : Syntax) (c : Concept) : TermElabM Unit := do
   for part in node.getArgs do
     if part.isAtom then
       pushInfoLeaf (.ofCustomInfo { stx := part, value := Dynamic.mk ({ id := c.id } : ConceptUse) })
@@ -312,7 +312,11 @@ private def elabConcept (node : Syntax) (subjects : Array Syntax) (anyFits := fa
 
 /-- Whether `noun` is a word for the type `type`: "function" for `α → β`. -/
 private def isCalled (noun : Syntax) (type : Expr) : TermElabM Bool := do
-  (conceptsOf (← getEnv) noun).anyM fun c => do
+  let some c ← (conceptsOf (← getEnv) noun).findM? fits | return false
+  addConceptInfo noun c
+  return true
+where
+  fits (c : Concept) : TermElabM Bool := do
     if c.sense != .type then return false
     withoutModifyingState do
       let value := c.value.instantiateLevelParams c.levelParams (← mkFreshLevelMVars c.levelParams.length)

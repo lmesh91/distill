@@ -170,14 +170,6 @@ private def applied? (params words : List String) : Option Name := do
   guard <| !(params ++ ["the", "a", "an"]).contains f && args.all params.contains
   return f.toName
 
-/-- See `recordUse`. -/
-structure NameOfDefined where
-  deriving TypeName
-
-/-- This name is used as the name of what is defined, and not in what Lean reads. See `English/Understood.lean`. -/
-def recordUse (x : Syntax) : CommandElabM Unit :=
-  pushInfoLeaf (.ofCustomInfo { stx := x, value := Dynamic.mk NameOfDefined.mk })
-
 /-- `f (n + 1) = n * f n` as a case of the function `f`. -/
 private def caseOf (f : Name) (params : List String) (equation : Syntax) :
     CommandElabM (TSyntax `Lean.Parser.Term.matchAlt) := do

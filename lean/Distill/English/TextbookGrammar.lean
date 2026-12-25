@@ -114,14 +114,14 @@ def bullet : Parser where
       | none => rawFn (fun _ s => s.setPos stop) (trailingWs := true) c s
   info := { firstTokens := .unknown }
 
-/-- "Associativity: " and "(Associativity) ": what a law is called. These are the words that such a name can have. With any other word, as in
+/-- "Associativity: " and "(Associativity) ": what a law is called, and "Addition.", which is above some of them. These are the words that such a name can have. With any other word, as in
 "Unless a is one: a * b = 1", it could be a part of what the law says. -/
 def titleWords : List String := ["associativity", "associative", "commutativity", "commutative", "distributivity", "distributive", "identity", "identities",
   "neutral", "unit", "zero", "inverse", "inverses", "negative", "negatives", "reciprocal", "reciprocals", "opposite", "opposites", "additive", "multiplicative",
   "addition", "multiplication", "scalar", "left", "right", "reflexivity", "reflexive", "symmetry", "symmetric", "antisymmetry", "antisymmetric",
   "asymmetry", "irreflexivity", "transitivity", "transitive", "totality", "trichotomy", "comparability", "idempotence", "idempotency", "idempotent", "absorption",
   "cancellation", "closure", "existence", "uniqueness", "nontriviality", "compatibility", "homogeneity", "additivity", "linearity", "positivity", "triangle", "inequality",
-  "law", "laws", "axiom", "property", "rule", "element", "elements", "operation", "of", "the", "an", "and"]
+  "law", "laws", "axiom", "property", "rule", "rules", "axioms", "order", "element", "elements", "operation", "of", "the", "an", "and"]
 
 /-- "Associativity: ". It is a name, so somebody has to say that it has been read: see `Understood.lean`. -/
 def lawTitle : Parser where

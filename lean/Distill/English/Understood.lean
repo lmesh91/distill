@@ -7,7 +7,7 @@ import Distill.English.Wording
 A statement goes from sentences to binders and a claim, and Lean reads those. A part of a sentence that gets lost on the
 way changes what the theorem says, and nothing that comes later can see it: the kernel checks another theorem, and the
 Lean that is written for it agrees. So this compares the two ends. Lean records every variable, constant and literal that
-it has read, with its place in the text. Whatever is written in a statement and has no such record was not used, and that is
+it has read, with its place in the text, and Distill records every word that it has found a meaning for. Whatever is written in a statement and has no such record was not used, and that is
 an error. In a proof, the kernel only checks that the theorem is true, so there the same holds for every sentence. This does not depend on how the sentences are read, so it also finds the mistakes of a new kind of sentence.
 -/
 
@@ -27,6 +27,9 @@ private partial def leavesOf (stx : Syntax) : Array (Syntax.Range × Syntax) :=
       | first :: rest => first.filter fun (r, _) => rest.all (·.any (·.1 == r))
     -- What a reason is called is looked up, and a reason that is not found is an error. Nor does Lean read the number of a case.
     else if [``dpwWord, ``dcCaseNumber, ``ddPart, ``Slot.number, ``Slot.count, ``Slot.property].contains kind then #[]
+    -- The words of a concept, and words that no concept has. Where they are used, there is a record of what they mean.
+    else if [dcNoun, dcAdjective, dcVerb, dcOperation, dcUnknown].contains kind then
+      args.flatMap fun arg => if arg.isAtom then leaf arg else leavesOf arg
     else if [numLitKind, strLitKind, scientificLitKind, charLitKind].contains kind then leaf stx
     else args.flatMap leavesOf
   | _ => #[]
@@ -75,7 +78,7 @@ def leftOutLinter : Linter where
     -- With an error, Lean has not read everything, and the author knows it.
     if state.messages.hasErrors then return
     if let some part := (leftOut stx state.infoState.trees.toArray)[0]? then
-      logErrorAt part m!"'{part}' is written here, and Distill has not used it. Say it in another way, or leave it out"
+      logErrorAt part m!"'{if part.isAtom then part.getAtomVal.trimAscii.toString else (part.reprint.getD "").trimAscii.toString}' is written here, and Distill has not used it. Say it in another way, or leave it out"
 
 initialize addLinter leftOutLinter
 
