@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 import {
 	startLeanServer,
 	type LeanCommand,
@@ -29,23 +29,40 @@ export type Confinement = (
 	install: LeanInstall,
 	scratch: string,
 	args: (packages: string) => string[]
-) => Pick<LeanCommand, 'command' | 'args'>;
+) => LeanCommand | undefined;
 
 const TIME_ZONE = '/etc/localtime';
+const megabyte = 1024 * 1024;
+
+const findProgram = (name: string) =>
+	(process.env.PATH ?? '')
+		.split(delimiter)
+		.filter(isAbsolute)
+		.map((folder) => join(folder, name))
+		.find(existsSync);
 
 /** The same sandbox that the site has for submissions, without its limits on memory and time. */
-const bubblewrap: Confinement = ({ toolchain, packages }, scratch, args) => ({
-	command: 'bwrap',
-	args: sandboxArgs(
-		{ toolchain, imports: [packages] },
-		{
-			command: ['/toolchain/bin/lean', ...args('/imports/0')],
-			scratch,
-			// Lean's language server does not start without the time zone.
-			readOnly: existsSync(TIME_ZONE) ? [[TIME_ZONE, TIME_ZONE]] : []
-		}
-	)
-});
+const bubblewrap: Confinement = ({ toolchain, packages }, _scratch, args) => {
+	const command = findProgram('bwrap');
+	return (
+		(command && {
+			command,
+			args: sandboxArgs(
+				{ toolchain, imports: [packages] },
+				{
+					command: ['/toolchain/bin/lean', ...args('/imports/0')],
+					memory: 64 * megabyte,
+					// Lean's language server does not start without the time zone.
+					readOnly: existsSync(TIME_ZONE) ? [[TIME_ZONE, TIME_ZONE]] : []
+				}
+			),
+			cwd: '/',
+			// Lean can read these of Bubblewrap itself.
+			env: {}
+		}) ||
+		undefined
+	);
+};
 
 /** What macOS has for this. Everything that is not named here is refused, such as the network. */
 const SEATBELT = `(version 1)
@@ -65,16 +82,18 @@ const SEATBELT = `(version 1)
 (allow file-write* (subpath (param "SCRATCH")))
 `;
 
-const seatbelt: Confinement = ({ toolchain, packages }, scratch, args) => ({
+const seatbelt: Confinement = (install, scratch, args) => ({
 	command: '/usr/bin/sandbox-exec',
 	args: [
-		['-D', `TOOLCHAIN=${toolchain}`],
-		['-D', `PACKAGES=${packages}`],
+		['-D', `TOOLCHAIN=${install.toolchain}`],
+		['-D', `PACKAGES=${install.packages}`],
 		['-D', `SCRATCH=${scratch}`],
 		['-p', SEATBELT],
-		[join(toolchain, 'bin/lean')],
-		args(packages)
-	].flat()
+		[join(install.toolchain, 'bin/lean')],
+		args(install.packages)
+	].flat(),
+	cwd: scratch,
+	env: environment(install, scratch)
 });
 
 /** Windows has no command that does this. */
@@ -83,12 +102,19 @@ const CONFINEMENTS: Partial<Record<NodeJS.Platform, Confinement>> = {
 	darwin: seatbelt
 };
 
+const leanOf = ({ toolchain }: LeanInstall) =>
+	join(toolchain, 'bin', process.platform === 'win32' ? 'lean.exe' : 'lean');
+
+/** Whether everything is there that Lean needs to start. */
+export const isComplete = (install: LeanInstall) =>
+	[leanOf(install), join(install.packages, PLUGIN), join(install.packages, 'Distill.olean')].every(
+		existsSync
+	);
+
 /** Lean code runs with this, and not with what the environment of the app may hold. */
 function environment({ toolchain, packages }: LeanInstall, scratch: string): NodeJS.ProcessEnv {
-	const { PATH, SystemRoot } = process.env;
+	const { SystemRoot } = process.env;
 	return {
-		// `bwrap` is looked for here. Lean itself starts no other program.
-		PATH,
 		...(SystemRoot && { SystemRoot }),
 		HOME: scratch,
 		USERPROFILE: scratch,
@@ -112,15 +138,15 @@ const attempt = (secret: string, escaped: string) => `#eval show IO Unit from do
   IO.println s!"read {didRead}, wrote {didWrite}"
 `;
 
-/** Whether Lean checks `source` and has nothing but `message` to say about it. */
-async function says(
+/** What Lean says about `source`. Nothing if it ends, and `slow` if it takes too long. */
+async function whatLeanSays(
 	install: LeanInstall,
 	confinement: Confinement,
 	source: string,
-	message: string
-): Promise<boolean> {
+	timeout: number
+): Promise<string[] | 'slow' | undefined> {
 	const uri = 'file:///Test.lean';
-	const { promise, resolve } = Promise.withResolvers<boolean>();
+	const { promise, resolve } = Promise.withResolvers<string[] | 'slow' | undefined>();
 	const server = await startLean(install, confinement, {
 		onmessage(json) {
 			const { id, method, params } = JSON.parse(json);
@@ -129,14 +155,15 @@ async function says(
 				const textDocument = { uri, languageId: 'lean4', version: 1, text: source };
 				send('textDocument/didOpen', { textDocument });
 			} else if (method === 'textDocument/publishDiagnostics' && params.diagnostics.length > 0) {
-				resolve(params.diagnostics.every((d: { message: string }) => d.message.trim() === message));
+				resolve(params.diagnostics.map((d: { message: string }) => d.message.trim()));
 			}
 		},
-		onend: () => resolve(false)
+		onend: () => resolve(undefined)
 	});
+	if (!server) return undefined;
 	const send = (method: string, params: object, id?: number) =>
 		server.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
-	const timer = setTimeout(() => resolve(false), 20_000);
+	const timer = setTimeout(() => resolve('slow'), timeout);
 	send('initialize', { processId: null, rootUri: null, capabilities: {} }, 0);
 	try {
 		return await promise;
@@ -147,45 +174,50 @@ async function says(
 }
 
 /**
- * The sandbox for Lean on this computer, if there is one that works. This is tried and not assumed, because
- * systems differ: a Linux may not have Bubblewrap, or may not let it do its work.
+ * The sandbox for Lean on this computer, `none` if there is none that works, and `unknown` if that was not to be found
+ * out in time. This is tried and not assumed, because systems differ: a Linux may not have Bubblewrap, or may not let
+ * it do its work.
  */
 export async function findConfinement(
 	install: LeanInstall,
-	confinement = CONFINEMENTS[process.platform]
-): Promise<Confinement | undefined> {
-	if (!confinement) return undefined;
+	{ confinement = CONFINEMENTS[process.platform], timeout = 20_000 } = {}
+): Promise<Confinement | 'none' | 'unknown'> {
+	if (!confinement) return 'none';
 	const folder = await mkdtemp(join(install.work, 'outside-'));
 	const [secret, escaped] = [join(folder, 'secret'), join(folder, 'escaped')];
 	try {
 		await writeFile(secret, '');
-		const isRefused = await says(
-			install,
-			confinement,
-			attempt(secret, escaped),
-			'read false, wrote false'
-		);
-		return isRefused && !existsSync(escaped) ? confinement : undefined;
+		const said = await whatLeanSays(install, confinement, attempt(secret, escaped), timeout);
+		if (said === 'slow') return 'unknown';
+		const isRefused = said?.length === 1 && said[0] === 'read false, wrote false';
+		return isRefused && !existsSync(escaped) ? confinement : 'none';
 	} finally {
 		await discard(folder);
 	}
 }
 
-/** Start a language server that knows Distill, in the sandbox if there is one. */
+/** Start a language server that knows Distill, in a sandbox if one is given. Nothing if there is no such sandbox. */
 export async function startLean(
 	install: LeanInstall,
 	confinement: Confinement | undefined,
 	{ onmessage, onend }: LeanServerCallbacks
-): Promise<LeanServer> {
+): Promise<LeanServer | undefined> {
 	const scratch = await mkdtemp(join(await realpath(install.work), 'server-'));
 	const args = (packages: string) => ['--server', `--plugin=${join(packages, PLUGIN)}`];
-	const { packages, toolchain } = install;
-	const command = confinement?.(install, scratch, args) ?? {
-		command: join(toolchain, 'bin', process.platform === 'win32' ? 'lean.exe' : 'lean'),
-		args: args(packages)
-	};
+	const command = confinement
+		? confinement(install, scratch, args)
+		: {
+				command: leanOf(install),
+				args: args(install.packages),
+				cwd: scratch,
+				env: environment(install, scratch)
+			};
+	if (!command) {
+		await discard(scratch);
+		return undefined;
+	}
 	const server = startLeanServer(
-		{ ...command, cwd: scratch, env: environment(install, scratch) },
+		{ ...command, isGroup: true },
 		{
 			onmessage,
 			onend(reason) {

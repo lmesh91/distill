@@ -1,5 +1,6 @@
 import { isFullyVerified } from '../document/verification.ts';
 import type { StepKind, StepOrigin } from '$lib/document/types';
+import { disconnected } from '../document/leanStatus.ts';
 import type { LeanConnection } from './connection.ts';
 
 import {
@@ -244,6 +245,8 @@ export type GoalAtResult = {
 };
 
 type Callbacks = {
+	/** What to try if the connection is lost without a reason. */
+	noConnection?: string;
 	onstatus: (status: string) => void;
 	ondiagnostics: (diagnostics: Diagnostic[]) => void;
 	/** Legacy flat line translation (`null` when Lean could not translate). */
@@ -347,11 +350,17 @@ function stripOptionKeys<T>(val: unknown): T {
 }
 
 // Each editor has its own connection and therefore its own Lean document.
-export function connectLean(socket: LeanConnection, initialCode: string, callbacks: Callbacks) {
+export function connectLean(
+	socket: LeanConnection,
+	initialCode: string,
+	callbacks: Callbacks,
+	/** Higher than any version of a connection before this one, so that its answers are not taken for old ones. */
+	firstVersion = 1
+) {
 	const uri = 'file:///Scratch.lean';
 	const leanViewUri = 'file:///LeanView.lean';
 	let code = initialCode;
-	let version = 1;
+	let version = firstVersion;
 	let opened = false;
 	let disposed = false;
 	let nextId = 1;
@@ -599,12 +608,11 @@ export function connectLean(socket: LeanConnection, initialCode: string, callbac
 		leanViewOpened = false;
 		stopKeepAlive();
 		pending.clear();
-		callbacks.onstatus(
-			event.reason ? `Disconnected: ${event.reason}` : 'Disconnected. Is the relay running?'
-		);
+		callbacks.onstatus(disconnected(event.reason, callbacks.noConnection));
 		callbacks.onleanviewstatus?.('idle');
 	};
-	socket.onerror = () => callbacks.onstatus('Unable to connect to Lean. Is the relay running?');
+	socket.onerror = () =>
+		callbacks.onstatus(`Unable to connect to Lean. ${callbacks.noConnection ?? ''}`.trim());
 	socket.onmessage = (event) => {
 		const message = JSON.parse(event.data);
 		if (message.id === 0 && !message.method) {
@@ -660,6 +668,7 @@ export function connectLean(socket: LeanConnection, initialCode: string, callbac
 	};
 
 	return {
+		version: () => version,
 		update(nextCode: string): number {
 			if (disposed) return version;
 			if (nextCode === code) {

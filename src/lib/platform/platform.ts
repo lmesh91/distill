@@ -1,39 +1,73 @@
 import { createContext } from 'svelte';
 import type { LeanConnection } from '../lean/connection.ts';
 
-/** A file that the author chose. */
+/** A file as it was read. */
 export interface OpenedFile {
 	name: string;
 	text: string;
-	/** Which file it is, if it can be written to again. */
-	place?: string;
+	/** A name for the document, where someone else keeps account of it. Its draft has the same. */
+	id?: string;
 }
 
-export interface SavedFile {
-	name: string;
-	place?: string;
+/** A file that the author has chosen, and that is not read yet. */
+export interface ChosenFile {
+	/** Fails with words for the author. */
+	read(): Promise<OpenedFile>;
 }
 
-/** The author's own files. */
+/** How a document and its file are to each other. */
+export interface FileState {
+	/** The document is as it was read or saved last. */
+	isSaved: boolean;
+	/** Another program has written to the file since. */
+	isChanged: boolean;
+}
+
+/** The author's own files. An error is in words for the author, and `undefined` means that they chose nothing. */
 export interface Files {
-	/** Lets the author choose one. `undefined` if they choose none, and an error if it cannot be read. */
-	open(): Promise<OpenedFile | undefined>;
-	/**
-	 * Writes the file at `place`, or a new one that is called `name`. `undefined` if the author changes their
-	 * mind, and an error if it cannot be written.
-	 */
-	save(name: string, text: string, place?: string): Promise<SavedFile | undefined>;
-	/** Whether `save` can write to the file that was opened, so that saving elsewhere is a choice of its own. */
-	hasPlaces: boolean;
+	open(): Promise<ChosenFile | undefined>;
+	/** Writes the document to its file, or to another one that the author chooses. */
+	save(
+		document: { id: string; name: string; text: string },
+		isElsewhere?: boolean
+	): Promise<{ name: string } | undefined>;
+	/** Writes something that is not the document. */
+	export(name: string, text: string): Promise<{ name: string } | undefined>;
+	/** Where a document stays with its file: a browser only gives a copy, and has none of these. */
+	kept?: {
+		look(id: string, text: string): Promise<FileState | undefined>;
+		/** What is in the file now, as another document. */
+		reopen(id: string): Promise<OpenedFile | undefined>;
+	};
+}
+
+/**
+ * Whether Lean is kept away from the author's files: in a `sandbox`, by `none`, or `unknown` if that could not be found
+ * out.
+ */
+export type Protection = 'checking' | 'sandbox' | 'none' | 'unknown';
+
+/** Decides which documents Lean may see. Lean runs the programs in a document when it checks it. */
+export interface Guard {
+	/** What goes to Lean after this is the document `id`. `isOwn`: its text began here, and not in a file. */
+	show(id: string, isOwn: boolean): void;
+	/** The author wants the document to be checked anyway. */
+	allow(): void;
+	/** Calls `run` now and after each change, until the function that it returns is called. */
+	subscribe(run: (state: { protection: Protection; isHeld: boolean }) => void): () => void;
 }
 
 /** What someone can ask for outside the page, such as in the menu of a window. */
-export type Command = 'open' | 'save' | 'save-as' | 'export' | 'undo' | 'redo';
+export type Command = 'open' | 'save' | 'save-as' | 'export' | 'undo' | 'redo' | 'restart';
 
 /** What the editor needs from where it runs. A site and an app on the desktop are different here, and only here. */
 export interface Platform {
 	connectToLean(): LeanConnection;
+	/** What to try if there is no connection, and nobody knows why. */
+	noConnection: string;
 	files: Files;
+	/** None if every document may go to Lean. */
+	guard?: Guard;
 	/** Where drafts are kept until the author deletes them. */
 	drafts: () => Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 	/** Remembers which draft is open, for as long as a window should go on with it. */

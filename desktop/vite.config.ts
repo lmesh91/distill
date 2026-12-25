@@ -13,7 +13,8 @@ export default defineConfig({
 			},
 			files: {
 				lib: '../src/lib',
-				assets: '../static',
+				// None. What is in the site's folder are the sounds of the game.
+				assets: 'app/static',
 				appTemplate: '../src/app.html',
 				routes: 'app/routes'
 			},

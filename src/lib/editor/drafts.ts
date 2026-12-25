@@ -19,15 +19,22 @@ export interface Draft {
 	source: string;
 	/** The file that it was opened from. */
 	fileName?: string;
-	/** Which file that is, where files can be written to again. */
-	place?: string;
 	/** How the file ends its lines, if not with a line feed. */
 	crlf?: boolean;
+	details?: FileDetails;
 	savedAt: number;
 	/** The version that this one was made from. */
 	after?: string;
 	/** The draft that this one was a version of, before two tabs changed it. */
 	versionOf?: string;
+}
+
+/** What a file has that the editor does not show, so that it is still there when the file is saved. */
+export interface FileDetails {
+	/** It begins with a byte order mark. */
+	mark?: boolean;
+	/** The file as it was, if its lines do not all end in the same way. */
+	original?: string;
 }
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
@@ -171,8 +178,10 @@ export type Drafts = ReturnType<typeof createDrafts>;
 export interface OpenDocument {
 	draftId: string;
 	fileName?: string;
-	place?: string;
 	crlf?: boolean;
+	details?: FileDetails;
+	/** Its text began here, and not in a file or an older draft. */
+	isOwn?: boolean;
 	/** The text that the author did not write, or that is in a file already. */
 	saved: string;
 	/** The author saved it to a file. That can be lost, so its draft stays. */
@@ -205,7 +214,7 @@ export function keepDraft(
 		newId = () => crypto.randomUUID() as string
 	}: { isSample?: boolean; now?: number; newId?: () => string } = {}
 ): Kept {
-	const { draftId, fileName, place, crlf, known, versionOf } = document;
+	const { draftId, fileName, crlf, details, known, versionOf } = document;
 	const isOriginal = isSample || (source === document.saved && !document.isDownloaded);
 	if (isOriginal || (!known && source.trim() === '')) {
 		if (known) drafts.remove(draftId, known.revision);
@@ -216,7 +225,7 @@ export function keepDraft(
 		drafts.open(draftId, known.revision);
 		return { document };
 	}
-	const draft = { title: titleOf(source), source, fileName, place, crlf, savedAt: now };
+	const draft = { title: titleOf(source), source, fileName, crlf, details, savedAt: now };
 	const written = (id: string, from: string | undefined, result: SaveResult): Kept =>
 		result.kind === 'saved'
 			? { document: { ...document, draftId: id, known: result.draft, versionOf: from } }
@@ -254,12 +263,70 @@ export function fileNameOf(title: string): string {
 	return `${name.trim().split(/\s+/).join('-').toLowerCase() || 'document'}.lean`;
 }
 
-/** The text of a file, with the line ends of the editor. `crlf` says how to write it back. */
-export function readText(text: string): { source: string; crlf: boolean } {
-	const crlf = text.includes('\r\n');
-	const withoutMark = text.startsWith('\ufeff') ? text.slice(1) : text;
-	return { source: crlf ? withoutMark.replaceAll('\r\n', '\n') : withoutMark, crlf };
+/** The text of a file, with the line ends of the editor. `crlf` and `details` say how to write it back. */
+export function readText(text: string): { source: string; crlf: boolean; details?: FileDetails } {
+	const mark = text.startsWith('\ufeff');
+	const withoutMark = mark ? text.slice(1) : text;
+	const all = withoutMark.split('\n').length - 1;
+	const windows = withoutMark.split('\r\n').length - 1;
+	const isMixed = windows > 0 && windows < all;
+	return {
+		source: withoutMark.replaceAll('\r\n', '\n'),
+		crlf: windows > 0,
+		...((mark || isMixed) && {
+			details: { ...(mark && { mark }), ...(isMixed && { original: withoutMark }) }
+		})
+	};
 }
 
-export const writeText = (source: string, crlf = false): string =>
-	crlf ? source.replaceAll('\n', '\r\n') : source;
+/** For each line of `lines`, the line of `original` that it is, if any. The order is kept. */
+function matchLines(original: string[], lines: string[]): (number | undefined)[] {
+	const found: (number | undefined)[] = lines.map(() => undefined);
+	let start = 0;
+	while (start < original.length && start < lines.length && original[start] === lines[start])
+		found[start] = start++;
+	let [a, b] = [original.length, lines.length];
+	while (a > start && b > start && original[a - 1] === lines[b - 1]) found[--b] = --a;
+	// The longest common part of what is between. An edit there is small, unless the author replaced everything.
+	const [rows, columns] = [a - start, b - start];
+	if (rows * columns === 0 || rows * columns > 4_000_000) return found;
+	const width = columns + 1;
+	const longest = new Uint32Array((rows + 1) * width);
+	for (let i = rows - 1; i >= 0; i--)
+		for (let j = columns - 1; j >= 0; j--)
+			longest[i * width + j] =
+				original[start + i] === lines[start + j]
+					? longest[(i + 1) * width + j + 1] + 1
+					: Math.max(longest[(i + 1) * width + j], longest[i * width + j + 1]);
+	for (let i = 0, j = 0; i < rows && j < columns;) {
+		if (original[start + i] === lines[start + j]) found[start + j++] = start + i++;
+		else if (longest[(i + 1) * width + j] >= longest[i * width + j + 1]) i++;
+		else j++;
+	}
+	return found;
+}
+
+/** The text for the file. What the author has not touched is as it was in there. */
+export function writeText(
+	source: string,
+	crlf = false,
+	{ mark, original }: FileDetails = {}
+): string {
+	const start = mark ? '\ufeff' : '';
+	if (original === undefined) return start + (crlf ? source.replaceAll('\n', '\r\n') : source);
+	const ends = [...original.matchAll(/\r?\n/g)].map(([end]) => end);
+	const lines = source.split('\n');
+	const from = matchLines(original.split(/\r?\n/), lines);
+	// A new line ends like the one before it.
+	let end = ends[0];
+	return (
+		start +
+		lines
+			.map((line, i) => {
+				if (i === lines.length - 1) return line;
+				end = ends[from[i] ?? -1] ?? end;
+				return line + end;
+			})
+			.join('')
+	);
+}

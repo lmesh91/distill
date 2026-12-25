@@ -331,3 +331,46 @@ test('a file keeps its line ends', () => {
 	assert.equal(writeText(source, crlf), windows);
 	assert.equal(writeText(readText('a\nb').source, false), 'a\nb');
 });
+
+/** What a file becomes if its text is changed like this in the editor. */
+const saved = (file: string, change: (source: string) => string) => {
+	const { source, crlf, details } = readText(file);
+	return writeText(change(source), crlf, details);
+};
+const same = (source: string) => source;
+
+test('a file that is only opened and saved keeps every byte', () => {
+	for (const file of [
+		'',
+		'a',
+		'a\n',
+		'a\r\nb\r\n',
+		'\ufeffa\r\nb\n\r\nc',
+		'\ufeff',
+		'\n\r\n',
+		'a\r\n\nb'
+	])
+		assert.equal(saved(file, same), file, JSON.stringify(file));
+	assert.ok(!readText('\ufeffimport Distill').source.startsWith('\ufeff'));
+});
+
+test('where line ends are mixed, only the lines of the author change', () => {
+	const file = 'a\r\nb\n\r\n\nc\r\nd';
+	assert.equal(
+		saved(file, (s) => s.replace('b', 'changed')),
+		'a\r\nchanged\r\n\r\n\nc\r\nd'
+	);
+	assert.equal(
+		saved(file, (s) => `new\n${s}\nlast`),
+		'new\r\na\r\nb\n\r\n\nc\r\nd\r\nlast'
+	);
+	assert.equal(
+		saved(file, (s) => s.replace('a\n', '')),
+		'b\n\r\n\nc\r\nd'
+	);
+	// Two places far from each other.
+	assert.equal(
+		saved(file, (s) => s.replace('a\n', 'a\nx\n').replace('c\n', 'c\ny\n')),
+		'a\r\nx\r\nb\n\r\n\nc\r\ny\r\nd'
+	);
+});

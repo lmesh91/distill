@@ -1,4 +1,5 @@
 import type { Diagnostic, DocumentInspection, Unchecked } from '$lib/lean/client';
+import { isDisconnected, STOPPED } from './leanStatus.ts';
 import { isFullyVerified, statedDifferently, type Disagreements } from './verification.ts';
 
 export type ViewMode = 'document' | 'code' | 'split';
@@ -103,8 +104,8 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 		lastEditAt === 0 &&
 		!docHasErrors &&
 		hybridSource.trim().length > 0 &&
-		// Followed by a reason, or by advice.
-		!leanStatus.startsWith('Disconnected') &&
+		!isDisconnected(leanStatus) &&
+		leanStatus !== STOPPED &&
 		leanStatus !== 'Error' &&
 		leanStatus !== 'Offline';
 

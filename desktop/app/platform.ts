@@ -1,6 +1,6 @@
 import type { LeanConnection } from '$lib/lean/connection';
-import type { Platform } from '$lib/platform/platform';
-import type { Bridge, Problem } from '../shell/bridge';
+import type { Guard, Platform, Protection } from '$lib/platform/platform';
+import type { Bridge, FromPage, Problem } from '../shell/bridge';
 
 declare global {
 	interface Window {
@@ -8,16 +8,49 @@ declare global {
 	}
 }
 
+type State = { protection: Protection; isHeld: boolean };
+
+let state: State = { protection: 'checking', isHeld: false };
+const listeners = new Set<(state: State) => void>();
+let tell: ((message: FromPage) => void) | undefined;
+let shown: FromPage | undefined;
+
+function setState(next: State) {
+	state = next;
+	listeners.forEach((run) => run(state));
+}
+
+/** The program around the page decides, and this passes on what both say. */
+export const guard: Guard = {
+	show(id, isOwn) {
+		shown = { kind: 'document', id, isOwn };
+		tell?.(shown);
+	},
+	allow: () => tell?.({ kind: 'allow' }),
+	subscribe(run) {
+		listeners.add(run);
+		run(state);
+		return () => listeners.delete(run);
+	}
+};
+
 /** The Lean that the app starts. It takes messages as soon as it is started. */
 function startLean(): LeanConnection {
 	let readyState: number = WebSocket.CONNECTING;
-	const lean = window.distill.startLean(
-		(data) => connection.onmessage?.(new MessageEvent('message', { data })),
-		(reason) => {
+	setState({ protection: 'checking', isHeld: false });
+	const lean = window.distill.startLean((message) => {
+		if (readyState === WebSocket.CLOSED) return;
+		if (message.kind === 'message')
+			connection.onmessage?.(new MessageEvent('message', { data: message.text }));
+		else if (message.kind === 'guard') setState(message);
+		else {
 			readyState = WebSocket.CLOSED;
-			connection.onclose?.(new CloseEvent('close', { reason }));
+			setState({ ...state, isHeld: false });
+			connection.onclose?.(new CloseEvent('close', { reason: message.reason }));
 		}
-	);
+	});
+	tell = lean.send;
+	if (shown) lean.send(shown);
 	const connection: LeanConnection = {
 		get readyState() {
 			return readyState;
@@ -26,9 +59,13 @@ function startLean(): LeanConnection {
 		onmessage: null,
 		onclose: null,
 		onerror: null,
-		send: lean.send,
+		send: (text) => lean.send({ kind: 'message', text }),
 		close() {
 			readyState = WebSocket.CLOSED;
+			if (tell === lean.send) {
+				tell = undefined;
+				setState({ ...state, isHeld: false });
+			}
 			lean.stop();
 		}
 	};
@@ -40,9 +77,12 @@ function startLean(): LeanConnection {
 	return connection;
 }
 
-function orThrow<T extends object>(result: T | Problem | undefined): T | undefined {
-	if (result && 'problem' in result) throw new Error(result.problem);
-	return result;
+async function orThrow<T extends object>(
+	result: Promise<T | Problem | undefined>
+): Promise<T | undefined> {
+	const value = await result;
+	if (value && 'problem' in value) throw new Error(value.problem);
+	return value as T | undefined;
 }
 
 /** What the page stores, written to the disk at once, so that a crash takes nothing with it. */
@@ -62,14 +102,24 @@ const lasting = {
 /** The app: Lean runs on this computer, files are the author's own, and there is one window. */
 export const desktop: Platform = {
 	connectToLean: startLean,
+	noConnection: '',
+	guard,
 	files: {
-		hasPlaces: true,
-		open: async () => orThrow(await window.distill.openFile()),
-		save: async (name, text, place) => orThrow(await window.distill.saveFile(name, text, place))
+		async open() {
+			const file = await orThrow(window.distill.openFile());
+			return file && { read: async () => file };
+		},
+		save: ({ id, name, text }, isElsewhere = false) =>
+			orThrow(window.distill.saveFile(id, name, text, isElsewhere)),
+		export: (name, text) => orThrow(window.distill.exportFile(name, text)),
+		kept: {
+			look: (id, text) => orThrow(window.distill.lookAtFile(id, text)),
+			reopen: (id) => orThrow(window.distill.reopenFile(id))
+		}
 	},
 	drafts: () => lasting,
 	// The app goes on with the same document when it is opened again.
 	openDraft: () => lasting,
-	keeper: { name: 'This computer', where: 'on this computer' },
+	keeper: { name: 'Distill', where: 'on this computer' },
 	onCommand: (run) => window.distill.onCommand(run)
 };

@@ -12,7 +12,8 @@ The connection comes from the `Platform` that the root layout sets (`src/lib/pla
 # Sandbox
 
 `Sandbox.svelte` is the whole page at `/app/lean` and in the desktop app: both editors, files and drafts. `account` says
-whose drafts it shows.
+whose drafts it shows. A page without a navigation bar puts its logo and controls into the sandbox's bar with the snippets
+`barStart` and `barEnd`, and sets `--sandbox-height`.
 
 # LevelLayout
 

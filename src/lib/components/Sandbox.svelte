@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import LeanEditor from '$lib/components/LeanEditor.svelte';
 	import EnglishEditor from '$lib/components/EnglishEditor.svelte';
@@ -47,7 +47,8 @@
 	import { createShownTexts } from '$lib/editor/viewText';
 	import { outlinesOf } from '$lib/editor/outline';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
-	import { getPlatform, type Command } from '$lib/platform/platform';
+	import { getPlatform, type Command, type OpenedFile } from '$lib/platform/platform';
+	import { isDisconnected, STOPPED } from '$lib/document/leanStatus';
 	import type {
 		AtomInfo,
 		Diagnostic,
@@ -151,7 +152,17 @@ open Distill Distill.English
 	};
 
 	/** Drafts belong to the account that is signed in, if any. */
-	let { account = null }: { account?: string | null } = $props();
+	let {
+		account = null,
+		barStart,
+		barEnd
+	}: {
+		account?: string | null;
+		/** What a page without a bar of its own puts first in this one, such as the logo. */
+		barStart?: Snippet;
+		/** The same for the end of the bar. */
+		barEnd?: Snippet;
+	} = $props();
 	const platform = getPlatform();
 
 	const initialSampleKey = 'english-intersection';
@@ -185,6 +196,10 @@ open Distill Distill.English
 		opened.get(editor.openId) ?? { draftId: '', saved: SAMPLES[initialSampleKey].code }
 	);
 
+	/** Whether documents stay with their files here. */
+	const isKept = platform.files.kept !== undefined;
+	const isInFile = $derived(isKept && openDocument.fileName !== undefined);
+
 	const history = $derived(editor.history);
 	const hybrid = $derived(editor.history.present);
 	const declBlocks = $derived(getDeclBlocks(hybrid));
@@ -217,6 +232,19 @@ open Distill Distill.English
 	let leftPaneEl = $state<HTMLDivElement>();
 	let contextPaneEl = $state<HTMLElement>();
 
+	/** Whether Lean may see the document. A document from a file can contain programs. */
+	let isHeld = $state(false);
+	/** Nobody knows whether something holds programs back. */
+	let isUncertain = $state(false);
+	onMount(() =>
+		platform.guard?.subscribe((state) => {
+			isHeld = state.isHeld;
+			isUncertain = state.protection === 'unknown';
+		})
+	);
+	/** Lean has not answered for a while. */
+	let isSlow = $state(false);
+
 	const lastEditAt = $derived(editor.lastEditAt);
 	const statusSummary = $derived(
 		computeDocumentStatus({
@@ -233,11 +261,13 @@ open Distill Distill.English
 		})
 	);
 	const docHasErrors = $derived(statusSummary.docHasErrors);
-	const awaitingInitialInspection = $derived(statusSummary.awaitingInitialInspection);
+	const awaitingInitialInspection = $derived(
+		statusSummary.awaitingInitialInspection && !isHeld && !isSlow
+	);
 	const docStatus = $derived(statusSummary.docStatus);
 	const errorCount = $derived(statusSummary.errorCount);
-	const hasErrors = $derived(statusSummary.hasErrors);
-	const toolbarStatus = $derived(statusSummary.toolbarStatus);
+	const hasErrors = $derived(statusSummary.hasErrors && !isHeld);
+	const toolbarStatus = $derived(isHeld ? 'Not checked' : statusSummary.toolbarStatus);
 
 	// Build always-on preview metadata (per-step fold buttons and hover) for Distill view
 	const previewMeta = $derived.by((): LivePreviewMeta =>
@@ -281,13 +311,37 @@ open Distill Distill.English
 		}
 	});
 
+	/** Lean has said nothing final for a while. A document can keep it busy for ever, or end it without a word. */
+	const isWaiting = $derived(!isHeld && /^(Connecting|Checking)/.test(leanStatus));
+	$effect(() => {
+		void editor.editSeq;
+		isSlow = false;
+		if (!isWaiting) return;
+		const timer = setTimeout(() => (isSlow = true), 10_000);
+		return () => clearTimeout(timer);
+	});
+
+	function startLeanAgain() {
+		leanViewCheck.reset();
+		sayWhatIsShown();
+		const version = leanEditor?.restart(editor.lastSentSource);
+		dispatch({ type: 'sourceSentToLean', version });
+		goalTracker.edited();
+	}
+
 	/** What is left to show comes up when the author pauses. Closing it keeps it away until the page is loaded again. */
 	let isPausing = $state(false);
 	let isStillToShowClosed = $state(false);
 	const pause = createPause({ onchange: (now) => (isPausing = now) });
 	const goalsLeft = $derived(goalAt?.found && !goalLoading ? goalAt.goalsAfter : []);
 
+	/** Says whose text goes to Lean next. This comes before every text that is another document's. */
+	function sayWhatIsShown() {
+		platform.guard?.show(openDocument.draftId, openDocument.isOwn === true);
+	}
+
 	function syncToLean(src: string) {
+		sayWhatIsShown();
 		const v = leanEditor?.sendToLean(src);
 		dispatch({ type: 'sourceSentToLean', version: v });
 		goalTracker.edited();
@@ -545,8 +599,17 @@ open Distill Distill.English
 
 	/** The sample that is open as it is, if any. */
 	const selectedSample = $derived(
-		Object.entries(SAMPLES).find(([, sample]) => sample.code === hybridSource)?.[0] ?? 'custom'
+		(!isInFile &&
+			Object.entries(SAMPLES).find(([, sample]) => sample.code === hybridSource)?.[0]) ||
+			'custom'
 	);
+	const isEdited = $derived(isInFile && hybridSource !== openDocument.saved);
+	/** What to call a document that is no sample. */
+	const documentName = $derived(
+		isKept ? (openDocument.fileName ?? titleOf(hybridSource)) : 'Custom document'
+	);
+	/** The text as it is written to a file. */
+	const fileText = () => writeText(hybridSource, openDocument.crlf, openDocument.details);
 
 	/** Keep what the author has now, or forget the draft of a document that is as it was opened. */
 	function saveDraft() {
@@ -590,8 +653,11 @@ open Distill Distill.English
 		opened.set(id, {
 			draftId: from.id ?? crypto.randomUUID(),
 			fileName: from.fileName,
-			place: from.place,
 			crlf: from.crlf,
+			details: from.details,
+			isOwn: from.id === undefined,
+			// Whatever stays with its file is there the next time, too.
+			isDownloaded: isKept && from.fileName !== undefined,
 			// A draft is in no file yet, so it stays one.
 			saved: from.revision === undefined ? source : '',
 			known: from.revision === undefined ? undefined : { revision: from.revision, source },
@@ -601,6 +667,7 @@ open Distill Distill.English
 		else drafts.open(opened.get(id)!.draftId, from.revision);
 		restored = null;
 		elsewhere = null;
+		isChangedOutside = false;
 		showFileMenu = false;
 		leanViewCheck.reset();
 		hoveredHybridLine = null;
@@ -671,61 +738,158 @@ open Distill Distill.English
 		}
 	}
 
+	function openRead(file: OpenedFile) {
+		const { source, crlf, details } = readText(file.text);
+		openSource(source, { id: file.id, fileName: file.name, crlf, details });
+		// What is kept with its file has a draft from the start, so that it opens again.
+		if (isKept) saveDraft();
+	}
+
 	const openFile = () =>
 		withFiles(async () => {
+			const chosen = await platform.files.open();
+			if (!chosen) return;
 			const number = ++latestFile;
-			const file = await platform.files.open();
-			// Another file was chosen since.
-			if (!file || number !== latestFile) return;
-			const { source, crlf } = readText(file.text);
-			openSource(source, { fileName: file.name, place: file.place, crlf });
+			try {
+				const file = await chosen.read();
+				// Another file was chosen since.
+				if (number === latestFile) openRead(file);
+			} catch (e) {
+				if (number === latestFile) throw e;
+			}
 		});
 
-	/** Save the document as the author wrote it, English and Lean, in the file at `place` or in a new one. */
-	const saveTo = (place: string | undefined) =>
+	/** Save the document as the author wrote it, English and Lean, in its file or in another one. */
+	const save = (isElsewhere: boolean) =>
 		withFiles(async () => {
 			showFileMenu = false;
 			const source = hybridSource;
 			const id = editor.openId;
-			const document = openDocument;
+			const name = openDocument.fileName ?? fileNameOf(titleOf(source));
 			const file = await platform.files.save(
-				document.fileName ?? fileNameOf(titleOf(source)),
-				writeText(source, document.crlf),
-				place
+				{ id: openDocument.draftId, name, text: fileText() },
+				isElsewhere
 			);
 			if (!file) return;
 			// The file can be lost, so the draft stays as well.
-			const now = opened.get(id) ?? document;
-			opened.set(id, {
-				...now,
-				fileName: file.name,
-				place: file.place,
-				saved: source,
-				isDownloaded: true
-			});
-			if (id === editor.openId) saveDraft();
+			const now = opened.get(id) ?? openDocument;
+			opened.set(id, { ...now, fileName: file.name, saved: source, isDownloaded: true });
+			if (id !== editor.openId) return;
+			isChangedOutside = false;
+			saveDraft();
 		});
 
-	const saveFile = () => saveTo(openDocument.place);
+	/** Another program can have written to the file. */
+	let isChangedOutside = $state(false);
+	async function lookAtFile() {
+		const id = editor.openId;
+		const source = hybridSource;
+		const state = await platform.files.kept?.look(openDocument.draftId, fileText());
+		if (!state || id !== editor.openId) return;
+		isChangedOutside = state.isChanged;
+		if (state.isSaved) opened.set(id, { ...openDocument, saved: source });
+		if (state.isSaved && restored?.id === openDocument.draftId) restored = null;
+	}
+	const reopenFile = () =>
+		withFiles(async () => {
+			const file = await platform.files.kept?.reopen(openDocument.draftId);
+			if (file) openRead(file);
+		});
+
+	const saveFile = () => save(false);
+	const saveElsewhere = () => save(true);
 
 	/** What Code view shows: only Lean, for other projects. It is not the document, and does not replace it. */
 	const exportLean = () =>
 		withFiles(async () => {
 			showFileMenu = false;
 			const name = openDocument.fileName ?? fileNameOf(titleOf(hybridSource));
-			await platform.files.save(
+			await platform.files.export(
 				name.replace(/(\.lean)?$/, '-exported.lean'),
 				writeText(leanProj.text)
 			);
 		});
 
+	interface Notice {
+		text: string;
+		isProblem?: boolean;
+		action?: { label: string; run: () => void };
+		close?: () => void;
+	}
+
+	/** The one thing that the author should know now. */
+	const notice = $derived.by((): Notice | undefined => {
+		if (fileProblem) return { text: fileProblem, isProblem: true, close: () => (fileProblem = '') };
+		const { name } = platform.keeper;
+		const isProblem = draftProblem !== undefined;
+		if (isLockedShown)
+			return {
+				text: 'This statement was written in Lean, and Distill cannot turn a change of its English back into the same Lean. Change it in Code view.',
+				isProblem,
+				close: () => (isLockedShown = false)
+			};
+		if (draftProblem === 'full')
+			return {
+				text: `${name} has no more room for drafts, so your last changes are not kept. Delete drafts that you do not need in the File menu, or save the document to a file.`,
+				isProblem
+			};
+		if (draftProblem)
+			return {
+				text: `${name} cannot keep a draft. Save the document to a file so that it is not lost.`,
+				isProblem
+			};
+		if (isHeld)
+			return {
+				text: isUncertain
+					? 'This document has not been checked. It can contain programs, and Distill could not find out whether it can keep them away from your files.'
+					: 'This document came from a file, and has not been checked. It can contain programs, and Distill cannot keep them away from your other files on this computer.',
+				action: { label: 'Check it…', run: () => platform.guard?.allow() }
+			};
+		if (isChangedOutside)
+			return {
+				text: `${openDocument.fileName} was changed by another program.${isEdited ? ' Your own version stays a draft.' : ''}`,
+				action: { label: 'Open the new version', run: reopenFile },
+				close: () => (isChangedOutside = false)
+			};
+		if (isSlow)
+			return {
+				text: 'Lean has not finished with this document yet. Something in it can take very long, or never end.',
+				action: { label: 'Stop checking', run: () => leanEditor?.stop() }
+			};
+		if (leanStatus === STOPPED || isDisconnected(leanStatus))
+			return {
+				text:
+					leanStatus === STOPPED
+						? 'Lean is not checking this document.'
+						: `Lean is not checking this document. ${leanStatus}`,
+				action: { label: 'Check it again', run: startLeanAgain }
+			};
+		if (elsewhere) {
+			const { draft, isSeparate } = elsewhere;
+			return {
+				text: isSeparate
+					? 'This document was changed in another tab, too. Both versions are kept, and this one is a draft of its own.'
+					: 'There is a newer version of this document from another tab.',
+				action: { label: 'Show the other version', run: () => openDraft(draft) },
+				close: () => (elsewhere = null)
+			};
+		}
+		if (restored)
+			return {
+				text: `This is your draft from ${new Date(restored.savedAt).toLocaleString()}.`,
+				close: () => (restored = null)
+			};
+		return undefined;
+	});
+
 	const commands: Record<Command, () => void> = {
 		open: openFile,
 		save: saveFile,
-		'save-as': () => saveTo(undefined),
+		'save-as': saveElsewhere,
 		export: exportLean,
 		undo: handleUndo,
-		redo: handleRedo
+		redo: handleRedo,
+		restart: startLeanAgain
 	};
 	onMount(() => platform.onCommand?.((command) => commands[command]()));
 
@@ -739,22 +903,26 @@ open Distill Distill.English
 	onMount(() => {
 		// The document that is there from the start gets a name for its draft.
 		const openId = crypto.randomUUID();
-		opened.set(openId, { ...openDocument, draftId: crypto.randomUUID() });
+		opened.set(openId, { ...openDocument, draftId: crypto.randomUUID(), isOwn: true });
 		editor = { ...editor, openId };
+		sayWhatIsShown();
 		const last = drafts.reopened();
 		if (last && last.source !== hybridSource) {
 			openSource(last.source, last);
 			restored = last;
 			const other = last.versionOf ? drafts.get(last.versionOf) : undefined;
 			if (other) elsewhere = { draft: other, isSeparate: true };
+			void lookAtFile();
 		}
 		const keep = () => saveDraft();
+		window.addEventListener('focus', lookAtFile);
 		window.addEventListener('pagehide', keep);
 		window.addEventListener('storage', handleStorage);
 		document.addEventListener('visibilitychange', keep);
 		return () => {
 			keep();
 			window.removeEventListener('pagehide', keep);
+			window.removeEventListener('focus', lookAtFile);
 			window.removeEventListener('storage', handleStorage);
 			document.removeEventListener('visibilitychange', keep);
 		};
@@ -918,12 +1086,17 @@ open Distill Distill.English
 />
 
 <svelte:head>
-	<title>Distill · Proof Document</title>
+	<title
+		>{isKept
+			? `${isEdited ? '• ' : ''}${selectedSample === 'custom' ? documentName : SAMPLES[selectedSample].label} – Distill`
+			: 'Distill · Proof Document'}</title
+	>
 </svelte:head>
 
 <div class="workbench">
 	<header class="toolbar">
 		<div class="toolbar-left">
+			{@render barStart?.()}
 			<select
 				class="sample-select"
 				aria-label="Choose a sample proof"
@@ -931,12 +1104,15 @@ open Distill Distill.English
 				onchange={(e) => openSource(SAMPLES[e.currentTarget.value].code)}
 			>
 				{#if selectedSample === 'custom'}
-					<option value="custom">Custom document</option>
+					<option value="custom">{documentName}</option>
 				{/if}
 				{#each Object.entries(SAMPLES) as [key, sample] (key)}
 					<option value={key}>{sample.label}</option>
 				{/each}
 			</select>
+			{#if isKept && selectedSample === 'custom'}
+				<span class="file-state">{isInFile ? (isEdited ? 'Edited' : 'Saved') : 'Draft'}</span>
+			{/if}
 			<div class="file-menu">
 				<button
 					type="button"
@@ -953,8 +1129,8 @@ open Distill Distill.English
 						<button type="button" onclick={saveFile}>
 							Save<small>Your document as you wrote it, English and Lean</small>
 						</button>
-						{#if platform.files.hasPlaces}
-							<button type="button" onclick={() => saveTo(undefined)}>
+						{#if isKept}
+							<button type="button" onclick={saveElsewhere}>
 								Save as…<small>The same in another file</small>
 							</button>
 						{/if}
@@ -982,10 +1158,12 @@ open Distill Distill.English
 								{#each recentDrafts as draft (draft.revision)}
 									<div class="draft">
 										<button type="button" onclick={() => openDraft(draft)}>
-											{draft.title}<small
-												>{new Date(draft.savedAt).toLocaleString()}{draft.versionOf
-													? ', a separate version'
-													: ''}</small
+											{draft.title === 'Untitled'
+												? (draft.fileName ?? draft.title)
+												: draft.title}<small
+												>{isKept && draft.fileName ? `${draft.fileName}, ` : ''}{new Date(
+													draft.savedAt
+												).toLocaleString()}{draft.versionOf ? ', a separate version' : ''}</small
 											>
 										</button>
 										<button
@@ -1097,46 +1275,23 @@ open Distill Distill.English
 					Hide Context
 				</button>
 			{/if}
+			{@render barEnd?.()}
 		</div>
 	</header>
 
-	{#if draftProblem || fileProblem || isLockedShown || elsewhere || restored}
-		<p class="notice" class:problem={draftProblem || fileProblem} role="status">
-			{#if fileProblem}
-				{fileProblem}
-			{:else if isLockedShown}
-				This statement was written in Lean, and Distill cannot turn a change of its English back
-				into the same Lean. Change it in Code view.
-			{:else if draftProblem === 'full'}
-				{platform.keeper.name} has no more room for drafts, so your last changes are not kept. Delete
-				drafts that you do not need in the File menu, or save the document to a file.
-			{:else if draftProblem}
-				{platform.keeper.name} cannot keep a draft. Save the document to a file so that it is not lost.
-			{:else if elsewhere?.isSeparate}
-				This document was changed in another tab, too. Both versions are kept, and this one is a
-				draft of its own.
-			{:else if elsewhere}
-				There is a newer version of this document from another tab.
-			{:else if restored}
-				This is your draft from {new Date(restored.savedAt).toLocaleString()}.
-			{/if}
-			{#if elsewhere && !fileProblem && !isLockedShown && !draftProblem}
-				<button
-					type="button"
-					class="tool-btn"
-					onclick={() => elsewhere && openDraft(elsewhere.draft)}>Show the other version</button
+	{#if notice}
+		<p class="notice" class:problem={notice.isProblem} role="status">
+			{notice.text}
+			{#if notice.action}
+				<button type="button" class="tool-btn" onclick={notice.action.run}
+					>{notice.action.label}</button
 				>
 			{/if}
-			{#if !draftProblem || fileProblem || isLockedShown}
+			{#if notice.close}
 				<button
 					type="button"
 					class="close-notice"
-					onclick={() => {
-						if (fileProblem) fileProblem = '';
-						else if (isLockedShown) isLockedShown = false;
-						else if (elsewhere) elsewhere = null;
-						else restored = null;
-					}}
+					onclick={notice.close}
 					aria-label="Close this message">×</button
 				>
 			{/if}
@@ -1416,7 +1571,8 @@ open Distill Distill.English
 	.workbench {
 		display: flex;
 		flex-direction: column;
-		height: calc(100vh - 3.5rem);
+		/* what the bar of the site leaves, unless the page says otherwise */
+		height: var(--sandbox-height, calc(100vh - 3.5rem));
 		width: 100%;
 		background: var(--color-bg);
 		overflow: hidden;
@@ -1464,6 +1620,12 @@ open Distill Distill.English
 		.sample-select {
 			min-width: 0;
 		}
+	}
+
+	.file-state {
+		min-width: 2.8rem;
+		color: var(--color-text-muted);
+		font: 600 0.78rem var(--font-body);
 	}
 
 	.file-menu {

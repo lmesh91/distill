@@ -31,6 +31,7 @@
 		type RpcSpan,
 		type SemanticToken
 	} from '$lib/lean/client';
+	import { STOPPED } from '$lib/document/leanStatus';
 	import { leanDiagnostics, setDiagnostics } from '$lib/lean/diagnostics';
 	import { lean } from '$lib/lean/language';
 	import {
@@ -201,35 +202,44 @@
 		goTo(diag.range.start.line, diag.range.start.character);
 	}
 
-	onMount(() => {
-		const client = connectLean(platform.connectToLean(), initialLspSource ?? value, {
-			onstatus: (status) => {
-				localStatus = status;
-				onstatus?.(status);
-			},
-			ondiagnostics: (diagnostics) => {
-				localDiagnostics = diagnostics;
-				ondiagnostics?.(diagnostics);
-				if (editor && mappedDiagnostics === undefined) {
-					editor.dispatch({ effects: setDiagnostics.of(diagnostics) });
-				}
-			},
-			ontranslation: ontranslation && ((lines) => ontranslation?.(lines)),
-			oninspection:
-				oninspection &&
-				((inspection, version) => {
-					oninspection?.(inspection, version);
-					if (editor && shownTokens === undefined) {
-						editor.dispatch({
-							effects: setSemanticTokens.of(inspection?.semanticTokens ?? [])
-						});
+	function connect(source: string, firstVersion?: number) {
+		runtime = connectLean(
+			platform.connectToLean(),
+			source,
+			{
+				noConnection: platform.noConnection,
+				onstatus: (status) => {
+					localStatus = status;
+					onstatus?.(status);
+				},
+				ondiagnostics: (diagnostics) => {
+					localDiagnostics = diagnostics;
+					ondiagnostics?.(diagnostics);
+					if (editor && mappedDiagnostics === undefined) {
+						editor.dispatch({ effects: setDiagnostics.of(diagnostics) });
 					}
-				}),
-			onleanviewstatus: (status, source) => onleanviewstatus?.(status, source),
-			onleanviewdiagnostics: (diags, source) => onleanviewdiagnostics?.(diags, source),
-			onleanviewinspection: (inspection, source) => onleanviewinspection?.(inspection, source)
-		});
-		runtime = client;
+				},
+				ontranslation: ontranslation && ((lines) => ontranslation?.(lines)),
+				oninspection:
+					oninspection &&
+					((inspection, version) => {
+						oninspection?.(inspection, version);
+						if (editor && shownTokens === undefined) {
+							editor.dispatch({
+								effects: setSemanticTokens.of(inspection?.semanticTokens ?? [])
+							});
+						}
+					}),
+				onleanviewstatus: (status, source) => onleanviewstatus?.(status, source),
+				onleanviewdiagnostics: (diags, source) => onleanviewdiagnostics?.(diags, source),
+				onleanviewinspection: (inspection, source) => onleanviewinspection?.(inspection, source)
+			},
+			firstVersion
+		);
+	}
+
+	onMount(() => {
+		connect(initialLspSource ?? value);
 
 		const doc = Text.of(value.split('\n'));
 		const start = nearestFreeLine(1, 1, doc.lines, new Set(lockedLines));
@@ -311,7 +321,7 @@
 							onuseredit(nextText, change);
 						} else {
 							value = nextText;
-							client.update(nextText);
+							runtime?.update(nextText);
 						}
 					}
 					// Text that comes from the document does not move the author, who can be in the other view.
@@ -372,8 +382,8 @@
 			scroller.removeEventListener('scroll', onScroll);
 			editor?.destroy();
 			editor = undefined;
+			runtime?.dispose();
 			runtime = undefined;
-			client.dispose();
 		};
 	});
 
@@ -427,6 +437,28 @@
 		targetMode: 'english' | 'lean'
 	): Promise<ConvertStepResult | null> {
 		return runtime ? runtime.convertStep(decl, stepId, targetMode) : Promise.resolve(null);
+	}
+
+	/** The newest version that a connection has had, also one that is gone. */
+	let lastVersion = 0;
+
+	/** Make Lean stop, whatever it is doing. */
+	export function stop() {
+		if (!runtime) return;
+		lastVersion = runtime.version();
+		runtime.dispose();
+		runtime = undefined;
+		localStatus = STOPPED;
+		onleanviewstatus?.('idle');
+		onstatus?.(STOPPED);
+	}
+
+	/** Go on with another Lean, and this text. Gives the version that it has there. */
+	export function restart(source: string): number {
+		lastVersion = (runtime?.version() ?? lastVersion) + 1;
+		runtime?.dispose();
+		connect(source, lastVersion);
+		return lastVersion;
 	}
 
 	/** Send an external document (e.g. from the synced English editor) directly to the Lean LSP session. */

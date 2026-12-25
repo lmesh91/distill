@@ -6,6 +6,11 @@ export interface LeanCommand {
 	args: string[];
 	cwd: string | URL;
 	env: NodeJS.ProcessEnv;
+	/**
+	 * Stop everything that the command has started, and not only the command. Bubblewrap needs this: if it is killed
+	 * while it sets up, the process inside waits for it for ever. Windows has no such groups.
+	 */
+	isGroup?: boolean;
 }
 
 export interface LeanServerCallbacks {
@@ -17,17 +22,29 @@ export interface LeanServerCallbacks {
 
 /** Start a Lean language server. LSP messages are passed on unchanged in both directions, as JSON. */
 export function startLeanServer(
-	{ command, args, cwd, env }: LeanCommand,
+	{ command, args, cwd, env, isGroup = false }: LeanCommand,
 	{ onmessage, onend }: LeanServerCallbacks
 ) {
+	const hasGroup = isGroup && process.platform !== 'win32';
 	const lean = spawn(command, args, {
 		cwd,
 		env,
-		stdio: ['pipe', 'pipe', 'inherit'],
-		windowsHide: true
+		// Not `inherit`: a program that Lean runs could open the file again that our own output goes to.
+		stdio: ['pipe', 'pipe', 'pipe'],
+		windowsHide: true,
+		detached: hasGroup
 	});
+	const kill = () => {
+		if (!hasGroup || lean.pid === undefined) return void lean.kill();
+		try {
+			process.kill(-lean.pid, 'SIGKILL');
+		} catch {
+			// It has ended already.
+		}
+	};
 	const reader = new StreamMessageReader(lean.stdout);
 	const writer = new StreamMessageWriter(lean.stdin);
+	lean.stderr.on('data', (data) => process.stderr.write(data));
 	let ended = false;
 	const end = (reason: string) => {
 		if (ended) return;
@@ -49,13 +66,13 @@ export function startLeanServer(
 		send(message: string): void {
 			writer.write(JSON.parse(message)).catch(() => {
 				end('Lean exited');
-				lean.kill();
+				kill();
 			});
 		},
 		/** Killing the server closes the input of the Lean processes that it started, which ends them. */
 		stop(): void {
 			ended = true;
-			lean.kill();
+			kill();
 		}
 	};
 }

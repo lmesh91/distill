@@ -372,3 +372,43 @@ test('only quick fixes that change one place of the document are suggestions', (
 	);
 	assert.deepEqual(suggestionsFrom(null, 'a'), []);
 });
+
+test('another connection goes on with higher versions, and says what to try when it is lost', () => {
+	const statuses: string[] = [];
+	const versions: number[] = [];
+	const sent: { method: string; params: { textDocument: { version: number } } }[] = [];
+	const socket = {
+		readyState: WebSocket.OPEN,
+		onopen: null,
+		onmessage: null,
+		onclose: null,
+		onerror: null,
+		send: (data: string) => sent.push(JSON.parse(data)),
+		close: () => {}
+	} as unknown as WebSocket;
+	const client = connectLean(
+		socket,
+		'example : True := trivial',
+		{
+			noConnection: 'Try again.',
+			onstatus: (status) => statuses.push(status),
+			ondiagnostics: () => {}
+		},
+		8
+	);
+	socket.onopen?.call(socket, new Event('open'));
+	socket.onmessage?.call(
+		socket,
+		new MessageEvent('message', { data: JSON.stringify({ id: 0, result: {} }) })
+	);
+	versions.push(client.version(), client.update('example : 1 = 1 := rfl'));
+	assert.deepEqual(versions, [8, 9]);
+	assert.equal(
+		sent.find(({ method }) => method === 'textDocument/didOpen')?.params.textDocument.version,
+		8
+	);
+	// Node has no CloseEvent.
+	socket.onclose?.call(socket, { reason: '' } as CloseEvent);
+	assert.equal(statuses.at(-1), 'Disconnected. Try again.');
+	client.dispose();
+});

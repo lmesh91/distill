@@ -56,8 +56,19 @@ export interface SandboxOptions {
 	command?: string[];
 	readOnly?: [host: string, sandbox: string][];
 	work?: string;
-	/** An empty folder for what the command writes. Whoever gives one removes it. */
-	scratch?: string;
+	/** Keep what the command writes in memory, and at most so many bytes for each folder. */
+	memory?: number;
+}
+
+function scratchArgs(memory: number | undefined): string[] {
+	if (memory !== undefined)
+		return ['/tmp', '/work'].flatMap((path) => ['--size', String(memory), '--tmpfs', path]);
+	// These directories share the worker's size/inode-limited tmpfs. Creating a
+	// new tmpfs here would bypass its scratch quota. The unit removes them on exit.
+	const scratch = mkdtempSync(join(tmpdir(), 'distill-sandbox-'));
+	mkdirSync(join(scratch, 'tmp'));
+	mkdirSync(join(scratch, 'work'));
+	return ['--bind', join(scratch, 'tmp'), '/tmp', '--bind', join(scratch, 'work'), '/work'];
 }
 
 export function sandboxArgs(
@@ -66,13 +77,9 @@ export function sandboxArgs(
 		command = ['/toolchain/bin/lean', '--json', '--stdin'],
 		readOnly = [],
 		work,
-		scratch = mkdtempSync(join(tmpdir(), 'distill-sandbox-'))
+		memory
 	}: SandboxOptions = {}
 ): string[] {
-	// These directories share the worker's size/inode-limited tmpfs. Creating a
-	// new tmpfs here would bypass its scratch quota. The unit removes them on exit.
-	mkdirSync(join(scratch, 'tmp'));
-	mkdirSync(join(scratch, 'work'));
 	// An empty mount namespace with an explicit read-only allowlist. In particular, neither
 	// the app/project root nor the host's home, /tmp, /run, sockets or environment are exposed.
 	const args = [
@@ -111,12 +118,7 @@ export function sandboxArgs(
 		'--dev-bind',
 		'/dev/urandom',
 		'/dev/urandom',
-		'--bind',
-		join(scratch, 'tmp'),
-		'/tmp',
-		'--bind',
-		join(scratch, 'work'),
-		'/work',
+		...scratchArgs(memory),
 		'--chdir',
 		'/work',
 		'--setenv',

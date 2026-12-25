@@ -12,20 +12,21 @@ import {
 } from 'electron';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { LeanServer } from '../../relay/leanServer.ts';
 import type { Command } from '../../src/lib/platform/platform.ts';
-import { createFiles } from './files.ts';
-import { findConfinement, startLean, type LeanInstall } from './lean.ts';
+import { CHANNELS } from './bridge.ts';
+import { createDocuments } from './documents.ts';
+import type { LeanInstall } from './lean.ts';
 import { ORIGIN, SCHEME, servePage } from './page.ts';
+import { startSession, type Session } from './session.ts';
 
 // Tests keep their data apart from that of the person who runs them.
 if (process.env.DISTILL_DATA) app.setPath('userData', process.env.DISTILL_DATA);
 
 const root = app.getAppPath();
-const lean = app.isPackaged ? join(process.resourcesPath, 'lean') : join(root, 'dist/lean');
+const parts = app.isPackaged ? join(process.resourcesPath, 'lean') : join(root, 'dist/lean');
 const install: LeanInstall = {
-	toolchain: join(lean, 'toolchain'),
-	packages: join(lean, 'packages'),
+	toolchain: join(parts, 'toolchain'),
+	packages: join(parts, 'packages'),
 	work: join(app.getPath('userData'), 'lean')
 };
 
@@ -38,55 +39,31 @@ function isPage({ senderFrame }: IpcMainEvent | IpcMainInvokeEvent): boolean {
 
 // ── Lean ──
 
-let confinement: ReturnType<typeof findConfinement>;
-const isConfined = async () => (await confinement) !== undefined;
+/** There is one page, and it has one Lean. */
+let lean: Session | undefined;
 
-/** The servers that run or are about to, by the numbers that the page gave them. */
-const servers = new Map<number, Promise<LeanServer>>();
+/** What the person has just opened. */
+const opened = new Set<string>();
 
-/** The page puts "Disconnected:" before it, and has room for a few words. */
-const stopped = `press ${process.platform === 'darwin' ? '⌘R' : 'Ctrl+R'} to check proofs again`;
-
-function stopServer(id: number) {
-	const server = servers.get(id);
-	servers.delete(id);
-	void server?.then((s) => s.stop());
-}
-
-function stopServers() {
-	for (const id of [...servers.keys()]) stopServer(id);
-}
-
-ipcMain.on('lean:start', (event, id: number) => {
-	if (!isPage(event) || typeof id !== 'number' || servers.has(id)) return;
-	const page = event.sender;
-	const say = (channel: string, text: string) => {
-		if (servers.has(id) && !page.isDestroyed()) page.send(channel, id, text);
-	};
-	const onend = () => {
-		say('lean:end', stopped);
-		servers.delete(id);
-	};
-	const server = confinement.then((found) =>
-		startLean(install, found, { onmessage: (message) => say('lean:message', message), onend })
-	);
-	servers.set(id, server);
-	server.catch((error) => {
-		console.error(error);
-		onend();
+ipcMain.on(CHANNELS.connect, (event) => {
+	const [port] = event.ports;
+	if (!isPage(event) || !port) return;
+	lean?.close();
+	lean = startSession(port, {
+		install,
+		documents,
+		isExpected: (document) => document !== undefined && opened.delete(document),
+		askToRun: (protection) =>
+			warn(
+				'Do you trust the author of this document?',
+				`A file with proofs can also contain programs. They run as soon as Distill checks it, and they can read, change and delete everything that you can on this computer. ${
+					protection === 'unknown'
+						? 'Distill could not find out whether it can prevent that here.'
+						: 'Distill cannot prevent that here.'
+				} You can read the document without checking it.`,
+				'Check it'
+			)
 	});
-});
-
-ipcMain.on('lean:send', (event, id: number, message: string) => {
-	if (!isPage(event) || typeof message !== 'string') return;
-	servers.get(id)?.then(
-		(server) => server.send(message),
-		() => {}
-	);
-});
-
-ipcMain.on('lean:stop', (event, id: number) => {
-	if (isPage(event)) stopServer(id);
 });
 
 // ── Files ──
@@ -108,44 +85,66 @@ const warn = async (message: string, detail: string, go: string) => {
 	return response === 1;
 };
 
-const files = createFiles(
-	join(app.getPath('userData'), 'files.json'),
-	{
-		whichFile: async () =>
-			(await dialog.showOpenDialog(window!, { filters, properties: ['openFile'] })).filePaths[0],
-		whereToSave: async (name) =>
-			(
-				await dialog.showSaveDialog(window!, {
-					defaultPath: name,
-					filters,
-					properties: ['showOverwriteConfirmation']
-				})
-			).filePath || undefined,
-		mayRun: (name) =>
-			warn(
-				`Do you trust the author of ${name}?`,
-				'A file with proofs can also contain programs. They run as soon as Distill checks the file, and they can read, change and delete everything that you can on this computer. Only open files from people you trust.',
-				'Open'
-			),
-		mayReplace: (name) =>
-			warn(
-				`${name} was changed by another program.`,
-				'If you save now, those changes are lost.',
-				'Replace'
-			)
-	},
-	isConfined
-);
-
-ipcMain.handle('file:open', (event) => (isPage(event) ? files.open() : undefined));
-ipcMain.handle('file:save', (event, name: unknown, text: unknown, place: unknown) => {
-	if (!isPage(event) || typeof name !== 'string' || typeof text !== 'string') return undefined;
-	return files.save(name, text, typeof place === 'string' ? place : undefined);
+const documents = createDocuments(join(app.getPath('userData'), 'documents.json'), {
+	whichFile: async () =>
+		(await dialog.showOpenDialog(window!, { filters, properties: ['openFile'] })).filePaths[0],
+	whereToSave: async (name) =>
+		(
+			await dialog.showSaveDialog(window!, {
+				defaultPath: name,
+				filters,
+				properties: ['showOverwriteConfirmation']
+			})
+		).filePath || undefined,
+	mayReplace: (name) =>
+		warn(
+			`${name} was changed by another program.`,
+			'If you save now, those changes are lost. To keep both, choose “Save as…” in the File menu.',
+			'Replace'
+		),
+	mayRisk: (name) =>
+		warn(
+			`${name} cannot be saved safely where it is.`,
+			'Distill may not put a new file into this folder, so it would have to write over the old text. If the disk is full or the computer stops meanwhile, both are lost.',
+			'Save anyway'
+		)
 });
+
+/** Answers the page, and nothing else that asks. What it is told about an error is in words for the author. */
+function answer<T>(channel: string, what: (...values: unknown[]) => Promise<T>) {
+	ipcMain.handle(channel, async (event, ...values) => {
+		if (!isPage(event)) return undefined;
+		try {
+			return await what(...values);
+		} catch (error) {
+			console.error(error);
+			return { problem: 'This did not work.' };
+		}
+	});
+}
+
+const text = (value: unknown): string => {
+	if (typeof value !== 'string') throw new TypeError('Expected a text');
+	return value;
+};
+
+async function expected(file: ReturnType<typeof documents.open>) {
+	const result = await file;
+	if (result && 'id' in result) opened.add(result.id);
+	return result;
+}
+
+answer(CHANNELS.open, () => expected(documents.open()));
+answer(CHANNELS.reopen, (id) => expected(documents.reopen(text(id))));
+answer(CHANNELS.look, (id, now) => documents.look(text(id), text(now)));
+answer(CHANNELS.save, (id, name, now, isElsewhere) =>
+	documents.save(text(id), text(name), text(now), isElsewhere === true)
+);
+answer(CHANNELS.export, (name, now) => documents.export(text(name), text(now)));
 
 // ── Drafts ──
 
-ipcMain.on('storage:flush', (event) => {
+ipcMain.on(CHANNELS.flush, (event) => {
 	if (isPage(event)) session.defaultSession.flushStorageData();
 });
 
@@ -154,7 +153,7 @@ ipcMain.on('storage:flush', (event) => {
 const isMac = process.platform === 'darwin';
 
 function command(label: string, name: Command, accelerator?: string): MenuItemConstructorOptions {
-	return { label, accelerator, click: () => window?.webContents.send('command', name) };
+	return { label, accelerator, click: () => window?.webContents.send(CHANNELS.command, name) };
 }
 
 const menu: MenuItemConstructorOptions[] = [
@@ -185,12 +184,7 @@ const menu: MenuItemConstructorOptions[] = [
 	{
 		label: 'View',
 		submenu: [
-			{
-				label: 'Restart the proof checker',
-				accelerator: 'CmdOrCtrl+R',
-				// The page starts Lean, and goes on with the draft that is open.
-				click: () => window?.webContents.reload()
-			},
+			command('Restart the proof checker', 'restart', 'CmdOrCtrl+R'),
 			{ type: 'separator' },
 			{ role: 'resetZoom' },
 			{ role: 'zoomIn' },
@@ -226,14 +220,25 @@ function openWindow() {
 			contextIsolation: true,
 			nodeIntegration: false,
 			sandbox: true,
-			autoplayPolicy: 'document-user-activation-required',
 			devTools: !app.isPackaged
 		}
 	});
 	window.once('ready-to-show', () => window?.show());
 	window.on('closed', () => {
 		window = undefined;
-		stopServers();
+	});
+	window.webContents.on('render-process-gone', async (_event, { reason }) => {
+		if (reason === 'clean-exit') return;
+		const { response } = await dialog.showMessageBox({
+			type: 'error',
+			message: 'The window of Distill stopped working.',
+			detail: 'Your text is kept as a draft, and is there when the window opens again.',
+			buttons: ['Quit', 'Open again'],
+			defaultId: 1,
+			cancelId: 1
+		});
+		if (response === 0) app.quit();
+		else window?.webContents.reload();
 	});
 	void window.loadURL(`${ORIGIN}/`);
 }
@@ -250,7 +255,7 @@ if (!app.requestSingleInstanceLock()) {
 	app.on('window-all-closed', () => {
 		if (!isMac) app.quit();
 	});
-	app.on('will-quit', stopServers);
+	app.on('will-quit', () => lean?.close());
 	void app.whenReady().then(async () => {
 		const page = session.defaultSession;
 		page.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
@@ -263,7 +268,6 @@ if (!app.requestSingleInstanceLock()) {
 		// What an earlier run could not delete, such as after a crash. There is only one app at a time.
 		await rm(install.work, { recursive: true, force: true }).catch(console.error);
 		await mkdir(install.work, { recursive: true });
-		confinement = findConfinement(install);
 		openWindow();
 		app.on('activate', () => {
 			if (!window) openWindow();

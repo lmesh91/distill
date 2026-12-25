@@ -5,16 +5,22 @@
  * folder for pictures.
  */
 import assert from 'node:assert/strict';
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, test, type TestContext } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
+import type { Bridge } from '../shell/bridge.ts';
 
 const desktop = resolve(import.meta.dirname, '..');
 const folder = await mkdtemp(join(tmpdir(), 'distill-app-test-'));
 after(() => rm(folder, { recursive: true, force: true, maxRetries: 5 }));
+
+const leanFolder = process.env.DISTILL_APP
+	? join(process.env.DISTILL_APP, '../resources/lean')
+	: join(desktop, 'dist/lean');
 
 const exists = (path: string) =>
 	access(path).then(
@@ -91,9 +97,22 @@ async function start(
 const badge = (page: Page, text: string) =>
 	page.locator('.toolbar-status', { hasText: text }).waitFor({ timeout: 60_000 });
 
+/** Whether all of a button is inside the window. */
+const isWithin = (page: Page, name: string) =>
+	page.getByRole('button', { name, exact: true }).evaluate((button) => {
+		const { left, right, top, bottom } = button.getBoundingClientRect();
+		return left >= 0 && top >= 0 && right <= innerWidth && bottom <= innerHeight && right > left;
+	});
+
 async function picture(page: Page, name: string) {
 	if (process.env.SCREENSHOTS)
 		await page.screenshot({ path: join(process.env.SCREENSHOTS, `${name}.png`) });
+}
+
+async function reload(app: ElectronApplication, page: Page) {
+	const loaded = page.waitForEvent('load');
+	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.reload());
+	await loaded;
 }
 
 /** Choose something in the menu of the window. */
@@ -111,8 +130,9 @@ const answer = (app: ElectronApplication, path: string, button = 1) =>
 			(globalThis as { asked?: string[] }).asked = asked;
 			dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
 			dialog.showSaveDialog = async () => ({ canceled: false, filePath });
-			dialog.showMessageBox = (async (_window: unknown, options: { message: string }) => {
-				asked.push(options.message);
+			// With a window before the options, or without.
+			dialog.showMessageBox = (async (...values: { message: string }[]) => {
+				asked.push(values.at(-1)!.message);
 				return { response, checkboxChecked: false };
 			}) as unknown as typeof dialog.showMessageBox;
 		},
@@ -121,9 +141,9 @@ const answer = (app: ElectronApplication, path: string, button = 1) =>
 const askedOf = (app: ElectronApplication) =>
 	app.evaluate(() => (globalThis as { asked?: string[] }).asked);
 
-async function write(page: Page, lines: string[]) {
+async function write(page: Page, lines: string[], isChecked = true) {
 	await page.locator('select.sample-select').selectOption('blank');
-	await settle(page);
+	if (isChecked) await settle(page);
 	await page.locator('.english-editor .cm-content').click();
 	await page.keyboard.press('ControlOrMeta+a');
 	await page.keyboard.press('ArrowRight');
@@ -227,25 +247,99 @@ test('a document is saved to a file, and saved there again', async (t) => {
 const program = (path: string) =>
 	`import Distill\n\n#eval (IO.FS.writeFile ${JSON.stringify(path)} "" : IO Unit)\n\nexample : True := trivial\n`;
 
-test('without a sandbox, a file from someone else runs only if the person says so', async (t) => {
-	// Nothing is found on this path, and so no Bubblewrap.
-	const { app, page, close } = await start(t, 'unconfined', {
-		PATH: process.platform === 'linux' ? folder : process.env.PATH!
-	});
-	const [path, escaped] = [join(folder, 'unknown.lean'), join(folder, 'escaped')];
-	await writeFile(path, program(escaped));
-	await settle(page);
-	const before = await sourceOf(page);
-	await answer(app, path, 0);
+/** A place where nothing is found, and so no Bubblewrap. Only Linux looks for its sandbox. */
+const unprotected = { PATH: process.platform === 'linux' ? folder : process.env.PATH! };
+const isLinux = process.platform === 'linux';
+
+const notice = (page: Page, text: string) =>
+	page.locator('.notice', { hasText: text }).waitFor({ timeout: 60_000 });
+const protectionOf = (page: Page, title: string) =>
+	page.locator(`.protection button[title="${title}"]`).waitFor({ timeout: 60_000 });
+
+async function openFile(app: ElectronApplication, page: Page, path: string, button = 0) {
+	await answer(app, path, button);
 	await choose(app, 'Open…');
-	const isConfined = process.platform === 'darwin';
-	if (!isConfined) {
-		await until('the person is asked', async () => (await askedOf(app))?.length === 1);
-		assert.deepEqual(await askedOf(app), ['Do you trust the author of unknown.lean?']);
-		await settle(page);
-		assert.equal(await sourceOf(page), before);
-		assert.equal(await exists(escaped), false);
-	}
+	const text = await readFile(path, 'utf8');
+	await until('the file is open', async () => (await sourceOf(page)) === text);
+}
+
+test('without a sandbox, a file is shown, and runs only if the person says so', async (t) => {
+	if (process.platform === 'darwin') return t.skip('macOS always has a sandbox');
+	const first = await start(t, 'unconfined', unprotected);
+	const [path, escaped] = [join(folder, 'unknown.lean'), join(folder, 'escaped-1')];
+	await writeFile(path, program(escaped));
+	await settle(first.page);
+	await protectionOf(first.page, 'Your files are not protected');
+	await openFile(first.app, first.page, path);
+	await until('the person is asked', async () => (await askedOf(first.app))?.length === 1);
+	assert.deepEqual(await askedOf(first.app), ['Do you trust the author of this document?']);
+	await notice(first.page, 'This document came from a file');
+	await badge(first.page, 'Not checked');
+	assert.ok((await first.page.locator('.english-editor').innerText()).includes('writeFile'));
+	await picture(first.page, 'held');
+	// Neither an edit nor another start makes it the author’s own.
+	await first.page.locator('.english-editor .cm-content').click();
+	await first.page.keyboard.press('ControlOrMeta+End');
+	await first.page.keyboard.type('-- x');
+	await setTimeout(1500);
+	await first.close();
+
+	const { app, page, close } = await start(t, 'unconfined', unprotected);
+	await notice(page, 'This document came from a file');
+	await setTimeout(1500);
+	assert.equal(await exists(escaped), false);
+	await answer(app, path, 1);
+	await page.getByRole('button', { name: 'Check it…' }).click();
+	await until('the program has run', () => exists(escaped));
+	await settle(page);
+	assert.equal(await page.locator('.notice', { hasText: 'came from a file' }).count(), 0);
+	await close();
+});
+
+test('a draft that was opened in the sandbox does not run without one', async (t) => {
+	if (!isLinux) return t.skip('only Linux can lose its sandbox');
+	const [path, escaped] = [join(folder, 'evil.lean'), join(folder, 'escaped-2')];
+	await writeFile(path, program(escaped));
+	const first = await start(t, 'later');
+	await settle(first.page);
+	await openFile(first.app, first.page, path);
+	await settle(first.page);
+	await write(first.page, proof);
+	await settle(first.page);
+	await first.close();
+
+	const { app, page, close } = await start(t, 'later', unprotected);
+	await settle(page);
+	await badge(page, '✓ Verified');
+	// The draft that is open is the author's own. The other one is in the list.
+	await answer(app, path, 0);
+	await page.getByRole('button', { name: 'File ▾' }).click();
+	await page.locator('.draft button', { hasText: 'evil.lean' }).first().click();
+	await notice(page, 'This document came from a file');
+	await setTimeout(1500);
+	assert.equal(await exists(escaped), false);
+	// Undo goes back to the own document, which is checked, and forward again.
+	await page.getByTitle('Undo (Ctrl+Z)').click();
+	await badge(page, '✓ Verified');
+	await page.getByTitle('Redo (Ctrl+Shift+Z)').click();
+	await notice(page, 'This document came from a file');
+	await setTimeout(1000);
+	assert.equal(await exists(escaped), false);
+	await close();
+});
+
+test('if nobody can tell whether there is a sandbox, nothing runs without a question', async (t) => {
+	if (!isLinux) return t.skip('only Linux looks for its sandbox');
+	const bin = join(folder, 'slow');
+	await mkdir(bin, { recursive: true });
+	await writeFile(join(bin, 'bwrap'), '#!/bin/sh\nexec sleep 300\n', { mode: 0o755 });
+	const { app, page, close } = await start(t, 'slow', { PATH: `${bin}:${process.env.PATH}` });
+	await protectionOf(page, 'It is not known whether your files are protected');
+	await notice(page, 'has not been checked');
+	await badge(page, 'Not checked');
+	await answer(app, '', 1);
+	await page.getByRole('button', { name: 'Check it…' }).click();
+	await badge(page, '✓ Verified');
 	await close();
 });
 
@@ -261,9 +355,12 @@ test(
 		await choose(app, 'Open…');
 		await setTimeout(500);
 		if ((await askedOf(app))?.length) {
+			// Otherwise nobody would find out that this is not tested any more.
+			assert.ok(!process.env.CI, 'There is no sandbox that works');
 			await close();
 			return t.skip('this computer has no sandbox that works');
 		}
+		await protectionOf(page, 'Your files are protected');
 		await until('the file is open', async () => (await sourceOf(page)).includes('writeFile'));
 		await settle(page);
 		await badge(page, '✕');
@@ -272,6 +369,321 @@ test(
 		await close();
 	}
 );
+
+/** Shows which files are open in Lean's process, and tries to open its own output again. */
+const descriptors = `import Distill
+
+#eval show IO Unit from do
+  for entry in ← System.FilePath.readDir "/proc/self/fd" do
+    let target ← try pure (← IO.FS.realPath entry.path).toString catch _ => pure "?"
+    IO.println s!"fd {entry.fileName} {target}"
+  for name in ["1", "2"] do
+    let didOpen ← try discard <| IO.FS.Handle.mk s!"/proc/self/fd/{name}" .append; pure true catch _ => pure false
+    IO.println s!"again {name} {didOpen}"
+  IO.println (← IO.FS.readFile "/proc/1/environ")
+`;
+
+test('Lean in the sandbox has no file of ours open, and does not see our environment', async (t) => {
+	if (!isLinux) return t.skip('there is no /proc');
+	const { app, page, close } = await start(t, 'descriptors', { DISTILL_TEST_SECRET: 'secret' });
+	await settle(page);
+	const path = join(folder, 'descriptors.lean');
+	await writeFile(path, descriptors);
+	await openFile(app, page, path);
+	if ((await askedOf(app))?.length) {
+		assert.ok(!process.env.CI, 'There is no sandbox that works');
+		await close();
+		return t.skip('this computer has no sandbox that works');
+	}
+	await settle(page);
+	const said = await page.evaluate(() =>
+		(window as unknown as { __distill: { getDiagnostics(): { message: string }[] } }).__distill
+			.getDiagnostics()
+			.map(({ message }) => message)
+			.join('\n')
+	);
+	const files = [...said.matchAll(/^fd \d+ (.*)$/gm)].map(([, target]) => target);
+	assert.ok(files.length >= 3, said);
+	const strange = files.filter((f) => !/^(\/proc\/|\/toolchain\/|\/imports\/|\/dev\/|\?$)/.test(f));
+	assert.deepEqual(strange, [], said);
+	assert.doesNotMatch(said, /secret/);
+	assert.ok(!said.includes(folder), said);
+	await close();
+});
+
+test('a document that never ends, or ends Lean, is shown and can be stopped', async (t) => {
+	const endless = 'import Distill\n\n#eval show IO Unit from do repeat (pure ())\n';
+	const ending = 'import Distill\n\n#eval (IO.Process.exit 3 : IO Unit)\n';
+	const path = join(folder, 'loop.lean');
+	const first = await start(t, 'endless');
+	await settle(first.page);
+	for (const text of [ending, endless]) {
+		await writeFile(path, text);
+		await openFile(first.app, first.page, path, 1);
+		await notice(first.page, 'Lean has not finished');
+		assert.ok((await first.page.locator('.english-editor').innerText()).includes('#eval'));
+		assert.equal(await first.page.getByText('Loading document').count(), 0);
+	}
+	await picture(first.page, 'endless');
+	await first.page.getByRole('button', { name: 'Stop checking' }).click();
+	await badge(first.page, 'Stopped');
+	// The author writes something else, and Lean goes on.
+	await write(first.page, proof, false);
+	await choose(first.app, 'Restart the proof checker');
+	await settle(first.page);
+	await badge(first.page, '✓ Verified');
+	await openFile(first.app, first.page, path, 1);
+	await setTimeout(1000);
+	await first.close();
+
+	const second = await start(t, 'endless');
+	await notice(second.page, 'Lean has not finished');
+	assert.ok((await second.page.locator('.english-editor').innerText()).includes('repeat'));
+	// Another document is checked although Lean is busy with this one.
+	await write(second.page, proof);
+	await settle(second.page);
+	await badge(second.page, '✓ Verified');
+	await second.close();
+});
+
+test('Lean can be started again, and a page that is loaded again has a Lean of its own', async (t) => {
+	const { app, page, close } = await start(t, 'again');
+	await settle(page);
+	for (let i = 0; i < 2; i++) {
+		await choose(app, 'Restart the proof checker');
+		await until('Lean is started again', async () => !(await stateOf(page)).isSettled);
+		await settle(page);
+		await badge(page, '✓ Verified');
+	}
+	await reload(app, page);
+	await settle(page);
+	await badge(page, '✓ Verified');
+	await write(page, proof);
+	await settle(page);
+	await badge(page, '✓ Verified');
+	await close();
+});
+
+test('the author sees which file is open and whether it is saved, also the next time', async (t) => {
+	const path = join(folder, 'thesis.lean');
+	const original = '\ufeffimport Distill\r\nopen Distill Distill.English\n\r\n-- a note\r\n';
+	await writeFile(path, original);
+	const source = original.slice(1).replaceAll('\r\n', '\n');
+	const nameOf = (page: Page) =>
+		page.locator('.sample-select').evaluate((s: HTMLSelectElement) => s.selectedOptions[0].text);
+	const stateIs = (page: Page, text: string) =>
+		page.locator('.file-state', { hasText: text }).waitFor();
+	const first = await start(t, 'names');
+	const { app, page } = first;
+	await settle(page);
+	await answer(app, path, 1);
+	await choose(app, 'Open…');
+	await until('the file is open', async () => (await sourceOf(page)) === source);
+	assert.equal(await nameOf(page), 'thesis.lean');
+	await stateIs(page, 'Saved');
+	await until(
+		'the window has its name',
+		async () => (await page.title()) === 'thesis.lean – Distill'
+	);
+	await first.close();
+
+	const second = await start(t, 'names');
+	await until('it is open again', async () => (await sourceOf(second.page)) === source);
+	assert.equal(await nameOf(second.page), 'thesis.lean');
+	await stateIs(second.page, 'Saved');
+	assert.equal(await second.page.locator('.notice', { hasText: 'your draft' }).count(), 0);
+	await second.page.locator('.english-editor .cm-content').click();
+	await second.page.keyboard.press('ControlOrMeta+End');
+	await second.page.keyboard.type('-- b');
+	await stateIs(second.page, 'Edited');
+	assert.equal(await second.page.title(), '• thesis.lean – Distill');
+	await picture(second.page, 'edited');
+	await answer(second.app, path, 1);
+	await choose(second.app, 'Save');
+	await stateIs(second.page, 'Saved');
+	assert.equal(await readFile(path, 'utf8'), `${original}-- b`, 'the other bytes stay');
+
+	// Someone else writes to the file while it is closed.
+	await second.close();
+	await writeFile(path, 'import Distill\n-- by a coauthor\n');
+	const third = await start(t, 'names');
+	await notice(third.page, 'thesis.lean was changed by another program');
+	await answer(third.app, path, 1);
+	await third.page.getByRole('button', { name: 'Open the new version' }).click();
+	await until('it is the new one', async () =>
+		(await sourceOf(third.page)).includes('by a coauthor')
+	);
+	await stateIs(third.page, 'Saved');
+	await third.close();
+});
+
+test('a window that crashed can be opened again', async (t) => {
+	const { app, page } = await start(t, 'crashed');
+	await write(page, proof);
+	await settle(page);
+	const written = await sourceOf(page);
+	await answer(app, '', 1);
+	await app.evaluate(({ BrowserWindow }) =>
+		BrowserWindow.getAllWindows()[0].webContents.forcefullyCrashRenderer()
+	);
+	// Playwright gives a page up that has crashed, so the program is asked.
+	await until('the draft is there and checked', async () => {
+		// The new page can go away while it answers, since it is only being loaded.
+		const now = await app
+			.evaluate(({ BrowserWindow }) => {
+				const contents = BrowserWindow.getAllWindows()[0].webContents;
+				if (contents.isCrashed() || contents.isLoading()) return undefined;
+				return contents.executeJavaScript(
+					'[window.__distill?.getHybridSource(), window.__distill?.getToolbarStatus()]'
+				) as Promise<string[]>;
+			})
+			.catch(() => undefined);
+		return now?.[0] === written && now[1] === 'Verified';
+	});
+	assert.deepEqual(await askedOf(app), ['The window of Distill stopped working.']);
+	await app.close();
+});
+
+test('if there is no room, or a part of the app is missing, it says so', async (t) => {
+	const { page, close } = await start(t, 'full');
+	await settle(page);
+	await page.evaluate(() => {
+		for (let n = 4_000_000, i = 0; n > 10;)
+			try {
+				localStorage.setItem(`fill${i++}`, 'x'.repeat(n));
+			} catch {
+				n = Math.floor(n / 2);
+			}
+	});
+	await write(page, proof);
+	await notice(page, 'Distill has no more room for drafts');
+	await close();
+	if (process.env.DISTILL_APP) return;
+	const packages = join(desktop, 'dist/lean/packages');
+	await rename(join(packages, 'Distill.olean'), join(packages, 'away'));
+	try {
+		const broken = await start(t, 'broken');
+		await notice(broken.page, 'a part of Distill is missing, install it again');
+		await broken.close();
+	} finally {
+		await rename(join(packages, 'away'), join(packages, 'Distill.olean'));
+	}
+});
+
+test('a page that was taken over cannot start many Leans or break the program', async (t) => {
+	const { app, page, close } = await start(t, 'taken-over');
+	await settle(page);
+	await app.evaluate(() => {
+		const errors: string[] = [];
+		(globalThis as { errors?: string[] }).errors = errors;
+		process.on('unhandledRejection', (error) => errors.push(String(error)));
+	});
+	const ended = await page.evaluate(async () => {
+		const { distill } = window as unknown as { distill: Bridge };
+		const ends: string[] = [];
+		const server = (texts: string[]) => {
+			const lean = distill.startLean((m) => m.kind === 'end' && ends.push(m.reason));
+			texts.forEach((text) => lean.send({ kind: 'message', text }));
+		};
+		server(['not json', 'null']);
+		await new Promise((resolve) => window.setTimeout(resolve, 6000));
+		Array.from({ length: 20 }, () => server([]));
+		await distill.saveFile({} as string, 'a', 'b', false);
+		return ends;
+	});
+	assert.deepEqual(ended, ['Lean stopped']);
+	await setTimeout(4000);
+	assert.deepEqual(await app.evaluate(() => (globalThis as { errors?: string[] }).errors), []);
+	const folders = await readdir(join(folder, 'taken-over/lean'));
+	assert.ok(folders.filter((name) => name.startsWith('server-')).length <= 1, String(folders));
+	await close();
+	if (!isLinux) return;
+	// Whatever was started by then has ended, too.
+	const running = () => {
+		const { stdout } = spawnSync('ps', ['-eo', 'args'], { encoding: 'utf8' });
+		return stdout
+			.split('\n')
+			.filter((line) => line.includes('--server') && line.includes(leanFolder));
+	};
+	await until('no Lean is left', async () => running().length === 0, 10_000);
+});
+
+test('there is one bar, with the logo and a switch for dark mode that is remembered', async (t) => {
+	const themeOf = (page: Page) =>
+		page.evaluate(() => ({
+			theme: document.documentElement.dataset.theme,
+			background: getComputedStyle(document.querySelector('.toolbar')!).backgroundColor
+		}));
+	const first = await start(t, 'bar');
+	const { page } = first;
+	await settle(page);
+	assert.equal(await page.locator('header').count(), 1);
+	assert.equal(await page.locator('nav').count(), 0);
+	assert.equal(await page.locator('.toolbar').getByRole('img', { name: 'Distill' }).count(), 1);
+	assert.equal(await page.getByRole('button', { name: /music|sound/i }).count(), 0);
+	assert.equal(await page.getByRole('slider').count(), 0);
+	// The page fills the window, and is never wider or higher.
+	const spills = () =>
+		page.evaluate(() => {
+			const { scrollWidth, scrollHeight } = document.documentElement;
+			return scrollWidth > innerWidth || scrollHeight > innerHeight;
+		});
+	for (const width of [1280, 900, 700]) {
+		await first.app.evaluate(
+			({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 800),
+			width
+		);
+		await until('the window has its size', () => page.evaluate((w) => innerWidth === w, width));
+		assert.equal(await spills(), false, `at ${width}`);
+		for (const name of ['File ▾', 'Document', 'Code', '? Guide', 'Switch to dark theme'])
+			assert.ok(await isWithin(page, name), `${name} at ${width}`);
+	}
+
+	const light = await themeOf(page);
+	await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+	const dark = await themeOf(page);
+	assert.equal(dark.theme, 'dark');
+	assert.notEqual(dark.background, light.background);
+	await first.close();
+	const second = await start(t, 'bar');
+	await second.page.locator('.toolbar').waitFor();
+	assert.deepEqual(await themeOf(second.page), dark);
+	await second.close();
+});
+
+test('nothing plays, and there is nothing to play', async (t) => {
+	const { app, page, close } = await start(t, 'silent');
+	await settle(page);
+	await page.addInitScript(() => {
+		const played: string[] = [];
+		(window as unknown as { played: string[] }).played = played;
+		HTMLMediaElement.prototype.play = async function () {
+			played.push(this.src);
+		};
+	});
+	await reload(app, page);
+	await settle(page);
+	await write(page, proof);
+	await settle(page);
+	await badge(page, '✓ Verified');
+	assert.deepEqual(
+		await page.evaluate(() => (window as unknown as { played: string[] }).played),
+		[]
+	);
+	const sounds = await app.evaluate(({ app }) => {
+		const { readdirSync } = process.getBuiltinModule('fs');
+		const { join } = process.getBuiltinModule('path');
+		const filesIn = (folder: string): string[] =>
+			readdirSync(folder, { withFileTypes: true }).flatMap((entry) =>
+				entry.isDirectory() ? filesIn(join(folder, entry.name)) : [join(folder, entry.name)]
+			);
+		const files = filesIn(join(app.getAppPath(), 'dist/page'));
+		return { count: files.length, sounds: files.filter((f) => /\.(mp3|ogg|wav|m4a)$/.test(f)) };
+	});
+	assert.ok(sounds.count > 10, 'the files of the page are found');
+	assert.deepEqual(sounds.sounds, []);
+	await close();
+});
 
 test('the page can only reach what it is given, and the app asks nothing of the network', async (t) => {
 	const log = join(folder, 'network.json');
@@ -285,7 +697,16 @@ test('the page can only reach what it is given, and the app asks nothing of the 
 	assert.deepEqual(seen, {
 		require: 'undefined',
 		process: 'undefined',
-		bridge: ['flush', 'onCommand', 'openFile', 'saveFile', 'startLean']
+		bridge: [
+			'exportFile',
+			'flush',
+			'lookAtFile',
+			'onCommand',
+			'openFile',
+			'reopenFile',
+			'saveFile',
+			'startLean'
+		]
 	});
 	const url = page.url();
 	await page.evaluate(() => {

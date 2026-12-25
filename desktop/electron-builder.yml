@@ -1,6 +1,6 @@
 # How the app is packed. `npm run package` makes the packages for the system that it runs on, since Distill's Lean code
 # is compiled for one system at a time.
-appId: io.github.lmesh91.distill
+appId: com.loganmesh.distill
 productName: Distill
 copyright: Lean is used under the Apache License 2.0
 artifactName: Distill-${version}-${os}-${arch}.${ext}

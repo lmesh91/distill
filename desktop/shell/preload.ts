@@ -1,40 +1,28 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { Bridge } from './bridge.ts';
-
-function listen<T extends unknown[]>(channel: string, run: (...values: T) => void): () => void {
-	const listener = (_event: IpcRendererEvent, ...values: unknown[]) => run(...(values as T));
-	ipcRenderer.on(channel, listener);
-	return () => ipcRenderer.off(channel, listener);
-}
-
-let servers = 0;
+import { CHANNELS, type Bridge, type ToPage } from './bridge.ts';
 
 const bridge: Bridge = {
-	startLean(onmessage, onend) {
-		const id = ++servers;
-		const stopListening = [
-			listen<[number, string]>('lean:message', (of, message) => {
-				if (of === id) onmessage(message);
-			}),
-			listen<[number, string]>('lean:end', (of, reason) => {
-				if (of !== id) return;
-				stopListening.forEach((stop) => stop());
-				onend(reason);
-			})
-		];
-		ipcRenderer.send('lean:start', id);
+	startLean(onmessage) {
+		// The port belongs to this page. When the page goes, also in a reload, it closes, and its Lean ends.
+		const { port1, port2 } = new MessageChannel();
+		port1.onmessage = ({ data }: MessageEvent<ToPage>) => onmessage(data);
+		ipcRenderer.postMessage(CHANNELS.connect, null, [port2]);
 		return {
-			send: (message) => ipcRenderer.send('lean:send', id, message),
-			stop() {
-				stopListening.forEach((stop) => stop());
-				ipcRenderer.send('lean:stop', id);
-			}
+			send: (message) => port1.postMessage(message),
+			stop: () => port1.close()
 		};
 	},
-	openFile: () => ipcRenderer.invoke('file:open'),
-	saveFile: (name, text, place) => ipcRenderer.invoke('file:save', name, text, place),
-	flush: () => ipcRenderer.send('storage:flush'),
-	onCommand: (run) => listen('command', run)
+	openFile: () => ipcRenderer.invoke(CHANNELS.open),
+	reopenFile: (id) => ipcRenderer.invoke(CHANNELS.reopen, id),
+	saveFile: (...file) => ipcRenderer.invoke(CHANNELS.save, ...file),
+	exportFile: (name, text) => ipcRenderer.invoke(CHANNELS.export, name, text),
+	lookAtFile: (id, text) => ipcRenderer.invoke(CHANNELS.look, id, text),
+	flush: () => ipcRenderer.send(CHANNELS.flush),
+	onCommand(run) {
+		const listener = (_event: IpcRendererEvent, command: Parameters<typeof run>[0]) => run(command);
+		ipcRenderer.on(CHANNELS.command, listener);
+		return () => ipcRenderer.off(CHANNELS.command, listener);
+	}
 };
 
 contextBridge.exposeInMainWorld('distill', bridge);
