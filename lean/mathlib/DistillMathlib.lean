@@ -1,5 +1,6 @@
 import DistillMathlib.Citations
 import DistillMathlib.Concepts
+import DistillMathlib.InFull.Field
 import DistillMathlib.Latex
 import DistillMathlib.Methods
 import DistillMathlib.Names.Calculus

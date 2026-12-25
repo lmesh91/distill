@@ -94,16 +94,10 @@ def conceptsOf (env : Environment) (node : Syntax) : Array Concept := Id.run do
   let found := read id
   if found.isEmpty then read (·.decapitalize) else found
 
-/-- What a kind of set has to have before it can be of this kind: `Mul` for `class IsRing (R : Type u) [Mul R] : Prop`. "A ring is a set R
-with a binary operation * such that …" is the definition of this one, too, so "Let R be a ring" gives `R` the multiplication as well. -/
-def operationsOf (env : Environment) (noun : Syntax) : Array Name := Id.run do
-  let #[c] := (conceptsOf env noun).filter (·.sense == .ofType) | return #[]
-  let some info := c.decl?.bind env.find? | return #[]
-  let rec go : Expr → Nat → Array Name → Array Name
-    | .forallE _ (.app (.const cls _) (.bvar i)) rest .instImplicit, n, found => go rest (n + 1) (if i == n then found.push cls else found)
-    | _, _, found => found
-  match info.type with
-  | .forallE _ (.sort _) rest _ => go rest 0 #[]
+/-- What a kind of set has to have before it can be of this kind: see `operationsBefore`. "Let R be a ring" gives them to `R`, too. -/
+def operationsOf (env : Environment) (noun : Syntax) : Array Name :=
+  match (conceptsOf env noun).filter (·.sense == .ofType) with
+  | #[c] => (c.decl?.map (operationsBefore env ·)).getD #[]
   | _ => #[]
 
 /-- The words of a node, as they are written. -/

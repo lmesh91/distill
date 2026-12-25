@@ -408,6 +408,11 @@ def cite? (declName : Name) (used claim : Expr) : MetaM (Option Citation) := do
     | some (.defnInfo _) => if env.isProjectionFn c then isProof used else pure false
     | _ => pure false
   if !isProof then return none
+  -- A law of the author's own definition: a reader knows it from there, and not by the name that Lean needs for it.
+  if let some info := env.getProjectionFnInfo? c then
+    if let some (.ctorInfo ctor) := env.find? info.ctorName then if !isOfLibrary env ctor.induct then
+      if let some words := (findByDecl? env ctor.induct).map (·.phrase) <|> (conceptOfName? env ctor.induct).map (·.words) then
+        return some { declName := ctor.induct, name := .named s!"the definition of {words}" }
   return some { declName := c, name := ← nameTheorem c used claim }
 
 /-- The method of a proof. `fun x hx => by linarith` is by linear arithmetic, too. -/
@@ -432,7 +437,8 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
   for used in support do
     if ← isRecursiveCall used then claims := claims.push (← instantiateMVars (← inferType used)).headBeta
     else if let some d := used.fvarId?.bind lctxBefore.find? then
-      if !d.isImplementationDetail && (← isProp d.type) then facts := facts.push d
+      -- "Let R be a ring" is no fact that somebody has to be reminded of.
+      if !d.isImplementationDetail && (← isProp d.type) && (← conceptOf? d.type [.ofType]).isNone then facts := facts.push d
     else if used.isMVar then
       if ← isProof used then claims := claims.push (← inferType used)
     else if method?.isSome then continue

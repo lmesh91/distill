@@ -39,6 +39,8 @@ structure CheckedFile where
   text : FileMap
   /-- Where the imports end. -/
   start : String.Pos.Raw
+  /-- What the file imports. -/
+  imported : Environment
 
 /-- `env`, but with what `ctx` has opened. -/
 private def withScopes (env : Environment) (ctx : CommandContextInfo) : BaseIO Environment := do
@@ -129,10 +131,10 @@ unsafe def checkFile (distillEnv : Environment) (path : System.FilePath) : IO Ch
       let env := withPrivateParts (distillEnv.setMainModule module) checked.commandState.env
       commands.mapM (·.inEnvironment env)
     else pure commands
-  return { commands, messages := checked.commandState.messages, text := input.fileMap, start := parserState.pos }
+  return { commands, messages := checked.commandState.messages, text := input.fileMap, start := parserState.pos, imported := env }
 
 /-- What the editor would show for the file. -/
 def CheckedFile.inspection (file : CheckedFile) : IO DocumentInspection :=
-  return (← ({} : TranslatedDocument).update file.commands (start? := file.start)).inspection
+  return (← ({} : TranslatedDocument).update file.commands (start? := file.start) (first? := file.imported)).inspection
 
 end Distill

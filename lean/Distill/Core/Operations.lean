@@ -1,4 +1,4 @@
-import Lean
+import Distill.Core.UsualInstances
 
 /-!
 # Operations of a type
@@ -11,6 +11,27 @@ connect both, so there is no list of operations here.
 namespace Distill.Core
 
 open Lean Meta
+
+/-- The classes behind symbols, with the symbol and what a definition calls it -/
+def symbolClasses : List (Name × String × String) := [(``Zero, "0", "an element"), (``One, "1", "an element"), (``Add, "+", "a binary operation"),
+  (``Mul, "*", "a binary operation"), (``Neg, "-", "a unary operation"), (``Sub, "-", "a binary operation"), (``Div, "/", "a binary operation"),
+  (``Inv, "⁻¹", "a unary operation"), (``LE, "≤", "a relation"), (``LT, "<", "a relation"), (``Dvd, "∣", "a relation")]
+
+/-- `Mul` for `class IsRing (R : Type u) [Mul R] : Prop`. "A ring is a set R with a binary operation * such that …" is the definition of this
+one, too, and not only of a class that extends `Mul R`. So whoever says that `R` is a ring says that it has a multiplication. This is only
+for operations, and for a class of the file that has some: a library's `IsDomain R` needs a semiring, and "integral domain" does not say
+which one that is. -/
+def operationsBefore (env : Environment) (cls : Name) : Array Name := Id.run do
+  let some info := env.find? cls | return #[]
+  let isOperation (c : Name) : Bool := symbolClasses.any (·.1 == c) || !isOfLibrary env c
+  let rec go : Expr → Nat → Array Name → Option (Array Name)
+    | .forallE _ (.app (.const c _) (.bvar i)) rest .instImplicit, n, found =>
+      if i == n && isOperation c then go rest (n + 1) (found.push c) else none
+    | .forallE .., _, _ => none
+    | _, _, found => some found
+  match info.type with
+  | .forallE _ (.sort _) rest _ => (go rest 0 #[]).getD #[]
+  | _ => #[]
 
 /-- The only field of a class that has one and is based on no other. -/
 def onlyField? (env : Environment) (cls : Name) : Option Name := do

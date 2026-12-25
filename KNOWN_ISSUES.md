@@ -4,3 +4,4 @@
 - **Case splits:** English can state two to six cases. A case can be taken apart into objects and facts, but no further: `rcases h with ⟨x, hx | hx⟩` is shown as Lean.
 - **Titles:** the title of a theorem can use any word, but no punctuation other than hyphens and apostrophes.
 - **Functions without a name:** "The composition of two injective functions is injective" is not read as a statement, because it does not say between which sets the functions go. Write `Let f : α → β and g : β → γ.` first.
+- **Elements of a set that the same sentence introduces:** "For every ring R, for all a ∈ R, …" is not read. Write `Let R be a ring.` first.

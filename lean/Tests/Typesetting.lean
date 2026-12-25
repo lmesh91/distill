@@ -34,6 +34,10 @@ run_cmd do
   shows (← `(k * 2 ^ n)) "k \\cdot 2^{n}"
   shows (← `((n + 1) * fact n)) "(n + 1) \\, \\mathrm{fact}(n)"
   shows (← `(fact n * k)) "\\mathrm{fact}(n) k"
+  -- Parentheses that the equation is about, and only there
+  shows (← `((n + k) + 1 = n + (k + 1))) "(n + k) + 1 = n + (k + 1)"
+  shows (← `((n + k) + 1 = n + (k + 1) ∧ n + k = k + n)) "(n + k) + 1 = n + (k + 1) \\land n + k = k + n"
+  shows (← `(n + k + 1 = 1)) "n + k + 1 = 1"
 
 section
 -- The last rule that fits is used, so a file can write it differently.

@@ -257,14 +257,14 @@ private def writtenAbove (done : Array TranslatedCommand) : Array String :=
   | none => #[]
 
 private def translateChecked (cache : RenderCache) (c : CheckedCommand)
-    (fileNotations : Array (Name × NotationEntry)) (done : Array TranslatedCommand) : IO TranslatedCommand := do
-  let before? := done.back?.map (·.state.env)
+    (fileNotations : Array (Name × NotationEntry)) (done : Array TranslatedCommand) (first? : Option Environment) : IO TranslatedCommand := do
+  let before? := done.back?.map (·.state.env) <|> first?
   let hadErrors := c.hasErrors
   let some tree := c.tree? |
     return { c with hadErrors, translation := {}, declared := #[], notations := #[]
                     extraNotations := #[], mentions? := none }
   let result ← translateCommand cache tree hadErrors (notationsFor fileNotations) c.line before?
-    (done.map fun c => { stx := c.stx, names := c.declared.map (·.1) }) fun n => done[n - 1]?.bind fun c => if n == 0 then none else some c.state.env
+    (done.map fun c => { stx := c.stx, names := c.declared.map (·.1) }) fun n => if n == 0 then first? else done[n - 1]?.map (·.state.env)
   let names := result.extracted.map (·.declName)
   let used := constantsUsed c.state.env names
   return { c with
@@ -278,9 +278,10 @@ private def translateChecked (cache : RenderCache) (c : CheckedCommand)
       else some <| (used ++ namesShown result.translation).foldl withParts {} }
 
 /-- Translate `commands`, which are all the commands of a document, starting from the translation
-`base` of an earlier version. `isFinished` says whether Lean got to the end of the document. -/
+`base` of an earlier version. `isFinished` says whether Lean got to the end of the document. `first?` is the environment before the first of the
+`commands`, unless that is only the header of the file: a definition has to be compared with something, also if nothing is above it. -/
 def TranslatedDocument.update (base : TranslatedDocument) (commands : Array CheckedCommand)
-    (isFinished : Bool := true) (start? : Option String.Pos.Raw := none) : IO TranslatedDocument := do
+    (isFinished : Bool := true) (start? : Option String.Pos.Raw := none) (first? : Option Environment := none) : IO TranslatedDocument := do
   let commands := CheckedCommand.withUnread commands start?
   let cache ← RenderCache.new
   let mut unchanged := 0
@@ -301,7 +302,7 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
   for old in base.commands.take unchanged do
     done := done.push <| ←
       if sameNotations old then pure { old with isNew := false }
-      else translateChecked cache old.toCheckedCommand fileNotations done
+      else translateChecked cache old.toCheckedCommand fileNotations done first?
   -- The old commands that have not been compared yet.
   let mut rest := (base.commands.drop unchanged).toList
   let mut changes := Changes.nothing
@@ -323,7 +324,7 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
           done := done.push { old with toCheckedCommand := c, isNew := false }
           rest := below
           continue
-    let new ← translateChecked cache c fileNotations done
+    let new ← translateChecked cache c fileNotations done first?
     done := done.push new
     match rest with
     | old :: below =>

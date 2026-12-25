@@ -156,6 +156,13 @@ def asRead (e : Expr) (renames := false) : MetaM Expr :=
       catch _ => return .continue
     return .continue)
 
+/-- The names that a definition by rules has given to what its rules make: `node` for `BinaryTree.node`. -/
+private def shortNames (env : Environment) (e : Expr) : List (Name × Name) :=
+  e.getUsedConstants.toList.filterMap fun c => do
+    guard <| !isOfLibrary env c && (env.find? c) matches some (.ctorInfo _)
+    let short ← (getRevAliases env c).find? (·.isAtomic)
+    return (c, short)
+
 /-- Pretty-print an `Expr` without universe, explicit-arg, or hygienic `✝` noise. -/
 def ppExprClean (e : Expr) : MetaM String := do
   let e ← instantiateMVars e
@@ -167,7 +174,16 @@ def ppExprClean (e : Expr) : MetaM String := do
     withLCtx (← if rename then withReadableNames lctx else pure (relevantLCtx lctx e)) #[] do
       withOptions (fun o => o.setBool `pp.universes false |>.setBool `pp.explicit (o.getBool `pp.explicit false)) do
         let e ← asRead e (renames := true)
-        if hasRegrouping e then try return (← PrettyPrinter.ppTerm ⟨← showGrouping (← PrettyPrinter.delab e)⟩).pretty catch _ => pure ()
+        let names := shortNames (← getEnv) e
+        if hasRegrouping e || !names.isEmpty then
+          try
+            -- "node l r", as the rule has it, and not "l.node r"
+            let stx ← withOptions (if names.isEmpty then id else (·.setBool `pp.fieldNotation.generalized false)) (PrettyPrinter.delab e)
+            let stx ← showGrouping (← stx.raw.replaceM fun
+              | .ident _ _ x _ => return (names.lookup x).map (mkIdent ·)
+              | _ => return none)
+            return (← PrettyPrinter.ppTerm ⟨stx⟩).pretty
+          catch _ => pure ()
         return (← ppExpr e).pretty
   let printOnce : MetaM String := do
     let source ← print

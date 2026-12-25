@@ -1,6 +1,7 @@
 import Lean
 import Distill.Core.StepRender
 import Distill.Core.LeanForms
+import Distill.Core.Operations
 import Distill.Informalize.Extract
 import Distill.Informalize.Plan
 
@@ -150,6 +151,10 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
     let isWithin := inOthers.any (·.fvarId == d.fvarId) && structures.any fun (g, x, _) => x != d.fvarId && d.type.containsFVar g
     -- What only Lean needs to know is in the source, and the reader does not see it.
     let isForLean := isWithin || d.binderInfo.isInstImplicit && d.type.getAppFn.constName?.any (isObvious env)
+    -- "Let R be a ring" has said that there is a multiplication.
+    if d.binderInfo.isInstImplicit then if let .app (.const operation _) (.fvar g) := d.type then
+      if structures.any fun (g', x, said) => g == g' && x != d.fvarId && said.concept.decl?.any fun c => (operationsBefore env c).contains operation then
+        continue
     let isType := d.type.isSort && !d.type.isProp
     -- Lean works out a type from the objects of that type. If there are none, say it.
     if isType && !structures.any (·.1 == d.fvarId) then

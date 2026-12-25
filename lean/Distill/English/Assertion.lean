@@ -1,5 +1,5 @@
+import Distill.Core.Operations
 import Distill.Core.SomeNumber
-import Distill.Core.UsualInstances
 
 /-!
 # What a sentence claims has to be a claim
@@ -25,11 +25,6 @@ def asserted (place : Syntax) (P : Term) : Term :=
   ⟨Syntax.node (match place.getRange? (canonicalOnly := true) with
     | some r => .synthetic r.start r.stop
     | none => .none) ``assertionTerm #[P]⟩
-
-/-- The classes behind symbols, with the symbol and what a definition calls it -/
-def symbolClasses : List (Name × String × String) := [(``Zero, "0", "an element"), (``One, "1", "an element"), (``Add, "+", "a binary operation"),
-  (``Mul, "*", "a binary operation"), (``Neg, "-", "a unary operation"), (``Sub, "-", "a binary operation"), (``Div, "/", "a binary operation"),
-  (``Inv, "⁻¹", "a unary operation"), (``LE, "≤", "a relation"), (``LT, "<", "a relation"), (``Dvd, "∣", "a relation")]
 
 private def has (cls : Name) (K : Expr) : MetaM Bool := do
   try return (← trySynthInstance (← mkAppM cls #[K])) matches .some _ catch _ => return false

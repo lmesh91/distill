@@ -347,6 +347,11 @@ run_cmd do
         "RingOps.x⟩" "RingOps.add⟩"), laws]),
       ("a default", [operations.replace "zero : R" "zero : R\n  two : R := zero", symbols, laws]),
       ("a priority", [operations, symbols.replace "instance [RingOps R] : Zero" "instance (priority := low) [RingOps R] : Zero", laws]),
+      ("a comment in a line of its own class", [operations.replace "add : R → R → R" "add : R → R → R -- the sum", symbols, laws]),
+      ("a comment inside an instance", [operations, symbols.replace ":= ⟨RingOps.mul⟩" ":= /- the product -/ ⟨RingOps.mul⟩", laws]),
+      ("a theorem that names the operations", [operations, symbols, laws, "theorem o [RingOps R] (a : R) : a = a := rfl"]),
+      ("another class with the same operations", [operations, symbols, laws, "class Other (R : Type u) extends RingOps R where\n  c : ∀ a : R, a = a"]),
+      ("one of the operations by its name", [operations, symbols, laws, "example [Ring' R] (a b : R) : RingOps.add a b = a + b := rfl"]),
       ("something between them", [operations, "example : 1 = 1 := rfl", symbols, laws]),
       ("a class about something else", [operations, symbols, "class Other (R : Type u) extends Add R where\n  add_comm : ∀ a b : R, a + b = b + a"])] do
     let seen ← definitionsOf parts

@@ -75,7 +75,8 @@ Before a build, compile the file that you changed by itself: `lake env lean Dist
    - **Meaning before the first expression.** Does Lean say what the English says? Later checks compare with what was understood, so they cannot see a mistake there. Try sentences where Lean decides something by itself: numerals, types of variables, unused variables, implicit arguments, words that are taken.
    - **Models.** For a definition or a theorem: the empty type, one element, two elements (where 2 = 0), a type with a strange instance. A wrong model that Lean accepts without `sorry` is the best finding.
    - **The next thing a person does.** Use a new definition in a theorem, with the notation that it introduced. Edit it on the page. Go back to Lean.
-   - **Neighbours.** If a mistake is possible in laws, is it possible in assumptions, claims, proofs, instances? Is there one place where it can be ruled out for all of them?
+   - **Neighbours.** If a mistake is possible in laws, is it possible in assumptions, claims, proofs, instances? Is there one place where it can be ruled out for all of them? Put the claim into every kind of sentence, such as "if P, then Q", "either P or Q" and "for every n, P".
+   - **What is hidden.** If something is left out for the reader, does anything below it on the page name it? Are comments, unread text and messages still there?
    - **The architecture.** Is this a patch for one case? What will the next feature have to know about it?
 3. **A finding is a demonstration**: input that can be run (a file, a countermodel without `sorry`, a mutation, steps in the browser with a screenshot), what happens, and what should happen. An opinion about the architecture names the change that would go wrong. The author runs each one. A real one is fixed before the push, or written in `KNOWN_ISSUES.md` if it is not from this change. Each stays as a test.
 4. A fix that changes more than a few lines is reviewed again.

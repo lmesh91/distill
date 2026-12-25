@@ -28,11 +28,11 @@ namespace Distill
 /-- Inspect an array of `(InfoTree, hasErrors)` command snapshots into a complete
 `DocumentInspection` (declarations, semantic tokens, line translations, active notations, and
 math spans). -/
-def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) : IO DocumentInspection := do
+def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) (first? : Option Environment := none) : IO DocumentInspection := do
   let cache ← RenderCache.new
   let fileNotations := entries.flatMap (extractFileNotations ·.1)
   let mut commands := #[]
-  let mut before? : Option Environment := none
+  let mut before? := first?
   let mut above : Array CommandAbove := #[]
   let mut environments : Array (Option Environment) := #[]
   for (tree, hasErrors) in entries do
@@ -69,7 +69,7 @@ private def treeLineRange? (tree : InfoTree) : Option (Nat × Nat) :=
 /-- Inspect command `InfoTree`s together with a `MessageLog`, matching each error message to the
 command `InfoTree` whose span contains it (matching `Distill.inspect`'s per-snapshot error status).
 Unlocated errors (`m.pos.line == 0`) conservatively mark all trees as errored. -/
-def inspectTreesWithMessages (trees : Array InfoTree) (msgs : MessageLog) : IO DocumentInspection := do
+def inspectTreesWithMessages (trees : Array InfoTree) (msgs : MessageLog) (first? : Option Environment := none) : IO DocumentInspection := do
   let hasUnlocatedErr := msgs.toArray.any fun m => m.severity == .error && m.pos.line == 0
   let errLines : Array Nat :=
     msgs.toArray.filterMap fun m =>
@@ -83,7 +83,7 @@ def inspectTreesWithMessages (trees : Array InfoTree) (msgs : MessageLog) : IO D
         | some (lo, hi) => errLines.any fun ln => ln ≥ lo && ln ≤ hi
         | none => true
     (t, hasErr)
-  inspectTreesWithStatus entries
+  inspectTreesWithStatus entries first?
 
 /-- Inspect an array of error-free command `InfoTree`s into a `DocumentInspection`. -/
 def inspectTrees (trees : Array InfoTree) : IO DocumentInspection :=

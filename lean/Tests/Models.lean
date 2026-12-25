@@ -130,6 +130,24 @@ run_cmd do
     if (← errorsOf (field s!"  - {law}.\n")).isEmpty then wrong := wrong.push s!"a law: {law}"
   report wrong
 
+/-! ## An exponent is a natural number
+
+Nobody has to say that. The base is still a number of the ring. -/
+
+run_cmd do
+  let powers := "class Fld (K : Type u) extends Add K, Mul K, Zero K, One K, Pow K Nat where\n  c : ∀ a b : K, a + b = b + a\n"
+  let mut wrong := #[]
+  for claim in ["a ^ 1 = a ^ 1", "if a = 0, then a ^ 2 = a * a", "1 ^ 2 = 1", "(1 + 1) ^ 2 = 1 + 1"] do
+    let errors ← errorsOf (powers ++ s!"distill theorem t\n  Let K be a fld.\n  Let a ∈ K.\n  Then {claim}.\nproof\n  Proof omitted.\n
+open Lean Elab Command in
+run_cmd do
+  let some info := (← getEnv).find? `t | throwError \"no theorem\"
+  let isBase (e : Expr) := e.isAppOf ``HPow.hPow && (e.getAppArgs[0]?.any (·.isConstOf ``Nat))
+  if (info.type.find? isBase).isSome then throwError \"natural numbers\"
+")
+    unless errors.isEmpty do wrong := wrong.push s!"{claim}: {errors}"
+  report wrong
+
 /-! ## What a name and a symbol stand for -/
 
 run_cmd do
