@@ -611,6 +611,22 @@ private partial def closeInCases? (g : MVarId) (taken : Array Name) (fuel : Nat)
     restoreState saved
   return none
 
+/-- "Let S = {x ∈ A | x > 0}" gives the set a name, and `x ∈ S` says what `x ∈ {x ∈ A | x > 0}` does. Put what has a name in
+place of the name, everywhere. Numbers are left to arithmetic. -/
+private def withoutNames (g : MVarId) : TacticM (MVarId × Script) := do
+  let mut g := g
+  let mut script : Script := #[]
+  let decls ← g.withContext do return (← getLCtx).decls.toArray.filterMap id
+  for d in decls do
+    let isName ← g.withContext do
+      let some d := (← getLCtx).find? d.fvarId | return false
+      if d.isImplementationDetail || !(← isProp d.type) then return false
+      let some (T, a, b) := (← instantiateMVars d.type).consumeMData.eq? | return false
+      return ![``Nat, ``Int, ``Rat].any T.isConstOf && a.isFVar && !b.isFVar && !b.containsFVar a.fvarId!
+    unless isName do continue
+    if let some [g'] ← run? g s!"subst {d.userName}" then g := g'; script := script.push (.tactic s!"subst {d.userName}" #[d.userName])
+  return (g, script)
+
 /-- Close `g` by a routine step, and return the Lean for it. Definitions are unfolded only if it cannot
 be done without. Where this is called, the facts in context are those that the Lean can be used with. -/
 partial def routine? (g : MVarId) : TacticM (Option Script) := do
@@ -731,6 +747,15 @@ where search (g : MVarId) (taken : Array Name) : TacticM (Option Script) := do
       restoreState before
       found? ← concreteSets g withUnfolding
       found? := found?.map (named ++ ·)
+    if found?.isNone then
+      restoreState before
+      let (g', substituted) ← withoutNames g
+      unless substituted.isEmpty do
+        let start ← saveState
+        found? ← close g' (named ++ substituted)
+        if found?.isNone then
+          restoreState start
+          found? ← withUnfolding g' (named ++ substituted)
     if found?.isNone then
       -- "P, and Q": each of them can be a routine step.
       restoreState before

@@ -9,7 +9,7 @@ Membership is defined by a predicate that takes an element of type `α` and
 returns a proposition indicating whether the element belongs to the set, i.e.
 a proposition that `x ∈ A`.
 -/
-@[distill_name set, distill_name set builder notation]
+@[distill_name set]
 structure Set (α : Type u) where
   mem : α → Prop
 
@@ -42,6 +42,18 @@ open Lean Elab Term in
     return (← Meta.whnf (← Meta.inferType A)).isSort
   if isType then elabTerm (← `(Set.mk fun ($x:ident : $A) => $p)) type?
   else elabTerm (← `(Set.mk fun $x:ident => $x ∈ $A ∧ $p)) type?
+
+/-- `{n ∈ ℤ | 4 | n}`: the second bar says "divides", as it does in a sentence. -/
+scoped syntax "{" ident " ∈ " term " | " term:51 " | " term:51 "}" : term
+scoped syntax "{" ident " : " term " | " term:51 " | " term:51 "}" : term
+scoped syntax "{" ident " | " term:51 " | " term:51 "}" : term
+macro_rules
+  | `({ $x:ident ∈ $A | $a | $b }) => `({ $x:ident ∈ $A | $a ∣ $b })
+  | `({ $x:ident : $t | $a | $b }) => `({ $x:ident : $t | $a ∣ $b })
+  | `({ $x:ident | $a | $b }) => `({ $x:ident | $a ∣ $b })
+
+-- `y ∈ {x | p x}` says `p y`.
+attribute [distill_name set builder notation, distill_unfold Membership.mem] Set.mk
 
 -- Show `Set.mk fun x => p x` as `{x | p x}` in goals
 @[app_unexpander Set.mk]

@@ -171,6 +171,7 @@ private partial def simplerLines (known : Array Name) (line : Syntax) : CommandE
     for more in line[line.getNumArgs - 2].getArgs do
       let said := more[1]
       lines := lines ++ (← if said.isOfKind ``lmLet then letPart said[1] else
+        if said.isOfKind ``lmObjects then letPart said[0] else
         pure #[(mkNode ``dsSuppose #[mkAtom "Suppose ", said[1], said[2], mkAtom "."]).raw])
     return ← lines.flatMapM (simplerLines known)
   if line.isOfKind ``dsThenBelow then return #[(mkNode ``dsThen #[line[0], line[2], line[3]]).raw]

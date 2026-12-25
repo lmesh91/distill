@@ -294,6 +294,7 @@ partial def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) 
      pLow == "the induction hypothesis" || pLow == "induction hypothesis" ||
      pLow == "inductive hypothesis" || pLow == "our assumption" || pLow == "our hypothesis" then
     return .none
+  if isDef && (← isNameHere phrase) then return .none
   if let some reason ← resolveOne? phrase isDef then return reason
   -- "The definition of an odd number" is the definition of "odd", and says what is odd.
   if isDef then
@@ -320,6 +321,16 @@ partial def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) 
         nodes.contains (nextWord c.key word) then return .none
   throwErrorAt stx "unknown Distill concept or theorem '{phrase}'"
 where
+  /-- "By the definition of S", after "Let S = {x ∈ A | x > 0}": what is known here says what `S` is, as an assumption does. -/
+  isNameHere (phrase : String) : TacticM Bool := do
+    let g :: _ ← getGoals | return false
+    g.withContext do
+      let some d := (← getLCtx).findFromUserName? (.mkSimple phrase.trimAscii.toString) | return false
+      if d.isImplementationDetail then return false
+      if d.isLet then return true
+      if (← getLCtx).decls.toArray.filterMap id |>.any fun h => !h.isImplementationDetail &&
+        (h.type.consumeMData.eq?.any fun (_, a, b) => a == d.toExpr && !b.containsFVar d.fvarId) then return true
+      throwErrorAt stx "nothing here says what '{phrase}' is"
   /-- "By transitivity" is by the definition of "transitive", or by a theorem such as "transitivity of the
   order". "By injectivity of f" also says that `f` is injective, which has to be known. -/
   byProperty? (phrase : String) : TacticM (Option ResolvedReason) := do

@@ -404,3 +404,96 @@ proof
 proof
   Let y ∈ {x}.
   Then y ∈ A since {x} ∈ A.
+
+=== ok set_named_in_theorem
+  Let A be a set of integers.
+  Let S = {x ∈ A | x > 0}.
+  Then S ⊆ A.
+proof
+  Let x ∈ S.
+  Then x ∈ A and x > 0 by the definition of S.
+  Hence x ∈ A.
+
+=== ok member_of_named_set
+  Let S = {n ∈ ℤ | n > 0}.
+  Then 1 ∈ S.
+proof
+  Since 1 > 0, 1 ∈ S.
+
+=== bad member_of_named_set_too_small
+  Let S = {n ∈ ℤ | n > 5}.
+  Then 1 ∈ S.
+proof
+  Then 1 ∈ S by the definition of S.
+
+=== open not_in_named_set
+  Let S = {n ∈ ℤ | n > 5}.
+  Then 1 ∉ S.
+proof
+  Suppose 1 ∈ S.
+  Then 1 > 5.
+  This is a contradiction.
+
+=== ok one_named_set_in_another
+  Let A be a set of integers, let S = {x ∈ A | x > 0}, and let T = {x ∈ A | x > 1}.
+  Then T ⊆ S.
+proof
+  Let x ∈ T.
+  By the definition of T, x ∈ A and x > 1.
+  Hence x ∈ S by the definition of S.
+
+=== bad named_sets_wrong_way
+  Let A be a set of integers, let S = {x ∈ A | x > 0}, and let T = {x ∈ A | x > 1}.
+  Then S ⊆ T.
+proof
+  Let x ∈ S.
+  By the definition of S, x ∈ A and x > 0.
+  Hence x ∈ T by the definition of T.
+
+=== bad definition_of_what_has_none
+  Let A be a set of integers.
+  Let S be a subset of A.
+  Then S ⊆ A.
+proof
+  Let x ∈ S.
+  Then x ∈ A by the definition of S.
+
+=== ok multiples_with_bars
+  Then {n ∈ ℤ | 4 | n} ⊆ {n ∈ ℤ | 2 | n}.
+proof
+  Let x ∈ {n ∈ ℤ | 4 | n}.
+  Then 4 | x.
+  Hence 2 | x.
+
+=== bad multiples_with_bars_wrong_way
+  Then {n ∈ ℤ | 2 | n} ⊆ {n ∈ ℤ | 4 | n}.
+proof
+  Let x ∈ {n ∈ ℤ | 2 | n}.
+  Then 2 | x.
+  Hence 4 | x.
+
+=== ok let_two_members
+  Let A and B be sets. Let x ∈ A and y ∈ B.
+  Then x ∈ A ∪ B.
+proof
+  Since x ∈ A, x ∈ A ∪ B.
+
+=== bad let_the_same_twice
+  Let A and B be sets. Let x ∈ A and x ∈ B.
+  Then x ∈ A ∪ B.
+proof
+  Since x ∈ A, x ∈ A ∪ B.
+
+=== ok let_two_values
+  Let n be an integer. Let A = {n, 1} and B = {2, n}.
+  Then n ∈ A ∩ B.
+proof
+  We have n ∈ A and n ∈ B.
+  Hence n ∈ A ∩ B.
+
+=== ok let_two_members_in_proof
+  Let A and B be sets of integers with A ⊆ B.
+  Then for all x ∈ A and y ∈ B, x ∈ B and y ∈ B.
+proof
+  Let x ∈ A and y ∈ B.
+  Since x ∈ A, x ∈ B.

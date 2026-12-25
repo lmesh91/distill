@@ -1028,9 +1028,11 @@ scoped syntax (name := lpObjects) (priority := low) objectsParser : distill_let_
 declare_syntax_cat distill_let_more (behavior := both)
 scoped syntax (name := lmLet) &"let " distill_let_part : distill_let_more
 scoped syntax (name := lmSuppose) (&"suppose " <|> &"assume ") (&"that ")? distill_assumptions : distill_let_more
+/-- "Let n ∈ ℕ and z ∈ ℤ.": the second "let" can be left out. After "Suppose", "and z ∈ ℤ" is a fact, and not here. -/
+syntax lmObjects := distill_let_part
 /-- "Let A = {1, 2, 3}.", "Let X be a set and let U, V ⊆ X.", "Let n be an integer, and suppose that n is odd." -/
 scoped syntax (name := dsLetSeveral) (priority := low)
-  "Let " distill_let_part (((", " (&"and ")?) <|> &"and ") distill_let_more)* distillPeriod : distill_stmt_line
+  "Let " distill_let_part (((", " (&"and ")?) <|> &"and ") (distill_let_more <|> lmObjects))* distillPeriod : distill_stmt_line
 /-- "Suppose that n is odd, and let m = 2 * n." -/
 scoped syntax (name := dsSupposeSeveral) (priority := low)
   ("Suppose " <|> "Assume ") (&"that ")? distill_assumptions (((", " (&"and ")?) <|> &"and ") distill_let_more)+ distillPeriod : distill_stmt_line
