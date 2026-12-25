@@ -217,6 +217,9 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
         return .introduce #[.described #[] (phraseWithKind phrase kind[1])]
       return .introduce #[(plainIntro? phrase).getD (.described #[] phrase)]
     let names := extractVarList (← slot `objects)
+    -- "Let m and n be three integers." is no sentence.
+    guard <| [("two", 2), ("three", 3), ("four", 4)].all fun (word, n) =>
+      n == names.size || (clause.find? fun s => s.isAtom && s.getAtomVal.trimAscii == word).isNone
     return .introduce #[.described (names.map (·.raw)) (← slots.find? `description)[1]]
   | ``Move.claim =>
     let facts := (slot `sources).elim #[] extractFactList ++ facts

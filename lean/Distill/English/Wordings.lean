@@ -16,7 +16,7 @@ open Distill.Core
 scoped wording Move.introduce
   "(Let|Take|Fix|Consider|Given) [{article}] {described} [be (arbitrary|given)]"
 scoped wording Move.introduce
-  "(Let|Take|Fix) {objects} (be|to be|denote) [any] {description}"
+  "(Let|Take|Fix) {objects} (be|to be|denote) [(any|two|three|four)] {description}"
 scoped wording (priority := low) Move.introduce "(Let|Take|Fix) {described} (be|denote) [any] {description}"
 scoped wording Move.introduce "(Suppose|Assume|We assume|Let us (suppose|assume)) [first] ~ [that] {claim}"
 scoped wording Move.introduce
@@ -31,7 +31,7 @@ scoped wording Move.claim
 scoped wording Move.claim
   "(Then|Thus|So|Hence|Therefore|Consequently|(Note|Notice|Observe|Recall|Claim) [that]
     |We ~ [can] ~ (have|conclude|obtain|get|know|see|note|observe|deduce) [that]
-    |This ~ (means|implies|gives|shows|yields) [that]|(In other words|That is),) [,]
+    |This ~ (means|implies|gives|shows|yields) [that]|(In other words|That is),) [(,|:)]
    ~ {claim} ~ [{reason}] [[,] (since|because|as !(desired|required|claimed|needed|wanted|well|follows)) {facts}] {notes}"
 scoped wording Move.claim
   "[(Then|Thus|So|Hence|Also|Now) [,]] [(Because|Since|As) {facts} [,]] {property} (gives|yields|implies|shows) [that] {claim} {notes}"
@@ -57,7 +57,7 @@ scoped wording Move.claim
 scoped wording (priority := high) Move.calculate
   "[(Then|Thus|So|Hence|Therefore|Consequently|(Note|Observe) [that]
     |We ~ [can] ~ (have|conclude|obtain|get|know|see|note|observe|deduce|compute|calculate) [that]
-    |This ~ (means|implies|gives|shows|yields) [that]|(In other words|That is),) [,] ~] {calculation}"
+    |This ~ (means|implies|gives|shows|yields) [that]|(In other words|That is),) [(,|:)] ~] {calculation}"
 scoped wording (priority := high) Move.calculate
   "(Since|Because|As) {facts}, [we ~ (have|get|obtain|see) [that]] {calculation}"
 

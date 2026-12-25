@@ -176,6 +176,13 @@ run_cmd below header do
   let errors ← ask "distill theorem t\n  Let n be an integer.\n  Suppose that the empty set is unique.\n  Then n + 0 = n.\nproof\n  We have n = n + 1.\n  Hence n + 0 = n.\n"
   unless errors.length == 2 && errors.any (fun e => (e.splitOn "'unique'").length > 1) do throwError "{errors}"
 
+-- The same in a proof
+run_cmd below header do
+  for (proof, isRight) in [("Let m and n be two integers.\n  Then: m + n = n + m.", true), ("Let m and n be any integers.\n  Hence: m + n = n + m.", true),
+      ("Let m and n be integers.\n  Then:\n    m + n = n + m.", true), ("Let m and n be three integers.\n  Then m + n = n + m.", false)] do
+    let (_, messages) ← (← read).check s!"distill theorem t\n  For all integers m and n, m + n = n + m.\nproof\n  {proof}\n"
+    unless messages.hasErrors != isRight do throwError "{proof}: {← liftIO <| messages.toList.mapM (·.toString)}"
+
 -- What the author says about the number of an induction
 run_cmd below header do
   let induction (step : String) := s!"distill theorem t\n  For every natural number n, n + 0 = n.\nproof\n  We use induction on n.\n  Base case: When n = 0, 0 + 0 = 0.\n  Inductive step: {step}\n    Then k + 1 + 0 = k + 1.\n"

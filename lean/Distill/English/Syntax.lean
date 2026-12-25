@@ -415,7 +415,8 @@ scoped syntax (name := ddByDefinition)
   atomic((&"By " <|> "by ") &"definition" notFollowedBy(&"of " <|> &"and ")) (", ")? : distill_discourse
 /-- "Symmetric: …" begins the proof of one part of what is to be shown. -/
 scoped syntax (name := ddPart)
-  notFollowedBy(&"Existence" <|> &"Uniqueness" <|> &"Conversely") atomic(ident ": ") : distill_discourse
+  notFollowedBy(&"Existence" <|> &"Uniqueness" <|> &"Conversely" <|> &"Hence" <|> &"Thus" <|> &"So" <|> &"Therefore" <|> &"Consequently")
+  atomic(ident ": ") : distill_discourse
 scoped syntax (name := ddByReason)
   atomic(
     (atomic(&"By " notFollowedBy(&"way ")) <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying "
