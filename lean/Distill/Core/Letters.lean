@@ -45,17 +45,22 @@ where
 
 /-- What everybody reads as one word, and never as a product of letters. -/
 def wordsOfMathematics : List String := ["sin", "cos", "tan", "cot", "sec", "csc", "exp", "log", "det", "dim", "ker", "gcd", "lcm", "max", "min", "sup", "inf",
-  "lim", "mod", "deg", "rank", "arg", "floor", "ceil", "sign", "erf", "ord", "vol", "proj", "diam", "dist", "grad", "curl", "coth", "arcsin", "arccos", "arctan", "conv", "abs", "sgn", "sqrt", "sinh", "cosh", "tanh", "card", "span", "sum", "prod", "div", "even", "odd"]
+  "lim", "mod", "deg", "rank", "arg", "floor", "ceil", "sign", "erf", "ord", "vol", "proj", "diam", "dist", "grad", "curl", "coth", "arcsin", "arccos", "arctan", "conv", "Hom", "hom", "adj", "Aut", "End", "Gal", "Ker", "abs", "sgn", "sqrt", "sinh", "cosh", "tanh", "card", "span", "sum", "prod", "div", "even", "odd"]
 
-/-- The letters in the index of a name: `i` and `j` for `a_ij`, `n` and `k` for `a_n_k`. If one of them runs through some numbers and the name stays the
-same, it does not say what it says on paper. `x_max` has no such letter. -/
-def lettersInIndex (name : String) : List String :=
-  match indexOf?.splitIndex? name with
-  | some (_, index) => if wordsOfMathematics.contains index then [] else (index.toList.filter fun c => c.isAlpha || Lean.isLetterLike c).map (·.toString)
-  | none => []
+/-- Whether `name` says that it depends on `other`, which has its name in the index of it: `a_ij` on `i`, `x_n'` on `n'`, `a_n_k` on `n_k` and on `k`.
+Then the two cannot be there without each other. An index of three or more letters is a word, as in `x_new`, unless `isKnown` knows all of them. -/
+def dependsOn (name other : String) (isKnown : String → Bool) : Bool := Id.run do
+  let some (_, index) := indexOf?.splitIndex? name | return false
+  let some (letter, itsIndex) := (indexOf?.splitIndex? other).map (fun (a, b) => (a, b)) <|> some (other, "") | return false
+  let plain (s : String) := String.ofList (s.toList.filter (· != '_'))
+  let other := plain (letter ++ itsIndex)
+  if other.isEmpty || !(other.front.isAlpha || Lean.isLetterLike other.front) then return false
+  let letters := index.toList.filter fun c => c.isAlpha || Lean.isLetterLike c
+  if letters.length > 2 && !index.contains '_' && !letters.all (isKnown ·.toString) then return false
+  return ((plain index).splitOn other).length > 1
 
 /-- Two letters that are a product, as in "Then ln = 6", unless they stand before what they are applied to: `ln(x)`. -/
-def functionsOfTwoLetters : List String := ["ln", "lg", "lb", "tr", "im", "Im", "re", "Re", "id", "pr", "cl", "Fr", "sh", "ch", "th", "tg"]
+def functionsOfTwoLetters : List String := ["ln", "lg", "lb", "tr", "im", "Im", "re", "Re", "id", "pr", "cl", "Fr", "sh", "ch", "th", "tg", "li", "Li", "GL", "SL"]
 
 /-- Whether this can only be the name of one thing: `x`, `x₁`, `a'` or `a_n`. Everything longer can be a product, or a word. -/
 def isOneLetter (word : String) : Bool := (word.length == 1 && !(word.front.isDigit || word.front == '_')) || (lettersOf word).any (·.size == 1)

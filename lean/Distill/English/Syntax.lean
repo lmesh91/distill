@@ -167,7 +167,19 @@ says which. -/
 scoped syntax:max (name := juxtaposed) "(" term ")" noWs "(" term,+ ")" : term
 /-- `2k` and `2(k + 1)` are products, and `2k^2` is `2 * k^2`. -/
 scoped syntax:70 (name := numeralTimes) num noWs notFollowedBy(num) term:71 : term
-/-- `n^2k` and `a_n^2b_n` are products. -/
+/-- The letter with `_` in `a_{n + 1}`. In Lean, that is a name. -/
+def beforeIndexParser : Lean.Parser.Parser where
+  fn := fun c s =>
+    let start := s.stackSize
+    let s := identFn c s
+    if s.hasError || s.stackSize == start then s else
+      if s.stxStack.back.getId.toString.endsWith "_" && s.pos.get c.inputString == '{' then s else s.mkUnexpectedErrorAt "a letter with an index is expected here" s.pos
+  info := ident.info
+@[combinator_formatter beforeIndexParser] def beforeIndexParser.formatter := ident.formatter
+@[combinator_parenthesizer beforeIndexParser] def beforeIndexParser.parenthesizer := ident.parenthesizer
+scoped syntax:max (name := valueAt) beforeIndexParser "{" term "}" : term
+
+/-- `n^2k` and `a_n^2b_n`, to ask what is meant. -/
 scoped syntax:70 (name := powerTimes) term:76 "^" num noWs notFollowedBy(num) term:71 : term
 /-- "a | b" with the sign that is on a keyboard, with the precedence of `a ∣ b`. The reader of sentences makes that from it, and in Lean the bar
 is for other things. -/

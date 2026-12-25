@@ -387,27 +387,34 @@ partial def valueOfSequence? (x : Ident) : TermElabM (Option Term) := do
         pure i
   `($(mkIdentFrom x (.mkSimple base)) $index)
 
-/-- `x_n` is one object. If it was there before `n`, as in "for all n, x_n > n", it cannot be another one for each `n`, and that is what it says on
-paper. After "Let a_n, n ∈ ℕ", there is only one `n`, and nothing to depend on. Every name that a formula uses goes through here. -/
+/-- What a name with an index says on paper, and what it is here, have to be the same. Every name that a formula uses goes through here.
+
+- `x_n` is one object. If it was there before `n`, as in "for all n, x_n > n", it cannot be another one for each `n`. After "Let a_n, n ∈ ℕ", there is
+  only one `n`, and nothing to depend on.
+- If `a` is a function, `a_n` is its value at `n`, and no formula can introduce it as something else, as in "for all a_n ∈ A". -/
 def checkIndex (x : Syntax) : TermElabM Unit := do
   let .str .anonymous word := x.getId.eraseMacroScopes | return
-  let letters := lettersInIndex word
-  if letters.isEmpty then return
+  let some (base, index) := indexOf?.splitIndex? word | return
   let lctx ← getLCtx
   let some d := lctx.findFromUserName? (.mkSimple word) | return
-  let base := ((indexOf?.splitIndex? word).map (·.1)).getD word
   let options ← getOptions
   let known := distill.knownBefore.get options
+  let given := (distill.given.get options).splitOn " "
   -- In a proof, it is known what was there before the sentence. In a statement, what comes after "Let" is.
-  let isGiven (n : LocalDecl) (letter : String) := if known > 0 then n.index + 1 < known else ((distill.given.get options).splitOn " ").contains letter
-  for letter in letters do
-    let some n := lctx.findFromUserName? (.mkSimple letter) | continue
-    if n.index > d.index && !isGiven n letter then
+  let isGiven (n : LocalDecl) := if known > 0 then n.index + 1 < known else given.contains n.userName.toString
+  if !isGiven d then if let some a := lctx.findFromUserName? (.mkSimple base) then
+    if a.index < d.index && (← isFunctionHere a) then
+      throwErrorAt x "'{word}' is the value of '{base}' at '{index}', so it cannot stand for something new here. Use another letter"
+  for n? in lctx.decls do
+    let some n := n? | continue
+    if n.index ≤ d.index || n.isImplementationDetail || isGiven n then continue
+    let .str .anonymous letter := n.userName | continue
+    if dependsOn word letter (fun c => lctx.usesUserName (.mkSimple c)) then
       throwErrorAt x "'{word}' is one object here, which was there before '{letter}', so it is the same for every '{letter}'. If it depends on '{letter}', introduce '{base}' as a function first, as in 'Let {base} be a function from ℕ to …', and '{word}' is its value"
 
 /-- Whether nobody reads `word` as a product of letters: it is a word of mathematics, or starts or ends with one that this file has defined. -/
 private def isWord (word : String) (letters : Array String) (isApplied : Bool := false) : TermElabM Bool := do
-  if isApplied && functionsOfTwoLetters.contains word then return true
+  if isApplied && functionsOfTwoLetters.any (word.endsWith ·) then return true
   if wordsOfMathematics.any fun w => (word.splitOn w).length > 1 then return true
   let env ← getEnv
   for i in [0:letters.size] do
@@ -427,8 +434,10 @@ def factorsOf? (x : Ident) (isApplied : Bool := false) : TermElabM (Option (Arra
   let lctx ← getLCtx
   for letter in letters do
     let some d := lctx.findFromUserName? (.mkSimple letter) | do
-      if (← valueOfSequence? (mkIdentFrom x (.mkSimple letter))).isSome then continue
-      return none
+      unless (← valueOfSequence? (mkIdentFrom x (.mkSimple letter))).isSome do return none
+      if letter != letters.back! then if let some (a, index) := indexOf? letter then if index.isNat then
+        throwErrorAt x "it is not clear how far the index of '{a}' goes in '{word}'. Write '{a}_\{…}' for all of the index, or '{letter} * …'"
+      continue
     if d.isAuxDecl then return none
     let type ← whnf (← instantiateMVars d.type)
     if type.isForall || type.isSort || type.getAppFn.isMVar || (← isProp type) then return none
@@ -495,6 +504,8 @@ private def factorsOfApp? (stx : Syntax) : TermElabM (Option (Array Term)) := do
       -- `a_n(k + 1)` is a product, and `f_n(x)` applies `f_n`.
       let type ← withoutModifyingState do whnf (← inferType (← Term.elabTerm value none))
       if type.isForall then return none
+      if ((indexOf? f.getId.toString).any (·.2.isNat)) then
+        throwErrorAt f "'{f}' is the value of a function and is not applied to anything. If this is a product, write '{f} * …'"
       return some #[value, ← `(($arg))]
     | none => factorsOf? f (isApplied := true)
   -- `kf(x)` is `k` times `f(x)`.
@@ -541,12 +552,28 @@ private def factorsOfApp? (stx : Syntax) : TermElabM (Option (Array Term)) := do
   let some factors := factors? | Term.elabTerm (← `($base ^ $exponent)) type?
   Term.elabTerm (← product (factors.pop.push (← `($(factors.back!) ^ $exponent)))) type?
 
-/-- `n^2k` is `n^2 * k`. -/
-@[term_elab Distill.English.powerTimes] def elabPowerTimes : Term.TermElab := fun stx type? => do
-  if stx[0].isNatLit?.isSome then
-    throwErrorAt stx "this could be '{stx[0]}^({stx[2]}{stx.getArgs.back!})' or '({stx[0]}^{stx[2]}){stx.getArgs.back!}'. Say which with parentheses"
-  let (base, exponent, rest) := ((⟨stx[0]⟩ : Term), (⟨stx[2]⟩ : Term), (⟨stx.getArgs.back!⟩ : Term))
-  Term.elabTerm (← product #[← `(distill_paperPower% $base $exponent), rest]) type?
+/-- `n^2k`: on paper, one sees how far the exponent goes. -/
+@[term_elab Distill.English.powerTimes] def elabPowerTimes : Term.TermElab := fun stx _ => do
+  let (base, exponent, rest) := (stx[0], stx[2], stx.getArgs.back!)
+  throwErrorAt stx "this could be '{base}^({exponent}{rest})' or '{base}^{exponent} * {rest}'. Say which"
+
+/-- `a_{n + 1}` is `a(n + 1)` for a sequence, and `ka_{n + 1}` is `k` times that. -/
+@[term_elab Distill.English.valueAt] def elabValueAt : Term.TermElab := fun stx type? => do
+  let name := (stx[0].getId.eraseMacroScopes.toString.dropEnd 1).toString
+  let index : Term := ⟨stx[2]⟩
+  let some letters := lettersOf name | throwErrorAt stx[0] "'{name}' is no letter, so it has no index"
+  let a := mkIdentFrom stx[0] (.mkSimple letters.back!)
+  let isSequence ← match (← getLCtx).findFromUserName? a.getId with
+    | some d => do
+      Term.addTermInfo' stx[0] d.toExpr
+      isFunctionHere d
+    | none => pure false
+  unless isSequence do
+    throwErrorAt stx[0] "nothing above says that '{a}' is a function. Introduce it, as in 'Let {a} be a function from ℕ to …', and '{a}_\{{index}}' is its value"
+  let value ← `(($a $index))
+  let first := String.join letters.pop.toList
+  if first.isEmpty then return ← Term.elabTerm value type?
+  Term.elabTerm (← product #[⟨(mkIdentFrom stx[0] (.mkSimple first)).raw⟩, value]) type?
 
 /-- Whether an error is a way for Lean to ask for another try, and not a mistake. -/
 private def isRequest (e : Exception) : Bool :=
@@ -1111,18 +1138,20 @@ partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term :
           throwErrorAt noun "'{wordsOf noun}' is a structure on a type, so it cannot be claimed. \
             Introduce the type with it"
         if d.conditions.isEmpty && !isShared then
-          if let some type := d.type? then if type.raw.isIdent || type.raw.isOfKind ``conceptType then
-            let other? : Option (String × String) ← withoutModifyingState do
+          if let some type := d.type? then
+            let other? : Option (Option String × String) ← withoutModifyingState do
               let e ← Term.elabTerm s none
               let said ← Term.elabType type
               Term.synthesizeSyntheticMVarsNoPostponing
               let its ← instantiateMVars (← inferType e)
               let said ← instantiateMVars said
-              if its.hasExprMVar || said.hasExprMVar then return none
+              if said.hasExprMVar then return none
+              if its.hasExprMVar then return some (none, toString (← ppExpr said))
               if ← isDefEq its said then return none
-              return some (toString (← ppExpr its), toString (← ppExpr said))
-            if let some (its, said) := other? then
-              throwErrorAt predicate "'{s}' is an element of {its} and not of {said}, so this cannot be said in this way. Say that it is equal to one, as in 'there is m ∈ {said} with {s} = m'"
+              return some (some (toString (← ppExpr its)), toString (← ppExpr said))
+            if let some (its?, said) := other? then
+              let its : MessageData := match its? with | some its => m!"is an element of {its} and not of {said}, so" | none => "is a formula and no new object, and"
+              throwErrorAt predicate "'{s}' {its} this cannot be said in this way. Say that it is equal to one, as in 'there is m ∈ {said} with {s} = m'"
           throwErrorAt predicate "this only says what type of object it is, which Lean knows already"
         let object ← match d.type? with
           | some type =>
