@@ -365,5 +365,9 @@ run_cmd below header do
 run_cmd below header do
   let source := "distill theorem t\n  Let A and B be sets.\n  Then A ∩ B ⊆ B ∩ A.\nproof\n  Let x ∈ A ∩ B.\n  We have that x ∈ A and x ∈ B (by the definition of intersection).\n  have h1 : 1 + 1 = 2 := by omega\n  obtain ⟨h2, h3⟩ : 1 = 1 ∧ 2 = 2 := ⟨rfl, rfl⟩\n  We have that 2 + 1 = 3.\n  Therefore, x ∈ B ∩ A (by the definition of intersection)."
   if let some problem ← codeViewProblem? (← read) source then throwError problem
+  -- A step that takes one of ours and gives the name to something else means ours.
+  for step in ["obtain ⟨h1, h2⟩ := h1\n  exact h1", "have h1 := h1.1\n  exact h1", "exact h1.1"] do
+    let (_, messages) ← (← read).check s!"distill theorem t\n  Let n ∈ ℕ. Suppose n > 3.\n  Then n > 2.\nproof\n  Then n > 2 and n + 1 > 4.\n  {step}\n"
+    if messages.hasErrors then throwError "{step}: {← liftIO <| messages.toList.mapM (·.toString)}"
 
 end Distill.Tests.StatementForms

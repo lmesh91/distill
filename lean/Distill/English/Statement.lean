@@ -703,19 +703,34 @@ def mkRpcSpan? (fm : FileMap) (startStx endStx : Syntax) : Option RpcSpan := do
     endChar := ep.column
   }
 
+/-- The names that are introduced, and those that were mentioned -/
+private partial def namesInSteps (stx : Syntax) (found : Array Name × Array Name) : Array Name × Array Name := Id.run do
+  let (names, mentioned) := found
+  if stx.isIdent then return (names, mentioned.push stx.getId.eraseMacroScopes.getRoot)
+  let kind := stx.getKind
+  let isStep := (`Lean.Parser.Tactic).isPrefixOf kind && ![``Lean.Parser.Tactic.tacticSeq, ``Lean.Parser.Tactic.tacticSeq1Indented, ``Lean.Parser.Tactic.tacticSeqBracketed].contains kind
+  if !isStep then
+    let parts := if kind == choiceKind then stx.getArgs.extract 0 1 else stx.getArgs
+    return parts.foldl (init := found) fun found part => namesInSteps part found
+  let mut new := #[]
+  let mut all := #[]
+  for part in stx.topDown (firstChoiceOnly := true) do
+    if part.isIdent then all := all.push part.getId.eraseMacroScopes.getRoot
+    if [``Lean.Parser.Term.letId, ``Lean.Parser.Tactic.intro, ``Lean.Parser.Tactic.rcasesPat.one].contains part.getKind then
+      for x in part.topDown do if x.isIdent then new := new.push x.getId.eraseMacroScopes
+  let isOurs (x : Name) := mentioned.contains x || (all.filter (· == x)).size > (new.filter (· == x)).size
+  return (names ++ new.filter (!isOurs ·), mentioned ++ all)
+
+/-- What steps in Lean introduce: `have h1`, `intro h1`, `obtain ⟨h1, h2⟩`. If something mentions the name before, or in the same step as in
+`have h1 := h1.1`, it is one that we have given, and stays ours. -/
+private def namesInLean (stx : Syntax) : Array Name := (namesInSteps stx (#[], #[])).1
+
 /-- Read a statement as on paper: `ak` is a product if `a` and `k` are numbers. -/
 def onPaper (act : CommandElabM α) : CommandElabM α := do
   let given := " ".intercalate ((namesGiven (← getRef)).toList.map toString)
   let named := " ".intercalate ((namesInLean (← getRef)).toList.map toString)
   withScope (fun sc => { sc with opts := distill.namedInLean.set (distill.given.set (distill.onPaper.set sc.opts true) given) named }) act
 where
-  /-- What steps in Lean introduce: `have h1`, `intro h1`, `obtain ⟨h1, h2⟩` -/
-  namesInLean (stx : Syntax) : Array Name := Id.run do
-    let mut names := #[]
-    for step in stx.topDown (firstChoiceOnly := true) do
-      if [``Lean.Parser.Term.letId, ``Lean.Parser.Tactic.intro, ``Lean.Parser.Tactic.rcasesPat.one].contains step.getKind then
-        for part in step.topDown do if part.isIdent then names := names.push part.getId.eraseMacroScopes
-    return names
   /-- The names after "Let", and not those in "for all n" -/
   namesGiven (stx : Syntax) : Array Name := Id.run do
     let mut names := #[]
