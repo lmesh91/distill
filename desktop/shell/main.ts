@@ -96,7 +96,7 @@ async function asking<T>(ask: () => Promise<T>): Promise<T> {
 	try {
 		return await ask();
 	} finally {
-		openQuestions--;
+		openQuestions = Math.max(0, openQuestions - 1);
 	}
 }
 
@@ -275,6 +275,8 @@ app.on('web-contents-created', (_event, contents) => {
 
 let isQuitting = false;
 let isClosing = false;
+/** The person has read that the window has crashed, and wants to quit. */
+let isCrashKnown = false;
 
 let asked = 0;
 /** Ends what `holdPage` still waits for. */
@@ -310,6 +312,7 @@ async function closeWindow() {
 		holdPage,
 		isAsking: () => openQuestions > 0,
 		async askAboutCrash() {
+			if (isCrashKnown) return 'close';
 			const { response } = await dialog.showMessageBox(window!, {
 				type: 'warning',
 				message: 'The window of Distill stopped working.',
@@ -386,6 +389,7 @@ async function closeWindow() {
 	isClosing = false;
 	if (!may) {
 		// It has crashed meanwhile, and its text is kept.
+		isCrashKnown = false;
 		if (window?.webContents.isCrashed()) window.webContents.reload();
 		else window?.webContents.send(CHANNELS.stay);
 		return void (isQuitting = false);
@@ -395,6 +399,8 @@ async function closeWindow() {
 }
 
 function openWindow() {
+	isCrashKnown = false;
+	openQuestions = 0;
 	window = new BrowserWindow({
 		width: 1280,
 		height: 860,
@@ -430,8 +436,10 @@ function openWindow() {
 			defaultId: 1,
 			cancelId: 1
 		});
-		if (response === 0) app.quit();
-		else if (!isClosing) window?.webContents.reload();
+		if (response === 0) {
+			isCrashKnown = true;
+			app.quit();
+		} else if (!isClosing) window?.webContents.reload();
 	});
 	void window.loadURL(`${ORIGIN}/`);
 }

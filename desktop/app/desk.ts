@@ -48,19 +48,23 @@ export function createAppDesk(): Desk {
 	});
 	/** What had the cursor when the window was about to close. */
 	let active: Element | null = null;
+	/** Until the last key is here. Whoever asks again waits for the same one. */
+	let holding: Promise<unknown> | undefined;
 	window.distill.onClosing({
 		async hold() {
 			const page = document.documentElement;
-			if (!page.inert) {
+			if (!holding) {
 				active = document.activeElement;
 				// Nothing on the page can be typed or clicked from here on.
 				page.inert = true;
 				// The editor hears of the last key, or of a word that is still being composed, a moment later.
-				await new Promise((resolve) => setTimeout(resolve, 50));
+				holding = new Promise((resolve) => setTimeout(resolve, 50));
 			}
+			await holding;
 			steady.now();
 		},
 		letGo() {
+			holding = undefined;
 			document.documentElement.inert = false;
 			if (active instanceof HTMLElement) active.focus();
 		}

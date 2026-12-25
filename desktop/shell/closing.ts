@@ -68,7 +68,7 @@ export async function mayClose(options: ClosingOptions): Promise<boolean> {
 		for (;;) {
 			const first = await Promise.race([result, setTimeout(patience[what], late)]);
 			if (first !== late) return first as T;
-			if (options.isAsking()) continue;
+			if (what === 'files' && options.isAsking()) continue;
 			const choice = await askToWait(what, settled.signal);
 			if (settled.signal.aborted) return result;
 			if (choice === 'stay') throw new Stay();
