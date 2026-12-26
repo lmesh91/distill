@@ -994,10 +994,11 @@ private def renameFirst (relation : Syntax) (x : Ident) : Syntax :=
 
 /-- Mark that the object which `d` introduces is new, if only its place in the sentence says so. -/
 private def markNew (before : Array Ident) (d : Syntax) (names : Array Ident) (body : Term) : Term :=
-  let isBare := d[0].getNumArgs + d[1].getNumArgs == 0
+  let phrase := ObjectPhrase.of d
+  let isBare := d[0].getNumArgs == 0 && phrase.noun?.isNone
   match names.back? with
   | some last =>
-    let others := before ++ (if d[3].getNumArgs > 0 then names.pop else #[])
+    let others := before ++ (if phrase.relation?.isSome then names.pop else #[])
     if isBare && !others.isEmpty then term (mkNode ``newObjectTerm #[body, mkNullNode others, last]) else body
   | none => body
 
@@ -1048,7 +1049,7 @@ def saysKind (type x : Term) : Term := ofKind (mkCIdent ``True) type #[x]
 
 /-- Mark `body`, which is what `p` means, if `p` does not say the type of every object. -/
 private def untyped (p : Syntax) (body : Term) : Term :=
-  let isUntyped (d : Syntax) := d.isOfKind dnpDescribed && d[1].getNumArgs == 0 && d[3].getNumArgs < 2
+  let isUntyped (d : Syntax) := d.isOfKind dnpDescribed && let phrase := ObjectPhrase.of d; phrase.noun?.isNone && !phrase.isTyped
   if isRanked p || (p.isOfKind dpProp && isRanked p[0]) || (p.find? isUntyped).isNone then body
   else term (mkNode ``untypedTerm #[body])
 
@@ -1058,7 +1059,7 @@ private def withSetsOf (p : Syntax) (read : TermElabM α) : TermElabM α := do
   let isSet (noun : Syntax) := (conceptsOf env noun).any fun c =>
     c.sense == .type && c.value.getLambdaBody.getAppFn.constName?.any (·.getString! == "Set")
   let phrases := (p.getArgs ++ p.getArgs.flatMap (·.getArgs)).filter (·.isOfKind dnpDescribed)
-  let names := phrases.flatMap fun d => if d[1].getArgs.any isSet then namesOf d else #[]
+  let names := phrases.flatMap fun d => if (ObjectPhrase.of d).noun?.any isSet then namesOf d else #[]
   if names.isEmpty then read else
     around (fun a => { a with sets := a.sets ++ names }) read
 
@@ -1067,14 +1068,14 @@ mutual
 /-- Take a noun phrase apart. `subjects?` are the objects it is said of, if they have names already. -/
 partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : TermElabM Described := do
   let env ← getEnv
-  let noun? := stx[1].getArgs[0]?
+  let phrase := ObjectPhrase.of stx
+  let noun? := phrase.noun?
   let named := (noun?.elim #[] (·.getArgs.filter (·.isOfKind dcNames))).flatMap listItems
   -- The words of the noun without the names inside it.
   let noun? := noun?.map fun n => n.setArgs (n.getArgs.filter (!·.isOfKind dcNames))
-  let relation? := stx[3].getArgs.back?
-  let isTyped := stx[3].getNumArgs == 2
+  let { relation?, isTyped, .. } := phrase
   let relationName? := if isTyped then none else relation?.bind (·.find? (·.isIdent))
-  let names := named ++ listItems stx[2] ++ relationName?.toArray
+  let names := named ++ phrase.names ++ relationName?.toArray
   -- "Let x be an integer y" gives two names to one object.
   -- Whether a word is a name is not known while another one is not known.
   if let some given := names? then if (stx.find? (·.isOfKind dcUnknown)).isNone then if let some other := names.find? fun x => !given.any (·.getId == x.getId) then
@@ -1088,8 +1089,6 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
       if isAboutOthers then #[term r] else names.map fun x => term (renameFirst r x)
     | some r, none => if isTyped then #[] else #[term r]
     | none, _ => #[]
-  let adjectives := (stx[0].getArgs ++ stx[4].getArgs).filter fun a =>
-    a.isOfKind dcAdjective || a.isOfKind dcUnknown
   let mut conditions := #[]
   -- `n ∈ ℤ` and `B ⊆ ℤ` say what kind of object this is, and the noun has to fit that: "Let B ⊆ ℤ be a nonempty set".
   let ofRelation? ← match relation? with
@@ -1128,7 +1127,7 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
       isOpenType := isOpen && ofSet?.isNone
     else if concepts.any (·.sense == .ofType) then structure? := some noun
     else conditions := names.map (says noun #[·])
-  for a in adjectives do
+  for a in phrase.adjectives do
     -- "x in A" is `x ∈ A`.
     if wordsOf a == "in" then if let #[x] := names then
       let member ← `($x:ident ∈ $(term (a.getArgs.find? (·.isOfKind dcSlot)).get![0]))
@@ -1138,11 +1137,11 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
     else conditions := conditions ++ names.map (says a #[·])
   if ofRelation?.isNone then conditions := conditions ++ related
   let own := conditions.size
-  if stx[5].getNumArgs > 0 then
-    let isPredicate := [dvAdjectives, dvNoun, dvHas, dvVerb, dvSatisfies].any stx[5][1].isOfKind
+  if let some condition := phrase.condition? then
+    let isPredicate := !(Predicate.of condition matches .other)
     conditions := conditions.push <| ←
       -- A name that is new in "such that a n < ε whenever n ≥ N" is any number.
-      if isPredicate then said stx[5][1] (names.map (⟨·.raw⟩)) else (asserted stx[5][1] ·) <$> propToTerm stx[5][1] true
+      if isPredicate then said condition (names.map (⟨·.raw⟩)) else (asserted condition ·) <$> propToTerm condition true
   return { names, type?, structure?, conditions, own, isOpenType }
 
 /-- The meaning of a node of the grammar. With `general`, names that are not known in "if P, then Q"
@@ -1162,7 +1161,7 @@ partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := wit
         return ← propToTerm (before.foldr (fun d rest => mkForEvery #[d] rest) (mkIfThen condition' claim)) general
     -- What comes after "f : A → B" or "A is a set" only makes sense with that. "x is an upper bound for S and x ≤ y" is one assumption.
     let env ← getEnv
-    let isNeeded (item : Syntax) : Bool := (saysWhatKind? item).any fun (_, phrase) => phrase[3].getNumArgs > 0 || (phrase.find? fun s =>
+    let isNeeded (item : Syntax) : Bool := (saysWhatKind? item).any fun (_, phrase) => (ObjectPhrase.of phrase).relation?.isSome || (phrase.find? fun s =>
       s.isOfKind objectInSlot || (s.isOfKind dcNoun && (conceptsOf env s).any (·.sense == .type))).isSome
     if condition.isOfKind dpAnd && (listItems condition).any isNeeded then
       -- What kind of objects these are comes first, wherever the sentence says it: "n < 1 and n is an integer" is about integers.
@@ -1404,10 +1403,8 @@ def mainPhrase (phrase : Syntax) : Syntax :=
   let phrase := if phrase.isOfKind `Distill.English.dnpDescription then phrase[0] else phrase
   if phrase.isOfKind choiceKind then phrase[0][0] else phrase
 
-/-- "ε > 0" and "natural number", from "Let ε > 0 be a natural number", as one phrase: "a natural number ε > 0". See `withKind` for several objects. -/
-def phraseWithKind (objects kind : Syntax) : Syntax :=
-  let objects := mainPhrase objects
-  ((mainPhrase kind).setArg 2 objects[2]).setArg 3 objects[3]
+/-- `withObjectsOf` the likeliest readings. See `withKind` for several objects. -/
+def phraseWithKind (objects kind : Syntax) : Syntax := withObjectsOf (mainPhrase objects) (mainPhrase kind)
 
 /-- "Let `objects` be `article` `kind`": one phrase for each of the objects. Each can say something of its own object already, as "m ∈ ℤ" does.
 - "Let m ∈ ℤ and n be an even integer" says of `n` alone that it is even. Without "an integer", nothing would say what `n` is.
@@ -1415,9 +1412,9 @@ def phraseWithKind (objects kind : Syntax) : Syntax :=
 def withKind [Monad m] [MonadError m] (objects : Array Syntax) (article kind : Syntax) : m (Array Syntax) := do
   for object in objects do
     let phrase := mainPhrase object
-    if phrase[0].getNumArgs + phrase[1].getNumArgs + phrase[4].getNumArgs + phrase[5].getNumArgs > 0 then
+    if !isInSymbols phrase || (ObjectPhrase.of phrase).condition?.isSome then
       throwErrorAt object "Say what '{shown object}' is in a sentence of its own"
-  let saysMore (object : Syntax) : Bool := (mainPhrase object)[3].getNumArgs > 0
+  let saysMore (object : Syntax) : Bool := (ObjectPhrase.of (mainPhrase object)).relation?.isSome
   let isAboutLast := article.getNumArgs > 0
   if let some silent := objects.pop.find? (!saysMore ·) then if isAboutLast then
     throwErrorAt silent "This does not say what '{shown silent}' is. Say it for each object, as in 'Let x ∈ ℤ and let y be …'"
@@ -1441,12 +1438,12 @@ def namesOfPair? (stx : Syntax) : Option (Array Ident) := match stx with
 /-- The objects of a phrase that only names one, as in `Let x.`, `Let x : T.` and `Let x ∈ A.` -/
 def plainIntro? (phrase : Syntax) : Option (Intro Syntax) := do
   let phrase := mainPhrase phrase
-  guard <| phrase[0].getNumArgs == 0 && phrase[1].getNumArgs == 0 && phrase[4].getNumArgs == 0 &&
-    phrase[5].getNumArgs == 0
-  match phrase[2].getArgs, phrase[3].getArgs with
-  | #[x], #[] => return .object x none
-  | #[x], #[_, type] => return .object x (some type)
-  | #[], #[fact] => do
+  let { names, relation?, isTyped, condition?, .. } := ObjectPhrase.of phrase
+  guard <| isInSymbols phrase && condition?.isNone
+  match names, relation? with
+  | #[x], none => return .object x none
+  | #[x], some type => if isTyped then return .object x (some type) else none
+  | #[], some fact => do
     guard <| fact.isOfKind ``«term_∈_» && (fact[0].isIdent || (namesOfPair? fact[0]).isSome)
     return .member fact
   | _, _ => none
@@ -1633,7 +1630,7 @@ partial def kindsClaimed (env : Environment) (p : Syntax) : Array Syntax :=
   let without (names : Array Name) (found : Array Syntax) := found.filter fun x => !names.contains x.getId
   -- That something is a subset is a fact like others. That it is an integer decides what all the rest is about.
   let isType (noun : Syntax) := noun.isOfKind dcNoun && (conceptsOf env noun).any fun c => c.sense == .type && !c.value.isLambda
-  if let some (names, phrase) := saysWhatKind? p then if phrase[1].getArgs.any isType || phrase[3].getNumArgs > 0 then names.map (·.raw) else #[]
+  if let some (names, phrase) := saysWhatKind? p then if (ObjectPhrase.of phrase).noun?.any isType || (ObjectPhrase.of phrase).relation?.isSome then names.map (·.raw) else #[]
   else match Claim.of p with
     | .formula formula => (memberOf? formula).toArray
     | claim => claim.parts.flatMap fun part =>
@@ -1710,8 +1707,8 @@ the objects. -/
 def factsAboutSome? (p : Syntax) : Option (Array Syntax × Array Name) := do
   let .thereIs .some described (some claim) := Claim.of (mainReading p) | none
   let objects ← described[0]?
-  guard <| (List.range 6).all fun i => i == 2 || objects[i].getNumArgs == 0
-  return (extractFactList claim, (listItems objects[2]).map (·.getId.eraseMacroScopes))
+  guard <| isOnlyNames objects
+  return (extractFactList claim, (ObjectPhrase.of objects).names.map (·.getId.eraseMacroScopes))
 
 /-- Whether a sentence is about sets without saying what they are sets of: "for every set A, …", or `inside` of it, as in "if for all sets A, …". Then it
 is not known yet, since what comes after "there is a set A" can say it: "such that n ∈ A". -/

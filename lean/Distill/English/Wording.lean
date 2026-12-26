@@ -197,8 +197,8 @@ def moveOfKind? (env : Environment) (kind : SyntaxNodeKind) : Option Name :=
 /-- The object and the facts of a phrase that says them in symbols: "x ∈ A such that P". -/
 private def plainObject? (phrase : Syntax) : Option (Array Syntax × Array Syntax) := do
   let phrase := mainPhrase phrase
-  let such := if phrase[5].getNumArgs == 0 then #[] else extractFactList phrase[5][1]
-  match ← plainIntro? (phrase.setArg 5 mkNullNode) with
+  let such := (ObjectPhrase.of phrase).condition?.elim #[] extractFactList
+  match ← plainIntro? (withoutCondition phrase) with
   | .object x none => return (#[x], such)
   | .member fact => return (#[fact[0]], #[fact] ++ such)
   | _ => none

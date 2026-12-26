@@ -208,10 +208,11 @@ where
       return `($(⟨part[0]⟩):ident = $(⟨part[2]⟩))
     guard (part.isOfKind ``lpObjects)
     let d ← part.find? (·.isOfKind dnpDescribed)
-    guard (d[0].getNumArgs + d[1].getNumArgs + d[2].getNumArgs + d[4].getNumArgs == 0 && d[3].getNumArgs == 1)
+    let { names := before, relation? := some fact, isTyped := false, condition? := none, .. } := ObjectPhrase.of d | none
+    guard (isInSymbols d && before.isEmpty)
     let names := namesInRelation d
     guard (!names.isEmpty && names.all (known.contains ·.getId))
-    return pure ⟨d[3][0]⟩
+    return pure ⟨fact⟩
   letEach (objects : Array Syntax) (article kind : Syntax) : CommandElabM (Array Syntax) :=
     return (← withKind objects article kind).map fun object => (mkNode ``dsLet #[mkAtom "Let ", object, mkAtom "."]).raw
   letPart (part : Syntax) : CommandElabM (Array Syntax) := do

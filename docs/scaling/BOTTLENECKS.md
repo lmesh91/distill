@@ -10,13 +10,15 @@ This is where wrong readings come from. Of eight blockers in the last review, se
 
 **What to do:** one type for what a sentence says, with its quantifiers, what they bind and what is supposed at each place, and one function that visits its parts. The parser can stay: first a view of its nodes as this type, and then one function after another uses the view instead of numbers. A kind that a function does not know is an error of the compiler then. This comes before more grammar.
 
-**Done so far (26 December):** `English/Nodes.lean` has the nodes and nothing else has their places: `Claim`, `Predicate` and `ObjectPhrase` say what a node is, and `Claim.parts` which objects each part is about and what is supposed there. The translation into Lean, what a statement supposes and claims, the names that are free or introduced, what a step or a reason is about, and what "it" stands for use them. That "A ⊆ B if A is a subset of a set B" was refused, and "If A is a subset of a set B, then A ⊆ B" was not, went away by itself. Left are the grammar, which makes the nodes, and `describe`.
+**Done so far (26 December):** `English/Nodes.lean` has the nodes and nothing else has their places: `Claim`, `Predicate` and `ObjectPhrase` say what a node is, and `Claim.parts` which objects each part is about and what is supposed there. The translation into Lean, what a statement supposes and claims, the names that are free or introduced, what a step or a reason is about, and what "it" stands for use them. That "A ⊆ B if A is a subset of a set B" was refused, and "If A is a subset of a set B, then A ⊆ B" was not, went away by itself. Noun phrases are read through `ObjectPhrase` everywhere. Only the grammar, which makes the nodes and puts them together, still knows their places.
 
 ## 2. Who has introduced a name is worked out again and again
 
 Lean binds names by itself, and chooses types for them. A mathematician does neither. So Distill reads a statement several times to find out what Lean has decided: with each kind of number, without the claim, without the inner objects. The answers go from one part to the other as 13 internal options (`distill.given`, `distill.saidNames`, `distill.claimedLetters`, …).
 
-**What to do:** with 1, a table of names before Lean reads anything: who introduces each one, where, as what, or that nobody does. The options go away, and Lean only gets statements in which everything is introduced.
+**Done (26 December):** `Core/Around.lean` is one record with what a formula is told about the place where it stands: the names that are given and introduced, the letters that are propositions, the sets around it, what a step in Lean has named, and whether it is in a proof. The statement fills it before Lean reads anything, a proof for each sentence, and everything that reads a formula asks there. Eight internal options, most of them lists of names glued together with spaces, are gone.
+
+**Left:** a statement is still read several times to find out which kinds of numbers Lean has taken by itself (`unsaidNumbers`). That is a question about Lean's types and not about names, and each reading takes some milliseconds. It is slow only for statements with many nested claims, and it is kept, since it is the check that nothing is taken for granted.
 
 ## 3. Numbers and sets beyond Lean's core
 
@@ -30,7 +32,7 @@ A document cannot use another one of the same person. The words and theorems of 
 
 ## 5. The page of the sandbox
 
-`src/routes/app/lean/+page.svelte` has 1,910 lines: the bar, menus, dialogs, three views, files, and the connection to Lean. The site and the desktop app both use it, so everything that is added for one can break the other. It should be taken apart when something is added next, along those lines.
+`src/lib/components/Sandbox.svelte` has 2,050 lines: the bar, menus, dialogs, three views, files, and the connection to Lean. The site and the desktop app both use it, so everything that is added for one can break the other. It should be taken apart when something is added next, along those lines.
 
 ## What is no bottleneck now
 

@@ -146,7 +146,7 @@ structure ObjectPhrase where
   condition? : Option Syntax
 
 def ObjectPhrase.of (described : Syntax) : ObjectPhrase where
-  adjectives := listItems described[0] ++ listItems described[4]
+  adjectives := (described[0].getArgs ++ described[4].getArgs).filter fun a => a.isOfKind dcAdjective || a.isOfKind dcUnknown
   noun? := described[1].getArgs[0]?
   names := listItems described[2]
   relation? := described[3].getArgs.back?
@@ -155,6 +155,15 @@ def ObjectPhrase.of (described : Syntax) : ObjectPhrase where
 
 /-- Whether the phrase says what kind of object this is, by a noun, a type or a relation. "For all n" does not. -/
 def ObjectPhrase.saysKind (phrase : ObjectPhrase) : Bool := phrase.noun?.isSome || phrase.relation?.isSome
+
+/-- "ε > 0" and "natural number", from "Let ε > 0 be a natural number", as one phrase: "a natural number ε > 0" -/
+def withObjectsOf (objects kind : Syntax) : Syntax := (kind.setArg 2 objects[2]).setArg 3 objects[3]
+
+/-- Whether nothing but names, a relation and "such that P" is there, as in "x ∈ A" and "f : A → B". -/
+def isInSymbols (described : Syntax) : Bool := described[0].getNumArgs + described[1].getNumArgs + described[4].getNumArgs == 0
+
+/-- Whether the names are all that is there: "x and y" -/
+def isOnlyNames (described : Syntax) : Bool := isInSymbols described && described[3].getNumArgs + described[5].getNumArgs == 0
 
 /-- The phrase without "such that P". -/
 def withoutCondition (described : Syntax) : Syntax := described.setArg 5 mkNullNode
