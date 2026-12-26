@@ -925,9 +925,9 @@ scoped syntax (name := dsLetEach) (priority := low)
 scoped syntax (name := dsLet) "Let " objectsParser distillPeriod : distill_stmt_line
 scoped syntax (name := dsSuppose)
   ("Suppose " <|> "Assume ") (&"that ")? distill_assumptions distillPeriod : distill_stmt_line
-/-- "Then P.", and "Prove that P." for an exercise. -/
+/-- "Then P.", and "Prove that P." or "Prove: P." for an exercise. -/
 scoped syntax (name := dsThen)
-  ("Then " <|> atomic((&"Prove " <|> &"Show " <|> &"Verify " <|> &"Check " <|> &"Deduce ") &"that ") <|>
+  ("Then " <|> atomic((&"Prove " <|> &"Show " <|> &"Verify " <|> &"Check " <|> &"Deduce ") (&"that " <|> ": ")) <|>
     atomic("We " (&"will ")? (&"prove " <|> &"show ") &"that ")) distill_prop distillPeriod : distill_stmt_line
 /-- "Then:", with the formula on a line of its own -/
 scoped syntax (name := dsThenBelow) atomic("Then " ":") distill_prop distillPeriod : distill_stmt_line

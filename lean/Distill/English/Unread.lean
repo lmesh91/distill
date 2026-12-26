@@ -117,7 +117,7 @@ def Unread.explain (u : Unread) : String := Id.run do
     | read, rest => s!"'{firstOf 5 rest}' cannot be read here, after '{lastOf 4 read}'"
   let rule? := advice.find? (·.1 u)
   let examples := s!"Sentences that can be read: {" | ".intercalate ((similarSentences (u.words.headD "")).map fun s => s!"`{s}`")}"
-  return s!"{place}. {match rule? with | some (_, say) => if ".\"".toList.contains say.back then s!"{say} " else s!"{say}. " | none => ""}{examples}"
+  return s!"{place}. {match rule? with | some (_, say) => if [".", ".\""].any (fun e => say.endsWith e) then s!"{say} " else s!"{say}. " | none => ""}{examples}"
 
 /-- Words that `import Distill.Course` brings. `Tests/Course.lean` compares them with what is there. -/
 def courseWords : List String := ["antisymmetric", "bijection", "bijective", "congruent", "disjoint", "empty", "even", "image", "injection", "nonempty",
@@ -142,6 +142,8 @@ private def saidToAuthor [Monad m] [MonadFileMap m] [MonadLiftT BaseIO m] (messa
   if let some x := (text.dropPrefix? "Unknown identifier `").bind (·.dropSuffix? "`") then return ← saysNothingOf x.toName place
   if isAboutUnknownKind text then
     return "it is not clear what kind of objects this is about. Introduce them in a sentence before, such as \"Let n be an integer.\" or \"Let X be a set.\""
+  if (text.splitOn "failed to synthesize instance").length > 1 then
+    return "this cannot be said about these objects, or nothing above says what kind of objects they are"
   return message
 
 /-- What Lean has said about a sentence, for its author. All that is said about a statement or a step in English goes through here. -/

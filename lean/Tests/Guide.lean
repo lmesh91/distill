@@ -38,7 +38,7 @@ run_cmd below "open Distill Distill.English" do
   for row in rows do
     let [_, no, yes, _] := (row.splitOn "|").map (·.trimAscii.toString) | throwError "no row: {row}"
     let errorsFor (sentence : String) : Proofs (List String) := do
-      let claim := if (sentence.splitOn "Then ").length > 1 then "" else " Then 1 = 1."
+      let claim := if ["Let ", "Suppose ", "Consider "].any (fun w => sentence.startsWith w) && (sentence.splitOn "If ").length == 1 then " Then 1 = 1." else ""
       let (_, messages) ← (← read).check s!"distill theorem t\n  {sentence}{claim}\nproof\n  Proof omitted.\n"
       messages.toList.filter (·.severity == .error) |>.mapM (·.toString)
     if (← errorsFor no).isEmpty then wrong := wrong.push s!"this is read: {no}"

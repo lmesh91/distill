@@ -61,6 +61,10 @@ def cases : List (String × String) := [
   ("  Let A be a set. Then A = ∅ if and only if for every element x of a set B, x ∉ A.", "'B' is introduced in the middle of this"),
   ("  Suppose that for every element x of a set A, x ∈ B. Then C ⊆ B.", "'A' is introduced in the middle of this"),
   ("  Let A be a set. It is not the case that for every element x of a set B, x ∈ A.", "'B' is introduced in the middle of this"),
+  ("  Prove or disprove: 1 = 1.", "does not ask"),
+  ("  For every element x of A we have x ∈ A.", "nothing above says what kind of objects they are"),
+  ("  For example, 1 = 1.", "'example' is not a kind of object"),
+  ("  For n, n = n.", "'n' is not a kind of object"),
   -- Nobody knows what some of this is about.
   ("  If f x = f y, then x = y.", "does not say what kind of objects these are"),
   ("  If for all x and y, x = y, then z = w.", "does not say what kind of objects these are"),
@@ -172,6 +176,20 @@ proof
   Suppose P. Let A and B be subsets of a set X. Let x ∈ A ∩ B. Then x ∈ A. Then x ∈ X.
 
 example : ∀ P : Prop, P → ∀ X A B : Set α, A ⊆ X → B ⊆ X → A ∩ B ⊆ X := @set_of_the_claim α
+
+distill theorem without all
+  For integers m and n, if m = n, then n = m.
+proof
+  Let m and n be integers. Suppose that m = n. Then n = m.
+
+example : ∀ m n : Int, m = n → n = m := without_all
+
+distill theorem all at the end
+  Prove: A ∩ B ⊆ A for all sets A and B.
+proof
+  Let x ∈ A ∩ B. Then x ∈ A.
+
+example : ∀ A B : Set α, A ∩ B ⊆ A := all_at_the_end
 
 -- `α` is the author's here, so `x` and `y` are elements of something else.
 distill theorem authors letter

@@ -1435,7 +1435,8 @@ def isAboutEveryOpenType (env : Environment) (p : Syntax) (inside : Bool := fals
   let isOpen (s : Syntax) := s.isOfKind dcNoun && (conceptsOf env s).any fun c => c.sense == .type && c.isOpen
   -- "If A is a subset of a set X, then …" is about every set, too.
   let saysKind (s : Syntax) := s.isOfKind dpIf && (if s[1].isOfKind dpAnd then listItems s[1] else #[s[1]]).any (saysWhatKind? · |>.isSome)
-  let introduced (s : Syntax) := if s.isOfKind dpForEvery || saysKind s then some s[1] else if inside && s.isOfKind dpExists then some s else none
+  let introduced (s : Syntax) := if s.isOfKind dpForEvery || saysKind s then some s[1]
+    else if s.isOfKind dpFor && !hasWord s[1] ["some"] then some s[2] else if inside && s.isOfKind dpExists then some s else none
   let isAbout (s : Syntax) := (introduced s).any fun s => (s.find? isOpen).isSome
   if inside then ((mainReading p).find? isAbout).isSome else isAbout (mainReading p)
 

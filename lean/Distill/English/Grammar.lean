@@ -1519,16 +1519,20 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
     let article? ← if isGiven then oneOf? for_.stop [["a"], ["an"], ["some"], ["any"]] else pure none
     let for_ := article?.elim for_ fun a => { a with stx := joined #[for_.stx, a.stx] }
     let some quantifier := (← quantifier? for_.stop) <|>
-      (if isGiven then some { stx := noWords, stop := for_.stop } else none) | return #[]
+      some { stx := noWords, stop := for_.stop } | return #[]
+    -- "For integers m and n, P" and "for x ∈ A, P" need no "all", if it is said what kind of objects these are.
+    let needsKind := !isGiven && quantifier.stx.getNumArgs == 0
     let start := { quantifier with stx := joined #[for_.stx, quantifier.stx] }
     flat <$> (← objects quantifier.stop #[] isGiven).mapM fun ds => do
       -- In "for all h: P", nobody says what `h` is, and `P` could be its type.
       let comma? ← pause? ds.stop
       let isSaid := comma?.any (·.stx.getAtomVal.trimAscii.toString == ",") || ds.stx.getArgs.back?.any fun d =>
         d.isOfKind dnpDescribed && (d[1].getNumArgs > 0 || d[3].getNumArgs > 0)
-      if comma?.isNone && (← wordAt ds.stop) != "there" then return #[]
       let start' := comma?.elim ds.stop (·.stop)
       let have? ← oneOf? start' [["we", "have", "that"], ["we", "have"], ["it", "holds", "that"]]
+      if comma?.isNone && have?.isNone && (← wordAt ds.stop) != "there" then return #[]
+      let saysKind (d : Syntax) := !d.isOfKind dnpDescribed || d[1].getNumArgs > 0 || (d[3].find? (· matches .atom _ "∈")).isSome
+      if needsKind && !(comma?.isSome && ds.stx.getArgs.all saysKind) then return #[]
       let words := comma?.toArray.map (·.stx) ++ have?.toArray.map (·.stx)
       let claims := (← proposition (have?.elim start' (·.stop))).filter fun b => isSaid || comma?.isNone || !(b.stx.isOfKind dpTerm && b.stx[0].isIdent)
       return claims.map fun b => { b with

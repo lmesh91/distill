@@ -74,13 +74,13 @@ proof
 
 Distill reads many ways to say something, but not all of English. Some it leaves out on purpose, because they can be read in two ways. It then says how far it came. These come up most:
 
-| Not read                                   | Write                                    |
-| ------------------------------------------ | ---------------------------------------- |
-| Prove that n = n for every integer n.      | Then n = n for every integer n.          |
-| Let n be an integer, which is even.        | Let n be an even integer.                |
-| Consider integers a and b with a < b.      | Let a and b be integers with a < b.      |
-| Let a and b be integers where a < b.       | Let a and b be integers such that a < b. |
-| Suppose that A is not a subset of a set X. | Let X be a set. Suppose that A ⊈ X.      |
+| Not read                                   | Write                                                |
+| ------------------------------------------ | ---------------------------------------------------- |
+| Let n be even. If n > 0, so is n^2.        | Let n be even. If n > 0, then n^2 > 0.               |
+| Let n be an integer, which is even.        | Let n be an even integer.                            |
+| Consider integers a and b with a < b.      | Let a and b be integers with a < b.                  |
+| There exists n > 0, n ∈ ℤ.                 | There exists n ∈ ℤ such that n > 0.                  |
+| Suppose that A is not a subset of a set X. | Let X be a set. Suppose that A is not a subset of X. |
 
 Signs: type `\in` or `\subseteq` and a space for ∈ and ⊆. A proof in LaTeX can be pasted, and its signs are changed on the way.
 

@@ -95,6 +95,13 @@ run_cmd do
     "example : ∀ (X Y : Type) (_ : X → Y) (A B : Set X) {x : X}, x ∈ A → x ∈ A ∪ B := @t"
   isTrue "distill theorem t\n  Let X be a set.\n  Let f be a function from X to X.\n  Then for all x ∈ X, there exists y ∈ X such that f(x) = y."
     "example : ∀ (X : Type) (f : X → X) (x : X), ∃ y, f x = y := @t"
+  -- What a sentence is the first to mention is a set of the same things as the ones before.
+  isTrue "distill theorem t\n  Let X be a set.\n  Suppose that A ⊆ X.\n  Then A ∩ X = A."
+    "example : ∀ (X A : Set Nat), A ⊆ X → A ∩ X = A := @t Nat"
+  isTrue "distill theorem t\n  Let X be a set.\n  Then A ∩ X ⊆ X."
+    "example : ∀ (X A : Set Nat), A ∩ X ⊆ X := @t Nat"
+  isTrue "distill theorem t\n  Let X be a set.\n  Suppose that A is not a subset of X.\n  Then A ≠ X."
+    "example : ∀ (X A : Set Nat), ¬ A ⊆ X → A ≠ X := @t Nat"
   -- Nothing here goes from one set to another.
   isTrue "distill theorem t\n  Let A, B and C be sets.\n  Suppose that A ⊆ B and B ⊆ C.\n  Then A ⊆ C."
     "example : ∀ (A B C : Set Nat), A ⊆ B → B ⊆ C → A ⊆ C := @t Nat"
