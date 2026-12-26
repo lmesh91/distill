@@ -838,9 +838,10 @@ test('files on a drive that hangs hold up neither the drafts nor the end of the 
 	await openFile(first.app, first.page, healthy);
 	const child = first.app.process();
 	const ended = new Promise((resolve) => child.once('exit', resolve));
-	await first.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+	// On a Mac, an app goes on without a window until somebody quits it.
+	await first.app.evaluate(({ app }) => app.quit());
 	const isEnded = await Promise.race([ended.then(() => true), setTimeout(20_000, false)]);
-	assert.ok(isEnded, 'The app goes on without a window');
+	assert.ok(isEnded, 'The app does not end');
 });
 
 test('an example of the guide is a document of its own, and is verified', async (t) => {
