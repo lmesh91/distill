@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, open, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, rm, symlink, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import type { DeskState } from '../../src/lib/platform/platform.ts';
-import { realDisk, type Disk } from './disk.ts';
+import { NoAnswer, realDisk, type Disk } from './disk.ts';
 import { createDocuments } from './documents.ts';
 import { createDrafts } from './drafts.ts';
 
@@ -172,7 +172,7 @@ test('a file that does not answer holds up nothing else', async () => {
 	assert.equal(app.state()?.label, 'File not reachable');
 	assert.ok(app.kinds().includes('unreachable'));
 	const saved = await app.documents.save(id, undefined, false);
-	assert.ok(saved && 'problem' in saved && /does not answer/.test(saved.problem));
+	assert.ok(saved && 'problem' in saved && /did not answer/.test(saved.problem));
 	// When it answers again, everything is as before.
 	hangs = false;
 	answer.resolve();
@@ -272,4 +272,119 @@ test('the only whole copy of a text stays while nobody can read it', async () =>
 		const now = JSON.parse(await readFile(memory, 'utf8'));
 		assert.equal(now.documents[0][1].next?.copy, copy);
 	}
+});
+
+/** What an app has open, after `path` was opened there. */
+async function opened(folder: string, path: string, disk: Disk = realDisk) {
+	const app = await start(folder, path, disk);
+	const opening = await app.documents.open();
+	assert.ok(opening && 'id' in opening);
+	return { app, id: opening.id, source: opening.source };
+}
+
+const hasLinks = process.platform !== 'win32';
+
+test('a link that leads somewhere else now is another file', { skip: !hasLinks }, async () => {
+	for (const isRestarted of [false, true]) {
+		const folder = await mkdtemp(join(tmpdir(), 'distill-'));
+		const [week1, week2, link] = ['week1', 'week2', 'current'].map((n) =>
+			join(folder, `${n}.lean`)
+		);
+		await writeFile(week1, 'homework\n');
+		await symlink(week1, link);
+		const first = await opened(folder, link);
+		// By its other name, it is the same document.
+		const chosen = await first.app.documents.openAt(week1);
+		assert.ok(chosen && 'id' in chosen && chosen.id === first.id);
+		await first.app.end();
+
+		await writeFile(week2, 'homework\n');
+		await rm(link);
+		await symlink(week2, link);
+		const app = isRestarted ? await start(folder, week1) : first.app;
+		const opening = await app.documents.openAt(week1);
+		assert.ok(opening && 'id' in opening);
+		assert.notEqual(opening.id, first.id);
+		assert.deepEqual(await app.documents.save(opening.id, 'for week 1\n', false), {
+			name: 'week1.lean'
+		});
+		assert.equal(await readFile(week1, 'utf8'), 'for week 1\n');
+		assert.equal(await readFile(week2, 'utf8'), 'homework\n');
+		await app.end();
+	}
+});
+
+test(
+	'a record without real paths, and a drive that was slow once',
+	{ skip: !hasLinks },
+	async () => {
+		const folder = await mkdtemp(join(tmpdir(), 'distill-'));
+		const [file, link] = [join(folder, 'a.lean'), join(folder, 'b.lean')];
+		await writeFile(file, 'old text\n');
+		await symlink(file, link);
+		const first = await opened(folder, link, {
+			...realDisk,
+			real: () => new Promise<string>(() => {})
+		});
+		first.app.write(first.id, work);
+		await first.app.end();
+		assert.doesNotMatch(await readFile(join(folder, 'documents.json'), 'utf8'), /"real"/);
+		const second = await opened(folder, file);
+		assert.equal(second.source, work);
+		await second.app.end();
+	}
+);
+
+test('a save that hangs holds up no other file, and is said', async () => {
+	const folder = await mkdtemp(join(tmpdir(), 'distill-'));
+	const [slow, healthy] = [join(folder, 'slow.lean'), join(folder, 'healthy.lean')];
+	await writeFile(slow, 'x\n');
+	await writeFile(healthy, 'y\n');
+	const held = Promise.withResolvers<void>();
+	const begun = Promise.withResolvers<void>();
+	const { app, id } = await opened(folder, slow, {
+		...realDisk,
+		write: async (path, ...rest) => {
+			begun.resolve();
+			if (path === slow) await held.promise;
+			return realDisk.write(path, ...rest);
+		}
+	});
+	const saved = app.documents.save(id, 'mine\n', false);
+	await begun.promise;
+	assert.ok(!app.kinds().includes('saving'));
+	await new Promise((resolve) => setTimeout(resolve, 5200));
+	assert.ok(app.kinds().includes('saving'));
+	const other = await app.documents.openAt(healthy);
+	assert.ok(other && 'source' in other && other.source === 'y\n');
+	held.resolve();
+	assert.deepEqual(await saved, { name: 'slow.lean' });
+	assert.equal(await readFile(slow, 'utf8'), 'mine\n');
+	assert.equal(app.documents.stateOf(id)?.label, 'Saved');
+	await app.end();
+});
+
+test('if nobody says whether it was saved, the copy next to the file is cleared away later', async () => {
+	const folder = await mkdtemp(join(tmpdir(), 'distill-'));
+	const file = join(folder, 'a.lean');
+	await writeFile(file, 'x\n');
+	let isBroken = true;
+	const { app, id } = await opened(folder, file, {
+		...realDisk,
+		write: async (path, text, isInPlaceFine, copy) => {
+			if (path !== file || !isBroken) return realDisk.write(path, text, isInPlaceFine, copy);
+			await writeFile(copy!, text);
+			throw new NoAnswer('The helper has ended');
+		}
+	});
+	const saved = await app.documents.save(id, 'mine\n', false);
+	assert.ok(saved && 'problem' in saved);
+	isBroken = false;
+	assert.deepEqual(await app.documents.save(id, 'mine\n', false), { name: 'a.lean' });
+	await app.end();
+	assert.deepEqual(
+		(await readdir(folder)).filter((name) => name.endsWith('.new')),
+		[]
+	);
+	assert.equal(await readFile(file, 'utf8'), 'mine\n');
 });

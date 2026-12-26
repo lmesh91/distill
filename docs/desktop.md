@@ -74,7 +74,7 @@ A component sees this as a `Desk` (`src/lib/platform/platform.ts`). The site has
 
 ### Files that hang
 
-A drive of another computer can hang for minutes, and whoever has asked it hangs, too: Node has four places for such questions, and a process that waits for one cannot even end. So the author's files are read and written by a process of their own, `desktop/shell/helper.ts`, which `files.ts` speaks to. If three of its questions have had no answer for two seconds, it is left alone, and another one is started. Drafts and `documents.json` are the app's own files, and stay in the main process, so nothing that the author's drives do can hold them up.
+A drive of another computer can hang for minutes, and whoever has asked it hangs, too: Node has four places for such questions, and a process that waits for one cannot even end. So the author's files are read and written by a process of their own, `desktop/shell/helper.ts`, which `files.ts` speaks to. If three of its questions have had no answer for two seconds, it is left alone, and another one is started. Drafts and `documents.json` are the app's own files, and stay in the main process, so nothing that the author's drives do can hold them up. A save is not waited for by anything else either: only what comes before and after it has its turn with the other work on files, and after five seconds the author hears that it is not done.
 
 ### What it does
 

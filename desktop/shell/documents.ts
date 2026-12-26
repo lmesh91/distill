@@ -116,7 +116,7 @@ function put<V>(
 function problemOf(name: string, error: unknown): Problem {
 	if (error instanceof NoAnswer)
 		return {
-			problem: `${name} is on a drive that does not answer, so it could not be saved. Your text is kept as a draft. Choose “Save as…” in the File menu to put it somewhere else.`
+			problem: `${name} could not be saved, because its drive did not answer. Your text is kept as a draft. Save it again, or choose “Save as…” in the File menu to put it somewhere else.`
 		};
 	const code = codeOf(error) ?? codeOf((error as Error).cause);
 	const reason =
@@ -147,6 +147,17 @@ export function createDocuments(
 ) {
 	/** For the files of the author. What Distill writes for itself is in its own folder, which answers. */
 	const disk = patient(files, patience);
+	/** For a file that the person has just chosen, and waits for */
+	const chosen = patient(files, 4 * patience);
+	/** Where a path leads to, if that can be found out now. */
+	const realOf = (path: string) => disk.real(path).catch(() => undefined);
+	/** What is just being written, by the document or the file. Nobody else touches these until that is done. */
+	const writing = new Map<
+		string | symbol,
+		{ path: string; isSlow: boolean; end: Promise<unknown> }
+	>();
+	const isBeingWritten = (path: string | undefined) =>
+		[...writing.values()].some((each) => each.path === path);
 	let documents = new Map<string, Known>();
 	/** What was in files whose programs could run anyway, so asking again would protect nothing. */
 	let trusted = new Map<string, true>();
@@ -287,6 +298,7 @@ export function createDocuments(
 				isKnown: text.wasSame === true,
 				isEdited: digest(writtenAs(text)) !== document.file?.content
 			},
+			writing.get(id)?.isSlow && { kind: 'saving', isKept: drafts.textOf(id) === text.text },
 			isFileMissing(document) && { kind: 'missing' },
 			isFileUnreachable(document) && { kind: 'unreachable', isKept: isSafe(document) },
 			isBehind && document.file !== undefined && { kind: 'record' },
@@ -362,11 +374,14 @@ export function createDocuments(
 	// ── Files ──
 
 	/** What is in a file now. */
-	async function read(path: string): Promise<(Read & { size: number }) | Problem | 'missing'> {
+	async function read(
+		path: string,
+		from: Disk = disk
+	): Promise<(Read & { size: number }) | Problem | 'missing'> {
 		const name = basename(path);
 		let data: Buffer;
 		try {
-			data = await disk.read(path);
+			data = await from.read(path);
 		} catch (error) {
 			if (isMissing(error)) return 'missing';
 			if (error instanceof NoAnswer)
@@ -388,7 +403,7 @@ export function createDocuments(
 	/** If something was about to be written, find out whether it was, and clear away what is left of it. */
 	async function settle(id: string): Promise<Known | undefined> {
 		const known = documents.get(id);
-		if (!known?.next) return known;
+		if (!known?.next || writing.has(id)) return known;
 		const { next } = known;
 		const contentOf = (path: string) =>
 			disk.read(path).then(digest, (error) => {
@@ -405,15 +420,12 @@ export function createDocuments(
 			return known;
 		}
 		const isWritten = found === next.content;
-		if (next.copy !== undefined) {
-			const text = drafts.all().find((draft) => draft.id === id);
-			// The copy can be the only place where the whole new text is.
-			const isNeeded =
-				!isWritten &&
-				copied === next.content &&
-				!(text && digest(writtenAs(text)) === next.content);
-			if (!isNeeded) await disk.remove(next.copy).catch(console.error);
-		}
+		const text = drafts.all().find((draft) => draft.id === id);
+		// The copy can be the only place where the whole new text is. It stays until the document is saved.
+		const isNeeded =
+			!isWritten && copied === next.content && !(text && digest(writtenAs(text)) === next.content);
+		if (isNeeded) return known;
+		if (next.copy !== undefined) await disk.remove(next.copy).catch(console.error);
 		// Something can have been pasted into it since.
 		const now: Known = { ...(documents.get(id) ?? known), next: undefined };
 		if (isWritten) Object.assign(now, { path: next.path, content: next.content });
@@ -426,7 +438,8 @@ export function createDocuments(
 	async function lookAt(id: string) {
 		const known = await settle(id);
 		const text = texts.get(id);
-		if (!text || known?.path === undefined) return;
+		// What is in there now can be the new text already, and that is nobody else's change.
+		if (!text || known?.path === undefined || isBeingWritten(known.path)) return;
 		const found = await read(known.path);
 		text.now = typeof found === 'object' && 'problem' in found ? 'unreachable' : found;
 		if (typeof text.now !== 'object') return;
@@ -464,7 +477,9 @@ export function createDocuments(
 		isAsItIs: boolean,
 		isWanted = () => true
 	): Promise<Opening | Problem | undefined> {
-		const found = await read(path);
+		// What is read now could be the old text or the new one.
+		if (isBeingWritten(path)) return { problem: `${basename(path)} is still being saved.` };
+		const found = await read(path, chosen);
 		if (found === 'missing') return { problem: `${basename(path)} could not be read.` };
 		if ('problem' in found) return found;
 		const { content, source, form, size } = found;
@@ -474,13 +489,18 @@ export function createDocuments(
 
 		/** The documents that have come from this file before, the newest first. */
 		const same: string[] = [];
-		const real = await disk.real(path);
-		for (const [id, known] of [...documents]) {
-			const now = known.next ? await settle(id) : known;
-			// Only what is known is compared. To ask for each of them would take long if they are on a drive that hangs.
-			if (now?.path !== undefined && (now.path === path || (now.real ?? now.path) === real))
-				same.unshift(id);
-		}
+		const real = await realOf(path);
+		const candidates = await Promise.all(
+			[...documents].map(async ([id, before]) => {
+				const known = before.next ? await settle(id) : before;
+				if (known?.path === undefined || known.path === path) return known && known.path && id;
+				// Another name of the same file. Only those are asked for that may be one, since a drive can hang. What was so once can have
+				// changed: a link that leads somewhere else now is another file.
+				const mayBe = known.real === undefined || known.real === real;
+				return mayBe && real !== undefined && (await realOf(known.path)) === real ? id : undefined;
+			})
+		);
+		for (const id of candidates) if (id) same.unshift(id);
 		if (!isWanted()) return undefined;
 		const isAsItWas = (id: string) =>
 			digest(writtenAs(texts.get(id)!)) === documents.get(id)?.content;
@@ -536,8 +556,20 @@ export function createDocuments(
 		return show(id, text);
 	}
 
+	/** `openPath`, after a save of this file. One that hangs is not waited for. */
+	async function openAfterSaving(path: string | undefined, isAsItIs: boolean) {
+		if (path === undefined) return undefined;
+		const ends = [...writing.values()].filter((each) => each.path === path).map(({ end }) => end);
+		const enough = new Promise((resolve) => setTimeout(resolve, patience).unref());
+		if (ends.length > 0) await Promise.race([Promise.all(ends), enough]);
+		return inTurn(() => openPath(path, isAsItIs));
+	}
+
 	type Outcome = { written: string } | { found: string } | 'risk' | Problem;
-	/** Write to `path`, if there is what the author knows of, or `agreed`. */
+	/**
+	 * Write to `path`, if there is what the author knows of, or `agreed`. A drive can take long or hang, so the turn of others only waits for what comes
+	 * before and after.
+	 */
 	async function write(
 		id: string | undefined,
 		path: string,
@@ -547,46 +579,80 @@ export function createDocuments(
 	): Promise<Outcome> {
 		const name = basename(path);
 		const content = digest(text);
-		const real = await disk.real(path);
-		const copy = copyFor(real);
+		const key = id ?? Symbol(name);
+		const done = Promise.withResolvers<void>();
+		let slow: NodeJS.Timeout | undefined;
+		let real: string | undefined;
+		let copy = '';
+		/** From a save that nobody has heard the end of */
+		let older: string | undefined;
 		try {
-			const found = await disk.read(path).then(digest, (error) => {
-				if (isMissing(error)) return undefined;
-				throw error;
+			const found = await inTurn(async () => {
+				real = await realOf(path);
+				copy = copyFor(real ?? path);
+				const found = await disk.read(path).then(digest, (error) => {
+					if (isMissing(error)) return undefined;
+					throw error;
+				});
+				const isExpected = [undefined, expected, agreed, content].includes(found);
+				if (expected !== undefined && !isExpected) return found;
+				// Written down before, in case that Distill ends in between.
+				if (id !== undefined) {
+					older = documents.get(id)?.next?.copy;
+					const next = { path, content, copy };
+					const known: Known = { origin: 'file', ...documents.get(id), next };
+					if (known.path !== undefined && known.path !== path) moved.add(id);
+					put(documents, id, known, isInUse);
+					await remember();
+				}
+				const state = { path, isSlow: false, end: done.promise };
+				writing.set(key, state);
+				slow = setTimeout(() => {
+					state.isSlow = true;
+					say();
+				}, 5000).unref();
+				return undefined;
 			});
-			const isExpected = [undefined, expected, agreed, content].includes(found);
-			if (expected !== undefined && !isExpected) return { found: found! };
-			// Written down before, in case that Distill ends in between.
-			if (id !== undefined) {
-				const next = { path, content, copy };
-				const known: Known = { origin: 'file', ...documents.get(id), next };
-				if (known.path !== undefined && known.path !== path) moved.add(id);
-				put(documents, id, known, isInUse);
-				await remember();
-			}
+			if (found !== undefined) return { found };
 			await disk.write(path, text, false, copy).catch((error) => {
 				if (!(error instanceof CannotReplace) || !risked.has(path)) throw error;
 				return disk.write(path, text, true);
 			});
-			put(written, path, content);
-			const { source } = readText(text);
-			if (id !== undefined) {
-				const { origin = 'file' } = documents.get(id) ?? {};
-				put(documents, id, { origin, path, real, content, isMine: true }, isInUse);
-			}
-			for (const [other, { path: place }] of documents)
-				if (place === path && texts.has(other))
-					// It is no other program that has changed the file of those.
-					Object.assign(texts.get(other)!, { now: { content, source }, wasSame: other === id });
-			say();
-			return { written: content };
+			if (older !== undefined) await disk.remove(older).catch(console.error);
+			return await inTurn(async () => {
+				writing.delete(key);
+				put(written, path, content);
+				const { source } = readText(text);
+				if (id !== undefined) {
+					const { origin = 'file' } = documents.get(id) ?? {};
+					put(documents, id, { origin, path, real, content, isMine: true }, isInUse);
+				}
+				for (const [other, { path: place }] of documents)
+					if (place === path && texts.has(other))
+						// It is no other program that has changed the file of those.
+						Object.assign(texts.get(other)!, {
+							now: { content, source },
+							wasSame: other === id
+						});
+				say();
+				return { written: content };
+			});
 		} catch (error) {
-			if (id !== undefined) {
-				moved.delete(id);
-				put(documents, id, { origin: 'file', ...documents.get(id), next: undefined }, isInUse);
-				await remember();
-			}
-			return error instanceof CannotReplace ? 'risk' : problemOf(name, error);
+			return await inTurn(async () => {
+				writing.delete(key);
+				// If nobody answered, nobody knows what is in the file and next to it. `settle` finds out later.
+				if (id !== undefined && !(error instanceof NoAnswer)) {
+					moved.delete(id);
+					put(documents, id, { origin: 'file', ...documents.get(id), next: undefined }, isInUse);
+					await remember();
+				}
+				return error instanceof CannotReplace ? 'risk' : problemOf(name, error);
+			});
+		} finally {
+			clearTimeout(slow);
+			writing.delete(key);
+			done.resolve();
+			say();
 		}
 	}
 
@@ -599,7 +665,7 @@ export function createDocuments(
 	): Promise<string | Problem | undefined> {
 		let agreed: string | undefined;
 		for (;;) {
-			const outcome = await inTurn(() => write(id, path, text, expected, agreed));
+			const outcome = await write(id, path, text, expected, agreed);
 			if (outcome === 'risk') {
 				if (!(await ask.mayRisk(basename(path)))) return undefined;
 				risked.add(path);
@@ -652,7 +718,11 @@ export function createDocuments(
 	return {
 		ready,
 		/** Ends when nothing is being read or written. It waits for no dialog. */
-		settle: () => inTurn(async () => {}),
+		async settle() {
+			await inTurn(async () => {});
+			while (writing.size > 0) await Promise.all([...writing.values()].map(({ end }) => end));
+			await inTurn(async () => {});
+		},
 
 		/** Ends when nothing is left that the person has asked for. This waits for the dialogs, too. */
 		requestsAreDone: () => Promise.all(requests),
@@ -836,19 +906,14 @@ export function createDocuments(
 		// ── Files ──
 
 		async open(): Promise<Opening | Problem | undefined> {
-			const path = await ask.whichFile();
-			return path === undefined ? undefined : inTurn(() => openPath(path, false));
+			return openAfterSaving(await ask.whichFile(), false);
 		},
 
 		/** What is at a path that the person has dropped on the window. */
-		openAt: (path: string) => inTurn(() => openPath(path, false)),
+		openAt: (path: string) => openAfterSaving(path, false),
 
 		/** What is in the file of a document now, whatever the author has made of it. */
-		openFileOf: (id: string) =>
-			inTurn(async () => {
-				const path = documents.get(id)?.path;
-				return path === undefined ? undefined : openPath(path, true);
-			}),
+		openFileOf: (id: string) => openAfterSaving(documents.get(id)?.path, true),
 
 		/** Save a document as it is now, with `source` if the page has a newer text for it. */
 		save(

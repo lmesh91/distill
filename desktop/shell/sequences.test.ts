@@ -243,6 +243,8 @@ async function play(seed: number, steps: number) {
 	/** Whatever was begun is done. Nobody has asked the app to look at anything. */
 	async function rest() {
 		for (let i = 0; i < 3; i++) {
+			// A save that waits for the one before it has not begun to write yet.
+			if (!world.held) await app.documents.requestsAreDone();
 			await app.documents.settle();
 			await app.drafts.settle();
 		}

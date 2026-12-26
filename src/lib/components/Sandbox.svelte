@@ -692,6 +692,11 @@ open Distill Distill.English
 		report = reportAbout(hybridSource, leanDiagnostics, cursorPos.line, toolbarStatus);
 	}
 
+	function closeReport() {
+		report = null;
+		if (desk.openGiven) void openGiven();
+	}
+
 	/**
 	 * An example of the guide. It is a document of its own, so it does not depend on what the author has imported or has not finished. Theirs stays
 	 * a draft, and undo goes back to it.
@@ -813,6 +818,11 @@ open Distill Distill.English
 				return {
 					text: `${fileName} is not where it was. It was moved or deleted. “Save” puts it back there.`,
 					action: { label: 'Save as…', run: saveElsewhere },
+					close
+				};
+			case 'saving':
+				return {
+					text: `${fileName} is still being saved. Its drive is slow, or does not answer.${notice.isKept ? ' Your text is kept as a draft.' : ''}`,
 					close
 				};
 			case 'unreachable':
@@ -941,8 +951,8 @@ open Distill Distill.English
 		// The system may have asked for a file before the page could hear it.
 		if (desk.openGiven) void openGiven();
 		return platform.onCommand?.((command) => {
-			// While a report is open, it is about the document behind it, which stays as it is.
-			if (!report) commands[command]();
+			// While a report is open, the document behind it stays as it is. A file from the system waits until then.
+			if (!report || ['save', 'save-as', 'export'].includes(command)) commands[command]();
 		});
 	});
 	/** Move the menu to the left, and let it scroll, as far as the window is too small for it. */
@@ -1387,7 +1397,7 @@ open Distill Distill.English
 	{/if}
 
 	{#if report}
-		<ReportDialog {report} onclose={() => (report = null)} />
+		<ReportDialog {report} onclose={closeReport} />
 	{/if}
 
 	<div class="workspace-shell" bind:clientWidth={workspaceWidth}>

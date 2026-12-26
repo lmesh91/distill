@@ -87,6 +87,6 @@ export function patient(disk: Disk, patience: number): Disk {
 	return {
 		...disk,
 		read: (path) => within(path, () => disk.read(path)),
-		real: (path) => within(path, () => disk.real(path)).catch(() => path)
+		real: (path) => within(path, () => disk.real(path))
 	};
 }
