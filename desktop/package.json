@@ -4,6 +4,7 @@
 	"version": "0.1.0",
 	"description": "Write proofs in English and Lean",
 	"private": true,
+	"license": "Apache-2.0",
 	"homepage": "https://github.com/lmesh91/distill",
 	"repository": "github:lmesh91/distill",
 	"desktopName": "distill.desktop",

@@ -19,6 +19,7 @@
 	const form = $derived(formFor(now, version));
 
 	onMount(() => dialog?.showModal());
+	const isChanged = () => (copied = '');
 
 	async function copy() {
 		try {
@@ -40,17 +41,17 @@
 	</p>
 	<label>
 		What happened?
-		<select bind:value={kind}>
+		<select bind:value={kind} onchange={isChanged}>
 			{#each KINDS as choice (choice)}<option>{choice}</option>{/each}
 		</select>
 	</label>
 	<label>
 		What you wrote
-		<textarea bind:value={text} rows="8" spellcheck="false"></textarea>
+		<textarea bind:value={text} oninput={isChanged} rows="8" spellcheck="false"></textarea>
 	</label>
 	<label>
 		What Distill said, and what you expected
-		<textarea bind:value={said} rows="3"></textarea>
+		<textarea bind:value={said} oninput={isChanged} rows="3"></textarea>
 	</label>
 	<div class="actions">
 		<button type="button" onclick={() => dialog?.close()}>Cancel</button>
@@ -122,6 +123,12 @@
 		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: 10px;
+		/* In a small window, the buttons stay in view. */
+		position: sticky;
+		bottom: -20px;
+		margin: 0 -24px -20px;
+		padding: 10px 24px 20px;
+		background: var(--color-surface);
 	}
 	.actions button,
 	.actions a {

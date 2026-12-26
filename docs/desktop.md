@@ -72,6 +72,10 @@ If something about documents has to change, it changes there, and not in a compo
 
 A component sees this as a `Desk` (`src/lib/platform/platform.ts`). The site has another one, `src/lib/platform/tabDesk.ts`, since a browser has several tabs with the same drafts, and no files. `tabDesk.test.ts` plays random sequences with two tabs and one storage. When the page speaks to its desk is in `src/lib/platform/showing.ts`, for both.
 
+### Files that hang
+
+A drive of another computer can hang for minutes, and whoever has asked it hangs, too: Node has four places for such questions, and a process that waits for one cannot even end. So the author's files are read and written by a process of their own, `desktop/shell/helper.ts`, which `files.ts` speaks to. If three of its questions have had no answer for two seconds, it is left alone, and another one is started. Drafts and `documents.json` are the app's own files, and stay in the main process, so nothing that the author's drives do can hold them up.
+
 ### What it does
 
 - **Opening a file again**, from the menu, by dropping it on the window or by another name of it, gives the same document. If the author has changes that are not in the file, they see those, and the file is one click away. If the file has changed as well, the file opens, and the changes are one click away.

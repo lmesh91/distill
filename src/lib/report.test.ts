@@ -25,7 +25,12 @@ const problem = (line: number, message: string, severity = 1) => ({
 });
 
 test('a report has the theorem that it is about, and nothing else of the document', () => {
-	const { text, said, kind } = reportAbout(SOURCE, [problem(11, "'evn' is not known here")], 0);
+	const { text, said, kind } = reportAbout(
+		SOURCE,
+		[problem(11, "'evn' is not known here")],
+		0,
+		'Needs fix'
+	);
 	assert.match(text, /^distill theorem second/);
 	assert.doesNotMatch(text, /first|My name/);
 	assert.equal(said, "'evn' is not known here");
@@ -33,22 +38,51 @@ test('a report has the theorem that it is about, and nothing else of the documen
 });
 
 test('without a problem, it is about the theorem at the cursor', () => {
-	const report = reportAbout(SOURCE, [], 7);
+	const report = reportAbout(SOURCE, [], 7, 'Verified');
 	assert.match(report.text, /^distill theorem first/);
 	assert.doesNotMatch(report.text, /second|Homework/);
 	assert.equal(report.kind, 'Something wrong is accepted');
 });
 
 test('above every theorem, it is about the first one, and without one it is empty', () => {
-	assert.match(reportAbout(SOURCE, [], 0).text, /^distill theorem first/);
-	assert.equal(reportAbout('import Distill\n\n-- My name\n', [], 2).text, '');
+	assert.match(reportAbout(SOURCE, [], 0, 'Verified').text, /^distill theorem first/);
+	assert.equal(reportAbout('import Distill\n\n-- My name\n', [], 2, 'Verified').text, '');
+});
+
+test('what Lean has not checked is not said to be verified', () => {
+	const report = reportAbout(SOURCE, [], 0, 'Connecting…');
+	assert.equal(report.said, 'Connecting…');
+	assert.notEqual(report.kind, 'Something wrong is accepted');
+	// What a program prints is no problem.
+	assert.equal(reportAbout(SOURCE, [problem(5, '42', 3)], 0, 'Verified').said, 'Verified');
+});
+
+test('a report has all of a theorem, and only that', () => {
+	const cases: [source: string, line: number, wanted: string][] = [
+		['@[simp]\ntheorem a : 1 = 1 := rfl\n', 0, '@[simp]\ntheorem a : 1 = 1 := rfl'],
+		['@[simp]\ntheorem a : 1 = 1 := rfl\n', 1, '@[simp]\ntheorem a : 1 = 1 := rfl'],
+		['theorem a : 1 = 1 := rfl\n\naxiom b : False\n', 2, 'axiom b : False'],
+		['theorem a : 1 = 1 := rfl\n#eval 1 +\n', 1, '#eval 1 +'],
+		[
+			'distill theorem t\nLet n be an integer.\nThen n = n.\nproof\nThis is clear.\n\n  -- my name is Bob\n',
+			4,
+			'distill theorem t\nLet n be an integer.\nThen n = n.\nproof\nThis is clear.'
+		],
+		[
+			'distill theorem t\n  Then 1 = 1.\nproof\n  -- first\n  This is clear.\n\n-- Bob\ndef x := 1',
+			0,
+			'distill theorem t\n  Then 1 = 1.\nproof\n  -- first\n  This is clear.'
+		]
+	];
+	for (const [source, line, wanted] of cases) assert.equal(declarationAt(source, line), wanted);
 });
 
 test('errors come before warnings, and the first one counts', () => {
 	const report = reportAbout(
 		SOURCE,
 		[problem(5, 'a warning', 2), problem(13, 'the second'), problem(11, 'the first')],
-		0
+		0,
+		'Needs fix'
 	);
 	assert.equal(report.said, 'the first');
 });
@@ -59,7 +93,7 @@ test('outside of a theorem, only the line counts', () => {
 });
 
 test('the form gets every part, and a long proof is copied instead', () => {
-	const report = reportAbout(SOURCE, [problem(11, 'No & yes = "maybe"')], 0);
+	const report = reportAbout(SOURCE, [problem(11, 'No & yes = "maybe"')], 0, 'Needs fix');
 	const url = new URL(formFor(report, 'abc')!);
 	assert.equal(url.origin + url.pathname, 'https://github.com/lmesh91/distill/issues/new');
 	assert.equal(url.searchParams.get('text'), report.text);

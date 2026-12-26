@@ -1,3 +1,4 @@
+import { disconnected } from '../document/leanStatus.ts';
 import { isFullyVerified } from '../document/verification.ts';
 import type { StepKind, StepOrigin } from '$lib/document/types';
 import { disconnected } from '../document/leanStatus.ts';
@@ -47,19 +48,44 @@ type Processing = { kind?: number }[];
 const hasStopped = (processing: Processing) =>
 	processing.length > 0 && processing.every(({ kind }) => kind === 2);
 
-/** Whether Lean has said all that it will say. If it stopped, only an error in the imports explains that. Otherwise something is missing, and the
- * document is not finished. */
-function isOver(processing: Processing, diagnostics: Diagnostic[], text: string): boolean {
-	if (processing.length === 0) return true;
-	if (!hasStopped(processing)) return false;
-	const lines = text.split('\n');
-	const isBefore = (line: string) =>
-		/^\s*($|--|(public |meta )*import\b|module\b|prelude\b)/.test(line);
-	const first = lines.findIndex((line) => !isBefore(line));
-	return diagnostics.some(
-		({ severity, range }) => severity === 1 && (first < 0 || range.start.line < first)
-	);
+/** The line of the first thing that is no import and no comment. */
+export function lineAfterImports(text: string): number {
+	let rest = text;
+	for (;;) {
+		const skipped =
+			/^(\s+|--.*|(?:public\s+|meta\s+)*import\s+(?:all\s+)?\S*|(?:module|prelude)\b)/.exec(rest);
+		if (skipped) rest = rest.slice(skipped[0].length);
+		else if (rest.startsWith('/-')) {
+			// These comments can have others in them.
+			let depth = 0;
+			let at = 0;
+			do {
+				const next = rest.slice(at).search(/\/-|-\//);
+				if (next < 0) return Infinity;
+				depth += rest.startsWith('/-', at + next) ? 1 : -1;
+				at += next + 2;
+			} while (depth > 0);
+			rest = rest.slice(at);
+		} else break;
+	}
+	return rest === '' ? Infinity : text.slice(0, text.length - rest.length).split('\n').length - 1;
 }
+
+/** Whether Lean has said all that it will say, or a program in the document has `ended` it. An error in the imports also stops Lean, and then there
+ * is nothing more to say. */
+function progressIn(
+	processing: Processing,
+	diagnostics: Diagnostic[],
+	text: string
+): 'done' | 'going on' | 'ended' {
+	if (processing.length === 0) return 'done';
+	if (!hasStopped(processing)) return 'going on';
+	const end = lineAfterImports(text);
+	return diagnostics.some(({ severity, range }) => severity === 1 && range.start.line < end)
+		? 'done'
+		: 'ended';
+}
+const ENDED = disconnected('a program in it has ended Lean');
 
 /** The quick fixes among Lean's answers that make one change to the document `uri`. */
 export function suggestionsFrom(actions: unknown, uri: string): Suggestion[] {
@@ -683,8 +709,16 @@ export function connectLean(
 		}
 	};
 
+	/** Lean says that it has stopped before it says why, so this waits for a moment. */
+	let endedTimer: ReturnType<typeof setTimeout> | undefined;
 	function sayProgress() {
-		const done = isOver(processing, diagnostics, code);
+		clearTimeout(endedTimer);
+		const progress = progressIn(processing, diagnostics, code);
+		if (progress === 'ended') {
+			endedTimer = setTimeout(() => callbacks.onstatus(ENDED), 500);
+			return;
+		}
+		const done = progress === 'done';
 		callbacks.onstatus(done ? 'Done' : 'Checking…');
 		if (done && checkedVersion !== version) {
 			checkedVersion = version;
@@ -692,7 +726,7 @@ export function connectLean(
 		}
 	}
 	function sayLeanViewProgress() {
-		if (!isOver(leanViewProcessing, leanViewDiags, leanViewCode ?? ''))
+		if (progressIn(leanViewProcessing, leanViewDiags, leanViewCode ?? '') !== 'done')
 			sayLeanViewStatus('checking');
 		else if (leanViewCheckedVersion !== leanViewVersion) inspectLeanViewAfterCheck();
 	}
@@ -713,6 +747,8 @@ export function connectLean(
 			code = nextCode;
 			atomCache.clear();
 			expansionCache.clear();
+			clearTimeout(endedTimer);
+			processing = [];
 			diagnostics = [];
 			callbacks.ondiagnostics(diagnostics);
 			if (!opened || socket.readyState !== WebSocket.OPEN) return version;
@@ -783,6 +819,7 @@ export function connectLean(
 		dispose() {
 			if (disposed) return;
 			disposed = true;
+			clearTimeout(endedTimer);
 			stopKeepAlive();
 			pending.clear();
 			atomCache.clear();

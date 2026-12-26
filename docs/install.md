@@ -62,10 +62,10 @@ Install the new version over the old one. Your drafts stay.
 - **Windows:** Settings → Apps → Installed apps → Distill → Uninstall.
 - **Ubuntu or Debian:** `sudo apt remove distill-desktop`
 
-Your drafts stay there, too. If you want them gone, open their folder with Help → **Show my drafts** first, and delete it after you have removed Distill.
+Your drafts stay there, too. If you want nothing to be left, open their folder with Help → **Show my drafts** first. Everything that Distill keeps is in the folder above it, so delete that one after you have removed Distill.
 
 ## If something does not work
 
 - **A sentence is not read, or a step is not accepted:** File → **Report a problem…**. It fills in a form on GitHub, which you read before you send it.
-- **Distill itself does something wrong:** Help → **About this Distill** has a button that copies what we need to know: the version, your system, and the last errors. It has nothing of your documents. Put it into the report.
+- **Distill itself does something wrong:** Help → **About this Distill** has a button that copies what we need to know: the version, your system, and the last errors. It has no text of your documents, but an error can name a file. Put it into the report.
 - **It does not open at all:** tell us what your system says, best with a picture.

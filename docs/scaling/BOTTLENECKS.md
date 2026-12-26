@@ -18,7 +18,9 @@ Lean binds names by itself, and chooses types for them. A mathematician does nei
 
 ## 3. Numbers and sets beyond Lean's core
 
-Real numbers, `√2`, infinite sets and cardinality are chapters of a first course, and Lean itself has none of them. Mathlib has all of them, but it is some gigabytes, for each person who installs the desktop app. The other way is a small library of our own for the course. This has to be decided before a whole course can be taught with Distill, and it is a question of what the product is, not of code.
+Real numbers, `√2`, infinite sets and cardinality are chapters of a first course, and Lean itself has none of them. Mathlib has all of them, but it is some gigabytes, for each person who installs the desktop app. The other way is a small library of our own for the course.
+
+**Decided (Logan, 26 December):** perhaps a first course does without them. If not, it gets a small library of our own, made after Mathlib's definitions as the sets were, and where it applies with a proof that it is the same as Mathlib's, as for fields.
 
 ## 4. One document
 

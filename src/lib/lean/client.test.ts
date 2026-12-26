@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { connectLean, suggestionsFrom, type Diagnostic } from './client.ts';
+import { lineAfterImports, connectLean, suggestionsFrom, type Diagnostic } from './client.ts';
 
 function setup() {
 	const sent: { id?: number; method: string; params: Record<string, unknown> }[] = [];
@@ -91,9 +91,9 @@ test('sends edits once and ignores diagnostics and progress for stale or other d
 	session.client.dispose();
 });
 
-test('a wrong import ends the check, but not when a program in the document ends Lean', () => {
+test('a wrong import ends the check, and a program that ends Lean is said', async () => {
 	const range = (line: number) => ({ start: { line, character: 0 }, end: { line, character: 9 } });
-	const statusAfter = (text: string, line: number, isDiagnosticFirst: boolean) => {
+	const statusAfter = async (text: string, line: number, isDiagnosticFirst: boolean) => {
 		const session = setup();
 		session.open();
 		session.client.update(text);
@@ -113,15 +113,30 @@ test('a wrong import ends the check, but not when a program in the document ends
 		];
 		for (const message of isDiagnosticFirst ? messages.toReversed() : messages)
 			session.receive(message);
+		assert.ok(['Done', 'Checking…'].includes(session.statuses.at(-1)!));
+		await new Promise((resolve) => setTimeout(resolve, 600));
 		session.client.dispose();
 		return session.statuses.at(-1);
 	};
 	const text = '-- mine\nimport Distill.Nothing\n\ntheorem one : 1 = 2 := rfl\n#eval stop';
+	const ended = 'Disconnected: a program in it has ended Lean';
 	for (const isDiagnosticFirst of [true, false]) {
-		assert.equal(statusAfter(text, 0, isDiagnosticFirst), 'Done');
-		assert.equal(statusAfter(text, 1, isDiagnosticFirst), 'Done');
-		assert.equal(statusAfter(text, 3, isDiagnosticFirst), 'Checking…');
+		assert.equal(await statusAfter(text, 0, isDiagnosticFirst), 'Done');
+		assert.equal(await statusAfter(text, 1, isDiagnosticFirst), 'Done');
+		assert.equal(await statusAfter(text, 3, isDiagnosticFirst), ended);
 	}
+});
+
+test('the imports end where something else begins', () => {
+	for (const [text, line] of [
+		['theorem a', 0],
+		['/- Homework -/\nimport Distill\nimport Mathlib\n\ntheorem a', 4],
+		['/-\nCopyright /- 2026 -/\n-/\nmodule\npublic import Lean -- x\n#eval 1', 5],
+		['import Distill\n/-- Doc -/\ntheorem a', 2],
+		['import Distill\n', Infinity],
+		['/- not finished\nimport Distill\ntheorem a', Infinity]
+	] as const)
+		assert.equal(lineAfterImports(text), line, text);
 });
 
 test('closes the document and removes socket handlers on disposal', () => {
