@@ -4,9 +4,11 @@
 	import EnglishEditor from '$lib/components/EnglishEditor.svelte';
 	import LeanResults from '$lib/components/LeanResults.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
+	import FileMenu from '$lib/components/FileMenu.svelte';
+	import NoticeBar from '$lib/components/NoticeBar.svelte';
 	import ReportDialog from '$lib/components/ReportDialog.svelte';
 	import OpenGuideDialog from '$lib/components/OpenGuideDialog.svelte';
-	import GUIDE from '$lib/guide.lean?raw';
+	import { SAMPLES } from '$lib/samples';
 	import StillToShow from '$lib/components/StillToShow.svelte';
 	import ResizeHandle from '$lib/components/ResizeHandle.svelte';
 	import { computeDocumentStatus, uncheckedNotes } from '$lib/document/status';
@@ -33,12 +35,14 @@
 	} from '$lib/editor/editorState';
 	import { stepDetail, withStepDetail, type StepDetail } from '$lib/document/stepDetail';
 	import { fileNameOf, titleOf } from '$lib/editor/drafts';
+	import { isCalm, wordsOf, type Notice } from '$lib/platform/notices';
 	import { createShowing } from '$lib/platform/showing';
 	import { createLeanViewCheck } from '$lib/editor/leanViewCheck';
 	import { createGoalTracker } from '$lib/editor/goalTracker';
 	import { createPause } from '$lib/editor/pause';
 	import { reportAbout, type Report } from '$lib/report';
 	import { createShownTexts } from '$lib/editor/viewText';
+	import { deduplicateDiagnostics, mapDiagnosticsToView } from '$lib/editor/diagnosticsInView';
 	import { outlinesOf } from '$lib/editor/outline';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
 	import {
@@ -59,100 +63,6 @@
 		RpcSpan,
 		Suggestion
 	} from '$lib/lean/client';
-
-	const SAMPLES: Record<string, { label: string; code: string }> = {
-		'english-intersection': {
-			label: 'English: subset property of intersection',
-			code: `import Distill
-open Distill Distill.English
-
-distill theorem subset property of intersection
-  Let A, B, and C be sets.
-  Suppose that C ⊆ A and C ⊆ B.
-  Then C ⊆ A ∩ B.
-proof
-  By the definition of subset, it suffices to show that if x ∈ C, x ∈ A ∩ B.
-  Let x ∈ C.
-  Because C ⊆ A and x ∈ C, we have that x ∈ A by the definition of subset.
-  Similarly, because C ⊆ B and x ∈ C, we have that x ∈ B by the definition of subset.
-  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.
-`
-		},
-		'lean-subset-inter': {
-			label: 'Lean: subset_inter',
-			code: `import Distill
-open Distill
-
-@[distill_name subset property of intersection]
-theorem subset_inter {α : Type _} {A B C : Set α} (hCA : C ⊆ A) (hCB : C ⊆ B) :
-    C ⊆ A ∩ B := by
-  intro x hx
-  have hA : x ∈ A := hCA x hx
-  have hB : x ∈ B := hCB x hx
-  exact ⟨hA, hB⟩
-`
-		},
-		'term-proof': {
-			label: 'Lean: term-mode proof',
-			code: `import Distill
-open Distill
-
-theorem inter_comm_subset {α : Type} (A B : Set α) : A ∩ B ⊆ B ∩ A :=
-  fun _ hx => ⟨hx.2, hx.1⟩
-
-theorem add_zero_eq (n : Nat) : n + 0 = n := rfl
-`
-		},
-		'syntax-guide-examples': {
-			label: 'English and Lean in one document',
-			code: `import Distill
-open Distill Distill.Set Distill.English
-
--- 1. Introductions, justified claims, & extensionality
-distill theorem intersection commutativity
-  Let A and B be sets.
-  Then A ∩ B = B ∩ A.
-proof
-  We show both inclusions.
-  (⇒) Let x ∈ A ∩ B. Clearly, x ∈ A and x ∈ B, whence x ∈ B ∩ A (by the definition of intersection).
-  Conversely, let x ∈ B ∩ A. Immediately, x ∈ B and x ∈ A, which means x ∈ A ∩ B.
-
--- 2. Intermediate local claim & applying it
-distill theorem intersection symmetry
-  Let A and B be sets.
-  Then A ∩ B = B ∩ A.
-proof
-  Observe that for any sets X and Y, X ∩ Y ⊆ Y ∩ X : let x ∈ X ∩ Y; then x ∈ X and x ∈ Y, so x ∈ Y ∩ X.
-  Applying this inclusion to (A, B) gives A ∩ B ⊆ B ∩ A.
-  Applying this inclusion to (B, A) gives B ∩ A ⊆ A ∩ B.
-  By extensionality, A ∩ B = B ∩ A.
-
--- 3. Lean → English supported tactics (intro, have, exact, apply, ext)
-theorem subset_inter_example {α : Type} (A B : Set α) : A ∩ B ⊆ B ∩ A := by
-  intro x hx
-  have hA : x ∈ A := hx.left
-  have hB : x ∈ B := hx.right
-  exact ⟨hB, hA⟩
-`
-		},
-		/** `lean/Tests/Guide.lean` checks that all of it is verified. */
-		guide: { label: 'Guide', code: GUIDE },
-		blank: {
-			label: 'Blank document',
-			code: `import Distill.Course
-open Distill Distill.English
-
--- Start a proof with:
--- distill theorem <title>
---   Let A and B be sets.
---   Suppose that ...
---   Then ...
--- proof
---   ...
-
-`
-		}
-	};
 
 	/** Drafts belong to the account that is signed in, if any. */
 	let {
@@ -705,7 +615,7 @@ open Distill Distill.English
 	/** The guide is a document that uses what Distill can do. */
 	function openGuide() {
 		isGuideAsked = false;
-		if (hybridSource !== GUIDE) begin(GUIDE);
+		if (hybridSource !== SAMPLES.guide.code) begin(SAMPLES.guide.code);
 	}
 	function askForGuide() {
 		showFileMenu = false;
@@ -777,116 +687,18 @@ open Distill Distill.English
 			await desk.export(name.replace(/(\.lean)?$/, '-exported.lean'), leanProj.text);
 		});
 
-	interface Notice {
-		text: string;
-		isProblem?: boolean;
-		action?: { label: string; run: () => void };
-		/** Something else that the author can do, after that. */
-		other?: { label: string; run: () => void };
-		close?: () => void;
-	}
-
-	/** What can wait until there is nothing about Lean. */
-	const isCalm = ({ kind }: DeskNotice) => ['version', 'tab', 'draft'].includes(kind);
-
-	/** What the desk knows, in words. */
-	function wordsOf(notice: DeskNotice): Notice {
-		const { name } = desk.keeper;
-		const close = () => desk.dismiss(notice);
-		switch (notice.kind) {
-			case 'problem': {
-				const isFull = notice.problem === 'full';
-				const saveIt = isKept && !notice.isOther;
-				return {
-					text: `${name} ${isFull ? 'has no more room for drafts' : 'cannot keep a draft'}, so ${
-						notice.isOther
-							? 'the last changes to another document are not kept. You find it in the File menu.'
-							: 'your last changes are not kept.'
-					} ${isFull ? 'Delete drafts that you do not need in the File menu, or save' : 'Save'} the document to a file.`,
-					isProblem: true,
-					action: saveIt ? { label: 'Save as…', run: saveElsewhere } : undefined
-				};
+	const inWords = (notice: DeskNotice): Notice =>
+		wordsOf(
+			notice,
+			{ keeperName: desk.keeper.name, fileName, isKept },
+			{
+				dismiss: (n) => desk.dismiss(n),
+				saveElsewhere,
+				openFileAsItIs,
+				openDraft,
+				showDamaged: desk.showDamaged
 			}
-			case 'changed':
-				return {
-					text: `${fileName} ${
-						notice.isKnown
-							? 'was changed by another program.'
-							: 'has changed since you had it open here.'
-					}${notice.isEdited ? ' Your own version stays a draft.' : ''}`,
-					action: { label: 'Open the new version', run: openFileAsItIs },
-					close
-				};
-			case 'missing':
-				return {
-					text: `${fileName} is not where it was. It was moved or deleted. “Save” puts it back there.`,
-					action: { label: 'Save as…', run: saveElsewhere },
-					close
-				};
-			case 'saving':
-				return {
-					text: `${notice.name} is still being saved. Its drive is slow, or does not answer.${notice.isKept ? ' Your text is kept as a draft.' : ''}`,
-					action: { label: 'Save as…', run: saveElsewhere },
-					close
-				};
-			case 'failed':
-				return { text: notice.problem, isProblem: true, close };
-			case 'unreachable':
-				return {
-					text: notice.isKept
-						? `${fileName} cannot be read now. Your text is kept as a draft.`
-						: `${fileName} cannot be read now, and your last changes are in no draft yet.`,
-					action: { label: 'Save as…', run: saveElsewhere },
-					close
-				};
-			case 'record':
-				return {
-					text: `Distill cannot write down that this document is in ${fileName}. When it is opened the next time, it may not know that any more.`,
-					isProblem: true
-				};
-			case 'version':
-				return {
-					text: `You also have a draft of ${fileName} that is not the same as the file.`,
-					action: { label: 'Show the draft', run: () => openDraft(notice.entry) },
-					close
-				};
-			case 'tab':
-				return {
-					text: notice.isSeparate
-						? 'This document was changed in another tab, too. Both versions are kept, and this one is a draft of its own.'
-						: 'There is a newer version of this document from another tab.',
-					action: { label: 'Show the other version', run: () => openDraft(notice.entry) },
-					close
-				};
-			case 'draft':
-				return {
-					text: `This is your draft from ${new Date(notice.savedAt).toLocaleString()}${
-						fileName && isKept ? `, with changes that are not in ${fileName}` : ''
-					}.`,
-					action:
-						fileName && isKept
-							? { label: 'Open the file as it is', run: openFileAsItIs }
-							: undefined,
-					close
-				};
-			case 'damaged':
-				return {
-					text:
-						notice.count === 1
-							? 'Distill cannot read one of your drafts. It is damaged, or from a newer Distill. Its file is still there, and nothing is written over it.'
-							: `Distill cannot read ${notice.count} of your drafts. They are damaged, or from a newer Distill. Their files are still there, and nothing is written over them.`,
-					isProblem: true,
-					action: desk.showDamaged && { label: 'Show where', run: desk.showDamaged },
-					close
-				};
-			case 'forgotten':
-				return {
-					text: 'Distill could not read which file each of your documents is in. The texts are all in the File menu, as drafts. Open a file again to go on with it.',
-					isProblem: true,
-					close
-				};
-		}
-	}
+		);
 
 	/** Why the document is only shown. This does not take the place of something else that the author should know. */
 	const heldNotice = $derived.by((): Notice | undefined => {
@@ -919,7 +731,7 @@ open Distill Distill.English
 			};
 		const notices = known.id === editor.openId ? known.notices : [];
 		const urgent = notices.find((n) => !isCalm(n));
-		if (urgent) return wordsOf(urgent);
+		if (urgent) return inWords(urgent);
 		if (!isHeld && isSlow && leanStatus.startsWith('Connecting'))
 			return {
 				text: `Lean has not started yet. That can take ${isFindingOut ? 'up to two minutes' : 'a while'} on a slow computer, above all the first time.`,
@@ -938,7 +750,7 @@ open Distill Distill.English
 				action: { label: 'Check it again', run: startLeanAgain }
 			};
 		const calm = notices.find(isCalm);
-		return calm && wordsOf(calm);
+		return calm && inWords(calm);
 	});
 
 	const commands: Record<Command, () => void> = {
@@ -962,19 +774,6 @@ open Distill Distill.English
 			else if (command === 'given') isGivenWaiting = true;
 		});
 	});
-	/** Move the menu to the left, and let it scroll, as far as the window is too small for it. */
-	function keepInWindow(menu: HTMLElement) {
-		const place = () => {
-			menu.style.left = '0';
-			const { top, right } = menu.getBoundingClientRect();
-			menu.style.left = `${Math.min(0, document.documentElement.clientWidth - 16 - right)}px`;
-			menu.style.maxHeight = `calc(100dvh - ${Math.max(0, top)}px - 1rem)`;
-		};
-		place();
-		window.addEventListener('resize', place);
-		return () => window.removeEventListener('resize', place);
-	}
-
 	async function toggleFileMenu() {
 		showing.say(true);
 		if (!showFileMenu) await listDrafts();
@@ -993,59 +792,12 @@ open Distill Distill.English
 		return desk.subscribe((state) => (known = state));
 	});
 
-	function deduplicateDiagnostics(diags: Diagnostic[]): Diagnostic[] {
-		const keyOf = (d: Diagnostic) => `${d.range.start.line}:${d.severity}:${d.message.trim()}`;
-		return diags.filter((d, i) => diags.findIndex((e) => keyOf(e) === keyOf(d)) === i);
-	}
-
 	const uniqueDiagnostics = $derived(
 		deduplicateDiagnostics([
 			...leanDiagnostics,
 			...uncheckedNotes(statusSummary.unchecked, leanDiagnostics)
 		])
 	);
-
-	function mapDiagnosticsToView(
-		diags: Diagnostic[],
-		map: Map<number, number[]>,
-		viewLines: string[],
-		fullLineSpan: boolean
-	): Diagnostic[] {
-		const out: Diagnostic[] = [];
-		for (const d of diags) {
-			const mapped = map.get(d.range.start.line);
-			if (!mapped || mapped.length === 0) continue;
-			const startLine = mapped[0];
-			if (fullLineSpan) {
-				const lineText = viewLines[startLine] ?? '';
-				const lead = lineText.length - lineText.trimStart().length;
-				out.push({
-					...d,
-					sourceRange: d.range,
-					range: {
-						start: { line: startLine, character: lead },
-						end: {
-							line: startLine,
-							character: Math.min(lineText.length, Math.max(lead + 1, lineText.trimEnd().length))
-						}
-					}
-				});
-			} else {
-				const endMapped = Math.max(
-					startLine,
-					d.range.end ? (map.get(d.range.end.line)?.[0] ?? startLine) : startLine
-				);
-				out.push({
-					...d,
-					range: {
-						start: { line: startLine, character: d.range.start.character },
-						end: d.range.end ? { line: endMapped, character: d.range.end.character } : undefined
-					}
-				});
-			}
-		}
-		return out;
-	}
 
 	const mappedLeanDiagnostics = $derived(
 		mapDiagnosticsToView(uniqueDiagnostics, leanProj.hybridToViewLines, leanProj.lines, false)
@@ -1146,13 +898,7 @@ open Distill Distill.English
 		pasted = textIn(e.dataTransfer);
 		takeFiles(e);
 	}}
-	onpointerdown={(e) => {
-		if (!(e.target as Element | null)?.closest('.file-menu')) showFileMenu = false;
-	}}
 	onkeydown={(e) => {
-		if (e.key === 'Escape') {
-			showFileMenu = false;
-		}
 		if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
 			e.preventDefault();
 			saveFile();
@@ -1190,85 +936,25 @@ open Distill Distill.English
 			{#if known.label && known.id === editor.openId && selectedSample === 'custom'}
 				<span class="file-state">{known.label}</span>
 			{/if}
-			<div class="file-menu">
-				<button
-					type="button"
-					class="tool-btn"
-					aria-haspopup="true"
-					aria-expanded={showFileMenu}
-					onclick={toggleFileMenu}>File ▾</button
-				>
-				{#if showFileMenu}
-					<div class="file-popover" role="group" aria-label="File" {@attach keepInWindow}>
-						{#if isKept}
-							<button type="button" onclick={newDocument}>
-								New<small>A blank document, with a few words on how to begin</small>
-							</button>
-						{/if}
-						<button type="button" onclick={openFile}>
-							Open…<small>A .lean file from this computer</small>
-						</button>
-						<button type="button" onclick={saveFile}>
-							Save<small>Your document as you wrote it, English and Lean</small>
-						</button>
-						{#if isKept}
-							<button type="button" onclick={saveElsewhere}>
-								Save as…<small>The same in another file</small>
-							</button>
-						{/if}
-						<button type="button" onclick={exportLean}>
-							Export as Lean<small
-								>What Code view shows, for other Lean projects{statusSummary.leanViewVerified
-									? ''
-									: '. Lean has not accepted it yet'}</small
-							>
-						</button>
-						<button
-							type="button"
-							role="switch"
-							aria-checked={detail === 'learning'}
-							onclick={() => setDetail(detail === 'learning' ? 'usual' : 'learning')}
-						>
-							{detail === 'learning' ? '✓ ' : ''}Explain every step<small
-								>For a first course on proofs: Distill points out what a step leaves to the reader.
-								It is saved with the document</small
-							>
-						</button>
-						<button type="button" onclick={openReport}>
-							Report a problem…<small
-								>A sentence that is not read, or a step that is not accepted</small
-							>
-						</button>
-						{#if recentDrafts.length > 0}
-							<h3>Drafts {desk.keeper.where}, until you delete them</h3>
-							<div class="drafts">
-								{#each recentDrafts as draft (draft.revision ?? draft.id)}
-									<div class="draft">
-										<button type="button" onclick={() => openDraft(draft)}>
-											{draft.title === 'Untitled'
-												? (draft.fileName ?? draft.title)
-												: draft.title}<small
-												>{isKept && draft.fileName ? `${draft.fileName}, ` : ''}{new Date(
-													draft.savedAt
-												).toLocaleString()}{draft.isSeparate ? ', a separate version' : ''}</small
-											>
-										</button>
-										<button
-											type="button"
-											class="delete-draft"
-											aria-label={`Delete the draft ${draft.title}`}
-											onclick={() => deleteDraft(draft)}
-											>{draftToDelete === (draft.revision ?? draft.id)
-												? 'Really delete?'
-												: 'Delete'}</button
-										>
-									</div>
-								{/each}
-							</div>
-						{/if}
-					</div>
-				{/if}
-			</div>
+			<FileMenu
+				bind:isOpen={showFileMenu}
+				{draftToDelete}
+				{isKept}
+				drafts={recentDrafts}
+				draftsAre={desk.keeper.where}
+				isLeanAccepted={statusSummary.leanViewVerified}
+				{detail}
+				ontoggle={toggleFileMenu}
+				onnew={newDocument}
+				onopen={openFile}
+				onsave={saveFile}
+				onsaveelsewhere={saveElsewhere}
+				onexport={exportLean}
+				ondetail={setDetail}
+				onreport={openReport}
+				ondraft={openDraft}
+				ondeletedraft={deleteDraft}
+			/>
 		</div>
 
 		<div class="toolbar-center">
@@ -1370,27 +1056,7 @@ open Distill Distill.English
 
 	{#each [heldNotice, notice] as shown, i (i)}
 		{#if shown}
-			<p class="notice" class:problem={shown.isProblem} role="status">
-				{shown.text}
-				{#if shown.action}
-					<button type="button" class="tool-btn" onclick={shown.action.run}
-						>{shown.action.label}</button
-					>
-				{/if}
-				{#if shown.other}
-					<button type="button" class="tool-btn" onclick={shown.other.run}
-						>{shown.other.label}</button
-					>
-				{/if}
-				{#if shown.close}
-					<button
-						type="button"
-						class="close-notice"
-						onclick={shown.close}
-						aria-label="Close this message">×</button
-					>
-				{/if}
-			</p>
+			<NoticeBar notice={shown} />
 		{/if}
 	{/each}
 
@@ -1664,101 +1330,6 @@ open Distill Distill.English
 		min-width: 2.8rem;
 		color: var(--color-text-muted);
 		font: 600 0.78rem var(--font-body);
-	}
-
-	.file-menu {
-		position: relative;
-	}
-
-	.file-popover {
-		position: absolute;
-		top: calc(100% + 6px);
-		left: 0;
-		z-index: 40;
-		width: min(20rem, calc(100vw - 2rem));
-		padding: var(--space-2);
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-md);
-		background: var(--color-surface);
-		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
-		overflow-y: auto;
-	}
-
-	.file-popover button {
-		display: block;
-		width: 100%;
-		padding: 0.45rem 0.6rem;
-		border: none;
-		border-radius: var(--radius-sm);
-		background: transparent;
-		color: var(--color-text);
-		font: 600 0.86rem var(--font-body);
-		text-align: left;
-		cursor: pointer;
-		overflow-wrap: anywhere;
-	}
-
-	.file-popover button:hover,
-	.file-popover button:focus-visible {
-		background: var(--color-surface-sunken);
-	}
-
-	.file-popover small {
-		display: block;
-		color: var(--color-text-muted);
-		font-weight: 400;
-	}
-
-	.file-popover h3 {
-		margin: var(--space-2) 0.6rem 0.2rem;
-		color: var(--color-text-muted);
-		font: 600 0.76rem var(--font-body);
-	}
-
-	.drafts {
-		max-height: 16rem;
-		overflow: auto;
-	}
-
-	.notice {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-3);
-		margin: 0;
-		padding: 0.35rem var(--space-4);
-		border-bottom: 1px solid var(--color-border-subtle);
-		background: var(--color-surface-sunken);
-		color: var(--color-text);
-		font: 0.84rem var(--font-body);
-	}
-
-	.notice.problem {
-		color: var(--color-error);
-	}
-
-	.draft {
-		display: flex;
-		align-items: center;
-	}
-
-	.file-popover .delete-draft {
-		width: auto;
-		flex: none;
-		color: var(--color-text-muted);
-		font-weight: 400;
-	}
-
-	.close-notice {
-		margin-left: auto;
-	}
-
-	.notice .close-notice {
-		border: none;
-		background: transparent;
-		color: inherit;
-		font-size: 1.1rem;
-		cursor: pointer;
 	}
 
 	.sample-select {

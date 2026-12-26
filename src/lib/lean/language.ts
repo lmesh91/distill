@@ -261,13 +261,6 @@ export const leanHighlightStyle = HighlightStyle.define([
 	}
 ]);
 
-/** The same for Lean inside of a comment. There, `--color-code-comment` is the color of the text of the comment. */
-export const leanInTextStyle = HighlightStyle.define(
-	leanHighlightStyle.specs.map((spec) =>
-		spec.tag === tags.comment ? { ...spec, color: 'var(--color-text-subtle)' } : spec
-	)
-);
-
 /** everything the editor needs for Lean highlighting */
 export function lean(): Extension {
 	return [leanLanguage, syntaxHighlighting(leanHighlightStyle)];

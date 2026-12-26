@@ -165,3 +165,19 @@ test('an edit cannot open or close a comment by itself', () => {
 					assert.deepEqual(textOfComment(writeComment(lines)), lines);
 				}
 });
+
+test('each line of a text knows where it is in the source', () => {
+	const source = 'def x := 1\n/-!\na\n\nb\n-/\n-- c\n-- d\n/-! e\nf -/';
+	const lines = source.split('\n');
+	for (const isRead of [true, false]) {
+		const { owners, lines: shown } = projectView(documentOf(source, isRead), 'english');
+		assert.deepEqual(shown, ['def x := 1', 'a', '', 'b', 'c', 'd', 'e', 'f']);
+		owners.forEach((o, i) =>
+			assert.ok(lines[o.hybridLine].includes(shown[i]), `${i}: ${o.hybridLine}`)
+		);
+		assert.deepEqual(
+			owners.map((o) => o.hybridLine),
+			[0, 2, 3, 4, 6, 7, 8, 9]
+		);
+	}
+});

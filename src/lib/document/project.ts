@@ -38,7 +38,7 @@ import {
 	sourceOfProse
 } from './serialize.ts';
 import { sanitizeEnglishText } from './reconcile.ts';
-import { editComment, linesInsideBlocks } from './comments.ts';
+import { editComment, linesInsideBlocks, rowsOfText } from './comments.ts';
 import { goesOnFrom, type Joined } from './pieces.ts';
 
 export const makeAuthoredStep = (
@@ -138,7 +138,12 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 		blockId: string,
 		blockIdx: number,
 		startLine: number,
-		{ maxLine, isRaw, joined }: { maxLine?: number; isRaw?: boolean; joined?: Joined } = {}
+		{
+			maxLine,
+			isRaw,
+			joined,
+			rows
+		}: { maxLine?: number; isRaw?: boolean; joined?: Joined; rows?: number[] } = {}
 	) => {
 		arr.forEach((l, li) =>
 			pushLine(
@@ -148,7 +153,7 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 					blockId,
 					blockIdx,
 					lineOffset: li,
-					hybridLine: maxLine !== undefined ? Math.min(startLine + li, maxLine) : startLine + li,
+					hybridLine: Math.min(startLine + (rows?.[li] ?? li), maxLine ?? Infinity),
 					...(isRaw && { isRaw })
 				},
 				li === 0 ? joined : undefined
@@ -164,7 +169,9 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 			const b = parsed[bi];
 			if (b.kind === 'prose') {
 				const lean = sourceOfProse(b);
-				pushOwned(view === 'lean' ? lean : b.lines, 'prose', b.id, bi, cursor);
+				pushOwned(view === 'lean' ? lean : b.lines, 'prose', b.id, bi, cursor, {
+					rows: view === 'lean' ? undefined : rowsOfText(lean)
+				});
 				cursor += lean.length;
 			} else if (b.kind === 'prelude') {
 				pushOwned(b.rawLines, 'prelude', b.id, bi, cursor);
@@ -203,6 +210,7 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 			pushOwned(out, 'prose', b.id, bi, bSpan.start, {
 				maxLine: Math.max(bSpan.start, bSpan.end - 1),
 				isRaw: view === 'lean',
+				rows: view === 'lean' ? undefined : rowsOfText(sourceOfProse(b)),
 				joined: b.joined
 			});
 		} else if (b.kind === 'declaration') {

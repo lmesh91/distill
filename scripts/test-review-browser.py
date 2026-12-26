@@ -9,7 +9,7 @@ What an independent review found, checked in the editor itself, with Lean behind
   - `consumers`: a declaration in Lean and something that uses it. After an edit of its English that changes nothing,
     what uses it still works, with the file as it is and with the Lean that Code view shows;
   - `prose`: an edit in a comment changes the comment and nothing else.
-  - `comments`: text that is typed outside of a declaration becomes a comment, and both views show comments as rich text.
+  - `comments`: text that is typed outside of a declaration becomes a comment, and the document shows comments as rich text.
 
 The rest is about the proof context, which belongs to the cursor as it is now, and about what the author
 wrote, which survives a reload and another document. Pass part of a check's name to run only that.
@@ -252,16 +252,19 @@ def check_comments(page):
                 assert badge(page) == "✓ Verified", f"{text!r}: {badge(page)} {title(page)}"
         print(f"[PASS] typed outside of a declaration: {text.splitlines()[0]}")
 
-    load(page, f"{top}-- **Bold**, $x \\in A$ and `code`\n\n/-- About *this*. -/{end}")
-    for view in ("document", "code"):
-        show(page, view)
-        page.evaluate("() => document.activeElement.blur()")
-        editor = page.locator(".english-editor .cm-content" if view == "document" else ".cm-editor:has(.cm-lineNumbers) .cm-content")
-        shown = editor.inner_text()
-        assert "**" not in shown and "`" not in shown and "$" not in shown and "-- " not in shown, f"{view}: {shown}"
-        assert editor.locator(".cm-distill-prose .katex").count() == 1, view
-    assert "/--" not in shown and "*this*" not in shown, shown
-    print("[PASS] comments are rich text in both views")
+    comment = "-- **Bold**, $x \\in A$ and `code`"
+    load(page, f"{top}{comment}\n{end}")
+    show(page, "document")
+    page.evaluate("() => document.activeElement.blur()")
+    editor = page.locator(".english-editor .cm-content")
+    shown = editor.inner_text()
+    assert not any(sign in shown for sign in ["**", "`", "$", "-- "]), shown
+    assert editor.locator(".cm-distill-prose .katex").count() == 1
+    show(page, "code")
+    assert comment in ty.editor_state(page, "code")["lines"]
+    code = page.locator(".cm-editor:has(.cm-lineNumbers) .cm-content")
+    assert comment in code.inner_text() and code.locator(".cm-distill-prose, .katex").count() == 0
+    print("[PASS] comments are rich text in the document, and as they are written in Code view")
 
 
 def check_unknown_command(page):

@@ -42,7 +42,7 @@ import {
 	type EnglishLine
 } from '../document/serialize.ts';
 import { changeKeepsLines } from '../levels/lockedLines.ts';
-import { commentsInLean, richComments } from './comments.ts';
+import { richComments, type ShownComment } from './comments.ts';
 import { placeholdersIn } from './templates.ts';
 import { segmentsFromParts } from '../richText/parse.ts';
 import { renderSegments } from '../richText/render.ts';
@@ -1170,10 +1170,7 @@ const headerIsOnePiece = EditorView.atomicRanges.of((view) => {
 export const livePreviewCompartment = new Compartment();
 
 /** CodeMirror 6 extension rendering inline KaTeX/math live-preview widgets while keeping raw source editable. */
-const proseOf = new WeakMap<
-	LivePreviewMeta,
-	{ doc: DocText; comments: ReturnType<typeof commentsInLean> }
->();
+const proseOf = new WeakMap<LivePreviewMeta, { doc: DocText; comments: ShownComment[] }>();
 
 /** The lines of Document view that are text between the declarations */
 const richProse = richComments((state) => {
@@ -1181,17 +1178,15 @@ const richProse = richComments((state) => {
 	const { doc } = state;
 	const known = proseOf.get(meta);
 	if (known?.doc === doc) return known.comments;
-	const comments: ReturnType<typeof commentsInLean> = [];
+	const comments: ShownComment[] = [];
 	let last: string | undefined;
 	for (let n = 1; n <= doc.lines; n++) {
 		const role = meta.lineRoles?.get(n - 1);
 		const id = role?.kind === 'prose' ? role.blockId : undefined;
 		if (id !== undefined) {
-			const { from, to, text } = doc.line(n);
-			if (id !== last) comments.push({ from, to, lines: [], signs: [] });
-			const comment = comments[comments.length - 1];
-			comment.to = to;
-			comment.lines.push({ start: from, text });
+			const { from, to } = doc.line(n);
+			if (id !== last) comments.push({ from, to });
+			comments[comments.length - 1].to = to;
 		}
 		last = id;
 	}

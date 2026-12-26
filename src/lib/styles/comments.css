@@ -1,15 +1,9 @@
-/* Comments between the declarations, as rich text in both views (`editor/comments.ts`) */
+/* Comments between the declarations, as rich text in Document view (`editor/comments.ts`) */
 .cm-editor .cm-distill-prose {
-	/* In Code view, the rest is colored as a comment and set as code. */
-	--color-code-comment: currentColor;
 	/* What a line has at its sides */
-	--pad: 14px;
+	--pad: 6px;
 	font-family: var(--font-reading);
 	color: var(--color-text);
-}
-
-.english-editor .cm-editor .cm-distill-prose {
-	--pad: 6px;
 }
 
 .cm-editor .cm-distill-prose-body {
@@ -66,7 +60,7 @@
 	text-underline-offset: 2px;
 }
 
-/* The signs of Markdown and of Lean, where the cursor is */
+/* The signs of Markdown, where the cursor is */
 .cm-editor .cm-distill-prose-mark {
 	color: var(--color-text-subtle);
 	font-weight: 400;

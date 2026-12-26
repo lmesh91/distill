@@ -81,6 +81,10 @@ export function textOfComment(raw: string[]): string[] | null {
 	return text.some((l) => l.trim()) ? text : null;
 }
 
+/** The row of the comment that each line of its text is on */
+export const rowsOfText = (raw: string[]): number[] =>
+	linesOfComment(raw).flatMap((line, row) => (isShown(line) ? [row] : []));
+
 /** What makes a line more than a line of plain text: a heading, a list, a quotation, code, a formula of its own, or a table */
 const STARTS_BLOCK =
 	/^\s*(?:#{1,6}(?:\s|$)|[-*+](?:\s|$)|\d+[.)](?:\s|$)|>|```|~~~|\$\$|-{3,}\s*$|\|)/;
