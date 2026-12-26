@@ -91,24 +91,37 @@ test('sends edits once and ignores diagnostics and progress for stale or other d
 	session.client.dispose();
 });
 
-test('a document whose import does not work is finished, although Lean marks it until the end', () => {
-	const session = setup();
-	session.open();
-	const progress = (kind: number) =>
-		session.receive({
-			method: '$/lean/fileProgress',
-			params: {
-				textDocument: { uri: 'file:///Scratch.lean', version: 1 },
-				processing: [
-					{ range: { start: { line: 0, character: 0 }, end: { line: 9, character: 0 } }, kind }
-				]
+test('a wrong import ends the check, but not when a program in the document ends Lean', () => {
+	const range = (line: number) => ({ start: { line, character: 0 }, end: { line, character: 9 } });
+	const statusAfter = (text: string, line: number, isDiagnosticFirst: boolean) => {
+		const session = setup();
+		session.open();
+		session.client.update(text);
+		const document = { uri: 'file:///Scratch.lean', version: 2 };
+		const messages = [
+			{
+				method: '$/lean/fileProgress',
+				params: { textDocument: document, processing: [{ range: range(0), kind: 2 }] }
+			},
+			{
+				method: 'textDocument/publishDiagnostics',
+				params: {
+					...document,
+					diagnostics: [{ severity: 1, message: 'something', range: range(line) }]
+				}
 			}
-		});
-	progress(1);
-	assert.equal(session.statuses.at(-1), 'Checking…');
-	progress(2);
-	assert.equal(session.statuses.at(-1), 'Done');
-	session.client.dispose();
+		];
+		for (const message of isDiagnosticFirst ? messages.toReversed() : messages)
+			session.receive(message);
+		session.client.dispose();
+		return session.statuses.at(-1);
+	};
+	const text = '-- mine\nimport Distill.Nothing\n\ntheorem one : 1 = 2 := rfl\n#eval stop';
+	for (const isDiagnosticFirst of [true, false]) {
+		assert.equal(statusAfter(text, 0, isDiagnosticFirst), 'Done');
+		assert.equal(statusAfter(text, 1, isDiagnosticFirst), 'Done');
+		assert.equal(statusAfter(text, 3, isDiagnosticFirst), 'Checking…');
+	}
 });
 
 test('closes the document and removes socket handlers on disposal', () => {

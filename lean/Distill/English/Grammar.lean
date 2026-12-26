@@ -425,10 +425,10 @@ private partial def hasBarInBraces (stx : Syntax) : Bool := match stx with
 
 /-- In a sentence, `×` is the sign of `timesOnPaper` in `Syntax.lean`, with the precedence that it has on paper: for Lean it is about types, and
 `A × C ⊆ B × C` would be `A × (C ⊆ B) × C`. If the author has a notation with `×`, that one counts. The sign that stands for it is as long as `×`,
-since Lean goes on reading behind it. -/
+since Lean goes on reading behind it, and is one that nobody writes: Unicode has U+0091 for private use. -/
 private def tokensOnPaper (c : ParserContextCore) : TokenTable :=
   let known := ((getParserCategory? c.env `term).bind (·.tables.trailingTable.get? (.mkSimple "×"))).getD []
-  if known.length == 1 then c.tokens.insert "×" "¤" else c.tokens
+  if known.length == 1 then c.tokens.insert "×" "\u0091" else c.tokens
 
 /-- Read what Lean's parser `parse` reads, if it is not empty and ends at `stop`. -/
 private def parseLean (parse : ParserFn) (p stop : String.Pos.Raw) (mustReach : Bool) :

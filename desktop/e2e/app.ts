@@ -1540,6 +1540,7 @@ test('the page can only reach what it is given, and the app asks nothing of the 
 			'desk.openDraft',
 			'desk.openDropped',
 			'desk.openFileOf',
+			'desk.openGiven',
 			'desk.opening',
 			'desk.put',
 			'desk.remove',

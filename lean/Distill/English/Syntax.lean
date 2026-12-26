@@ -162,7 +162,7 @@ scoped syntax:70 (name := powerTimes) term:76 "^" num noWs notFollowedBy(num) te
 is for other things. -/
 scoped syntax:50 (name := dividesBar) term:51 atomic(barDividesParser " | " notFollowedBy("|") term:51) : term
 /-- `A × B` in a sentence, which holds its sides more tightly than `∩` and `⊆` do. See `tokensOnPaper` in the grammar. -/
-scoped syntax:72 (name := timesOnPaper) term:73 " ¤ " term:72 : term
+scoped syntax:72 (name := timesOnPaper) term:73 atomic(inSentenceParser " \u0091 ") term:72 : term
 macro_rules
   | `(numeralTimes| $n:num$x:term) => `($n * $x)
 /-- `(ak)j` is a product, and `(k + 1)j^2` is `(k + 1) * j^2`. -/

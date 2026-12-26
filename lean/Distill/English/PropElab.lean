@@ -357,7 +357,13 @@ where
     throwErrorAt stx[0] "{unknownWords (← getEnv) stx[0] (isNoun := true)}"
   if stx.getNumArgs == 1 then return ← elabConcept stx[0] #[]
   let written ← Term.elabType stx[1]
-  unless ← isCalled stx[0] written do throwErrorAt stx[1] "'{stx[1]}' and '{wordsOf stx[0]}' are different kinds of objects, and this sentence says that one object is both"
+  -- "a set of integers" names a type by itself. In "a set" or "a function", the other part of the sentence says of what.
+  let fits ← if (slotsOf stx[0]).isEmpty then isCalled stx[0] written else isDefEq (← elabConcept stx[0] #[]) written
+  unless fits do
+    let other := match ← objectNoun? written with
+      | some noun => (withArticle noun.one).source
+      | none => "what the sentence says before"
+    throwErrorAt stx "this does not fit together: one object cannot be {other} and be called '{shown stx[0]}'"
   return written
 
 /-- `(g ∘ f)(a)` applies a function, and `(k + 1)(k + 2)` is a product. -/
@@ -561,7 +567,7 @@ private def factorsOfApp? (stx : Syntax) : TermElabM (Option (Array Term)) := do
   let words := #["Cartesian", "product", "of"]
   let key := nextSlot (nextWord (nextSlot (words.foldl nextWord WordClass.operation.key)) "and")
   if !(conceptsSaid (← getEnv) key).isEmpty then
-    if ← Term.withoutModifyingElabMetaStateWithInfo (do return (← isSet a) && (← isSet b)) then
+    if ← Term.withoutModifyingElabMetaStateWithInfo (if isWritten a then isSet b else isSet a) then
       -- `∅` has no elements that could say of what kind they are, so in `A × ∅` it is a set of the same kind.
       let isEmpty (s : Term) : Bool := s.raw.isToken "∅" || s.raw[0].isToken "∅"
       let likeOther (s other : Term) : TermElabM Term := do
@@ -1402,12 +1408,16 @@ def withKind [Monad m] [MonadError m] (objects : Array Syntax) (article kind : S
   for object in objects do
     let phrase := mainPhrase object
     if phrase[0].getNumArgs + phrase[1].getNumArgs + phrase[4].getNumArgs + phrase[5].getNumArgs > 0 then
-      throwErrorAt object "Say what '{object}' is in a sentence of its own"
+      throwErrorAt object "Say what '{shown object}' is in a sentence of its own"
   let saysMore (object : Syntax) : Bool := (mainPhrase object)[3].getNumArgs > 0
   let isAboutLast := article.getNumArgs > 0
   if let some silent := objects.pop.find? (!saysMore ·) then if isAboutLast then
-    throwErrorAt silent "This does not say what '{silent}' is. Say it for each object, as in 'Let x ∈ ℤ and let y be …'"
-  if isAboutLast then return objects.pop.push (phraseWithKind objects.back! kind)
+    throwErrorAt silent "This does not say what '{shown silent}' is. Say it for each object, as in 'Let x ∈ ℤ and let y be …'"
+  if isAboutLast then
+    let names := namesOf (mainPhrase objects.back!)
+    if names.size > 1 then
+      throwErrorAt kind "This is about one object, and '{shown objects.back!}' has {names.size}. Say it for all of them, as in 'be integers', or for each"
+    return objects.pop.push (phraseWithKind objects.back! kind)
   if objects.any saysMore && !objects.all saysMore then
     throwErrorAt kind "Only some of these objects say what they are, so this could be about all or about one. Say it for each, as in 'Let x ∈ ℤ and let y be …'"
   return objects.map (phraseWithKind · kind)

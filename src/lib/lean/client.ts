@@ -41,8 +41,25 @@ type CodeAction = {
 	};
 };
 
-/** Whether Lean goes on with a document. If an `import` does not work, it stops there, and says so with a part of the kind 2 that stays. */
-const isOver = (processing: { kind?: number }[]) => processing.every(({ kind }) => kind === 2);
+type Processing = { kind?: number }[];
+
+/** Lean has stopped (kind 2): at an `import` that does not work, or because a program in the document has ended it. */
+const hasStopped = (processing: Processing) =>
+	processing.length > 0 && processing.every(({ kind }) => kind === 2);
+
+/** Whether Lean has said all that it will say. If it stopped, only an error in the imports explains that. Otherwise something is missing, and the
+ * document is not finished. */
+function isOver(processing: Processing, diagnostics: Diagnostic[], text: string): boolean {
+	if (processing.length === 0) return true;
+	if (!hasStopped(processing)) return false;
+	const lines = text.split('\n');
+	const isBefore = (line: string) =>
+		/^\s*($|--|(public |meta )*import\b|module\b|prelude\b)/.test(line);
+	const first = lines.findIndex((line) => !isBefore(line));
+	return diagnostics.some(
+		({ severity, range }) => severity === 1 && (first < 0 || range.start.line < first)
+	);
+}
 
 /** The quick fixes among Lean's answers that make one change to the document `uri`. */
 export function suggestionsFrom(actions: unknown, uri: string): Suggestion[] {
@@ -380,6 +397,8 @@ export function connectLean(
 	let sessionId: string | undefined;
 	let keepAlive: ReturnType<typeof setInterval> | undefined;
 	let diagnostics: Diagnostic[] = [];
+	let processing: Processing = [];
+	let leanViewProcessing: Processing = [];
 	let checkedVersion = 0;
 	const pending = new Map<number, ResponseHandler>();
 	const atomCache = new Map<string, AtomInfo>();
@@ -646,29 +665,37 @@ export function connectLean(
 			if (message.params.uri === uri && message.params.version === version) {
 				diagnostics = message.params.diagnostics ?? [];
 				callbacks.ondiagnostics(diagnostics);
+				if (hasStopped(processing)) sayProgress();
 			} else if (message.params.uri === leanViewUri && message.params.version === leanViewVersion) {
 				leanViewDiags = message.params.diagnostics ?? [];
 				sayLeanViewDiagnostics(leanViewDiags);
+				if (hasStopped(leanViewProcessing)) sayLeanViewProgress();
 			}
 		} else if (message.method === '$/lean/fileProgress') {
 			const document = message.params.textDocument;
 			if (document.uri === uri && document.version === version) {
-				const done = isOver(message.params.processing);
-				callbacks.onstatus(done ? 'Done' : 'Checking…');
-				if (done && checkedVersion !== version) {
-					checkedVersion = version;
-					syncAfterCheck();
-				}
+				processing = message.params.processing;
+				sayProgress();
 			} else if (document.uri === leanViewUri && document.version === leanViewVersion) {
-				const done = isOver(message.params.processing);
-				if (!done) {
-					sayLeanViewStatus('checking');
-				} else if (leanViewCheckedVersion !== leanViewVersion) {
-					inspectLeanViewAfterCheck();
-				}
+				leanViewProcessing = message.params.processing;
+				sayLeanViewProgress();
 			}
 		}
 	};
+
+	function sayProgress() {
+		const done = isOver(processing, diagnostics, code);
+		callbacks.onstatus(done ? 'Done' : 'Checking…');
+		if (done && checkedVersion !== version) {
+			checkedVersion = version;
+			syncAfterCheck();
+		}
+	}
+	function sayLeanViewProgress() {
+		if (!isOver(leanViewProcessing, leanViewDiags, leanViewCode ?? ''))
+			sayLeanViewStatus('checking');
+		else if (leanViewCheckedVersion !== leanViewVersion) inspectLeanViewAfterCheck();
+	}
 
 	return {
 		version: () => version,

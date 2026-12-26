@@ -46,7 +46,7 @@ private def application? (stx : Syntax) : Option (Syntax × Array Syntax) := do
   guard (stx.getKind == `Distill.English.fnAppNoSpace)
   return (stx[0], (← stx.getArgs.find? (·.isOfKind nullKind)).getSepArgs)
 
-private def shown (s : Syntax) : String := ((s.reprint.getD "").trimAscii).toString
+def shown (s : Syntax) : String := ((s.reprint.getD "").trimAscii).toString
 
 /-- What is wrong with an application, if its parts make sense: `x(y, z)` for a number `x`, `f(x, y)` for a function of one argument,
 and `f(A)` for a function of numbers. -/
@@ -94,6 +94,10 @@ partial def mismatch? (stx : Syntax) : TermElabM (Option (Syntax × MessageData)
   if (← meaning? stx).isSome then return none
   let (some a, some b) := (← meaning? l, ← meaning? r) | return none
   let (some kindA, some kindB) := (← kindOf a, ← kindOf b) | return none
+  if sign.getAtomVal.trimAscii == "×" then
+    let types ← #[a, b].mapM fun e => do instantiateMVars (← inferType e)
+    if types.all fun t => t.isConstOf ``Nat || t.isConstOf ``Int then
+      return some (stx, m!"'×' is for sets here. Write '{shown l} * {shown r}' for the product of two numbers")
   let mut message := m!"'{shown l}' is {kindA.source} and '{shown r}' is {kindB.source}, so '{shown stx}' does not make sense"
   -- Two elements of one set are the same kind of thing. Then it is the set that has no such operation.
   let (K, K') := (← instantiateMVars (← inferType a), ← instantiateMVars (← inferType b))
