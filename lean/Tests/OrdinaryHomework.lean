@@ -189,6 +189,10 @@ run_cmd do
         "error: this does not fit together: one object cannot be a set of natural numbers and be called 'set of integers'"),
       ("Let m and n ∈ ℤ be an even integer. Then m is even.",
         "error: This is about one object, and 'm and n ∈ ℤ' has 2. Say it for all of them, as in 'be integers', or for each"),
+      ("Let A ⊆ ℤ and let B ⊆ A be a nonempty set. Then A is nonempty.",
+        "∀ (A B : Set Int), (∃ x, x ∈ B) → B ⊆ A → ∃ x, x ∈ A"),
+      ("Let A be a set and let B ⊆ A be a nonempty set. Then A is nonempty.",
+        "∀ {α : Type u_1} {A B : Set α}, (∃ x, x ∈ B) → B ⊆ A → ∃ x, x ∈ A"),
       -- "Q if P" says the same as "if P, then Q".
       ("A ⊆ B if A is a subset of a set B.", "∀ {α : Type u_1} (B A : Set α), A ⊆ B → A ⊆ B"),
       ("x ∈ B whenever x ∈ A and A is a subset of a set B.", "∀ {α : Type u_1} (B A : Set α), A ⊆ B → ∀ (x : α), x ∈ A → x ∈ B"),

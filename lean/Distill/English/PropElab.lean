@@ -56,6 +56,8 @@ syntax (name := conceptTerm) "distill_conceptTerm% " term : term
 syntax (name := calledTerm) "distill_calledTerm% " term : term
 /-- `[concept, type?]`: the type that a noun names, which is `type?` if the sentence also writes it. -/
 syntax (name := conceptType) "distill_conceptType% " term : term
+/-- The type of an object: what `B` is in "B ⊆ A", if that is said by saying what `A` is -/
+syntax (name := typeOfTerm) "distill_typeOf% " term : term
 /-- The readings of a sentence, each with its rank as in `Grammar.readWith`. -/
 syntax (name := rankedTerm) "distill_rankedTerm% " term : term
 /-- `[formula]`: a formula, with a better message if it is made of words that are not known. -/
@@ -351,6 +353,9 @@ where
   let type ← Term.elabType (mkNode ``conceptType #[stx[0]])
   try Term.withoutErrToSorry (Term.withSynthesize (Term.elabTermEnsuringType stx[1] type))
   catch _ => throwErrorAt stx[1] "'{(stx[1].reprint.getD "").trimAscii}' is not {if ("aeiou".toList.contains ((wordsOf stx[0]).toList.headD ' ')) then "an" else "a"} {wordsOf stx[0]}"
+
+@[term_elab Distill.English.typeOfTerm] def elabTypeOfTerm : Term.TermElab := fun stx _ => do
+  instantiateMVars (← inferType (← Term.elabTerm stx[0] none))
 
 @[term_elab Distill.English.conceptType] def elabConceptType : Term.TermElab := fun stx _ => do
   if stx[0].isOfKind dcUnknown then
@@ -974,6 +979,13 @@ private def typeOfSubset? (relation : Syntax) : TermElabM (Option Term) := do
       if c.sense == .type then return some (← `($(mkCIdent kind) $X))
   return none
 
+/-- The type of `X` in `A ⊆ X`, if `X` is a set of something that is known. -/
+private def typeOfSuperset? (relation : Syntax) : TermElabM (Option Term) := do
+  let `($_ ⊆ $X) := relation | return none
+  let .ok (type, _) ← attempt (do instantiateMVars (← inferType (← Term.elabTerm X none))) | return none
+  if type.hasMVar || !type.isAppOfArity `Distill.Set 1 then return none
+  return some (term (mkNode ``typeOfTerm #[X]))
+
 /-- The words say something of all of these objects together: "x and y are equal". -/
 private def isAboutAll (env : Environment) (concept : Syntax) (objects : Nat) : Bool :=
   objects > 1 && (conceptsOf env concept).any (·.subjects.size == objects)
@@ -1088,6 +1100,10 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
   let ofRelation? ← match relation? with
     | some r => if isTyped then pure (some (term r)) else pure ((← typeOfMember? r) <|> (← typeOfSubset? r))
     | none => pure none
+  -- In "Let B ⊆ A be a nonempty set", `B` is a set of the same things as `A`, if that is known.
+  let ofSet? ← match relation? with
+    | some r => if isTyped || ofRelation?.isSome then pure none else typeOfSuperset? r
+    | none => pure none
   let mut type? := ofRelation?
   let mut structure? := none
   let mut isOpenType := false
@@ -1111,8 +1127,10 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
           let around := (distill.setsAround.get (← getOptions)).splitOn " "
           pure ((isAutoBoundImplicitLocalException? e).any (!around.contains ·.toString) && !ofOneKind)
     if isType then
+      let isOpen := ofRelation?.isNone && concepts.any (·.isOpen)
+      if isOpen then type? := ofSet?
       type? := some (term (mkNode ``conceptType (#[noun] ++ (type?.map (·.raw)).toArray)))
-      isOpenType := ofRelation?.isNone && concepts.any (·.isOpen)
+      isOpenType := isOpen && ofSet?.isNone
     else if concepts.any (·.sense == .ofType) then structure? := some noun
     else conditions := names.map (says noun #[·])
   for a in adjectives do
