@@ -20,6 +20,7 @@ Lean decides what is correct, and not Distill or a language model: "Verified" me
 - **Your first proof**: [one page](docs/first-proof.md) with the common ways to prove something, and what to write instead of what is not read.
 - **Levels** teach proofs step by step, with English and Lean side by side.
 - **From the command line**: [translate and verify files](docs/command-line.md), or use Distill in [a Lean project of your own](docs/new-project.md).
+- **How far to trust it**: [what "Verified" means](docs/what-verified-means.md).
 - **What it cannot do yet**: [known issues](KNOWN_ISSUES.md). It is under development, so expect gaps.
 
 New to the code? Begin with [the constitution](CONSTITUTION.md) and [the architecture](docs/bidirectional/ARCHITECTURE.md). If you know an older version, read [what has changed](docs/merging-to-main.md).
