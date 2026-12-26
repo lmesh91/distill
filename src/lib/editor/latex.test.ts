@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
-import { fromLatex, isLatex, pastedText } from './latex';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { fromLatex, isLatex, pastedText } from './latex.ts';
 
 const tex = String.raw;
 
-describe('formulas', () => {
-	it.each([
+test('formulas', () => {
+	const cases = [
 		[tex`$g \circ f$ is injective`, 'g ∘ f is injective'],
 		[tex`Let $a,b\in\mathbb{Z}$ and $n\in\mathbb N$.`, 'Let a,b ∈ ℤ and n ∈ ℕ.'],
 		[tex`$x \in A \setminus B$`, tex`x ∈ A \ B`],
@@ -15,38 +16,36 @@ describe('formulas', () => {
 		[tex`$2^{n+1}$, $x^{10}$, $f^{-1}(x)$`, '2^(n+1), x^10, f⁻¹(x)'],
 		[tex`$x_{n+1}$, $x_{12}$, $x_{i_j}$`, 'x_{n+1}, x_12, x_{i_j}'],
 		[tex`$\sqrt{x+1} + \sqrt2$`, '√(x+1) + √2'],
-		[tex`$\text{for all } x$`, 'for all x']
-	])('%s', (latex: string, text: string) => expect(fromLatex(latex)).toBe(text));
-
-	it('keeps factors and fractions apart', () => {
-		expect(fromLatex(tex`$x^{2}y$`)).toBe('x^2 * y');
-		expect(fromLatex(tex`$a_{12}b$`)).toBe('a_12 * b');
-		expect(fromLatex(tex`$2\frac{1}{2}$`)).toBe('2(1/2)');
-		expect(fromLatex(tex`$\frac{1}{2}x$`)).toBe('(1/2)x');
-		expect(fromLatex(tex`$\frac{a+b}{2c}$`)).toBe('(a+b)/(2c)');
-	});
-
-	it('loses nothing that it does not know', () => {
-		expect(fromLatex(tex`$\foo{x}{y} + \sqrt[3]{x}$`)).toBe(tex`\foo{x}{y} + \sqrt[3]{x}`);
-		expect(fromLatex(tex`$\R$ and { x`)).toBe(tex`\R and { x`);
-	});
+		[tex`$\text{for all } x$`, 'for all x'],
+		// Factors and fractions stay apart.
+		[tex`$x^{2}y$`, 'x^2 * y'],
+		[tex`$a_{12}b$`, 'a_12 * b'],
+		[tex`$2\frac{1}{2}$`, '2(1/2)'],
+		[tex`$\frac{1}{2}x$`, '(1/2)x'],
+		[tex`$\frac{a+b}{2c}$`, '(a+b)/(2c)'],
+		// What is not known stays as it is.
+		[tex`$\foo{x}{y} + \sqrt[3]{x}$`, tex`\foo{x}{y} + \sqrt[3]{x}`],
+		[tex`$\R$ and { x`, tex`\R and { x`]
+	];
+	for (const [latex, text] of cases) assert.equal(fromLatex(latex), text);
 });
 
-describe('text', () => {
-	it('has a line for each paragraph and each item', () => {
-		expect(fromLatex('One\nline.\n\n% nobody sees this\n Two $x$.')).toBe('One line.\nTwo x.');
-		expect(
-			fromLatex(
-				tex`Then \begin{enumerate}[label=x] \item $A$ \item[(b)] \textbf{If} \end{enumerate} so.`
-			)
-		).toBe('Then\n- A\n(b) If\nso.');
-		expect(fromLatex(tex`So \begin{align*} a &= b \\ &= c. \end{align*} Then`)).toBe(
-			'So a = b = c. Then'
-		);
-	});
+test('a line for each paragraph and each item', () => {
+	assert.equal(fromLatex('One\nline.\n\n% nobody sees this\n Two $x$.'), 'One line.\nTwo x.');
+	assert.equal(
+		fromLatex(
+			tex`Then \begin{enumerate}[label=x] \item $A$ \item[(b)] \textbf{If} \end{enumerate} so.`
+		),
+		'Then\n- A\n(b) If\nso.'
+	);
+	assert.equal(
+		fromLatex(tex`So \begin{align*} a &= b \\ &= c. \end{align*} Then`),
+		'So a = b = c. Then'
+	);
+});
 
-	it('becomes theorems with their proofs', () => {
-		const latex = tex`\documentclass{article}\begin{document}\section{Parity}
+test('theorems with their proofs', () => {
+	const latex = tex`\documentclass{article}\begin{document}\section{Parity}
 \begin{theorem}[Sum of $2$ evens]\label{t} If $a$ is even, so is $b$. \end{theorem}
 \begin{proof} Clear.
 
@@ -54,8 +53,9 @@ Done. \qed \end{proof}
 \begin{lemma} $1 = 1$ \end{lemma}
 \begin{definition}[even] $n$ is even if $2 \mid n$. \end{definition}
 \end{document}`;
-		expect(fromLatex(latex)).toBe(
-			`Parity
+	assert.equal(
+		fromLatex(latex),
+		`Parity
 
 distill theorem Sum of 2 evens
   If a is even, so is b.
@@ -68,19 +68,18 @@ distill theorem untitled theorem
 
 distill def even
   n is even if 2 | n.`
-		);
-	});
-
-	it('gives every theorem a title of its own', () => {
-		const latex = tex`\begin{lemma}a\end{lemma}\begin{lemma}b\end{lemma}`;
-		const text = fromLatex(latex, (title) => title === 'untitled theorem');
-		expect(text).toContain('untitled theorem 2');
-		expect(text).toContain('untitled theorem 3');
-	});
+	);
 });
 
-describe('what is pasted', () => {
-	it.each([
+test('every theorem has a title of its own', () => {
+	const latex = tex`\begin{lemma}a\end{lemma}\begin{lemma}b\end{lemma}`;
+	const text = fromLatex(latex, (title) => title === 'untitled theorem');
+	assert.match(text, /untitled theorem 2\n/);
+	assert.match(text, /untitled theorem 3\n/);
+});
+
+test('what is no LaTeX is pasted as it is', () => {
+	for (const text of [
 		'theorem a : f $ g $ h := by',
 		'def f := g $ x',
 		'macro "x" : tactic => `(tactic| $x $y)',
@@ -88,13 +87,13 @@ describe('what is pasted', () => {
 		tex`x ∈ A \ B`,
 		'  | (x) => $a $b',
 		'distill theorem t\n  $x$ is even.'
-	])('stays as it is: %s', (text: string) => {
-		expect(isLatex(text)).toBe(false);
-		expect(pastedText(text, '  ')).toBe(text);
-	});
+	]) {
+		assert.equal(isLatex(text), false, text);
+		assert.equal(pastedText(text, '  '), text);
+	}
+});
 
-	it('goes on with the indentation of its line', () => {
-		expect(pastedText('Let $x$.\n\nThen $y$.', '  ')).toBe('Let x.\n  Then y.');
-		expect(pastedText('$x$', '  Let ')).toBe('x');
-	});
+test('what is pasted goes on with the indentation of its line', () => {
+	assert.equal(pastedText('Let $x$.\n\nThen $y$.', '  '), 'Let x.\n  Then y.');
+	assert.equal(pastedText('$x$', '  Let '), 'x');
 });

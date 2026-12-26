@@ -161,9 +161,8 @@ structure NameOfDefined where
 def recordUse (x : Syntax) : CommandElabM Unit :=
   pushInfoLeaf (.ofCustomInfo { stx := x, value := Dynamic.mk NameOfDefined.mk })
 
-/-- The lines that a line stands for. There are more ways to begin a sentence than things to say: after this, a line
-introduces objects (`dsLetBe`, `dsLet`), supposes facts (`dsSuppose`) or concludes (`dsThen`, `dsClaim`). -/
-private partial def simplerLines (known : Array Name) (line : Syntax) : CommandElabM (Array Syntax) := do
+/-- See `simplerLines`. -/
+private partial def partsOfLine (known : Array Name) (line : Syntax) : CommandElabM (Array Syntax) := do
   if line.isOfKind ``dsLetSeveral || line.isOfKind ``dsSupposeSeveral then
     -- One sentence that says several things, each of which could be a sentence
     let first ← if line.isOfKind ``dsLetSeveral then letPart line[1] else pure #[(mkNode ``dsSuppose #[line[0], line[1], line[2], mkAtom "."]).raw]
@@ -177,7 +176,7 @@ private partial def simplerLines (known : Array Name) (line : Syntax) : CommandE
           | none => letPart said[0]
         else
         pure #[(mkNode ``dsSuppose #[mkAtom "Suppose ", said[1], said[2], mkAtom "."]).raw])
-    return ← lines.flatMapM (simplerLines known)
+    return ← lines.flatMapM (partsOfLine known)
   if line.isOfKind ``dsThenBelow then return #[(mkNode ``dsThen #[line[0], line[2], line[3]]).raw]
   if line.isOfKind ``lpBe then checkCount line[2] (extractVarList line[0]).size
   if line.isOfKind ``dsLetBe then
@@ -214,7 +213,7 @@ where
     return pure ⟨d[3][0]⟩
   letPart (part : Syntax) : CommandElabM (Array Syntax) := do
     if part.isOfKind ``lpBe then
-      discard <| simplerLines known part
+      discard <| partsOfLine known part
       return #[(mkNode ``dsLetBe #[mkAtom "Let ", part[0], part[1], part[2], part[3], mkNullNode, mkAtom "."]).raw]
     if part.isOfKind ``lpObjects then return #[(mkNode ``dsLet #[mkAtom "Let ", part[0], mkAtom "."]).raw]
     unless part.isOfKind ``lpValue do throwErrorAt part "expected something like 'x be an integer', 'x ∈ A' or 'x = 2'"
@@ -224,6 +223,20 @@ where
     let object := mkNode ``dnpDescribed #[mkNullNode, mkNullNode, mkNullNode #[x], mkNullNode, mkNullNode, mkNullNode]
     return #[(mkNode ``dsLet #[mkAtom "Let ", object, mkAtom "."]).raw,
       (mkNode ``dsSuppose #[mkAtom "Suppose ", mkNullNode, ← `($x:ident = $(⟨part[2]⟩)), mkAtom "."]).raw]
+
+/-- "Let A and B be subsets of a set X" is "Let X be a set. Let A and B be subsets of X", and so for "Suppose that R is a relation on a set A". Of
+other facts, that would not be the meaning: "Suppose that A is no subset of a set X". There the phrase is refused. -/
+private def withObjectsInSlots (line : Syntax) : Array Syntax :=
+  let isAboutKinds := [``dsLetBe, ``dsLet].any line.isOfKind || (line.isOfKind ``dsSuppose &&
+    (extractFactList (mainReading line[2][0])).all fun fact => (saysWhatKind? (mainReading fact)).isSome || (introducedInSlots fact).1.isEmpty)
+  if !isAboutKinds then #[line] else
+    let (before, line) := introducedInSlots line
+    before.map (fun d => (mkNode ``dsLet #[mkAtom "Let ", d, mkAtom "."]).raw) |>.push line
+
+/-- The lines that a line stands for. There are more ways to begin a sentence than things to say: after this, a line
+introduces objects (`dsLetBe`, `dsLet`), supposes facts (`dsSuppose`) or concludes (`dsThen`, `dsClaim`). -/
+private def simplerLines (known : Array Name) (line : Syntax) : CommandElabM (Array Syntax) :=
+  return (← partsOfLine known line).flatMap withObjectsInSlots
 
 /-- "Let a and b be odd integers. Then their sum is even": put the two objects of a line before in place of
 "their". -/
@@ -432,7 +445,8 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
       -- What was introduced before decides whether "element of X" is about a type or a set.
       let d ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ =>
         introducedByName names phrase
-      let isPlainSet := d.isOpenType && d.structure?.isNone && d.conditions.isEmpty && (tokensOf phrase).all (["set", "sets", "a", "any"].contains ·)
+      let isPlainSet := d.isOpenType && d.structure?.isNone && d.conditions.isEmpty && (tokensOf phrase).all fun word =>
+        ["set", "sets", "a", "any"].contains word || d.names.any (·.getId.toString == word)
       let (types, others) := if isPlainSet then d.names.partition (asTypes.contains ·.getId) else (#[], d.names)
       unless types.isEmpty do for noun in phrase.topDown do if noun.isOfKind dcNoun then for word in noun.getArgs do if word.isAtom then recordUse word
       let parts ← types.mapM fun x => return { d with names := #[x], type? := some (← `(Type _)), isOpenType := false }
@@ -539,7 +553,8 @@ def plainBinders (lines : Array Syntax) (explicitBinders : Bool)
       Term.synthesizeSyntheticMVarsNoPostponing
       xs.mapM keepBinder
   let saved ← get
-  let withFunctions := setsWithFunctions lines
+  -- As they are written, and with "on A" instead of "on a set A"
+  let withFunctions := setsWithFunctions (lines ++ setting.map (·.line))
   if withFunctions.isEmpty then return ← read #[]
   try
     let binders ← read #[]
@@ -590,11 +605,10 @@ def checkWords (places : Array Syntax) (introduced : Array Name) (type : Expr) :
     | _ => []
   let introduced := introduced ++ places.flatMap fun p => (introducedNames p).map (·.1)
   for x in added type do
-    let word := x.toString
     if x.hasMacroScopes || introduced.contains x || isLetter x then continue
     for place in places do
       if let some place := place.find? fun | .ident _ _ y _ => y.eraseMacroScopes == x | _ => false then
-        logErrorAt place m!"nothing above says what '{word}' is. If it is a word, this sentence cannot be read"
+        logErrorAt place (← saysNothingOf x place (canBeWord := true))
         return
 
 /-- If Lean cannot make sense of a statement because of two things that do not fit together, say which, at its first line with that. What Lean
@@ -604,7 +618,12 @@ private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
   let now := (← get).messages
   let type? ← try some <$> typeOfBinders binders claim catch _ => pure none
   modify ({ · with messages := now })
-  if let some type := type? then
+  -- With one, it is not known what kind of object the `n` in "for all n" is.
+  let withoutKind := (introducedNames claim).filterMap fun (x, isWithout) => if isWithout then some x else none
+  let isOpen (type : Expr) : Bool := (type.find? fun
+    | .forallE x t _ _ => t.getAppFn.isMVar && withoutKind.contains x.eraseMacroScopes
+    | _ => false).isSome
+  if let some type := type?.filter (!isOpen ·) then
     let introduced := binders.flatMap fun b => if b.raw.isOfKind ``Lean.Parser.Term.instBinder then #[] else b.raw[1].getArgs.map (·.getId)
     checkWords (binders.map (·.raw) |>.push claim) introduced type
     return claim
@@ -619,9 +638,9 @@ private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
       let unknown ← if !isAboutUnknown then pure #[] else
         runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders (binders.extract 0 n) fun _ => unknownNames.unknownIn ⟨place⟩
       let place? := unknown[0]?.bind fun x => place.find? fun | .ident _ _ y _ => x == y | _ => false
-      let (place, message) := match place? with
-        | some x => (x, m!"nothing above says what '{x.getId}' is")
-        | none => (place, message)
+      let (place, message) ← match place? with
+        | some x => pure (x, toMessageData (← saysNothingOf x.getId x))
+        | none => pure (place, message)
       modify ({ · with messages })
       -- The theorem goes on without this sentence making sense, so that its proof stays where it is.
       logErrorAt place message
@@ -645,12 +664,22 @@ private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
   modify ({ · with messages := now })
   unless isOnlyTheClaim do return claim
   let unknown ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => unknownNames.unknownIn claim
-  try discard <| typeOfBinders binders claim catch e =>
-    -- Lean says that `x : ?m` is no element of `G`. That is not what is wrong.
-    let isAboutUnknown := ((← e.toMessageData.toString).splitOn "?m").length > 1
-    match if isAboutUnknown then claim.raw.find? (fun | .ident _ _ x _ => unknown.contains x | _ => false) else none with
-    | some x => logErrorAt x m!"nothing above says what '{x.getId}' is"
-    | none => logException e
+  let before := (← get).messages
+  modify ({ · with messages := {} })
+  let isOpen ← try pure (isOpen (← typeOfBinders binders claim)) catch e => logException e; pure false
+  let mistakes := (← get).messages
+  modify ({ · with messages := before })
+  -- Lean says that `x : ?m` is no element of `G`. That is not what is wrong.
+  let isAboutUnknown := isOpen || (← mistakes.toList.anyM fun m => return ((← m.data.toString).splitOn "?m").length > 1)
+  if !isAboutUnknown then modify ({ · with messages := before ++ mistakes }) else
+    let first? (xs : Array Name) : Option Syntax := claim.raw.find? fun | .ident _ _ x _ => xs.contains x.eraseMacroScopes | _ => false
+    let known := binders.flatMap fun b => b.raw[1].getArgs.map (·.getId)
+    -- "n = n for all n", where nothing says what the second `n` is
+    if let some x := first? unknown then logErrorAt x (← saysNothingOf x.getId x)
+    else if let some x := first? (withoutKind.filter known.contains) then
+      logErrorAt x m!"'{x.getId}' stands for something already. Give what is meant here another name"
+    else if let some x := first? withoutKind then logErrorAt x m!"nothing says what kind of object '{x.getId}' is. Say it, as in '{x.getId} ∈ ℤ'"
+    else logErrorAt claim "it is not clear what kind of objects this is about. Introduce them, as in \"Let n be an integer.\""
   `((sorry : Prop))
 
 /-- Lower statement lines for a theorem, lemma or example, which must have a conclusion. -/
@@ -659,7 +688,8 @@ private def lowerStatementLines (lines : Array Syntax) :
   let (setting, some conclusion) ← formOfLines lines
     | throwError "this statement has no conclusion, such as `Then P.`"
   let saved ← get
-  let withFunctions := setsWithFunctions lines
+  -- As they are written, and with "on A" instead of "on a set A"
+  let withFunctions := setsWithFunctions (lines ++ setting.map (·.line))
   let makesSense? (asTypes : Array Name) (areSetsOfOneType := false) : CommandElabM (Option Expr) := do
       try
         let (binders, some concl) ← lowerForm setting conclusion (asTypes := asTypes) (areSetsOfOneType := areSetsOfOneType) | unreachable!

@@ -65,6 +65,8 @@ says so by joining it to the others: `m > 3` in "for some n and m > 3". -/
 syntax (name := newObjectTerm) "distill_newObjectTerm% " term : term
 /-- `[[name, …], P, Q]`: `P` if the names are new, and else `Q` -/
 syntax (name := ifNewTerm) "distill_ifNewTerm% " term : term
+/-- `[described]`: see `introducedInSlots`. -/
+syntax (name := newInSlot) "distill_newInSlot% " term : term
 /-- `[P]`: `P`, where the sentence does not say the type of every object. -/
 syntax (name := untypedTerm) "distill_untypedTerm% " term : term
 /-- `[[message]]`: a reading that makes no sense. -/
@@ -126,6 +128,9 @@ private def ambientType? (type : Expr) : MetaM (Option Expr) := do
     if d.isImplementationDetail then continue
     let t ← whnf (← instantiateMVars d.type)
     if t.isSort && !t.isProp then if ← isDefEq type t then return some d.toExpr
+    -- `forAnyType` has just added this one. If nothing says more about it, as in "If x = y, then y = x", it is a type.
+    if t.isMVar && d.userName.eraseMacroScopes == `α then
+      if ← isDefEq t (.sort (.succ (← mkFreshLevelMVar))) <&&> isDefEq type (← instantiateMVars t) then return some d.toExpr
   return none
 
 /-- "Two" before one name, or before three, is a mistake that the author has to know about. -/
@@ -618,6 +623,10 @@ private def isRequest (e : Exception) : Bool :=
     throwErrorAt stx[2] "'{stx[2].getId}' is known already, so it is not clear whether this is about a new object"
   Term.elabTerm stx[0] type?
 
+@[term_elab Distill.English.newInSlot] def elabNewInSlot : Term.TermElab := fun stx _ => do
+  let x := stx[0][2][0]
+  throwErrorAt x "'{x.getId}' is introduced in the middle of this. Introduce it in a sentence before, such as \"Let {x.getId} be a set.\""
+
 @[term_elab Distill.English.ifNewTerm] def elabIfNewTerm : Term.TermElab := fun stx type? => do
   let isNew ← stx[0].getArgs.allM fun x => return !(← getLCtx).usesUserName x.getId
   Term.elabTerm (if isNew then stx[1] else stx[2]) type?
@@ -721,8 +730,12 @@ private def forAnyType (e : Expr) : TermElabM Expr := do
   let xs := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
   let mut unknown ← getMVars e
   for x in xs do unknown := unknown ++ (← getMVars (← inferType x))
+  -- In "For all x, if x = x, then P", `x` is there before the "if", so its type cannot be one that is introduced with it.
+  let mut outside := #[]
+  for d in ← getLCtx do
+    unless d.isImplementationDetail || xs.contains d.toExpr do outside := outside ++ (← getMVars d.type)
   for m in unknown do
-    if ← m.isAssigned then continue
+    if (← m.isAssigned) || outside.contains m then continue
     let type ← whnf (← instantiateMVars (← m.getType))
     unless type.isSort do continue
     match ← ambientType? type with
@@ -740,7 +753,9 @@ private partial def elabGeneral (body : Syntax) : TermElabM Expr := do
       -- "If A ⊆ C, then A ∪ B ⊆ C" does not say what these are sets of, so it is about sets of anything.
       let e ← forAnyType e
       let xs := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
-      let e ← mkForallFVars xs (← instantiateMVars e) (usedOnly := true)
+      -- The type that `forAnyType` has added last is what the others are elements of.
+      let types ← xs.filterM fun x => return (← x.fvarId!.getUserName).eraseMacroScopes == `α
+      let e ← mkForallFVars (types ++ xs.filter (!types.contains ·)) (← instantiateMVars e) (usedOnly := true)
       return e.updateForallBinderInfos (xs.toList.map fun _ => some .default)
 
 @[term_elab Distill.English.generalTerm] def elabGeneralTerm : Term.TermElab := fun stx _ =>
@@ -992,6 +1007,16 @@ partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term := withRef
   let args := p.getArgs
   let sub (i : Nat) (general := general) : TermElabM Term := propToTerm p[i] general
   let implication (a b : Nat) : TermElabM Term := do
+    -- "If f : A → B is injective and g : B → C is injective, then …": each part can say what kind of object something is, for all that comes
+    -- after it, so this is "if …, then if …, then …".
+    if (saysWhatKind? p[a]).isSome then
+      let (before, a') := introducedInSlots p[a]
+      unless before.isEmpty do
+        return ← propToTerm (before.foldr (fun d rest => mkNode dpForEvery #[mkNullNode, mkNullNode #[d], rest]) (p.setArg a a')) general
+    if p[a].isOfKind dpAnd && (listItems p[a]).any (saysWhatKind? · |>.isSome) then
+      let nested := (listItems p[a]).pop.foldr (init := mkNode dpIf #[mkNullNode, (listItems p[a]).back!, mkNullNode, p[b]])
+        fun item rest => mkNode dpIf #[mkNullNode, item, mkNullNode, rest]
+      return ← propToTerm nested general
     if let some (names, phrase) ← saysWhatKindHere? p[a] then
       -- "If n is an integer, then …" is about every integer, unless `n` is known already.
       let every ← forEvery (← describe phrase (some names)) (← sub b)
@@ -1040,6 +1065,9 @@ partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term := withRef
   | ``dpNot => `(¬ $(← sub 1 false))
   | ``dpNeither => `(¬ $(← sub 1 false) ∧ ¬ $(← sub 3 false))
   | ``dpForEvery =>
+    let (before, objects) := introducedInSlots p[1]
+    unless before.isEmpty do
+      return ← propToTerm (before.foldr (fun d rest => mkNode dpForEvery #[mkNullNode, mkNullNode #[d], rest]) (p.setArg 1 objects)) general
     -- "for any two integers m and n and any set A"
     let named := (p[1].getArgs.find? (·.isOfKind dnpDescribed)).elim #[] namesOf
     unless named.isEmpty do checkCount p[0] named.size
@@ -1371,7 +1399,9 @@ def factsAboutSome? (p : Syntax) : Option (Array Syntax × Array Name) := do
 is not known yet, since what comes after "there is a set A" can say it: "such that n ∈ A". -/
 def isAboutEveryOpenType (env : Environment) (p : Syntax) (inside : Bool := false) : Bool :=
   let isOpen (s : Syntax) := s.isOfKind dcNoun && (conceptsOf env s).any fun c => c.sense == .type && c.isOpen
-  let introduced (s : Syntax) := if s.isOfKind dpForEvery then some s[1] else if inside && s.isOfKind dpExists then some s else none
+  -- "If A is a subset of a set X, then …" is about every set, too.
+  let saysKind (s : Syntax) := s.isOfKind dpIf && (if s[1].isOfKind dpAnd then listItems s[1] else #[s[1]]).any (saysWhatKind? · |>.isSome)
+  let introduced (s : Syntax) := if s.isOfKind dpForEvery || saysKind s then some s[1] else if inside && s.isOfKind dpExists then some s else none
   let isAbout (s : Syntax) := (introduced s).any fun s => (s.find? isOpen).isSome
   if inside then ((mainReading p).find? isAbout).isSome else isAbout (mainReading p)
 

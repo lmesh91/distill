@@ -126,10 +126,12 @@ def dpUnless : SyntaxNodeKind := `Distill.English.dpUnless
 /-- `[P, words, [described, words, described, …]]`: "x < y for some y" -/
 def dpFor : SyntaxNodeKind := `Distill.English.dpFor
 /-- `[described]`, which says of objects with these names what kind they are: "x, y ∈ ℤ", or "x, y ∈ ℤ
-are odd", which is "x, y ∈ ℤ that are odd" -/
+are odd", which is "x, y ∈ ℤ that are odd". In the same way "f : A → B is injective" is "a function f : A → B that is injective". -/
 def dpObjects : SyntaxNodeKind := `Distill.English.dpObjects
 /-- `[words]`: "the previous two relations are true". The second to last word says how many. -/
 def dpPrevious : SyntaxNodeKind := `Distill.English.dpPrevious
+/-- `[described]` in a slot: "a set X" in "subsets of a set X", which introduces `X` as well. See `introducedInSlots`. -/
+def objectInSlot : SyntaxNodeKind := `Distill.English.newInSlot
 /-- `[word, described, predicate]` -/
 def dpSaysOf : SyntaxNodeKind := `Distill.English.dpSaysOf
 
@@ -584,7 +586,24 @@ private partial def slotValues (p : String.Pos.Raw) : ReadM (Array Reading) := d
     if let some first ← words? p [first] then
       paired := paired ++ (← listOf formulas [joiner] first.stop).map fun r =>
         { r with stx := mkNode dcSlot (#[first.stx] ++ r.stx.getArgs) }
-  return kinds ++ (objects.map fun r => { r with stx := mkNode dcSlot #[r.stx] }) ++ one ++ several ++ paired
+  let introduced ← newObject p
+  -- "a set X" is no function `a` with two arguments.
+  let isOwn (r : Reading) := introduced.isEmpty || !(r.stx.find? fun s => s matches .ident _ _ `a _ || s matches .ident _ _ `an _).isSome
+  return kinds ++ (objects.map fun r => { r with stx := mkNode dcSlot #[r.stx] }) ++ introduced ++ (one ++ several ++ paired).filter isOwn
+
+/-- "a set X", "a finite set X" -/
+private partial def newObject (p : String.Pos.Raw) : ReadM (Array Reading) := do
+  let some article ← oneOf? p [["a"], ["an"]] | return #[]
+  let mut found := #[]
+  let adjectives := (← concept .adjective article.stop).map fun (r, _) => ({ r with stx := mkNullNode #[r.stx] } : Reading)
+  for before in adjectives.push { stx := noWords, stop := article.stop } do
+    for (noun, _) in ← concept .noun before.stop do
+      for xs in ← names noun.stop do
+        -- "a function from a set A to B, and C": only one name belongs to "a".
+        if xs.stx.getNumArgs == 1 && looksLikeVariable xs.stx[0] then
+          let new := mkNode dnpDescribed #[before.stx, mkNullNode #[noun.stx], xs.stx, noWords, noWords, noWords]
+          found := found.push { xs with stx := mkNode dcSlot #[mkNode objectInSlot #[new]], cost := before.cost + noun.cost }
+  return found
 
 /-- "the square of n" -/
 private partial def theOperation (p : String.Pos.Raw) : ReadM (Array Reading) := do
@@ -763,9 +782,24 @@ def namesOf (described : Syntax) : Array Name :=
   let related := if described[3].getNumArgs == 1 then (described[3][0].find? (·.isIdent)).toArray else #[]
   (inNoun ++ listItems described[2] ++ related).map (·.getId)
 
-/-- "x, y ∈ ℤ" as the names in it. -/
+/-- "x, y ∈ ℤ" and "f : A → B" as the names in it. -/
 def namesInRelation (described : Syntax) : Array Syntax :=
-  listItems described[2] ++ (described[3].getArgs.back?.bind (·.find? (·.isIdent))).toArray
+  let isTyped := described[3].getNumArgs == 2
+  listItems described[2] ++ if isTyped then #[] else (described[3].getArgs.back?.bind (·.find? (·.isIdent))).toArray
+
+/-- What the slots in `stx` introduce, and `stx` with only the names: "a set X" and "subsets of X". Whoever introduces an object with such a
+phrase introduces these before it. In a claim, "A is a subset of a set X" would say that there is such a set, so there they stay and are refused. -/
+partial def introducedInSlots (stx : Syntax) : Array Syntax × Syntax :=
+  if stx.isOfKind objectInSlot then
+    let (before, new) := introducedInSlots stx[0]
+    -- Two readings of a phrase introduce the same object once.
+    (if before.any (·.structEq new) then before else before.push new, new[2][0])
+  else match stx with
+    | .node info kind args =>
+      let parts := args.map introducedInSlots
+      let all := parts.foldl (init := #[]) fun all (before, _) => all ++ before.filter fun d => !all.any (·.structEq d)
+      (all, .node info kind (parts.map (·.2)))
+    | _ => (#[], stx)
 
 /-- Whether `stx` says something about one of these objects. -/
 private partial def mentions (names : Array Name) (stx : Syntax) : Bool :=
@@ -1121,6 +1155,7 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
             found := found.push { r with
               stx := mkNode dpSame #[opening.stx, r.stx, closing.stx], stop := closing.stop }
   found := found ++ (← ofSides p)
+  found := found ++ (← typed p)
   -- "The sum of m and n is 5"
   for object in ← theOperation p do
     if let some equation := relationOutOfSlot? object.stx then
@@ -1244,6 +1279,22 @@ where
       let some its ← oneOf? p [["the", which, "side"], ["the", s!"{which}-hand", "side"]] | continue
       let some is ← oneOf? its.stop [["is", "equal", "to"], ["equals"], ["is"]] | continue
       for f in ← formulas is.stop do found := found.push { f with stx := equation its.stx (word its.stx side) f.stx }
+    return found
+  /-- "f : A → B is injective" -/
+  typed (p : String.Pos.Raw) : ReadM (Array Reading) := do
+    let mut found := #[]
+    for xs in ← names p do
+      unless (listItems xs.stx).all looksLikeVariable do continue
+      let some colon ← sign? xs.stop ":" | continue
+      for type in ← formulas colon.stop do
+        -- "Note n: x is even" says nothing about the kind of `n`.
+        unless type.stx.isOfKind ``Lean.Parser.Term.arrow do continue
+        for v in ← predicate type.stop (isPlural := xs.stx.getNumArgs > 1) do
+          let relation := mkNullNode #[colon.stx, type.stx]
+          let condition := mkNullNode #[noWords, v.stx]
+          found := found.push { v with
+            stx := mkNode dpObjects #[mkNode dnpDescribed #[noWords, noWords, xs.stx, relation, noWords, condition]]
+            cost := type.cost + v.cost }
     return found
   isMembership (stx : Syntax) : Bool :=
     isRelation stx && (stx.find? fun s => s matches .atom _ "∈").isSome
