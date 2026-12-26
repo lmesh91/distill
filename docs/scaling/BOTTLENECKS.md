@@ -10,6 +10,8 @@ This is where wrong readings come from. Of eight blockers in the last review, se
 
 **What to do:** one type for what a sentence says, with its quantifiers, what they bind and what is supposed at each place, and one function that visits its parts. The parser can stay: first a view of its nodes as this type, and then one function after another uses the view instead of numbers. A kind that a function does not know is an error of the compiler then. This comes before more grammar.
 
+**Done so far (26 December):** `English/Nodes.lean` has the nodes and nothing else has their places: `Claim`, `Predicate` and `ObjectPhrase` say what a node is, and `Claim.parts` which objects each part is about and what is supposed there. The translation into Lean, what a statement supposes and claims, the names that are free or introduced, what a step or a reason is about, and what "it" stands for use them. That "A ⊆ B if A is a subset of a set B" was refused, and "If A is a subset of a set B, then A ⊆ B" was not, went away by itself. Left are the grammar, which makes the nodes, and `describe`.
+
 ## 2. Who has introduced a name is worked out again and again
 
 Lean binds names by itself, and chooses types for them. A mathematician does neither. So Distill reads a statement several times to find out what Lean has decided: with each kind of number, without the claim, without the inner objects. The answers go from one part to the other as 13 internal options (`distill.given`, `distill.saidNames`, `distill.claimedLetters`, …).
