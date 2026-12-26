@@ -1,4 +1,3 @@
-import { disconnected } from '../document/leanStatus.ts';
 import { isFullyVerified } from '../document/verification.ts';
 import type { StepKind, StepOrigin } from '$lib/document/types';
 import { disconnected } from '../document/leanStatus.ts';

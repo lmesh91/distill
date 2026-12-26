@@ -230,11 +230,14 @@ open Distill Distill.English
 	let isHeld = $state(false);
 	/** Nobody knows whether something holds programs back. */
 	let isUncertain = $state(false);
+	/** The app tries whether programs in a document can be kept away from the author's files. Starting Lean again does not make that faster. */
+	let isFindingOut = $state(false);
 	let isHeldForPaste = $state(false);
 	onMount(() =>
 		platform.guard?.subscribe((state) => {
 			isHeld = state.isHeld;
 			isUncertain = state.protection === 'unknown';
+			isFindingOut = state.protection === 'checking';
 			isHeldForPaste = state.isPasted === true;
 		})
 	);
@@ -903,8 +906,8 @@ open Distill Distill.English
 		if (urgent) return wordsOf(urgent);
 		if (!isHeld && isSlow && leanStatus.startsWith('Connecting'))
 			return {
-				text: 'Lean has not started yet. That can take a while on a slow computer, above all the first time.',
-				action: { label: 'Try again', run: startLeanAgain }
+				text: `Lean has not started yet. That can take ${isFindingOut ? 'up to two minutes' : 'a while'} on a slow computer, above all the first time.`,
+				...(!isFindingOut && { action: { label: 'Try again', run: startLeanAgain } })
 			};
 		if (!isHeld && isSlow)
 			return {

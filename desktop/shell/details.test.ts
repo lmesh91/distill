@@ -47,7 +47,9 @@ test('a file among the arguments is found, whatever else is there', () => {
 	assert.equal(find('/home/a/proof.lean'), '/home/a/proof.lean');
 	assert.equal(find('--no-sandbox', 'b.lean'), '/work/b.lean');
 	assert.equal(find(), undefined);
-	assert.equal(find('.', '--flag', '--inspect=1'), undefined);
+	assert.equal(find('--flag', '--inspect=1'), undefined);
+	assert.equal(fileFrom(['electron', '/app', '--flag'], '/work', 2), undefined);
+	assert.equal(fileFrom(['electron', '/app', 'a.lean'], '/work', 2), '/work/a.lean');
 	assert.equal(find('file:///home/a/my%20proof%20%E2%88%A9.lean'), '/home/a/my proof ∩.lean');
 	// Whoever opens it says that there is none.
 	assert.equal(find('missing.lean'), '/work/missing.lean');

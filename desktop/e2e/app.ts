@@ -370,6 +370,11 @@ test('if nobody can tell whether there is a sandbox, nothing runs without a ques
 	await notice(page, 'This computer took too long to say');
 	await page.getByRole('button', { name: 'Try again' }).waitFor();
 	await badge(page, 'Not checked');
+	// Lean has not checked this, so a report does not say that it has.
+	await choose(app, 'Report a problem…');
+	const said = page.getByLabel('What Distill said');
+	assert.equal(await said.inputValue(), 'Not checked');
+	await page.keyboard.press('Escape');
 	await answer(app, '', 1);
 	await page.getByRole('button', { name: 'Check it anyway…' }).click();
 	await badge(page, '✓ Verified');
@@ -805,6 +810,51 @@ test('a file that the system gives to the app is opened, when it starts and in t
 	await close();
 });
 
+test('files on a drive that hangs hold up neither the drafts nor the end of the app', async (t) => {
+	if (process.platform === 'win32') return t.skip('there is no such file on Windows');
+	const first = await start(t, 'hangs');
+	await settle(first.page);
+	for (let i = 0; i < 5; i++) {
+		const path = join(folder, `hangs-${i}.lean`);
+		await writeFile(path, `-- ${i}\n`);
+		await openFile(first.app, first.page, path);
+		// Reading a pipe that nobody writes to hangs.
+		await rm(path);
+		assert.equal(spawnSync('mkfifo', [path]).status, 0);
+	}
+	await notice(first.page, 'cannot be read now. Your text is kept as a draft.');
+	await first.page.locator('.english-editor .cm-content').click();
+	await first.page.keyboard.type('MY WORK');
+	const drafts = join(folder, 'hangs/drafts');
+	await until('the text is in a draft', async () => {
+		const names = await readdir(drafts);
+		const all = await Promise.all(names.map((name) => readFile(join(drafts, name), 'utf8')));
+		return all.some((text) => text.includes('MY WORK'));
+	});
+	const healthy = join(folder, 'healthy.lean');
+	await writeFile(healthy, '-- healthy\n');
+	await openFile(first.app, first.page, healthy);
+	const child = first.app.process();
+	const ended = new Promise((resolve) => child.once('exit', resolve));
+	await first.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+	const isEnded = await Promise.race([ended.then(() => true), setTimeout(20_000, false)]);
+	assert.ok(isEnded, 'The app goes on without a window');
+});
+
+test('an example of the guide is a document of its own, and is verified', async (t) => {
+	const { page, close } = await start(t, 'guide');
+	await settle(page);
+	const before = await sourceOf(page);
+	await page.getByRole('button', { name: 'Guide' }).click();
+	await page.getByRole('button', { name: 'Try it in a new document' }).first().click();
+	await until('it is open', async () => (await sourceOf(page)).includes('sum of evens'), 5000);
+	await settle(page);
+	await badge(page, '✓ Verified');
+	await page.locator('button[title^="Undo"]').click();
+	assert.equal(await sourceOf(page), before);
+	await close();
+});
+
 test('a problem can be reported, and the window opens nothing else in the browser', async (t) => {
 	const { app, page, close } = await start(t, 'report');
 	await settle(page);
@@ -947,7 +997,7 @@ test('a file that does not import Distill is shown, too', async (t) => {
 
 test('a wrong import is said, and is not taken for a document that never ends', async (t) => {
 	const path = join(folder, 'import.lean');
-	await writeFile(path, 'import Distill.Nothing\n\ntheorem one : 1 = 1 := rfl\n');
+	await writeFile(path, '/- Homework -/\nimport Distill.Nothing\n\ntheorem one : 1 = 1 := rfl\n');
 	const { page, close } = await start(t, 'import', {}, [path]);
 	await badge(page, '✕ 1 error');
 	await until('it is over', async () => (await stateOf(page)).isSettled, 20_000);
@@ -1142,7 +1192,10 @@ test('a document that never ends, or ends Lean, is shown and can be stopped', as
 	for (const text of [ending, endless]) {
 		await writeFile(path, text);
 		await openFile(first.app, first.page, path, 1);
-		await notice(first.page, 'Lean has not finished');
+		await notice(
+			first.page,
+			text === ending ? 'a program in it has ended Lean' : 'Lean has not finished'
+		);
 		assert.ok((await first.page.locator('.english-editor').innerText()).includes('#eval'));
 		assert.equal(await first.page.getByText('Loading document').count(), 0);
 	}

@@ -92,7 +92,8 @@ ipcMain.on(CHANNELS.connect, (event) => {
 // ── Files ──
 
 /** The file that the system has asked the app to open, as for "Open with". The page asks for it when it begins, and when it hears `given`. */
-let given = fileFrom(process.argv, process.cwd());
+const ownArguments = app.isPackaged ? 1 : 2;
+let given = fileFrom(process.argv, process.cwd(), ownArguments);
 function openGiven(path: string | undefined) {
 	if (path === undefined) return;
 	given = path;
@@ -600,7 +601,7 @@ if (lockedOut !== undefined) {
 	app.quit();
 } else {
 	app.on('second-instance', (_event, values, folder) => {
-		openGiven(fileFrom(values, folder));
+		openGiven(fileFrom(values, folder, ownArguments));
 		// While the first one is still starting, it opens its window itself.
 		if (!hasBegun) return;
 		if (!window) return openWindow();
