@@ -22,46 +22,80 @@ export interface Report {
 	kind: Kind;
 }
 
-const BEGINS =
-	/^(distill (theorem|lemma|def|example|structure|inductive|definition|instance)|theorem|lemma|def|example|structure|inductive|class|instance|abbrev|private|protected|noncomputable|@\[)/;
+/** What is stated or defined, and can be reported as a whole */
+const DECLARES =
+	/^(distill (theorem|lemma|def|example|structure|inductive|definition|instance)|(\w+ )*(theorem|lemma|def|axiom|example|structure|inductive|class|instance|abbrev))\b/;
+/** Any command of Lean. The sentences of a proof can stand at the margin as well, and begin with a capital letter. */
+const COMMAND =
+	/^(distill \w|@\[|#\w|(private|protected|noncomputable|partial|unsafe|scoped|local|nonrec|open|end|namespace|section|variable|universe|set_option|import|theorem|lemma|def|abbrev|axiom|example|structure|inductive|class|instance|notation|infix\w*|prefix|postfix|macro\w*|syntax|elab\w*|attribute|deriving instance|initialize|run_cmd|mutual|alias)\b)/;
+const isAttribute = (line: string) => /^@\[[^\]]*\]\s*$/.test(line);
+const isComment = (line: string) => /^\s*(--|\/-)/.test(line);
 
-/** The theorem or definition that `line` is in, without the rest of the document. Lines count from 0. */
-export function declarationAt(source: string, line: number): string {
-	const lines = source.split('\n');
-	let start = Math.min(Math.max(line, 0), lines.length - 1);
-	while (start > 0 && !BEGINS.test(lines[start])) start--;
-	if (!BEGINS.test(lines[start]))
-		return lines[Math.min(Math.max(line, 0), lines.length - 1)].trim();
-	let end = start + 1;
-	// What stands at the margin after it is another declaration, a comment or a heading.
-	while (end < lines.length && /^(\s|$|proof\b|where\b|by\b|deriving\b|\|)/.test(lines[end])) end++;
-	return lines.slice(start, end).join('\n').trimEnd();
+/** The commands of a document, as the lines from `start` to before `end`, without the comments between them. */
+function commandsOf(lines: string[]): { start: number; end: number }[] {
+	const found: { start: number; end: number }[] = [];
+	lines.forEach((line, i) => {
+		if (!COMMAND.test(line)) return;
+		const last = found.at(-1);
+		// An attribute belongs to what comes after it.
+		if (last && isAttribute(lines[i - 1] ?? '') && last.start <= i - 1) return;
+		found.push({ start: i, end: lines.length });
+		if (last) last.end = i;
+	});
+	for (const each of found) {
+		// A comment at the margin begins something else, and so may one at the end.
+		for (let i = each.start + 1; i < each.end; i++) if (/^(--|\/-)/.test(lines[i])) each.end = i;
+		while (each.end > each.start + 1 && /^\s*$/.test(lines[each.end - 1])) each.end--;
+		while (
+			each.end > each.start + 1 &&
+			(isComment(lines[each.end - 1]) || lines[each.end - 1].trim() === '')
+		)
+			each.end--;
+	}
+	return found;
 }
 
-/** What a report begins with: the theorem with the first problem, or the one at `cursor` if there is none. */
+/** The theorem, definition or other command that `line` is in, without the rest of the document. Lines count from 0. */
+export function declarationAt(source: string, line: number): string {
+	const lines = source.split('\n');
+	const at = Math.min(Math.max(line, 0), lines.length - 1);
+	const command = commandsOf(lines).find(({ start, end }) => start <= at && at < end);
+	return command ? lines.slice(command.start, command.end).join('\n').trimEnd() : lines[at].trim();
+}
+
+/** The theorem at `line`, or the next one, or else the last one */
+function theoremNear(source: string, line: number): string {
+	const lines = source.split('\n');
+	const declarations = commandsOf(lines).filter(({ start, end }) =>
+		lines.slice(start, end).some((each) => DECLARES.test(each))
+	);
+	const near = declarations.find(({ end }) => line < end) ?? declarations.at(-1);
+	return near ? declarationAt(source, near.start) : '';
+}
+
+/**
+ * What a report begins with: the theorem with the first problem, or the one at `cursor` if there is none. `status` is what the bar says, since
+ * nothing is wrong with a document that Lean has not checked either.
+ */
 export function reportAbout(
 	source: string,
 	problems: { severity: number; message: string; range: { start: { line: number } } }[],
-	cursor: number
+	cursor: number,
+	status: string
 ): Report {
-	const errors = problems.filter((p) => p.severity === 1);
-	const first = (errors.length > 0 ? errors : problems).toSorted(
-		(a, b) => a.range.start.line - b.range.start.line
-	)[0];
-	const lines = source.split('\n');
-	// Before the first theorem, there is nothing to report: the person means the one that comes next.
-	const here = lines.slice(0, cursor + 1).some((line) => BEGINS.test(line))
-		? cursor
-		: lines.findIndex((line) => BEGINS.test(line));
-	const text = first
-		? declarationAt(source, first.range.start.line)
-		: here < 0
-			? ''
-			: declarationAt(source, here);
-	if (!first) return { text, said: 'Verified', kind: 'Something wrong is accepted' };
+	const [first] = problems
+		// What an `#eval` prints is no problem.
+		.filter(({ severity }) => severity <= 2)
+		.toSorted((a, b) => a.severity - b.severity || a.range.start.line - b.range.start.line);
+	if (!first)
+		return {
+			text: theoremNear(source, cursor),
+			said: status,
+			kind: status === 'Verified' ? 'Something wrong is accepted' : KINDS[3]
+		};
 	const isUnread = /cannot be read|is not known here|is not a kind of object/.test(first.message);
 	return {
-		text,
+		text: declarationAt(source, first.range.start.line),
 		said: first.message.trim(),
 		kind: isUnread ? 'A sentence is not read' : 'A step that is fine is not accepted'
 	};
@@ -70,10 +104,14 @@ export function reportAbout(
 /** The form with this report in it, or `null` if it is too long for an address. */
 export function formFor(report: Report, version: string): string | null {
 	const url = new URL(FORM);
-	const title = report.text.split('\n')[0].replace(/^distill (theorem|lemma) /, '');
+	const lines = report.text.split('\n');
+	const title = (lines.find((line) => !isAttribute(line)) ?? '').replace(
+		/^distill (theorem|lemma) /,
+		''
+	);
 	url.search = new URLSearchParams({
 		template: 'sentence.yml',
-		title: `Sentence: ${title.slice(0, 80)}`,
+		title: `Sentence: ${[...title].slice(0, 80).join('')}`,
 		text: report.text,
 		kind: report.kind,
 		said: report.said,

@@ -60,6 +60,8 @@
 		Suggestion
 	} from '$lib/lean/client';
 
+	/** What the examples of the guide are checked with, in `lean/Tests/Guide.lean` */
+	const GUIDE_HEADER = 'import Distill.Course\nopen Distill Distill.English';
 	const SAMPLES: Record<string, { label: string; code: string }> = {
 		'english-intersection': {
 			label: 'English: subset property of intersection',
@@ -660,15 +662,16 @@ open Distill Distill.English
 	/** What does not work can be told to the people who make Distill. */
 	function openReport() {
 		showFileMenu = false;
-		report = reportAbout(hybridSource, leanDiagnostics, cursorPos.line);
+		report = reportAbout(hybridSource, leanDiagnostics, cursorPos.line, toolbarStatus);
 	}
 
-	/** An example of the guide, after what is there already */
-	function addExample(example: string) {
+	/**
+	 * An example of the guide. It is a document of its own, so it does not depend on what the author has imported or has not finished. Theirs stays
+	 * a draft, and undo goes back to it.
+	 */
+	function tryExample(example: string) {
 		showGuide = false;
-		// The same document, so this can be undone.
-		dispatch({ type: 'sourceLoaded', source: `${hybridSource.trimEnd()}\n\n${example}\n` });
-		syncToLean(editor.lastSentSource);
+		openSource(`${GUIDE_HEADER}\n\n${example}\n`);
 	}
 
 	function openGuideExamples() {
@@ -1152,7 +1155,7 @@ open Distill Distill.English
 	{#if showGuide}
 		<SandboxGuide
 			onopenexamples={openGuideExamples}
-			onuse={addExample}
+			onuse={tryExample}
 			onclose={() => (showGuide = false)}
 		/>
 	{/if}
