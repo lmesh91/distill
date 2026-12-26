@@ -39,6 +39,9 @@ type CodeAction = {
 	};
 };
 
+/** Whether Lean goes on with a document. If an `import` does not work, it stops there, and says so with a part of the kind 2 that stays. */
+const isOver = (processing: { kind?: number }[]) => processing.every(({ kind }) => kind === 2);
+
 /** The quick fixes among Lean's answers that make one change to the document `uri`. */
 export function suggestionsFrom(actions: unknown, uri: string): Suggestion[] {
 	if (!Array.isArray(actions)) return [];
@@ -641,14 +644,14 @@ export function connectLean(socket: WebSocket, initialCode: string, callbacks: C
 		} else if (message.method === '$/lean/fileProgress') {
 			const document = message.params.textDocument;
 			if (document.uri === uri && document.version === version) {
-				const done = message.params.processing.length === 0;
+				const done = isOver(message.params.processing);
 				callbacks.onstatus(done ? 'Done' : 'Checking…');
 				if (done && checkedVersion !== version) {
 					checkedVersion = version;
 					syncAfterCheck();
 				}
 			} else if (document.uri === leanViewUri && document.version === leanViewVersion) {
-				const done = message.params.processing.length === 0;
+				const done = isOver(message.params.processing);
 				if (!done) {
 					sayLeanViewStatus('checking');
 				} else if (leanViewCheckedVersion !== leanViewVersion) {

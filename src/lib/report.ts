@@ -48,7 +48,16 @@ export function reportAbout(
 	const first = (errors.length > 0 ? errors : problems).toSorted(
 		(a, b) => a.range.start.line - b.range.start.line
 	)[0];
-	const text = declarationAt(source, first ? first.range.start.line : cursor);
+	const lines = source.split('\n');
+	// Before the first theorem, there is nothing to report: the person means the one that comes next.
+	const here = lines.slice(0, cursor + 1).some((line) => BEGINS.test(line))
+		? cursor
+		: lines.findIndex((line) => BEGINS.test(line));
+	const text = first
+		? declarationAt(source, first.range.start.line)
+		: here < 0
+			? ''
+			: declarationAt(source, here);
 	if (!first) return { text, said: 'Verified', kind: 'Something wrong is accepted' };
 	const isUnread = /cannot be read|is not known here|is not a kind of object/.test(first.message);
 	return {

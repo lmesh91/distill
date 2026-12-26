@@ -39,6 +39,11 @@ test('without a problem, it is about the theorem at the cursor', () => {
 	assert.equal(report.kind, 'Something wrong is accepted');
 });
 
+test('above every theorem, it is about the first one, and without one it is empty', () => {
+	assert.match(reportAbout(SOURCE, [], 0).text, /^distill theorem first/);
+	assert.equal(reportAbout('import Distill\n\n-- My name\n', [], 2).text, '');
+});
+
 test('errors come before warnings, and the first one counts', () => {
 	const report = reportAbout(
 		SOURCE,

@@ -91,6 +91,26 @@ test('sends edits once and ignores diagnostics and progress for stale or other d
 	session.client.dispose();
 });
 
+test('a document whose import does not work is finished, although Lean marks it until the end', () => {
+	const session = setup();
+	session.open();
+	const progress = (kind: number) =>
+		session.receive({
+			method: '$/lean/fileProgress',
+			params: {
+				textDocument: { uri: 'file:///Scratch.lean', version: 1 },
+				processing: [
+					{ range: { start: { line: 0, character: 0 }, end: { line: 9, character: 0 } }, kind }
+				]
+			}
+		});
+	progress(1);
+	assert.equal(session.statuses.at(-1), 'Checking…');
+	progress(2);
+	assert.equal(session.statuses.at(-1), 'Done');
+	session.client.dispose();
+});
+
 test('closes the document and removes socket handlers on disposal', () => {
 	const session = setup();
 	session.open();
