@@ -1499,6 +1499,13 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
       let have? ← oneOf? (then?.elim start (·.stop))
         [["we", "have", "that"], ["we", "have"], ["we", "get", "that"], ["we", "get"], ["it", "follows", "that"]]
       let separator := joined (comma?.toArray.map (·.stx) ++ then?.toArray.map (·.stx) ++ have?.toArray.map (·.stx))
+      -- "If n is even, so is n^2" and "if m and n are even, then so is m + n" say the same of something else.
+      if let some so ← oneOf? (then?.elim start (·.stop)) [["so", "is"], ["so", "are"]] then
+        let isSaidOnce := a.stx.isOfKind dpSays && [dvAdjectives, dvNoun].any a.stx[1].isOfKind && !hasWord a.stx[1][0] ["not"]
+        if !isSaidOnce || (comma?.isNone && then?.isNone) then return #[]
+        let one := (← formulas so.stop).map fun f => { f with stx := mkNullNode #[f.stx] }
+        return (one ++ (← listOf formulas ["and"] so.stop)).map fun b => { b with
+          stx := mkNode dpIf #[if_.stx[0], a.stx, joined #[separator, so.stx], a.stx.setArg 0 b.stx], cost := a.cost + b.cost }
       -- "If P, this contradicts Q": what contradicts it is `P`, and the rest is a remark on that.
       if let some _ ← oneOf? (then?.elim start (·.stop)) [["this", "contradicts"], ["this", "is", "a", "contradiction"],
           ["this", "is", "impossible"], ["this", "is", "absurd"], ["this", "is", "not", "possible"],

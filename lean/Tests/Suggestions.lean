@@ -34,6 +34,19 @@ example (A B : Set α) (h : A ⊆ B) (x : α) (hx : x ∈ A) : x ∈ B := by
 example (A B : Set α) (h : A ⊆ B) (x : α) (hx : x ∈ A) : x ∈ B := by
   Banana 5 5.
 
+-- What is suggested says something here.
+/-- error: This sentence cannot be read. Did you mean this?
+  So A is a subset of B. -/
+#guard_msgs in
+example (A B : Set α) (h : A ⊆ B) : A ⊆ B := by
+  So A is obviously a subset of B.
+
+/-- error: 'is obviously an even number' cannot be read here, after 'So the sum'. Sentences that can be read: `Since P, Q.` | `Therefore, P.` | `We show that P.` -/
+#guard_msgs in
+example (A B : Set α) (h : A ⊆ B) : A ⊆ B := by
+  So A ⊆ B.
+  So the sum is obviously an even number.
+
 /-! A noun that nobody knows is an error wherever it is. Lean must not take the sentence for a remark about types. -/
 
 /-- error: 'blorp' is not a kind of object that is known here -/
