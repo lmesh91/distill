@@ -89,6 +89,9 @@ def suggestReadings (env : Environment) (sentence : String) (known : String → 
     let s := (" ".intercalate candidate).capitalize
     if isRead s && !found.contains (s ++ ".") then found := found.push (s ++ ".")
   if !found.isEmpty then return (found, none)
+  -- "a^2 = 2 * k. Then …": a sentence starts with a word, and not with a formula. As written it can be a claim or something to look at.
+  if parts.head?.any fun first => known (first.takeWhile fun c => c.isAlphanum || c == '_' || c == '\'').toString || !first.front.isAlpha then
+    if isRead ("Then " ++ sentence) then return (#[s!"Then {sentence}."], none)
   -- Two sentences: "P, so Q" and "P, which means that Q".
   for link in [", so ", ", whence ", ", and so ", ", hence ", ", thus ", ", therefore ", ", which means that ", ", but ", ", and ", " so "] do
     match sentence.splitOn link with
