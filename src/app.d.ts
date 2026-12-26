@@ -2,6 +2,8 @@
 // See https://svelte.dev/docs/kit/types#app.d.ts
 // for information about these interfaces
 declare global {
+	/** See `src/lib/version.ts`. */
+	const __DISTILL_VERSION__: string;
 	namespace App {
 		// interface Error {}
 		// interface Locals {}

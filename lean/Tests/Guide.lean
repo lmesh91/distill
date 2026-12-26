@@ -33,6 +33,13 @@ run_cmd below "open Distill Distill.English" do
       let said ← (← read).messagesOf (proof ++ "\n")
       unless said.isEmpty do wrong := wrong.push s!"{path}:\n{proof}\n{said}"; continue
       if let some problem ← codeViewProblem? (← read) (proof ++ "\n") then wrong := wrong.push s!"{path}: Code view\n{problem}"
+  -- What the guide in the app shows
+  let .ok (.arr parts) := Json.parse (← IO.FS.readFile "../src/lib/guide.json") | throwError "guide.json is no list"
+  unless parts.size == 6 do throwError "the guide has {parts.size} parts"
+  for part in parts do
+    let .ok proof := part.getObjValAs? String "example" | throwError "a part of the guide has no example"
+    let said ← (← read).messagesOf (proof ++ "\n")
+    unless said.isEmpty do wrong := wrong.push s!"guide.json:\n{proof}\n{said}"
   let rows := (← IO.FS.readFile "../docs/first-proof.md").splitOn "\n" |>.filter (·.startsWith "| ") |>.drop 2
   unless rows.length == 5 do throwError "the table has {rows.length} rows"
   for row in rows do
