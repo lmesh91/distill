@@ -586,6 +586,10 @@ private def howMany (parts : Array Syntax) (atLeastOne atMostOne : Bool) : Synta
   if let #[one] := all then return one
   return mkNode dpAnd ((all.flatMap fun claim => #[claim, noWords]).pop)
 
+/-- "P, and Q" with a comma is two things, but "P, Q, and R" is one list. So "P, and Q implies R" does not say what implies `R`. -/
+private def isPair (stx : Syntax) : Bool := stx.getNumArgs == 3 && [dpAnd, dpOr].any stx.isOfKind && hasWord stx[1] [","]
+private def unclear := "this can be read in two ways. Use parentheses to say which is meant"
+
 /-- "P or Q, but not both", for each reading of "P or Q" -/
 private partial def butNotBoth (readings : Array Reading) : ReadM (Array Reading) := do
   let mut found := #[]
@@ -1771,6 +1775,9 @@ where
         if let some word ← oneOf? d.stop (relations.map (·.1)) then
           let kind := (relations.lookup (word.stx.getArgs.toList.map (·.getAtomVal))).getD dpImplies
           let next := (← proposition word.stop).filter fun r => !isRelated r.stx && !mentions (namesOf d.stx) r.stx
+          if isPair a.stx || next.any (isPair ·.stx) then problem word.stop unclear
+          if isPair a.stx then return #[one]
+          let next := next.filter (!isPair ·.stx)
           return (next.map fun r => { r with stx := mkNode kind #[one.stx, word.stx, r.stx], cost := one.cost + r.cost }) |>.push one
       if comma?.isNone && !isSome then return #[one]
       let some joiner ← oneOf? (comma?.elim d.stop (·.stop)) [["and"], ["or"]] | do
@@ -1875,9 +1882,6 @@ where
 /-- "P implies Q", "P if Q", or only "P". -/
 private partial def related (p : String.Pos.Raw) : ReadM (Array Reading) := do
   let words := relations.map (·.1)
-  let unclear := "this can be read in two ways. Use parentheses to say which is meant"
-  -- "P, and Q" with a comma is two things, but "P, Q, and R" is one list.
-  let isPair (stx : Syntax) := stx.getNumArgs == 3 && [dpAnd, dpOr].any stx.isOfKind && hasWord stx[1] [","]
   flat <$> (← list p).mapM fun a => do
     let afterComma ← match ← sign? a.stop "," with
       | some comma => oneOf? comma.stop [["provided", "that"], ["whenever"], ["unless"]]

@@ -97,6 +97,11 @@ run_cmd do
       ("Let n be an integer. Then n = 2 * k for some integer k if and only if n is even.", "(∃ k, n = 2 * k) ↔ Even n"),
       ("Let n be an integer. Then n = 2 * k for some integer k implies n is even.", "(∃ k, n = 2 * k) → Even n"),
       ("Let n be an integer. Then n = 2 * k for some integer k if and only if k > 3.", "error"),
+      ("Let n be an integer. Then n > 0, and n = 2 * k for some integer k implies n is even.", "error"),
+      ("Let n be an integer. Then n > 0, or n = 2 * k for some integer k if and only if n is even.", "error"),
+      ("Let n be an integer. Then n = 2 * k for some integer k if and only if n is even, and n > 0.", "error"),
+      ("Let n be an integer. Then n = 2 * k for some integer k implies n is even, and n > 0.", "error"),
+      ("Let n be an integer. Then n = 2 * k for some integer k if n is even, or n > 0.", "error"),
       ("Let n be an integer. Then n is 0 or positive.", "n = 0 ∨ 0 < n"),
       ("Let m be an integer. Then m is divisible by 2 or 3.", "2 ∣ m ∨ 3 ∣ m"),
       ("Let m be an integer. Then m is 1 or divisible by 2 or 3.", "m = 1 ∨ 2 ∣ m ∨ 3 ∣ m"),
@@ -224,7 +229,7 @@ theorem step_of_formula (n : Nat) : 0 + n = n := by
   Now assume that 0 + k = k for some k ≥ 0.
   Then 0 + (k + 1) = (0 + k) + 1 = k + 1.
 
-/-- error: this does not say that 'k ≥ 1'. The step is about every k -/
+/-- error: the step is about every k, so nothing else can be supposed of k than the claim -/
 #guard_msgs (error) in
 theorem step_from_one (n : Nat) : 0 + n = n := by
   We prove this by induction on n.

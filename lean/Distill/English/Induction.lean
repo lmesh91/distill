@@ -184,7 +184,7 @@ private def supposeClaimForSome? (ref fact : Syntax) : TacticM Bool := do
   for condition in d.conditions do
     let claim ← withMainContext do instantiateMVars (← Tactic.elabTermEnsuringType condition (mkSort Level.zero))
     try discard <| withMainContext (proveClaimWithAudit claim #[] .none)
-    catch _ => throwErrorAt fact "this does not say that {← withMainContext (inWords claim)}. The step is about every {x.getId}"
+    catch _ => throwErrorAt fact "the step is about every {x.getId}, so nothing else can be supposed of {x.getId} than the claim"
   return true
 
 @[distill_clause Move.introduce]
