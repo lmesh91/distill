@@ -142,8 +142,6 @@ private def saidToAuthor [Monad m] [MonadFileMap m] [MonadLiftT BaseIO m] (messa
   if let some x := (text.dropPrefix? "Unknown identifier `").bind (·.dropSuffix? "`") then return ← saysNothingOf x.toName place
   if isAboutUnknownKind text then
     return "this does not fit together, or it is not clear what kind of objects it is about. Introduce them in a sentence before, such as \"Let n be an integer.\" or \"Let X be a set.\""
-  if (text.splitOn "HasSSubset").length > 1 then
-    return "A ⊂ B means A ⊆ B in some books, and in others that A and B are not equal, either. Write A ⊆ B, and A ≠ B if that is meant, too"
   if ["failed to synthesize", "ype mismatch"].any fun s => (text.splitOn s).length > 1 then
     return "this cannot be said about these objects, or nothing above says what kind of objects they are"
   return message

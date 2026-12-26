@@ -291,7 +291,9 @@ def elabSentBody (body : Syntax) : TacticM Unit := do
   -- "If P, then …. Otherwise, …."
   if let some claim := claimOf? (← getEnv) (mainClause body) then
     if (mainReading claim).isOfKind dpIf then rememberConditional (← getRef) last?
-where run (body : Syntax) : TacticM Unit := do
+where
+  tokens (stx : Syntax) : Array Syntax := if stx.isAtom || stx.isIdent then #[stx] else stx.getArgs.flatMap tokens
+  run (body : Syntax) : TacticM Unit := do
   let b := unwrapChoice body (some ``dsbPrefixed)
   if b.isOfKind ``dsbError then
     let problem := b[0].isStrLit?.getD "parse error"
@@ -306,6 +308,8 @@ where run (body : Syntax) : TacticM Unit := do
     let makesSense (claim : Syntax) : TacticM Bool := do
       -- After the end of a proof, nobody knows any more what `m` was. Words that nobody knows are still no suggestion.
       if (← getGoals).isEmpty then
+        -- "Therefore, doen."
+        if (tokens claim).size == 1 then return false
         return (claim.find? fun s => s.isOfKind dcUnknown || (s.isIdent && [`a, `an].contains s.getId && !lctx.usesUserName s.getId)).isNone
       let state ← saveState
       Core.resetMessageLog
