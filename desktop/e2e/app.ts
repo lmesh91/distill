@@ -264,6 +264,8 @@ test('a document is saved to a file, and saved there again', async (t) => {
 	await until('the person is asked', async () => (await askedOf(app))?.length === 1);
 	assert.deepEqual(await askedOf(app), ['homework.lean was changed by another program.']);
 	assert.equal(await readFile(path, 'utf8'), '-- from elsewhere\n');
+	// Who changes their mind about saving while the window closes stays, so this waits until that has been heard.
+	await setTimeout(500);
 	await close();
 });
 
