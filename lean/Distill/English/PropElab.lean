@@ -1008,11 +1008,13 @@ def isGrammarNode (p : Syntax) : Bool :=
 /-- "n is an integer", "x, y ∈ ℤ" and "A and B are sets with A ⊆ B", which say what kind of objects these are. Returns
 their names and the noun phrase. -/
 def saysWhatKind? (p : Syntax) : Option (Array Ident × Syntax) := do
-  if p.isOfKind dpObjects then return ((namesInRelation p[0]).map (⟨·⟩), p[0])
-  guard <| p.isOfKind dpSays && p[1].isOfKind dvNoun && !hasWord p[1][0] ["not"]
-  let objects := listItems p[0]
-  guard <| objects.all (·.isIdent) && p[1][1][1].getNumArgs > 0 && !p[1][1][1][0].isOfKind dcUnknown
-  return (objects.map (⟨·⟩), p[1][1])
+  match Claim.of p with
+  | .kind described => return ((namesInRelation described).map (⟨·⟩), described)
+  | .saysOf subjects predicate =>
+    let .noun described false := Predicate.of predicate | none
+    guard <| subjects.all (·.isIdent) && (ObjectPhrase.of described).noun?.any (!·.isOfKind dcUnknown)
+    return (subjects.map (⟨·⟩), described)
+  | _ => none
 
 /-- `saysWhatKind?`, also for "n ∈ ℤ". In "n ∈ A" for a set `A`, that is a fact like others. -/
 def saysWhatKindHere? (p : Syntax) : TermElabM (Option (Array Ident × Syntax)) := do

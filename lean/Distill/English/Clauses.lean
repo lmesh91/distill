@@ -16,13 +16,14 @@ open Lean Meta Elab Tactic Distill.Core
 that, and it is an error if it is another type. -/
 def onlySaysType (claim : Syntax) : TacticM Bool := withMainContext do
   let p := mainReading claim
-  unless p.isOfKind dpSays && p[1].isOfKind dvNoun && !hasWord p[1][0] ["not"] do return false
+  let .saysOf subjects predicate := Claim.of p | return false
+  let .noun described false := Predicate.of predicate | return false
   -- A noun that nobody knows says nothing, and has to be an error.
-  if (p[1][1].find? (·.isOfKind dcUnknown)).isSome then return false
-  let some d ← observing? (introduced #[mkIdent `x] p[1][1]) | return false
+  if (described.find? (·.isOfKind dcUnknown)).isSome then return false
+  let some d ← observing? (introduced #[mkIdent `x] described) | return false
   let some type := d.type? | return false
   unless d.conditions.isEmpty do return false
-  for subject in listItems p[0] do
+  for subject in subjects do
     if subject.isOfKind dsThe then return false
     discard <| Term.withoutErrToSorry <| Tactic.elabTermEnsuringType (saysKind type ⟨subject⟩) (mkSort .zero)
   return true

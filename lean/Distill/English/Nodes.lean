@@ -230,6 +230,31 @@ def Claim.of (stx : Syntax) : Claim :=
   | ``dpPrevious => .previous
   | _ => .other
 
+/-- What is said of a subject. `isNegated`: "is not". -/
+inductive Predicate where
+  /-- "is even and positive": the adjectives with the words between them, as `dvAdjectives` has them -/
+  | adjectives (list : Syntax)
+  /-- "is an even integer" -/
+  | noun (described : Syntax) (isNegated : Bool)
+  /-- "has an upper bound" -/
+  | has (described : Syntax)
+  | verb (verb : Syntax)
+  /-- "satisfies P" -/
+  | satisfies (claim : Syntax)
+  | other
+
+def Predicate.of (stx : Syntax) : Predicate :=
+  match stx.getKind with
+  | ``dvAdjectives => .adjectives stx[1]
+  | ``dvNoun => .noun stx[1] (hasWord stx[0] ["not"])
+  | ``dvHas => .has stx[1]
+  | ``dvVerb => .verb stx[1]
+  | ``dvSatisfies => .satisfies stx[1]
+  | _ => .other
+
+/-- `x` for "the integer x", and any other subject as it is -/
+def withoutNoun (subject : Syntax) : Syntax := if subject.isOfKind dsThe then subject[2] else subject
+
 /-! ### Making nodes -/
 
 def mkIfThen (condition claim : Syntax) : Syntax := mkNode dpIf #[mkNullNode, condition, mkNullNode, claim]

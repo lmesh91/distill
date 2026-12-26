@@ -200,8 +200,7 @@ partial def introduceFact (propStx : Syntax) : TacticM Unit := do
   let introducedFv? ← assumeOneProp termStx.raw expected
   let said := mainReading propStx
   -- "Suppose that n = 2 * k for some integer k"
-  let isForSome := said.isOfKind dpFor && hasWord said[1] ["some"]
-  if said.isOfKind dpExists || isForSome then
+  if Claim.of said matches .thereIs .. then
     let some xId := (← namesIntroduced propStx)[0]? | return
     let gNow ← getMainGoal
     let unpackFVar (fv : FVarId) : TacticM Bool := do

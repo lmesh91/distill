@@ -79,8 +79,8 @@ def onlyNamesCase (clause : Syntax) : TacticM Bool := do
   if (← getGoals).isEmpty then return false
   let some claim := claimOf? (← getEnv) clause | return false
   let claim := mainReading claim
-  unless claim.isOfKind dpTerm do return false
-  let `($x:ident = $said) := claim[0] | return false
+  let .formula formula := Claim.of claim | return false
+  let `($x:ident = $said) := formula | return false
   withMainContext do
     if (← getLCtx).usesUserName x.getId then return false
     let some (_, values) := (← getGoalTracking).inductionObjects.reverse.find? (·.1 == x.getId) | return false
@@ -124,21 +124,17 @@ private partial def lastSubjects (env : Environment) (clause : Syntax) (isWhich 
   | _ => (claimOf? env clause).elim #[] (ofProp <| mainReading ·)
 where
   isEquation (p : Syntax) : Bool := p.isOfKind dpTerm && p[0].isOfKind ``«term_=_»
-  ofProp (p : Syntax) : Array Syntax :=
-    if p.isOfKind dpFor || p.isOfKind dpProp then ofProp p[0]
-    else if p.isOfKind dpSame then ofProp p[1]
-    -- "a = b = c" is about `a` and `c`.
-    else if p.isOfKind dpAnd && p.getNumArgs > 2 && (listItems p).all isEquation &&
-        p.getArgs.all (fun s => !s.isOfKind nullKind || s.getNumArgs == 0) then
-      #[p[0][0][0], p.getArgs.back![0][2]]
-    else if p.isOfKind dpAnd || p.isOfKind dpIf || p.isOfKind dpForEvery then ofProp p.getArgs.back!
-    else if p.isOfKind dpTerm then
-      match p[0] with
+  ofProp (p : Syntax) : Array Syntax := match Claim.of p with
+    | .same claim _ | .implies _ claim | .forEvery _ claim | .thereIs _ _ (some claim) => ofProp claim
+    | .and parts =>
+      -- "a = b = c" is about `a` and `c`.
+      let isChain := parts.all isEquation && p.getArgs.all fun s => !s.isOfKind nullKind || s.getNumArgs == 0
+      if isChain then #[parts[0]![0][0], parts.back![0][2]] else parts.back?.elim #[] ofProp
+    | .formula formula => match formula with
       | .node _ kind #[a, .atom .., b] => if kind == ``«term_=_» then #[a, b] else if isWhich then #[b] else #[a]
       | _ => #[]
-    else if p.isOfKind dpSays && p[0].getNumArgs == 1 && (p[1].find? (·.isOfKind dcSlot)).isNone then
-      if p[0][0].isOfKind dsThe then #[p[0][0][2]] else #[p[0][0]]
-    else #[]
+    | .saysOf #[subject] predicate => if (predicate.find? (·.isOfKind dcSlot)).isNone then #[withoutNoun subject] else #[]
+    | _ => #[]
 
 /-- The two objects that a clause is about: `a` and `b` in "let a and b be odd", `m` and `n` in "m = 2 * a and
 n = 2 * b". -/
@@ -164,13 +160,12 @@ where
     | _ => none
   ofFacts (facts : Array Syntax) : Option (Syntax × Syntax) := do
     two (← (facts.flatMap extractFactList).mapM left?)
-  ofProp (p : Syntax) : Option (Syntax × Syntax) :=
-    if p.isOfKind dpFor || p.isOfKind dpProp then ofProp p[0]
-    else if p.isOfKind dpForEvery || p.isOfKind dpExists then none
-    else if p.isOfKind dpAnd then do two (← (listItems p).mapM left?)
-    else if p.isOfKind dpSays then two ((listItems p[0]).map fun s => if s.isOfKind dsThe then s[2] else s)
-    else if p.isOfKind dpObjects then two ((namesInRelation p[0]))
-    else none
+  ofProp (p : Syntax) : Option (Syntax × Syntax) := match Claim.of p with
+    | .same claim _ | .thereIs _ _ (some claim) => ofProp claim
+    | .and parts => do two (← parts.mapM left?)
+    | .saysOf subjects _ => two (subjects.map withoutNoun)
+    | .kind described => two (namesInRelation described)
+    | _ => none
 
 /-- Put the two objects that were mentioned last in "their sum" and "both are even". -/
 def resolveTheir (clause : Syntax) : TacticM Syntax := do
