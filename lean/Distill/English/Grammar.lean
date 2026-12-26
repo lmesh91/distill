@@ -1280,8 +1280,32 @@ where
       let some is ← oneOf? its.stop [["is", "equal", "to"], ["equals"], ["is"]] | continue
       for f in ← formulas is.stop do found := found.push { f with stx := equation its.stx (word its.stx side) f.stx }
     return found
-  /-- "f : A → B is injective" -/
+  /-- "f : A → B is injective", and "f : A → B and g : B → C are injective" -/
   typed (p : String.Pos.Raw) : ReadM (Array Reading) := do
+    let mut found := #[]
+    let mut lists := (← typedNames p).map fun (d, isPlural) => (#[d], #[], isPlural)
+    -- As many as there are, and not more than a sentence can have
+    for _ in [0:6] do
+      if lists.isEmpty then break
+      let mut longer := #[]
+      for (objects, separators, isPlural) in lists do
+        let some last := objects.back? | continue
+        for v in ← predicate last.stop isPlural do
+          -- What is said is said of each, and something that is about two of them is refused.
+          let parts := objects.mapIdx fun i d =>
+            let object := (mkNode dpObjects #[d.stx.setArg 5 (mkNullNode #[noWords, v.stx])]).raw
+            if i == 0 then #[object] else #[separators[i - 1]!, object]
+          found := found.push { v with stx := mkList dpAnd parts.flatten, cost := (objects.map (·.cost)).sum + v.cost }
+        let comma? ← sign? last.stop ","
+        let and? ← words? (comma?.elim last.stop (·.stop)) ["and"]
+        if comma?.isNone && and?.isNone then continue
+        let separator := joined (comma?.toArray.map (·.stx) ++ and?.toArray.map (·.stx))
+        for (d, _) in ← typedNames ((and? <|> comma?).elim last.stop (·.stop)) do
+          longer := longer.push (objects.push d, separators.push separator, true)
+      lists := longer
+    return found
+  /-- "f, g : A → B", as a noun phrase, and whether these are several -/
+  typedNames (p : String.Pos.Raw) : ReadM (Array (Reading × Bool)) := do
     let mut found := #[]
     for xs in ← names p do
       unless (listItems xs.stx).all looksLikeVariable do continue
@@ -1289,12 +1313,8 @@ where
       for type in ← formulas colon.stop do
         -- "Note n: x is even" says nothing about the kind of `n`.
         unless type.stx.isOfKind ``Lean.Parser.Term.arrow do continue
-        for v in ← predicate type.stop (isPlural := xs.stx.getNumArgs > 1) do
-          let relation := mkNullNode #[colon.stx, type.stx]
-          let condition := mkNullNode #[noWords, v.stx]
-          found := found.push { v with
-            stx := mkNode dpObjects #[mkNode dnpDescribed #[noWords, noWords, xs.stx, relation, noWords, condition]]
-            cost := type.cost + v.cost }
+        let relation := mkNullNode #[colon.stx, type.stx]
+        found := found.push ({ type with stx := mkNode dnpDescribed #[noWords, noWords, xs.stx, relation, noWords, noWords] }, decide (xs.stx.getNumArgs > 1))
     return found
   isMembership (stx : Syntax) : Bool :=
     isRelation stx && (stx.find? fun s => s matches .atom _ "∈").isSome

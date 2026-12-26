@@ -1,3 +1,4 @@
+import Distill.Course
 import Tests.CodeViewLib
 
 /-!
@@ -45,7 +46,7 @@ private def check (above : Above) (before : String) (statement : List String) (a
   return wrong
 
 run_cmd do
-  let definitions := (← IO.FS.readFile "../scripts/survey/corpus/Preliminaries.lean").replace "import Distill\n" ""
+  let definitions := (← IO.FS.readFile "../scripts/survey/corpus/Preliminaries.lean").replace "import Distill.Course\n" ""
   let above ← above (header ++ definitions)
   let mut wrong := #[]
   let mut seen : Std.HashSet String := {}

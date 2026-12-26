@@ -110,4 +110,20 @@ def caseCountWord (n : Nat) : String :=
 def caseCountOfWord? (word : String) : Option Nat :=
   (caseCountWords.findIdx? (· == word)).map (· + 1) <|> word.toNat?
 
+/-- What has to be shown for a claim that is a structure, such as "R is an equivalence relation": its constructor with the parameters, and the
+fields. Nothing if a field is an object, or speaks of another field. -/
+def partsOfClaim? (claim : Expr) : MetaM (Option (Expr × Array Expr)) := do
+  let claim ← whnf claim
+  let .const name levels := claim.getAppFn | return none
+  let env ← getEnv
+  if [``And, ``Iff, ``Exists, ``True, ``Eq].contains name || !isStructure env name then return none
+  let make := mkAppN (.const (getStructureCtor env name).name levels) claim.getAppArgs
+  let mut type ← inferType make
+  let mut fields := #[]
+  while type.isForall do
+    if type.bindingBody!.hasLooseBVars || !(← isProp type.bindingDomain!) then return none
+    fields := fields.push type.bindingDomain!
+    type := type.bindingBody!
+  return if fields.isEmpty then none else some (make, fields)
+
 end Distill.Core

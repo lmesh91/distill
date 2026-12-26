@@ -86,10 +86,10 @@ private def CheckedCommand.inEnvironment (env : Environment) (c : CheckedCommand
   return { c with state := { c.state with env, infoState := { infoState with trees } } }
 
 /-- The environment that imports `Distill`, to be given to `checkFile`. -/
-unsafe def importDistill : IO Environment := do
+unsafe def importDistill (modules : Array Name := #[`Distill]) : IO Environment := do
   initSearchPath (← findSysroot)
   enableInitializersExecution
-  importModules #[{ module := `Distill }] {} (loadExts := true)
+  importModules (modules.map ({ module := · })) {} (loadExts := true)
 
 /-- The module of `env` that the file at `path` is the source of. -/
 private def importedModule? (env : Environment) (path : System.FilePath) : IO (Option Name) := do

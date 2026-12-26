@@ -148,6 +148,9 @@ private def unknownWords (env : Environment) (node : Syntax) (isNoun : Bool) : S
     let similar := if isNoun then nouns ++ similarWords env [.adjective] first else similarWords env [.adjective] first
     let hint := if similar.isEmpty then "" else
       s!". Did you mean {" or ".intercalate (similar.toList.map (s!"'{·}'"))}?"
+    -- It is not brought by itself, since a course can define its words in another way.
+    let isOfCourse := (words.splitOn " ").any courseWords.contains && !env.header.moduleNames.contains `Distill.Course
+    let hint := if isOfCourse then ". Write 'import Distill.Course' instead of 'import Distill' at the top, or define it" else hint
     s!"'{words}' is not {what} that is known here{hint}"
 
 /-- One concept, applied to subjects and to one filler for each slot. -/

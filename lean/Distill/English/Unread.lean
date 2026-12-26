@@ -119,6 +119,10 @@ def Unread.explain (u : Unread) : String := Id.run do
   let examples := s!"Sentences that can be read: {" | ".intercalate ((similarSentences (u.words.headD "")).map fun s => s!"`{s}`")}"
   return s!"{place}. {match rule? with | some (_, say) => if ".\"".toList.contains say.back then s!"{say} " else s!"{say}. " | none => ""}{examples}"
 
+/-- Words that `import Distill.Course` brings. `Tests/Course.lean` compares them with what is there. -/
+def courseWords : List String := ["antisymmetric", "bijection", "bijective", "congruent", "disjoint", "empty", "even", "image", "injection", "nonempty",
+  "odd", "power", "preimage", "prime", "reflexive", "surjection", "symmetric", "transitive"]
+
 /-- Whether the name at `p` is that of a LaTeX command, as in `A \subseteq B`. What is after the sign of a difference is a letter. -/
 def isLatexCommand (p : String.Pos.Raw) (input : String) : Bool :=
   p.byteIdx > 0 && (p.prev input).get input == '\\' && ((p.next input).get input).isAlpha

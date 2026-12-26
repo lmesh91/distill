@@ -33,7 +33,7 @@ def admitUnfinishedGoals (ref : Syntax) (prefixMsg : String) (errorsBefore : Nat
   for rem in remGoals do rem.admit
   setGoals []
 
-/-- A proof of `P ∧ Q` from hypotheses that say `P` and `Q`, or of `P ∨ Q` from one that says one of them.
+/-- A proof of `P ∧ Q` from hypotheses that say `P` and `Q`, of a structure from ones that say each of its laws, or of `P ∨ Q` from one that says one of them.
 Returns the Lean for it, and what each hypothesis says. -/
 private partial def fromParts? (claim : Expr) (before : LocalContext) : MetaM (Option (Expr × String × Array Expr)) := do
   let claim := (← instantiateMVars claim).consumeMData
@@ -41,11 +41,25 @@ private partial def fromParts? (claim : Expr) (before : LocalContext) : MetaM (O
     if let some (h, name, said) ← part? p true then return some (mkApp3 (mkConst ``Or.inl) p q h, s!"(.inl {name})", said)
     if let some (h, name, said) ← part? q true then return some (mkApp3 (mkConst ``Or.inr) p q h, s!"(.inr {name})", said)
     return none
+  if let some (make, fields) ← partsOfClaim? claim then
+    let shown ← fields.mapM law?
+    unless shown.all (·.isSome) do return none
+    let shown := shown.filterMap id
+    return some (mkAppN make (shown.map (·.1)), s!"⟨{", ".intercalate (shown.map (·.2.1)).toList}⟩", shown.map (·.2.2))
   let_expr And p q := claim | return none
   let some (hp, pName, ps) ← part? p | return none
   let some (hq, qName, qs) ← part? q | return none
   return some (mkApp4 (mkConst ``And.intro) p q hp hq, s!"⟨{pName}, {qName}⟩", ps ++ qs)
 where
+  /-- "R is an equivalence relation" asks for `R x y → R y x`, and what has been shown is perhaps called "R is symmetric". -/
+  law? (field : Expr) : MetaM (Option (Expr × String × Expr)) := do
+    let implicit := (← forallTelescope field fun xs _ => xs.filterM fun x => return !(← x.fvarId!.getBinderInfo).isExplicit).size
+    for decl in (← getLCtx).decls.toList.reverse.filterMap id do
+      if decl.isImplementationDetail || !(← isProp decl.type) then continue
+      if ← isDefEq decl.type field then
+        let name := toString decl.userName.eraseMacroScopes
+        return some (mkFVar decl.fvarId, if implicit == 0 then name else s!"({name}{String.join (List.replicate implicit " _")})", decl.type)
+    return none
   part? (p : Expr) (isNew := false) : MetaM (Option (Expr × String × Array Expr)) := do
     for decl in (← getLCtx).decls.toList.reverse.filterMap id do
       -- For "P or Q", the steps have to say which one holds.

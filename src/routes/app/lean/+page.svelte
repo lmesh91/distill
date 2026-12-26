@@ -134,7 +134,7 @@ theorem subset_inter_example {α : Type} (A B : Set α) : A ∩ B ⊆ B ∩ A :=
 		},
 		blank: {
 			label: 'Blank document',
-			code: `import Distill
+			code: `import Distill.Course
 open Distill Distill.English
 
 -- Start a proof with:
