@@ -1465,17 +1465,32 @@ where unknownIn (body : Term) : TermElabM (Array Name) :=
           xs.mapM fun x => return (← x.fvarId!.getDecl).userName
     catch _ => return #[]
 
-/-- A claim with all that it supposes, and nothing that it says about that: "for every x > 0, True". -/
-partial def withoutClaim (p : Syntax) : Syntax :=
+/-- A claim with all that it supposes, and nothing that it says about that: "for every x > 0, True". A claim with parts supposes something else for each
+of them: "P or Q" says `Q` of what is not `P`, and "P if and only if Q" is two of them. -/
+partial def withoutClaims (p : Syntax) : Array Syntax :=
   let p := mainReading p
   let nothing := mkNode dpTerm #[mkCIdent ``True, mkNullNode]
-  if p.isOfKind dpForEvery then p.setArg 2 (withoutClaim p[2])
-  else if p.isOfKind dpIf then p.setArg 3 (withoutClaim p[3])
-  else if p.isOfKind dpImplies then p.setArg 2 (withoutClaim p[2])
-  else if p.isOfKind dpWhenever || p.isOfKind dpUnless || (p.isOfKind dpFor && !hasWord p[1] ["some"]) then p.setArg 0 (withoutClaim p[0])
-  -- "Every x > 0 is positive"
-  else if p.isOfKind dpSaysOf && !["no", "some"].contains (p[0][0].getAtomVal.decapitalize) then mkNode dpForEvery #[p[0], mkNullNode #[p[1]], nothing]
-  else nothing
+  let inside (i : Nat) := (withoutClaims p[i]).map (p.setArg i ·)
+  let supposing (given : Array Syntax) (claim : Syntax) := (withoutClaims claim).map fun claim =>
+    given.foldr (init := claim) fun P rest => (mkNode dpIf #[mkNullNode, P, mkNullNode, rest]).raw
+  let forEvery (d : Syntax) : Syntax := mkNode dpForEvery #[mkNullNode, mkNullNode #[d], nothing]
+  if p.isOfKind dpForEvery then inside 2
+  else if p.isOfKind dpIf then inside 3
+  else if p.isOfKind dpImplies then inside 2
+  else if p.isOfKind dpWhenever || p.isOfKind dpUnless || (p.isOfKind dpFor && !hasWord p[1] ["some"]) then inside 0
+  -- "2 * n ≠ 3 or n = k for some integer k": the part before "or" is about any `k`.
+  else if p.isOfKind dpFor then (withoutClaims p[0]).map fun claim => mkNode dpForEvery #[mkNullNode, p[2], claim]
+  else if p.isOfKind dpAnd || p.isOfKind dpOr then
+    let items := listItems p
+    -- "For every n > 1, n is even or n is odd" can also be false because of both.
+    #[nothing] ++ (Array.range items.size).flatMap fun i => supposing (if p.isOfKind dpOr then items.eraseIdxIfInBounds i else #[]) items[i]!
+  else if p.isOfKind dpIff then supposing #[p[0]] p[2] ++ supposing #[p[2]] p[0]
+  -- "Every x > 0 is positive", and "no x > 0 is negative"
+  else if p.isOfKind dpSaysOf && p[0][0].getAtomVal.decapitalize != "some" then #[forEvery p[1]]
+  -- "There is no x > 0 such that x ≠ 1" claims that of each.
+  else if p.isOfKind dpExists && hasWord p[0] ["no", "not"] then #[forEvery (p[1].setArg 5 mkNullNode)]
+  else if p.isOfKind dpNot && (mainReading p[1]).isOfKind dpExists then #[forEvery ((mainReading p[1])[1].setArg 5 mkNullNode)]
+  else #[nothing]
 
 /-- `x` in "x ∈ A": it is one of the things in `A`. -/
 partial def namesOfMembers (stx : Syntax) : Array Name :=

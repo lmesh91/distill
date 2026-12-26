@@ -80,6 +80,8 @@ def cases : List (String × String) := [
   ("  Let X be a set. Suppose there is a set A such that A ⊆ X. Suppose X ⊆ A. Then X ⊆ A.", "'A' is only introduced inside of a claim"),
   ("  Let X be a set. Suppose there is x ∈ X. Then x ∈ X.", "'x' is only introduced inside of a claim"),
   ("  Let X be a set. Suppose for every set A, A ⊆ X. Then A ⊆ X.", "'A' is only introduced inside of a claim"),
+  ("  If n is not even, so is n^2.", "so is n^2' cannot be read here"),
+  ("  Let A and B be sets. If A ⊂ B, then A ⊆ B.", "Did you mean 'A ⊆ B'?"),
   ("  For example, 1 = 1.", "'example' is not a kind of object"),
   ("  For n, n = n.", "'n' is not a kind of object"),
   -- Nobody knows what some of this is about.
@@ -137,6 +139,10 @@ run_cmd below "open Distill Distill.Set Distill.English" do
   for (statement, isAsked) in [("Suppose 2 * n = 3. Then n is even.", true), ("If 2 * n = 3, then n is odd or n = 7.", true), ("For every n > 1, n is even or n is odd.", true),
       ("Every n with 2 * n = 3 is even.", true), ("Suppose n ∈ {m | 2 * m = 3}. Then n is even.", true), ("Suppose 2 * n = 3. Then there is an integer k with n = k.", true),
       ("Let n > 1. Then n is even.", true), ("Let n be a number. Suppose 2 * n = 3. Then n is even.", true),
+      ("Every x > 0 is even, and 1 = 1.", true), ("1 = 1 and for every x > 0, x is even.", true), ("2 * n = 3 if and only if there is an integer k with n = 2 * k.", true),
+      ("2 * n ≠ 3 or n = k for some integer k.", true), ("There is no x > 0 such that x is even.", true), ("No x > 0 is even.", true),
+      ("n is even or n is odd.", false), ("For every integer n, n > 0 if and only if n ≥ 1.", false),
+      ("n^2 is even if and only if n = 2 * k for some integer k.", false), ("Let n be an integer. Then n > 2 or n ≤ 2.", false),
       ("Let n be an integer. Suppose 2 * n = 3. Then n is even.", false), ("If n^2 is even, then n is even.", false), ("n is even if and only if n + 2 is even.", false),
       ("For every integer n, if n > 2, then n is even.", false), ("If n > 2 and n is even, then n + 2 is even.", false),
       ("Let A be a set of integers. If x ∈ A and x > 1, then x is even.", false)] do
@@ -305,6 +311,20 @@ proof
   Suppose that A ⊆ X and B ⊆ A. Let x ∈ B. Then x ∈ A. Then x ∈ X.
 
 example : ∀ (A X B : Set α), A ⊆ X ∧ B ⊆ A → B ⊆ X := two_inclusions α
+
+distill theorem so is the square
+  If n is even, so is n^2.
+proof
+  Suppose that n is even. Then n = 2k for some integer k. Then n^2 = 2(2k^2). Hence n^2 is even.
+
+example : ∀ n : Int, Even n → Even (n ^ 2) := so_is_the_square
+
+distill theorem so is the sum
+  If m and n are even, then so is m + n.
+proof
+  Suppose that m and n are even. Then m = 2a for some integer a, and n = 2b for some integer b. So m + n = 2(a + b). Hence m + n is even.
+
+example : ∀ m n : Int, Even m ∧ Even n → Even (m + n) := so_is_the_sum
 
 distill theorem letters in two sentences
   Suppose P or 1 = 2. Suppose not P. Then 1 = 2.

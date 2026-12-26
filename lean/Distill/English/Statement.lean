@@ -1173,12 +1173,15 @@ private def askForNumbersOfClaim (statement : Syntax) (binders : Array (TSyntax 
   -- What is wrong with the statement has been said.
   let messages ← Core.getMessageLog
   if messages.hasErrors then return
-  let unsaid ← try
-      let given ← Term.withoutModifyingElabMetaStateWithInfo <| Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => distillPropToTerm (withoutClaim claim)
-      unsaidNumbers binders given
-    catch _ => return
-    finally Core.setMessageLog messages
-  let some x := (unsaid.free ++ unsaid.bound.map (·.1))[0]? | return
+  let mut asked : Array Name := #[]
+  for given in withoutClaims claim do
+    let unsaid ← try
+        let given ← Term.withoutModifyingElabMetaStateWithInfo <| Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => distillPropToTerm given
+        unsaidNumbers binders given
+      catch _ => pure {}
+      finally Core.setMessageLog messages
+    asked := asked ++ unsaid.free ++ unsaid.bound.map (·.1)
+  let some x := asked[0]? | return
   let some t := (type.find? fun e => e.isBinding && e.bindingName!.eraseMacroScopes == x.eraseMacroScopes).map (·.bindingDomain!) | return
   let kind := ([(``Int, "an integer"), (``Nat, "a natural number"), (``Rat, "a rational number")].lookup (t.constName?.getD .anonymous)).getD "a number of this kind"
   let place := (statement.find? fun | .ident _ _ y _ => y.eraseMacroScopes == x.eraseMacroScopes | _ => false).getD line
