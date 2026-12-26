@@ -1,6 +1,8 @@
-import { createSteady } from '$lib/editor/steady';
-import type { Desk, DeskState } from '$lib/platform/platform';
-import type { Problem } from '../shell/bridge';
+import { titleOf } from '../../src/lib/editor/drafts.ts';
+import { createSteady } from '../../src/lib/editor/steady.ts';
+import type { Desk, DeskNotice, DeskState, Opening } from '../../src/lib/platform/platform.ts';
+import type { Bridge, Problem } from '../shell/bridge.ts';
+import { createOutbox } from './outbox.ts';
 
 async function orThrow<T extends object>(
 	result: Promise<T | Problem | undefined>
@@ -12,13 +14,13 @@ async function orThrow<T extends object>(
 
 /**
  * The page's side of the author's documents. The program around it knows how they are to their files and drafts
- * (`documents.ts`), and this only says what the page shows, and hands on what is known about it.
+ * (`documents.ts`), and this only says what the page shows, and hands on what is known about it. What the program has not taken
+ * yet is in the `outbox`, and nowhere else but here, so whoever asks for a document looks there first.
  */
-export function createAppDesk(): Desk {
-	const { desk } = window.distill;
+export function createAppDesk(bridge: Pick<Bridge, 'desk' | 'onClosing'>): Desk {
+	const { desk } = bridge;
 	/** What the page shows. `version` counts its texts, so that an answer about an older one is noticed. */
 	let shown = { id: '', source: '', isSample: false, version: 0 };
-	let said = 0;
 	/** The author has written this, and it is not only another document. */
 	let isTyped = false;
 	let known: (DeskState & { version: number }) | undefined;
@@ -26,21 +28,34 @@ export function createAppDesk(): Desk {
 
 	function state(): DeskState {
 		const { id, version } = shown;
-		if (known?.id !== id) return { id, notices: [] };
+		const now: DeskState = known?.id === id ? known : { id, notices: [] };
+		const failed = outbox.failed();
+		if (failed.length > 0) {
+			// The program does not know of this, since it is what the program did not hear.
+			const isOther = !failed.includes(id);
+			const problem: DeskNotice = { kind: 'problem', problem: 'unavailable', isOther };
+			const notices = [problem, ...now.notices.filter(({ kind }) => kind !== 'problem')];
+			return { ...now, label: isOther ? now.label : 'Not saved', notices };
+		}
 		// Until there is an answer, it is not said that something is saved that was just typed.
-		const isBehind = isTyped && known.version < version;
-		return isBehind && known.label === 'Saved' ? { ...known, label: 'Edited' } : known;
+		const isBehind = isTyped && known !== undefined && known.version < version;
+		return isBehind && now.label === 'Saved' ? { ...now, label: 'Edited' } : now;
 	}
 	const tell = () => listeners.forEach((run) => run(state()));
 
-	const steady = createSteady(
-		() => {
-			if (said === shown.version) return;
-			said = shown.version;
-			desk.put(shown.id, shown.version, shown.source, shown.isSample);
-		},
-		{ quiet: 250, most: 700 }
-	);
+	const outbox = createOutbox({
+		// One that has waited while the author went to another document does not bring its document back.
+		send: async (said) =>
+			desk.put(said.id, said.version, said.source, said.isSample, said.id === shown.id),
+		onchange: tell
+	});
+	const steady = createSteady(outbox.now, { quiet: 250, most: 700 });
+	/** What the program gives for a document, or what it has not heard of it yet. */
+	async function newest(asked: Promise<Opening | undefined>, id?: string) {
+		const opening = await asked;
+		const waiting = outbox.get(opening?.id ?? id ?? '');
+		return waiting ? { ...opening, id: waiting.id, source: waiting.source } : opening;
+	}
 
 	desk.onState((next) => {
 		known = next;
@@ -50,7 +65,7 @@ export function createAppDesk(): Desk {
 	let active: Element | null = null;
 	/** Until the last key is here. Whoever asks again waits for the same one. */
 	let holding: Promise<unknown> | undefined;
-	window.distill.onClosing({
+	bridge.onClosing({
 		async hold() {
 			const page = document.documentElement;
 			if (!holding) {
@@ -62,6 +77,8 @@ export function createAppDesk(): Desk {
 			}
 			await holding;
 			steady.now();
+			// Also those of other documents. If the program does not take them, the person is asked.
+			await outbox.empty();
 		},
 		letGo() {
 			holding = undefined;
@@ -69,7 +86,7 @@ export function createAppDesk(): Desk {
 			if (active instanceof HTMLElement) active.focus();
 		}
 	});
-	window.addEventListener('pagehide', steady.now);
+	addEventListener('pagehide', steady.now);
 
 	return {
 		hasFiles: true,
@@ -88,24 +105,41 @@ export function createAppDesk(): Desk {
 		put(id, source, isSample) {
 			const isAnother = id !== shown.id;
 			if (!isAnother && source === shown.source && isSample === shown.isSample) return;
-			// What was typed last in the other one.
-			if (isAnother) steady.now();
 			shown = { id, source, isSample, version: shown.version + 1 };
 			isTyped = !isAnother;
+			outbox.put(shown);
+			// Also what was typed last in the other one.
 			if (isAnother) steady.now();
 			else steady.later();
 			tell();
 		},
 		keep: steady.now,
 
-		list: desk.list,
-		openDraft: ({ id }) => orThrow(desk.openDraft(id)),
-		remove: ({ id }) => desk.remove(id),
+		async list() {
+			const kept = await desk.list();
+			const unheard = outbox.all().filter(({ id, isSample }) => id !== shown.id && !isSample);
+			const isUnheard = (id: string) => unheard.some((said) => said.id === id);
+			return [
+				...unheard.map(({ id, source }) => ({
+					...kept.find((entry) => entry.id === id),
+					id,
+					title: titleOf(source),
+					savedAt: Date.now()
+				})),
+				...kept.filter(({ id }) => !isUnheard(id))
+			];
+		},
+		openDraft: ({ id }) => newest(orThrow(desk.openDraft(id)), id),
+		remove({ id }) {
+			outbox.drop(id);
+			return desk.remove(id);
+		},
 
-		open: () => orThrow(desk.open()),
-		openDropped: (file) => orThrow(desk.openDropped(file)),
+		open: () => newest(orThrow(desk.open())),
+		openDropped: (file) => newest(orThrow(desk.openDropped(file))),
 		openFileOf: (id) => orThrow(desk.openFileOf(id)),
 		async save(id, source, isElsewhere) {
+			steady.now();
 			await orThrow(desk.save(id, source, isElsewhere));
 		},
 		async export(name, text) {

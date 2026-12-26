@@ -12,9 +12,11 @@ import {
 	writeFile
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { after, test } from 'node:test';
+import { setTimeout as pause } from 'node:timers/promises';
+import { mayClose } from './closing.ts';
 import { createDocuments, type Questions } from './documents.ts';
 import { realDisk } from './disk.ts';
 import { createDrafts } from './drafts.ts';
@@ -732,4 +734,100 @@ test('after going back to another document its file is watched, and not the one 
 	watched?.run();
 	await documents.settle();
 	assert.equal(documents.stateOf(opening.id)?.label, 'File changed');
+});
+
+test('the window waits for “Save as…”, a replacement and an export, whatever comes out of them', async () => {
+	for (const mode of ['save as', 'replace', 'export'] as const)
+		for (const outcome of ['yes', 'cancel', 'fail'] as const) {
+			const path = join(folder, `${mode} ${outcome}`, 'paper.lean');
+			// A folder that is not there cannot be written to.
+			if (outcome !== 'fail' || mode === 'replace') await mkdir(dirname(path), { recursive: true });
+			const [busy, answer] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+			let isAsking = false;
+			const wait = async () => {
+				isAsking = true;
+				busy.resolve();
+				await answer.promise;
+				isAsking = false;
+			};
+			const drafts = createDrafts(join(folder, `${mode} ${outcome} drafts`), () => {});
+			const documents = createDocuments(
+				join(folder, `${mode} ${outcome} memory`),
+				{
+					whichFile: async () => path,
+					async whereToSave() {
+						await wait();
+						return outcome === 'cancel' ? undefined : path;
+					},
+					async mayReplace() {
+						await wait();
+						return outcome !== 'cancel';
+					},
+					mayRisk: async () => false
+				},
+				{
+					drafts,
+					disk: {
+						...realDisk,
+						async write(place, ...rest) {
+							if (outcome === 'fail' && place === path) throw new Error('injected');
+							return realDisk.write(place, ...rest);
+						}
+					}
+				}
+			);
+			let id = 'A';
+			if (mode === 'replace') {
+				await writeFile(path, 'before');
+				const opening = await documents.open();
+				assert.ok(opening && 'id' in opening);
+				id = opening.id;
+				await writeFile(path, 'from another program');
+			} else documents.begin(id);
+			documents.put(id, 1, 'the proof', false);
+			const request =
+				mode === 'export'
+					? documents.export('paper.lean', 'the proof')
+					: documents.save(id, 'the proof', false);
+			await busy.promise;
+			let isOver = false;
+			const closing = mayClose({
+				holdPage: async () => 'said',
+				askAboutCrash: async () => assert.fail(),
+				changes: documents.changes,
+				requestsAreDone: documents.requestsAreDone,
+				hasRequests: documents.hasRequests,
+				filesAreSaved: documents.settle,
+				draftsAreWritten: drafts.settle,
+				lost: documents.lost,
+				lostWithoutFiles: documents.lostWithoutFiles,
+				save: async () => assert.fail(),
+				askAboutLoss: async () => assert.fail(),
+				askToWait: async () => assert.fail('nobody is hurried while they answer a question'),
+				isAsking: () => isAsking,
+				patience: { page: 400, files: 400 }
+			}).finally(() => (isOver = true));
+			await pause(900);
+			assert.equal(isOver, false, `${mode}: closed before the answer`);
+			answer.resolve();
+			assert.equal(await closing, outcome === 'yes', `${mode}, ${outcome}`);
+			await request;
+			const now = await readFile(path, 'utf8').catch(() => undefined);
+			if (outcome === 'yes') assert.equal(now, 'the proof');
+			else assert.equal(now, mode === 'replace' ? 'from another program' : undefined);
+		}
+});
+
+test('a text of a document that is not open any more is kept, and does not bring the document back', async () => {
+	const { documents, drafts } = setup('');
+	await documents.load();
+	documents.begin('A');
+	documents.begin('B');
+	documents.put('A', 1, 'one', false);
+	documents.put('B', 3, 'two', false);
+	documents.put('A', 2, 'one and more', false, false);
+	assert.equal(documents.opening()?.id, 'B');
+	await drafts.settle();
+	assert.equal(drafts.textOf('A'), 'one and more');
+	assert.ok(documents.list().some(({ id }) => id === 'A'));
 });

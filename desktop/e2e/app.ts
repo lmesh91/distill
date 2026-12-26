@@ -1184,6 +1184,82 @@ test('if a part of the app is missing, it says so', async (t) => {
 	}
 });
 
+test('a text that the program did not take is kept until it does, whatever document is open', async (t) => {
+	const { app, page } = await start(t, 'not-taken');
+	await write(page, ['-- first'], false);
+	await app.evaluate(({ ipcMain }) => {
+		type Handler = (event: unknown, ...values: unknown[]) => unknown;
+		const { _invokeHandlers: handlers } = ipcMain as unknown as {
+			_invokeHandlers: Map<string, Handler>;
+		};
+		const take = handlers.get('desk:put')!;
+		const main = globalThis as { isBroken?: boolean };
+		main.isBroken = true;
+		ipcMain.removeHandler('desk:put');
+		ipcMain.handle('desk:put', (event, ...values) => {
+			if (main.isBroken && String(values[2]).includes('LAST')) throw new Error('injected');
+			return take(event, ...values);
+		});
+	});
+	await page.keyboard.type(' LAST');
+	await page.getByText('Not saved').waitFor();
+	await picture(page, 'not-taken');
+	await page.locator('select.sample-select').selectOption('term-proof');
+	await setTimeout(500);
+	await app.evaluate(() => void ((globalThis as { isBroken?: boolean }).isBroken = false));
+	await app.close();
+	const next = await start(t, 'not-taken');
+	const kept = await next.page.evaluate(async () => {
+		const { desk } = (window as unknown as { distill: Bridge }).distill;
+		const drafts = await desk.list();
+		const texts = await Promise.all(drafts.map(({ id }) => desk.openDraft(id)));
+		return texts.map((opening) => (opening && 'source' in opening ? opening.source : ''));
+	});
+	assert.ok(
+		kept.some((source) => source.includes('-- first LAST')),
+		JSON.stringify(kept)
+	);
+	await next.close();
+});
+
+test('the window closes also if it is asked to before the page has begun', async (t) => {
+	const { app, page } = await start(t, 'at-once');
+	await reload(app, page);
+	const loading = page.waitForEvent('framenavigated');
+	await app.evaluate(({ dialog, BrowserWindow }) => {
+		dialog.showMessageBox = () => new Promise(() => {});
+		BrowserWindow.getAllWindows()[0].webContents.reload();
+	});
+	await loading;
+	assert.equal(await closeWindow(app, 15_000), true);
+});
+
+test('the window does not close while the person chooses where to save', async (t) => {
+	const { app, page } = await start(t, 'choosing');
+	const path = join(folder, 'chosen.lean');
+	await write(page, ['-- the proof'], false);
+	await app.evaluate(({ dialog }, filePath) => {
+		const main = globalThis as { isAsked?: boolean; answer?: () => void };
+		dialog.showSaveDialog = () =>
+			new Promise((resolve) => {
+				main.isAsked = true;
+				main.answer = () => resolve({ canceled: false, filePath });
+			});
+	}, path);
+	await choose(app, 'Save as…');
+	await until('the person is asked', () =>
+		app.evaluate(() => (globalThis as { isAsked?: boolean }).isAsked === true)
+	);
+	const child = app.process();
+	await app.evaluate(({ app }) => void setImmediate(() => app.quit()));
+	await setTimeout(2000);
+	assert.equal(child.exitCode, null, 'it closed before the answer');
+	const ended = new Promise((resolve) => child.once('exit', resolve));
+	await app.evaluate(() => void setImmediate((globalThis as { answer?: () => void }).answer!));
+	await ended;
+	assert.match(await readFile(path, 'utf8'), /-- the proof/);
+});
+
 test('a page that was taken over cannot start many Leans or break the program', async (t) => {
 	const { app, page, close } = await start(t, 'taken-over');
 	await settle(page);
@@ -1203,11 +1279,17 @@ test('a page that was taken over cannot start many Leans or break the program', 
 		await new Promise((resolve) => window.setTimeout(resolve, 6000));
 		Array.from({ length: 20 }, () => server([]));
 		await distill.desk.save({} as string, 'a', false);
-		distill.desk.put({} as string, 1, 'a', false);
+		const isTaken = distill.desk.put({} as string, 1, 'a', false, true);
+		ends.push(
+			await isTaken.then(
+				() => 'taken',
+				() => 'not taken'
+			)
+		);
 		distill.desk.dismiss(null as unknown as Parameters<typeof distill.desk.dismiss>[0]);
 		return ends;
 	});
-	assert.deepEqual(ended, ['Lean stopped']);
+	assert.deepEqual(ended, ['Lean stopped', 'not taken']);
 	await setTimeout(4000);
 	assert.deepEqual(await app.evaluate(() => (globalThis as { errors?: string[] }).errors), []);
 	const folders = await readdir(join(folder, 'taken-over/lean'));

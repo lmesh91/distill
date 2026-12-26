@@ -64,8 +64,17 @@ export interface Bridge {
 	/** Everything about the author's documents. `documents.ts` is behind it, and knows more than the page. */
 	desk: {
 		opening(): Opening | undefined;
-		/** The page counts what it says, and `state` gives the number back. */
-		put(id: string, version: number, source: string, isSample: boolean): void;
+		/**
+		 * The page counts what it says, and `state` gives the number back. Ends when the program has the text, which does not mean that
+		 * it is on the disk. `isShown`: it is the document that is open.
+		 */
+		put(
+			id: string,
+			version: number,
+			source: string,
+			isSample: boolean,
+			isShown: boolean
+		): Promise<void>;
 		onState(run: (state: VersionedState) => void): () => void;
 		dismiss(notice: DeskNotice): void;
 		list(): Promise<DraftEntry[]>;

@@ -193,9 +193,11 @@ function hear(channel: string, what: (...values: unknown[]) => void) {
 	});
 }
 
-hear(CHANNELS.put, (id, version, source, isSample) =>
-	documents.put(text(id), Number(version), text(source), isSample === true)
-);
+// An error goes back to the page, which keeps the text and says it again.
+ipcMain.handle(CHANNELS.put, (event, id, version, source, isSample, isShown) => {
+	if (!isPage(event)) throw new Error('This is not the page.');
+	documents.put(text(id), Number(version), text(source), isSample === true, isShown === true);
+});
 hear(CHANNELS.dismiss, (notice) => documents.dismiss(notice as DeskNotice));
 answer(CHANNELS.list, async () => documents.list());
 answer(CHANNELS.openDraft, (id) => documents.openDraft(text(id)));
@@ -326,6 +328,8 @@ async function closeWindow() {
 		},
 		changes: documents.changes,
 		filesAreSaved: documents.settle,
+		requestsAreDone: documents.requestsAreDone,
+		hasRequests: documents.hasRequests,
 		draftsAreWritten: drafts.settle,
 		lost: documents.lost,
 		lostWithoutFiles: documents.lostWithoutFiles,

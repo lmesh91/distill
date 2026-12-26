@@ -27,6 +27,23 @@ export const reviewed = {
 		'proofMethodCmd',
 		'wordingCmd'
 	],
+	/**
+	 * The ones that a document gets with `open Distill.English`. They make a theorem or a definition from sentences, and run nothing
+	 * of it. The Lean and the attributes that can be written in them are noticed by their own words. `distillWordsCmd` makes new words,
+	 * and counts.
+	 */
+	scopedCommands: [
+		'distillDefCmd',
+		'distillExampleCmd',
+		'distillInductiveCmd',
+		'distillInstanceCmd',
+		'distillLemmaCmd',
+		'distillModified',
+		'distillStructureCmd',
+		'distillTextbook',
+		'distillTheoremCmd',
+		'distillWordsCmd'
+	],
 	/** Distill's attributes that register a function, which then runs. */
 	runningAttributes: [
 		'distill_clause',

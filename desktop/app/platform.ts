@@ -82,6 +82,6 @@ export const desktop: Platform = {
 	connectToLean: startLean,
 	noConnection: '',
 	guard,
-	createDesk: createAppDesk,
+	createDesk: () => createAppDesk(window.distill),
 	onCommand: (run) => window.distill.onCommand(run)
 };

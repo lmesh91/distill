@@ -16,6 +16,8 @@ function setup(options: Partial<ClosingOptions>) {
 		askAboutCrash: async () => assert.fail('nothing has crashed'),
 		isAsking: () => false,
 		changes: () => 0,
+		requestsAreDone: async () => true,
+		hasRequests: () => false,
 		filesAreSaved: note('files'),
 		draftsAreWritten: note('drafts'),
 		lost: async () => [],
@@ -336,4 +338,26 @@ test('nobody is told that saving takes long while they choose where to save', as
 		}
 	});
 	assert.equal(await run(), true);
+});
+
+test('what the person has asked for comes first, and the window stays open if it is not done', async () => {
+	for (const isDone of [true, false]) {
+		const { did, run } = setup({ requestsAreDone: async () => (did.push('request'), isDone) });
+		assert.equal(await run(), isDone);
+		assert.deepEqual(did.slice(0, 2), ['page', 'request']);
+	}
+});
+
+test('something that the person asks for at the last moment is waited for, too', async () => {
+	let isLate = true;
+	let rounds = 0;
+	const { run } = setup({
+		requestsAreDone: async () => {
+			if (++rounds > 1) isLate = false;
+			return true;
+		},
+		hasRequests: () => isLate
+	});
+	assert.equal(await run(), true);
+	assert.equal(rounds, 2);
 });

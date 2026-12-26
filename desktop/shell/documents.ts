@@ -569,10 +569,33 @@ export function createDocuments(
 		return result;
 	}
 
+	/** What the person has asked for and is not done, with the questions that belong to it: whether something was written in the end */
+	const requests = new Set<Promise<boolean>>();
+	function requested<T extends object>(what: () => Promise<T | undefined>): Promise<T | undefined> {
+		const result = oneAfterTheOther(what);
+		const isDone: Promise<boolean> = result
+			.then(
+				(value) => value !== undefined && !('problem' in value),
+				() => false
+			)
+			.finally(() => requests.delete(isDone));
+		requests.add(isDone);
+		return result;
+	}
+
 	return {
 		ready,
-		/** Ends when everything is written that the person wanted to have written. It waits for no dialog. */
+		/** Ends when nothing is being read or written. It waits for no dialog. */
 		settle: () => inTurn(async () => {}),
+
+		/** Ends when everything is done that the person has asked for, and says whether all of it was. This waits for the dialogs, too. */
+		async requestsAreDone(): Promise<boolean> {
+			let areDone = true;
+			while (requests.size > 0)
+				for (const isDone of await Promise.all(requests)) areDone &&= isDone;
+			return areDone;
+		},
+		hasRequests: () => requests.size > 0,
 
 		// ── Whose text it is ──
 		/** The page has a document that the author began here. */
@@ -669,12 +692,16 @@ export function createDocuments(
 		/** A draft was written, or cannot be. That is tried again every few seconds. */
 		draftsChanged: () => (drafts.problem() ? void look() : say()),
 
-		/** The page shows this text now. */
-		put(id: string, version: number, source: string, isSample: boolean) {
+		/** The page has this text for a document, and shows it, or shows another one now and could not say this before. */
+		put(id: string, version: number, source: string, isSample: boolean, isShown = true) {
 			const text = texts.get(id) ?? begun(id, source);
 			if (text.text !== source || text.version === 0) changes++;
 			if (text.text !== source) text.savedAt = Date.now();
 			Object.assign(text, { text: source, version, isSample });
+			if (!isShown) {
+				keep(id, text);
+				return say();
+			}
 			const isBack = open !== id && documents.get(id)?.path !== undefined;
 			// The page has gone back to another document, and nobody has looked at its file meanwhile.
 			if (isBack) text.now = undefined;
@@ -764,7 +791,7 @@ export function createDocuments(
 				Object.assign(text, { text: source, savedAt: Date.now() });
 			keep(id, text);
 			const saved = text.text;
-			return oneAfterTheOther(async () => {
+			return requested(async () => {
 				await inTurn(() => settle(id));
 				const known = documents.get(id);
 				const own = isElsewhere ? undefined : known?.path;
@@ -793,7 +820,7 @@ export function createDocuments(
 		},
 
 		export: (name: string, text: string) =>
-			oneAfterTheOther(async (): Promise<{ name: string } | Problem | undefined> => {
+			requested(async (): Promise<{ name: string } | Problem | undefined> => {
 				const path = await ask.whereToSave(basename(name));
 				if (path === undefined) return undefined;
 				const now = await writeOrAsk(undefined, path, text, written.get(path));

@@ -27,6 +27,13 @@ open Lean Parser
   let some commands := (parserExtension.getState env).categories.find? \`command | return
   for (kind, _) in commands.kinds do
     if isOurs kind then IO.println s!"command {kind.getString!}"
+  -- Those that a document gets with "open Distill.English", or with any other name
+  let print (entries : PersistentArray ParserExtension.Entry) : CoreM Unit := do
+    for entry in entries do
+      if let .parser \`command name .. := entry then
+        if isOurs name then IO.println s!"scoped {name.getString!}"
+  let scopes := (parserExtension.ext.getState env).scopedEntries.map
+  scopes.forM fun _ entries => print entries
   for (name, attr) in ← attributeMapRef.get do
     if isOurs attr.ref then IO.println s!"attribute {name}"
 `;
@@ -49,8 +56,11 @@ test('every command and attribute of Distill has been looked at, and this versio
 			.sort();
 	assert.deepEqual(said('version'), [reviewed.lean], stdout + stderr);
 	assert.deepEqual(said('command'), [...reviewed.commands].sort());
+	assert.deepEqual(said('scoped'), [...reviewed.scopedCommands].sort());
+	// First all that there are, whatever `canRunPrograms` makes of them, and then what it does make of them.
 	const attributes = said('attribute');
-	assert.ok(attributes.length >= 10, stdout);
+	const { namingAttributes, runningAttributes } = reviewed;
+	assert.deepEqual(attributes, [...namingAttributes, ...runningAttributes].sort());
 	const noticed = attributes.filter((name) => canRunPrograms(`@[${name} x] def f := 1`));
 	assert.deepEqual(noticed, [...reviewed.namingAttributes, ...reviewed.runningAttributes].sort());
 });

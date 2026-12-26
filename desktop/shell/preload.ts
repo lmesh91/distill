@@ -7,6 +7,15 @@ function listen<T>(channel: string, run: (value: T) => void): () => void {
 	return () => ipcRenderer.off(channel, listener);
 }
 
+/** The window can be asked to close before the page is there to answer. Then the page answers as soon as it is. */
+let answerClosing: ((number: number) => Promise<void>) | undefined;
+let askedToClose: number | undefined;
+listen<number>(CHANNELS.closing, (number) => {
+	askedToClose = number;
+	void answerClosing?.(number);
+});
+listen(CHANNELS.stay, () => (askedToClose = undefined));
+
 const bridge: Bridge = {
 	startLean(onmessage) {
 		// The port belongs to this page. When the page goes, also in a reload, it closes, and its Lean ends.
@@ -20,7 +29,7 @@ const bridge: Bridge = {
 	},
 	desk: {
 		opening: () => ipcRenderer.sendSync(CHANNELS.opening) ?? undefined,
-		put: (...text) => ipcRenderer.send(CHANNELS.put, ...text),
+		put: (...text) => ipcRenderer.invoke(CHANNELS.put, ...text),
 		onState: (run) => listen(CHANNELS.state, run),
 		dismiss: (notice) => ipcRenderer.send(CHANNELS.dismiss, notice),
 		list: () => ipcRenderer.invoke(CHANNELS.list),
@@ -34,14 +43,16 @@ const bridge: Bridge = {
 		export: (name, text) => ipcRenderer.invoke(CHANNELS.export, name, text)
 	},
 	onClosing({ hold, letGo }) {
-		const ends = [
-			listen(CHANNELS.closing, async (number) => {
-				await hold();
-				ipcRenderer.send(CHANNELS.readyToClose, number);
-			}),
-			listen(CHANNELS.stay, letGo)
-		];
-		return () => ends.forEach((end) => end());
+		answerClosing = async (number) => {
+			await hold();
+			ipcRenderer.send(CHANNELS.readyToClose, number);
+		};
+		if (askedToClose !== undefined) void answerClosing(askedToClose);
+		const end = listen(CHANNELS.stay, letGo);
+		return () => {
+			answerClosing = undefined;
+			end();
+		};
 	},
 	onCommand: (run) => listen(CHANNELS.command, run)
 };
