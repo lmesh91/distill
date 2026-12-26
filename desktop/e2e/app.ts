@@ -470,19 +470,24 @@ test('a document that takes too much memory or time is stopped, and the author g
 		'  | n + 1, a => grow n (a ++ a)',
 		'#eval (grow 29 #[1]).size'
 	];
-	const { app, page, close } = await start(t, 'limits', { DISTILL_LIMITS: '700:8' });
-	await settle(page);
-	await write(page, greedy);
-	await notice(page, 'the document needs more than 0.7 GB of memory');
-	await picture(page, 'too-much-memory');
+	// Each limit by itself, since on a slow computer the time can be over before the memory is taken.
+	const first = await start(t, 'limits', { DISTILL_LIMITS: '700:120' });
+	await settle(first.page);
+	await write(first.page, greedy);
+	await notice(first.page, 'the document needs more than 0.7 GB of memory');
+	await picture(first.page, 'too-much-memory');
 	// The page works, and the text is there to be changed.
-	await write(page, proof, false);
-	await page.getByRole('button', { name: 'Check it again' }).click();
+	await write(first.page, proof, false);
+	await first.page.getByRole('button', { name: 'Check it again' }).click();
+	await settle(first.page);
+	await badge(first.page, '✓ Verified');
+	await first.close();
+
+	const { app, page, close } = await start(t, 'limits', { DISTILL_LIMITS: '700:15' });
 	await settle(page);
-	await badge(page, '✓ Verified');
 
 	await write(page, ['#eval show IO Unit from do repeat (pure ())']);
-	await notice(page, 'the document takes longer than 0.1 minutes');
+	await notice(page, 'the document takes longer than 0.3 minutes');
 	await write(page, proof, false);
 	await choose(app, 'Restart the proof checker');
 	await settle(page);
