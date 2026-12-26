@@ -1045,13 +1045,16 @@ private partial def predicate (p : String.Pos.Raw) (isPlural : Bool) : ReadM (Ar
       unless unclear.isEmpty do problem (unclear.foldl (max · ·.stop) start) isNotAnd
       -- "is 0 or 1"
       let quality (p : String.Pos.Raw) : ReadM (Array Reading) := return (← adjective p) ++ (← value p)
-      let severalValues := (← listOf quality ["or"] start).filter fun a => a.stx.getArgs.any isValue
+      -- In "divisible by 2 or 3", the 3 is no value of its own.
+      let isRight (a : Reading) := (Array.range a.stx.getNumArgs).all fun i =>
+        i < 2 || i % 2 == 1 || !isValue a.stx[i] || isValue a.stx[i - 2] || !hasSlot a.stx[i - 2]
+      let severalValues := (← listOf quality ["or"] start).filter fun a => a.stx.getArgs.any isValue && isRight a
       let adjectives := one ++ several ++ severalValues
       found := adjectives.map fun a => { a with stx := mkNode dvAdjectives #[verb, a.stx] }
       if both?.isNone && !isNegated then
         for (first, joiner) in [("either", "or"), ("neither", "nor")] do
           if let some first ← words? start [first] then
-            found := found ++ (← listOf quality [joiner] first.stop).map fun a =>
+            found := found ++ ((← listOf quality [joiner] first.stop).filter isRight).map fun a =>
               { a with stx := mkNode dvAdjectives #[joined #[verb, first.stx], a.stx] }
       if isPlural then
         for d in ← described start (named := false) do

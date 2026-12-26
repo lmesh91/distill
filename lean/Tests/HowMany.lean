@@ -77,6 +77,8 @@ run_cmd do
       ("Let n be an integer. If n is not equal to 2 * k for some integer k, then n is odd.", "error"),
       ("For every even integer n, n is 2 * k for some integer k.", "∀ (n : Int), Even n → ∃ k, n = 2 * k"),
       ("Let n be an integer. Then n is 0 or positive.", "n = 0 ∨ 0 < n"),
+      ("Let m be an integer. Then m is divisible by 2 or 3.", "2 ∣ m ∨ 3 ∣ m"),
+      ("Let m be an integer. Then m is 1 or divisible by 2 or 3.", "m = 1 ∨ 2 ∣ m ∨ 3 ∣ m"),
       ("Let n be an integer. Then n % 3 is neither 1 nor 2.", "¬n % 3 = 1 ∧ ¬n % 3 = 2"),
       ("Let n be an integer. Then n is 2 * (n + 1).", "n = 2 * (n + 1)"),
       ("For every integer x there is a y with y > x.", "∀ (x : Int), ∃ y, y > x"),
