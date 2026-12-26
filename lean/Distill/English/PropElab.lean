@@ -1465,6 +1465,18 @@ where unknownIn (body : Term) : TermElabM (Array Name) :=
           xs.mapM fun x => return (← x.fvarId!.getDecl).userName
     catch _ => return #[]
 
+/-- A claim with all that it supposes, and nothing that it says about that: "for every x > 0, True". -/
+partial def withoutClaim (p : Syntax) : Syntax :=
+  let p := mainReading p
+  let nothing := mkNode dpTerm #[mkCIdent ``True, mkNullNode]
+  if p.isOfKind dpForEvery then p.setArg 2 (withoutClaim p[2])
+  else if p.isOfKind dpIf then p.setArg 3 (withoutClaim p[3])
+  else if p.isOfKind dpImplies then p.setArg 2 (withoutClaim p[2])
+  else if p.isOfKind dpWhenever || p.isOfKind dpUnless || (p.isOfKind dpFor && !hasWord p[1] ["some"]) then p.setArg 0 (withoutClaim p[0])
+  -- "Every x > 0 is positive"
+  else if p.isOfKind dpSaysOf && !["no", "some"].contains (p[0][0].getAtomVal.decapitalize) then mkNode dpForEvery #[p[0], mkNullNode #[p[1]], nothing]
+  else nothing
+
 /-- `x` in "x ∈ A": it is one of the things in `A`. -/
 partial def namesOfMembers (stx : Syntax) : Array Name :=
   if stx.isOfKind ``«term_∈_» && stx[0].isIdent then #[stx[0].getId] else stx.getArgs.flatMap namesOfMembers

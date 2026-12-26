@@ -1162,6 +1162,25 @@ private partial def unsaidNumbers (binders : Array (TSyntax `Lean.Parser.Term.br
       return found.inside (← instantiateMVars claim)
   finally
     Core.setMessageLog messages
+
+/-- "Suppose 2 * n = 3. Then n is even": only the claim makes `n` an integer, and what it claims would be false for other numbers. What a statement is
+about has to be known from what comes before the claim. So it is read once more without the claim, and what is unsaid then is asked for. -/
+private def askForNumbersOfClaim (statement : Syntax) (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (type : Expr) : TermElabM Unit := do
+  let some line := statement.getArgs.back? | return
+  let claim := if line.isOfKind ``dsThen then line[1] else if line.isOfKind ``dsClaim then line[0] else if line.isOfKind ``dsThenBelow then line[2] else .missing
+  if claim.isMissing then return
+  let unsaid ← try
+      let given ← Term.withoutModifyingElabMetaStateWithInfo <| Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => distillPropToTerm (withoutClaim claim)
+      unsaidNumbers binders given
+    catch _ => return
+  let some x := (unsaid.free ++ unsaid.bound.map (·.1))[0]? | return
+  let some t := (type.find? fun e => e.isBinding && e.bindingName!.eraseMacroScopes == x.eraseMacroScopes).map (·.bindingDomain!) | return
+  let kind := ([(``Int, "an integer"), (``Nat, "a natural number"), (``Rat, "a rational number")].lookup (t.constName?.getD .anonymous)).getD "a number of this kind"
+  let place := (statement.find? fun | .ident _ _ y _ => y.eraseMacroScopes == x.eraseMacroScopes | _ => false).getD line
+  pushInfoLeaf (.ofCustomInfo { stx := place, value := Dynamic.mk CitationWarning.mk })
+  logWarningAt place <| .tagged unsaidNumbersTag m!"Only the claim makes '{x.eraseMacroScopes}' {kind}, and for other numbers it could be false. \
+    Say it before, as in \"Let {x.eraseMacroScopes} be {kind}.\""
+
 /-- In the claim, this is what a definition defines. -/
 def definedName : Name := `«what is defined»
 
@@ -1176,9 +1195,9 @@ def askForNumbers (statement : Syntax) (binders : Array (TSyntax `Lean.Parser.Te
     logWarningAt first m!"'{x.1}' has no meaning in this file, so this is about anything of that name. Say which \
       numbers in words, or add a line such as{indentD m!"notation \"ℤ\" => Int"}"
     pushInfoLeaf (.ofCustomInfo { stx := first, value := Dynamic.mk CitationWarning.mk })
-  if !hasGuessable type then return
+  if !hasGuessable type then return ← askForNumbersOfClaim statement binders type
   let unsaid ← try unsaidNumbers binders claim catch _ => pure (withoutType binders claim type)
-  if unsaid.isEmpty then return
+  if unsaid.isEmpty then return ← askForNumbersOfClaim statement binders type
   if ← ((binders.map (·.raw)).push claim.raw).anyM (checkKindSaidLater · (unsaid.free ++ unsaid.bound.map (·.1))) then return
   -- The sentence that first mentions one of them.
   let asked := unsaid.free ++ unsaid.bound.map (·.1) ++ unsaid.about

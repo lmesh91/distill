@@ -1,4 +1,5 @@
 import Distill.Course
+import Tests.CodeViewLib
 
 /-!
 What Distill says about sentences that it does not read, and the ones next to them that it does. The words of Lean's parser are
@@ -126,6 +127,22 @@ run_cmd
     return log : CommandElabM MessageLog)
   let said := "\n".intercalate (← log.toList.mapM (·.data.toString))
   if !log.hasErrors || ofLean.any (fun words => (said.splitOn words).length > 1) then throwError "{said}"
+
+/-! ## What only the claim says about its objects
+
+"Suppose 2 * n = 3. Then n is even" is false for n = 3/2, and true for integers. The author has to say which numbers are meant, or it is not verified. -/
+
+run_cmd below "open Distill Distill.Set Distill.English" do
+  let mut wrong := #[]
+  for (statement, isAsked) in [("Suppose 2 * n = 3. Then n is even.", true), ("If 2 * n = 3, then n is odd or n = 7.", true), ("For every n > 1, n is even or n is odd.", true),
+      ("Every n with 2 * n = 3 is even.", true), ("Suppose n ∈ {m | 2 * m = 3}. Then n is even.", true), ("Suppose 2 * n = 3. Then there is an integer k with n = k.", true),
+      ("Let n > 1. Then n is even.", true), ("Let n be a number. Suppose 2 * n = 3. Then n is even.", true),
+      ("Let n be an integer. Suppose 2 * n = 3. Then n is even.", false), ("If n^2 is even, then n is even.", false), ("n is even if and only if n + 2 is even.", false),
+      ("For every integer n, if n > 2, then n is even.", false), ("If n > 2 and n is even, then n + 2 is even.", false),
+      ("Let A be a set of integers. If x ∈ A and x > 1, then x is even.", false)] do
+    let said ← (← read).messagesOf s!"distill theorem t\n  {statement}\nproof\n  Proof omitted.\n"
+    unless said.any (fun m => (m.splitOn "Only the claim makes").length > 1) == isAsked && said.length == (if isAsked then 2 else 1) do wrong := wrong.push s!"{statement}: {said}"
+  unless wrong.isEmpty do throwError ("\n".intercalate wrong.toList)
 
 /-! ## A function with its sets, in the middle of a sentence -/
 

@@ -285,15 +285,11 @@ sets: We prove that each set is contained in the other.
 sets: We use a double containment argument.
 sets: document with (A : Set α) : (∅ : Set α) ⊆ A
 sets: document with (A B : Set α) (h : A ⊆ B) : A ∩ B = A
-sets: document with (A B : Set α) (h : A ⊆ B) : PowerSet A ⊆ PowerSet B
 sets: document with (A B C : Set α) (h : A ⊆ B) : A \ C ⊆ B \ C
-sets: document with (A B C : Set α) (h : A ⊆ C) (k : B ⊆ C) : A ∪ B ⊆ C
 sets: proof of (A : Set α) : (∅ : Set α) ⊆ A
 sets: proof of (A B : Set α) (h : A ⊆ B) : A ∩ B = A
 sets: statement of (A : Set α) : (∅ : Set α) ⊆ A
-sets: statement of (A B : Set α) (h : A ⊆ B) : PowerSet A ⊆ PowerSet B
 sets: statement of (A B C : Set α) (h : A ⊆ B) : A \ C ⊆ B \ C
-sets: statement of (A B C : Set α) (h : A ⊆ C) (k : B ⊆ C) : A ∪ B ⊆ C
 theorem Array.all_flatten'
 theorem Array.anyM_loop_cons
 theorem Array.anyM_loop_iff_exists
