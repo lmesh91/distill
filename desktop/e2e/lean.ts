@@ -29,15 +29,18 @@ async function check(confinement: Parameters<typeof startLean>[1], text: string)
 	let messages: string[] = [];
 	const server = await startLean(install, confinement, {
 		onmessage(json) {
+			// Lean asks things, too, and counts from 0 as well. An answer has no method.
 			const { id, method, params } = JSON.parse(json);
-			if (id === 0) {
+			if (method === undefined && id === 0) {
 				send('initialized', {});
 				send('textDocument/didOpen', {
 					textDocument: { uri, languageId: 'lean4', version: 1, text }
 				});
+				// The last message can come after Lean says that it is done. The answer to this comes after all of them.
+				send('textDocument/waitForDiagnostics', { uri, version: 1 }, 1);
 			} else if (method === 'textDocument/publishDiagnostics')
 				messages = params.diagnostics.map((d: { message: string }) => d.message);
-			else if (method === '$/lean/fileProgress' && params.processing.length === 0) answer(messages);
+			else if (method === undefined && id === 1) answer(messages);
 		},
 		onend: reject
 	});

@@ -195,7 +195,7 @@ async function whatLeanSays(
 	const server = await startLean(install, confinement, {
 		onmessage(json) {
 			const { id, method, params } = JSON.parse(json);
-			if (id === 0) {
+			if (method === undefined && id === 0) {
 				send('initialized', {});
 				const textDocument = { uri, languageId: 'lean4', version: 1, text: source };
 				send('textDocument/didOpen', { textDocument });
