@@ -1,4 +1,4 @@
-import Distill
+import Distill.Course
 
 /-!
 What Distill says about sentences that it does not read, and the ones next to them that it does. The words of Lean's parser are
@@ -68,6 +68,10 @@ def cases : List (String × String) := [
   ("  If A, B ⊆ C and D ⊆ C, then D ⊆ C.", "nothing above says what 'A' is"),
   ("  Let P be a proposition. If P and for every subset A of a set X, A ⊆ X, then P.", "'X' is introduced in the middle of this"),
   ("  Let P be a proposition. Then P or for every subset A of a set X, A ⊆ X.", "'X' is introduced in the middle of this"),
+  ("  Suppose x ∈ A and P. Then P.", "this does not fit together"),
+  ("  Let X be a set. Suppose there is a set A such that A ⊆ X. Suppose X ⊆ A. Then X ⊆ A.", "'A' is only introduced inside of a claim"),
+  ("  Let X be a set. Suppose there is x ∈ X. Then x ∈ X.", "'x' is only introduced inside of a claim"),
+  ("  Let X be a set. Suppose for every set A, A ⊆ X. Then A ⊆ X.", "'A' is only introduced inside of a claim"),
   ("  For example, 1 = 1.", "'example' is not a kind of object"),
   ("  For n, n = n.", "'n' is not a kind of object"),
   -- Nobody knows what some of this is about.
@@ -219,6 +223,35 @@ proof
   Suppose that f, g : A → B and h : B → C are injective. Then f is injective.
 
 example : ∀ (f g : A → B), Function.Injective f ∧ Function.Injective g → ∀ h : B → C, Function.Injective h → Function.Injective f := several_functions
+
+-- What the claim is does not change what `f` is.
+distill theorem several functions again
+  If f, g : A → B and h : B → C are injective, then h = h.
+proof
+  Suppose that f, g : A → B and h : B → C are injective. We are done.
+
+example : ∀ (f g : A → B), Function.Injective f ∧ Function.Injective g → ∀ h : B → C, Function.Injective h → h = h := several_functions_again
+
+distill theorem numbers in a list
+  If x and y ∈ ℤ and n is an integer, then x + y + n = y + x + n.
+proof
+  Let x, y, and n be integers. Then x + y + n = y + x + n.
+
+example : ∀ x y n : Int, x + y + n = y + x + n := numbers_in_a_list
+
+-- Letters are propositions where the sentence uses them so.
+distill theorem excluded middle
+  P or not P.
+proof
+  Case 1: P. Then P or not P.
+  Case 2: not P. Then P or not P.
+
+example (P : Prop) : P ∨ ¬P := excluded_middle
+
+distill theorem letters and a claim
+  If P and n is even, then P.
+proof
+  Suppose that P and n is even. Then P.
 
 distill theorem all letters
   If P, Q and R, then R.

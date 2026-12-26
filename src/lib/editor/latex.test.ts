@@ -19,7 +19,7 @@ test('formulas', () => {
 		[tex`$\text{for all } x$`, 'for all x'],
 		// Factors and fractions stay apart.
 		[tex`$x^{2}y$`, 'x^2 * y'],
-		[tex`$a_{12}b$, $x_1 R x_2$, $x^2 R y^2$`, 'a_12b, x_1 R x_2, x^2 R y^2'],
+		[tex`$a_{12}b$, $x_1 R x_2$, $x^2 R y^2$, $x^2 y$`, 'a_12b, x_1 R x_2, x^2 R y^2, x^2 * y'],
 		[tex`$|x|\frac{a}{b}$, $\mathrm{R}$`, tex`|x|(a/b), \mathrm{R}`],
 		[tex`$\sqrt{2}(x+1)$, $\mathrm{a b}$`, tex`(√2)(x+1), \mathrm{a b}`],
 		[tex`$2\frac{1}{2}$`, '2(1/2)'],

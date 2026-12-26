@@ -36,7 +36,7 @@ proof
 By induction:
 
 ```
-distill theorem sums of odd numbers
+distill theorem divisible by three
   For every natural number n, 3 divides n^3 + 2n.
 proof
   We proceed by induction on n.
@@ -84,7 +84,7 @@ Distill reads many ways to say something, but not all of English. Some it leaves
 
 Signs: type `\in` or `\subseteq` and a space for ∈ and ⊆. A proof in LaTeX can be pasted, and its signs are changed on the way.
 
-The words of a first course, such as "even", "prime", "power set", "bijective" and "transitive", come with `import Distill.Course` at the top, which a blank document has. If your course defines one in another way, use `import Distill` and [define it yourself](new-project.md). [All sentences that are read](sentences.md) are on a page of their own.
+The words of a first course, such as "even", "prime", "power set", "bijective" and "transitive", come with `import Distill.Course` at the top, which a blank document has. If your course defines one in another way, [define it yourself](new-project.md) in the document. Your own word counts then, and the others stay. [All sentences that are read](sentences.md) are on a page of their own.
 
 ## When something goes wrong
 

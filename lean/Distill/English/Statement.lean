@@ -412,6 +412,19 @@ where
     | .app (.app (.const ``Or _) p) q => !(isAbout p && isAbout q) && isIn p && isIn q
     | e => !isAbout e
 
+/-- The names after `∀` and `∃`, and whether they are written without a type. -/
+private partial def introducedNames (stx : Syntax) : Array (Name × Bool) :=
+  let inside := stx.getArgs.flatMap introducedNames
+  let named (names type : Syntax) := names.getArgs.filterMap fun b =>
+    let x? := if b.isIdent then some b.getId.eraseMacroScopes
+      else if b.isOfKind ``Lean.binderIdent && b[0].isIdent then some b[0].getId.eraseMacroScopes else none
+    -- Nothing, or `: _`
+    x?.map (·, type.getNumArgs == 0 || type.getArgs.back?.any (·.isOfKind ``Lean.Parser.Term.hole))
+  if stx.isOfKind ``Lean.Parser.Term.forall then named stx[1] stx[2] ++ inside
+  else if stx.isOfKind ``Lean.Parser.Term.explicitBinder then named stx[1] stx[2] ++ inside
+  else if stx.isOfKind ``Lean.unbracketedExplicitBinders then named stx[0] stx[1] ++ inside
+  else inside
+
 /-- The names in a formula, but not in what it says about every object or about some object. -/
 private partial def namesOutside (stx : Syntax) : Array Name :=
   if stx.isIdent then #[stx.getId.eraseMacroScopes]
@@ -542,6 +555,10 @@ where
     let makesSense (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) : CommandElabM Bool := do
       try return !(← typeOfBinders binders fact).hasExprMVar catch _ => return false finally set saved
     if ← makesSense before then return #[]
+    -- "Suppose there is x ∈ X. Then x ∈ X": this is about the `x` that there is, and what is said about that has ended.
+    for x in news do if before.any fun b => (introducedNames b).any (·.1 == x) then
+      let place := (fact.raw.find? fun s => s.isIdent && s.getId.eraseMacroScopes == x).getD fact
+      throwErrorAt place "above, '{x}' is only introduced inside of a claim. Give it a name before, such as \"Let {x} ∈ X.\", or use another letter here"
     -- In "for all a ∈ G, a * a = b", nobody can tell whether `b` is an object that comes before the `a`, or a mistake.
     unless news.all (namesOutside fact).contains do return #[]
     return if ← makesSense (before ++ (← news.mapM fun x => `(bracketedBinder| {$(mkIdent x) : _}))) then news else #[]
@@ -599,19 +616,6 @@ def plainBinders (lines : Array Syntax) (explicitBinders : Bool)
       -- What is wrong is said about the usual reading.
       set saved
       read #[]
-
-/-- The names after `∀` and `∃`, and whether they are written without a type. -/
-private partial def introducedNames (stx : Syntax) : Array (Name × Bool) :=
-  let inside := stx.getArgs.flatMap introducedNames
-  let named (names type : Syntax) := names.getArgs.filterMap fun b =>
-    let x? := if b.isIdent then some b.getId.eraseMacroScopes
-      else if b.isOfKind ``Lean.binderIdent && b[0].isIdent then some b[0].getId.eraseMacroScopes else none
-    -- Nothing, or `: _`
-    x?.map (·, type.getNumArgs == 0 || type.getArgs.back?.any (·.isOfKind ``Lean.Parser.Term.hole))
-  if stx.isOfKind ``Lean.Parser.Term.forall then named stx[1] stx[2] ++ inside
-  else if stx.isOfKind ``Lean.Parser.Term.explicitBinder then named stx[1] stx[2] ++ inside
-  else if stx.isOfKind ``Lean.unbracketedExplicitBinders then named stx[0] stx[1] ++ inside
-  else inside
 
 /-- Lean takes a name that it does not know for an object that comes before everything else. For a letter, as in "Suppose that A ⊆ B", that is what
 an author means. A word is no such name: "The empty set is unique" does not say that ∅ = unique. `type` is what Lean made of the text in `places`. -/
@@ -683,7 +687,16 @@ private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
   -- If only the claim makes no sense, the proof below it is still the proof of this theorem.
   let isOnlyTheClaim ← try discard <| typeOfBinders binders (← `(True)); pure true catch _ => pure false
   modify ({ · with messages := now })
-  unless isOnlyTheClaim do return claim
+  unless isOnlyTheClaim do
+    -- Two lines before it do not fit together, or one of them does not say enough. Lean would say so later, in its own words.
+    for n in [0:binders.size] do
+      let error? ← try discard <| typeOfBinders (binders.extract 0 (n + 1)) (← `(True)); pure none catch e => pure (some e)
+      modify ({ · with messages := now })
+      if let some e := error? then
+        modify ({ · with messages })
+        withRef (binders[n]?.map (·.raw) |>.getD claim) <| logException e
+        break
+    return claim
   let unknown ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => unknownNames.unknownIn claim
   let before := (← get).messages
   modify ({ · with messages := {} })
@@ -710,7 +723,7 @@ where
     modify ({ · with messages := {} })
     try
       withReader ({ · with snap? := none }) <| withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) do
-        elabCommand (← `(command| example $binders* : $claim := sorry))
+        elabCommand (← `(command| theorem $(mkIdent `distill_trial):ident $binders* : $claim := sorry))
       return !(← get).messages.hasErrors
     catch _ => return false
     finally set saved

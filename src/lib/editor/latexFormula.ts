@@ -473,9 +473,12 @@ export function formula(source: string): string {
 			if (made === 'root' && isAny(after, 'factor', 'name', 'open', 'tight', 'unknown'))
 				return `(${text})`;
 			// `a^{2}b` is not `a^2b`, which could be `a^(2b)`. `a_{12}b` is `a_12b`, but `a_1 2` is no `a_12`. With a space, it is up to the author.
-			const next = pieces[i + 1]?.text;
-			if (end && kind === 'factor' && isAny(i + 1, 'factor') && startsWithLetter(next))
-				return end === '^' || /^\d/.test(next) ? `${text} * ` : text;
+			// A capital letter after a space can be a relation: `x^2 R y^2`.
+			const isNext =
+				kind === 'factor' && isAny(after, 'factor') && startsWithLetter(pieces[after].text);
+			const next = isNext ? pieces[after].text : '';
+			if (end === '^' && isNext && (after === i + 1 || !/^[A-Z]/.test(next))) return `${text} * `;
+			if (end === '_' && after === i + 1 && /^\d/.test(next)) return `${text} * `;
 			// Words do not grow together with what is next to them, and `∑_{i=1}^{n}i` neither.
 			const isWord = isAny(i, 'name', 'unknown') || isAny(i + 1, 'name');
 			return isWord && endsWithLetter(text) && startsWithLetter(pieces[i + 1]?.text)

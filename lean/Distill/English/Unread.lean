@@ -134,7 +134,7 @@ def saysNothingOf [Monad m] [MonadFileMap m] (name : Name) (place : Syntax) (can
 
 /-- What Lean says when it does not know what kind of object something is. An author knows none of these words. -/
 def isAboutUnknownKind (message : String) : Bool :=
-  ["?m", "metavariable", "autoImplicit", "don't know how to synthesize", "AppBuilder", "Function expected at", "type expected, got", "free variable"].any
+  ["?m", "metavariable", "autoImplicit", "don't know how to synthesize", "AppBuilder", "Function expected at", "type expected, got", "free variable", "typeclass", "internal exception"].any
     fun s => (message.splitOn s).length > 1
 
 private def saidToAuthor [Monad m] [MonadFileMap m] [MonadLiftT BaseIO m] (message : MessageData) (place : Syntax) : m MessageData := do

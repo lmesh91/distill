@@ -1518,7 +1518,7 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
         return (← proposition comma.stop).map fun b => { b with
           stx := mkNode dpFor #[b.stx, joined #[for_.stx, some_.stx], mkNullNode #[d.stx]], cost := d.cost + b.cost }
     let isGiven := hasWord for_.stx ["Given", "given"]
-    let article? ← if isGiven then oneOf? for_.stop [["a"], ["an"], ["some"], ["any"]] else pure none
+    let article? ← oneOf? for_.stop (if isGiven then [["a"], ["an"], ["some"], ["any"]] else [["a"], ["an"]])
     let for_ := article?.elim for_ fun a => { a with stx := joined #[for_.stx, a.stx] }
     let some quantifier := (← quantifier? for_.stop) <|>
       some { stx := noWords, stop := for_.stop } | return #[]

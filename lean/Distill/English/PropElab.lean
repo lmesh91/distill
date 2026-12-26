@@ -67,7 +67,7 @@ syntax (name := newObjectTerm) "distill_newObjectTerm% " term : term
 syntax (name := ifNewTerm) "distill_ifNewTerm% " term : term
 /-- `[described]`: see `introducedInSlots`. -/
 syntax (name := newInSlot) "distill_newInSlot% " term : term
-/-- `[letter, meaning]`: a letter that is a claim by itself, beside claims that say something. Nobody means the `f` in "f, g : A → B and h : B → C" so. It has
+/-- `[letter, meaning]`: a letter that is a claim by itself, beside claims that are no logic. Nobody means the `f` in "f, g : A → B and h : B → C" so. It has
 to be introduced, and is not taken for any proposition. -/
 syntax (name := letterAsClaim) "distill_letterAsClaim% " ident term : term
 /-- `[P]`: `P`, where the sentence does not say the type of every object. -/
@@ -1050,7 +1050,6 @@ partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term :=
 partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := withRef p do
   let args := p.getArgs
   let sub (i : Nat) (general := general) : TermElabM Term := propToTerm p[i] general
-  let isLetter (item : Syntax) := item.isOfKind dpTerm && item[0].isIdent && isOneLetter item[0].getId.toString
   let implication (a b : Nat) : TermElabM Term := do
     -- "If f : A → B is injective and g : B → C is injective, then …": each part can say what kind of object something is, for all that comes
     -- after it, so this is "if …, then if …, then …".
@@ -1058,7 +1057,11 @@ partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := wit
       let (before, a') := introducedInSlots p[a]
       unless before.isEmpty do
         return ← propToTerm (before.foldr (fun d rest => mkNode dpForEvery #[mkNullNode, mkNullNode #[d], rest]) (p.setArg a a')) general
-    if p[a].isOfKind dpAnd && (listItems p[a]).any (saysWhatKind? · |>.isSome) then
+    -- What comes after "f : A → B" or "A is a set" only makes sense with that. "x is an upper bound for S and x ≤ y" is one assumption.
+    let env ← getEnv
+    let isNeeded (item : Syntax) : Bool := (saysWhatKind? item).any fun (_, phrase) => phrase[3].getNumArgs > 0 || (phrase.find? fun s =>
+      s.isOfKind objectInSlot || (s.isOfKind dcNoun && (conceptsOf env s).any (·.sense == .type))).isSome
+    if p[a].isOfKind dpAnd && (listItems p[a]).any isNeeded then
       let nested := (listItems p[a]).pop.foldr (init := mkNode dpIf #[mkNullNode, (listItems p[a]).back!, mkNullNode, p[b]])
         fun item rest => mkNode dpIf #[mkNullNode, item, mkNullNode, rest]
       return ← propToTerm nested general
@@ -1079,7 +1082,9 @@ partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := wit
         let message := Syntax.atom (e.getRef.getHeadInfo) (← e.toMessageData.toString)
         return r.setArg 0 (mkNode ``failedTerm #[mkNode dpFailed #[message]])))
   | ``dpProblem => return term p
-  | ``dpTerm => meaning p[0]
+  | ``dpTerm =>
+    if p[0].isOfKind ``letterAsClaim then return term (p[0].setArg 1 (← meaning p[0][0]))
+    meaning p[0]
   | ``dpObjects =>
     let d ← describe p[0]
     let P ← liftMacroM (conjunction d.conditions)
@@ -1093,8 +1098,8 @@ partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := wit
     let items ← (listItems p).mapM fun item => do
       -- "x ∈ A and B": say that `B` is not a statement.
       if item.isOfKind dpTerm then
-        let P ← meaning item[0] (hasWords := true)
-        return if isLetter item && !(listItems p).all isLetter then term (mkNode ``letterAsClaim #[item[0], P]) else P
+        if item[0].isOfKind ``letterAsClaim then return term (item[0].setArg 1 (← meaning item[0][0] (hasWords := true)))
+        meaning item[0] (hasWords := true)
       else propToTerm item general
     -- "x = 2 * a and a ∈ ℤ" says one thing about `x`, and what `a` is.
     let isKind (t : Term) := t.raw.isOfKind ``ofKindTerm && t.raw[0].isIdent && t.raw[0].getId.eraseMacroScopes == `True
@@ -1331,6 +1336,41 @@ def mainReading (p : Syntax) : Syntax := Id.run do
   let p := if p.isOfKind dpProp then p[0] else p
   return if p.isOfKind choiceKind then p[0][0] else p
 
+/-- Whether this is a statement of logic: `P`, "not P", "P and if Q, then P", `P → Q`. -/
+private partial def isLogic (p : Syntax) : Bool :=
+  if p.isOfKind dpTerm then isFormula p[0]
+  else [dpNot, dpAnd, dpOr, dpIf, dpImplies, dpWhenever, dpUnless, dpIff, dpNeither, dpSame, dpProp, choiceKind].contains p.getKind &&
+    p.getArgs.all fun part => isWords part || isLogic part
+where
+  isWords (s : Syntax) : Bool := s.isAtom || (s.isOfKind nullKind && s.getArgs.all isWords) || s.isMissing
+  isFormula : Syntax → Bool
+    | .atom _ sign => ["¬", "∧", "∨", "→", "↔", "(", ")"].contains sign.trimAscii.toString
+    | .ident _ _ x _ => isOneLetter x.toString
+    | stx => stx.getArgs.all isFormula
+
+private partial def lettersIn (stx : Syntax) : Array Name := if stx.isIdent then #[stx.getId] else stx.getArgs.flatMap lettersIn
+
+/-- The letters that a sentence uses as propositions: `P` in "not P", in "if P, then Q", and in "P or not P". In "f, g : A → B and h : B → C are
+injective", the `f` is in a list with something that is no logic, so that alone does not say that it is one. -/
+private partial def claimedLetters (p : Syntax) (isListed := false) : Array Name :=
+  if p.isOfKind dpTerm then
+    if p[0].isIdent then if isListed then #[] else #[p[0].getId] else if isLogic p then lettersIn p else #[]
+  else if p.isOfKind dpAnd || p.isOfKind dpOr then
+    let isListed := !(listItems p).all isLogic
+    (listItems p).flatMap (claimedLetters · isListed)
+  else
+    let isListed := isListed && ([dpProp, choiceKind].contains p.getKind || p.getKind matches .num ..)
+    p.getArgs.flatMap (claimedLetters · isListed)
+
+/-- See `letterAsClaim`. -/
+private partial def markLetters (claimed : Array Name) (p : Syntax) : Syntax :=
+  let p := p.setArgs (p.getArgs.map (markLetters claimed))
+  if !(p.isOfKind dpAnd || p.isOfKind dpOr) then p else
+    p.setArgs <| p.getArgs.map fun item =>
+      if item.isOfKind dpTerm && item[0].isIdent && isOneLetter item[0].getId.toString && !claimed.contains item[0].getId then
+        item.setArg 0 (mkNode ``letterAsClaim #[item[0], item[0]])
+      else item
+
 /-- Translate a proposition in English to a Lean term. With `autoGeneralize` (in proof steps), names
 that are not known in "if P, then Q" stand for any object. -/
 def distillPropToTerm (p : Syntax) (autoGeneralize : Bool := true) : TermElabM Term := do
@@ -1338,7 +1378,7 @@ def distillPropToTerm (p : Syntax) (autoGeneralize : Bool := true) : TermElabM T
 where distillFormulaToTerm (p : Syntax) (autoGeneralize : Bool) : TermElabM Term := do
   let p := if p.isOfKind ``dpProposition then p[0] else p
   if !(isRanked p || isGrammarNode p) then return ← meaning p
-  return untyped p (← nameObjects (← propToTerm p autoGeneralize))
+  return untyped p (← nameObjects (← propToTerm (markLetters (claimedLetters p) p) autoGeneralize))
 
 /-- A proposition in English inside of a formula: "n is even and n > 0" in `{n ∈ ℤ | n is even and n > 0}` -/
 syntax (name := englishTerm) "distill_english% " inBracesParser : term
