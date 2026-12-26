@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { FileDetails } from '../../src/lib/editor/drafts.ts';
 import type { DraftProblem } from '../../src/lib/platform/platform.ts';
-import { isFull, realDisk, type Disk } from './disk.ts';
+import { isFull, readOwn, realDisk, type Disk } from './disk.ts';
 import { isCopy } from './write.ts';
 
 const isSame = (a: Draft | undefined, b: Draft) =>
@@ -19,15 +19,24 @@ export interface Draft {
 }
 
 const largest = 20_000_000;
-const most = 5000;
+const most = 50_000;
+
+/**
+ * The format of a draft. A change that an older Distill must not overlook makes this larger. What is only new can be left out by an older one,
+ * and needs no new number. A draft of a newer format is not read here, and stays as it is.
+ */
+const FORMAT = 1;
 
 function readDraft(data: Buffer): Draft | undefined {
-	const draft = JSON.parse(data.toString('utf8')) as Draft | null;
+	const draft = JSON.parse(data.toString('utf8')) as (Draft & { format?: number }) | null;
+	if ((draft?.format ?? 1) > FORMAT) return undefined;
 	const isDraft =
 		typeof draft?.id === 'string' &&
 		typeof draft.text === 'string' &&
 		typeof draft.savedAt === 'number';
-	return isDraft ? draft : undefined;
+	if (!isDraft) return undefined;
+	delete draft.format;
+	return draft;
 }
 
 /**
@@ -45,8 +54,18 @@ export function createDrafts(folder: string, onchange: () => void, disk: Disk = 
 	let running: Promise<void> | undefined;
 	let timer: NodeJS.Timeout | undefined;
 
-	const placeOf = (id: string) =>
-		join(folder, `${createHash('sha256').update(id).digest('hex')}.json`);
+	/** Files that could not be read. Whatever is in them, nothing may be written over it. */
+	const unread = new Set<string>();
+	/** Where each draft is, if that is not the usual place. */
+	const places = new Map<string, string>();
+	const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+	function placeOf(id: string): string {
+		const known = places.get(id);
+		if (known !== undefined) return known;
+		let place = join(folder, `${hash(id)}.json`);
+		for (let i = 2; unread.has(place); i++) place = join(folder, `${hash(id)}-${i}.json`);
+		return place;
+	}
 
 	/** Deleting makes room, so it does not wait for anything that needs room. */
 	async function removeAll(): Promise<boolean> {
@@ -55,6 +74,7 @@ export function createDrafts(folder: string, onchange: () => void, disk: Disk = 
 			if (draft !== undefined) continue;
 			await disk.remove(placeOf(id)).catch(console.error);
 			kept.delete(id);
+			places.delete(id);
 			if (wanted.get(id) === undefined) wanted.delete(id);
 			hasRemoved = true;
 		}
@@ -66,7 +86,7 @@ export function createDrafts(folder: string, onchange: () => void, disk: Disk = 
 		if (draft.text.length > largest || kept.size > most)
 			throw Object.assign(new Error('Too much'), { code: 'EDQUOT' });
 		await disk.makeFolder(folder);
-		await disk.write(placeOf(draft.id), JSON.stringify(draft));
+		await disk.write(placeOf(draft.id), JSON.stringify({ format: FORMAT, ...draft }));
 	}
 
 	async function writeAll() {
@@ -103,6 +123,25 @@ export function createDrafts(folder: string, onchange: () => void, disk: Disk = 
 		}));
 	}
 
+	/** A draft that could not be read once lies beside the one that was made meanwhile. Both are kept, and the older one is a document of its own. */
+	function add(place: string, draft: Draft) {
+		const other = kept.get(draft.id);
+		if (other && other.savedAt > draft.savedAt) {
+			const id = `older-${hash(place)}`;
+			kept.set(id, { ...draft, id });
+			places.set(id, place);
+			return;
+		}
+		const before = places.get(draft.id);
+		kept.set(draft.id, draft);
+		places.set(draft.id, place);
+		if (other && before !== undefined) {
+			const id = `older-${hash(before)}`;
+			kept.set(id, { ...other, id });
+			places.set(id, before);
+		}
+	}
+
 	return {
 		/** Read what is there from the last time. The answer is where those are that cannot be read. */
 		async load(): Promise<string[]> {
@@ -112,15 +151,15 @@ export function createDrafts(folder: string, onchange: () => void, disk: Disk = 
 				if (isCopy(name)) await disk.remove(place).catch(console.error);
 				if (!name.endsWith('.json')) continue;
 				try {
-					const draft = readDraft(await disk.read(place));
-					if (draft) kept.set(draft.id, draft);
-					else damaged.push(place);
+					const draft = readDraft(await readOwn(disk, place));
+					if (draft) add(place, draft);
+					else unread.add(place);
 				} catch (error) {
 					console.error(error);
-					damaged.push(place);
+					unread.add(place);
 				}
 			}
-			return damaged;
+			return [...unread];
 		},
 		all: () => [...kept.values()],
 		/** The text of a draft as it is on the disk. */

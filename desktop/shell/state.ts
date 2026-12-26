@@ -20,10 +20,10 @@ export interface Document {
 }
 
 /** `source` is the text as the editor has it, and `content` the digest of the file with its line ends and marks. */
-export type Now = 'missing' | { content: string; source: string };
+export type Now = 'missing' | 'unreachable' | { content: string; source: string };
 
-const has = (now: Now | undefined): Exclude<Now, 'missing'> | undefined =>
-	now === 'missing' ? undefined : now;
+const has = (now: Now | undefined): Exclude<Now, string> | undefined =>
+	typeof now === 'object' ? now : undefined;
 
 /** The text on the page is what is in the file at this moment. */
 export const isInFile = ({ text, file }: Document) => has(file?.now)?.source === text;
@@ -35,6 +35,8 @@ export function isFileChanged(document: Document): boolean {
 }
 
 export const isFileMissing = ({ file }: Document) => file?.now === 'missing';
+/** It is there, or was, and cannot be read: a drive that does not answer, or no permission. */
+export const isFileUnreachable = ({ file }: Document) => file?.now === 'unreachable';
 
 /** Whether there is something in it that would be missed. */
 const isWorthADraft = ({ text, isSample, file, draft }: Document) =>
@@ -57,6 +59,7 @@ export function labelOf(document: Document, cannotKeep: boolean): Label | undefi
 	if (file.now === undefined) return undefined;
 	if (isInFile(document)) return 'Saved';
 	if (isFileMissing(document)) return 'Not saved';
+	if (isFileUnreachable(document)) return 'File not reachable';
 	return isFileChanged(document) ? 'File changed' : 'Edited';
 }
 

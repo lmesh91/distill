@@ -175,7 +175,8 @@ test('a file that would be damaged is not opened', async () => {
 	const path = join(folder, 'f.lean');
 	await writeFile(path, Buffer.from([0x66, 0xff, 0xfe]));
 	const { documents } = setup(path);
-	const problem = 'f.lean is not a text file that Distill can read.';
+	const problem =
+		'f.lean is no text in UTF-8, which is what Distill reads. If it is a text, save it as UTF-8 in the program that it comes from.';
 	assert.deepEqual(await documents.open(), { problem });
 	const missing = setup(join(folder, 'missing.lean'));
 	assert.deepEqual(await missing.documents.open(), { problem: 'missing.lean could not be read.' });

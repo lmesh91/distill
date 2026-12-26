@@ -25,7 +25,8 @@ export interface DraftEntry {
  * Where the document is. `Edited`: its file has what Distill read or saved last, and the page has something else.
  * `File changed`: the file has a third text. `Not saved`: the text is in no file, and there should be one or a draft.
  */
-export type Label = 'Draft' | 'Saved' | 'Edited' | 'File changed' | 'Not saved';
+export type Label =
+	'Draft' | 'Saved' | 'Edited' | 'File changed' | 'Not saved' | 'File not reachable';
 
 /** Why drafts are not kept. `full` can be helped by making room, and `unavailable` cannot. */
 export type DraftProblem = 'full' | 'unavailable';
@@ -37,6 +38,8 @@ export type DeskNotice =
 	/** Its file has another text. `isKnown`: someone wrote it while the document was open here. */
 	| { kind: 'changed'; isKnown: boolean; isEdited: boolean }
 	| { kind: 'missing' }
+	/** Its file cannot be read now, such as on a drive that does not answer. */
+	| { kind: 'unreachable' }
 	/** It cannot be written down which file the document is in, so the next start may not know. */
 	| { kind: 'record' }
 	/** There is a draft that is not the same as this file. */
@@ -46,7 +49,9 @@ export type DeskNotice =
 	/** This is an older text, and not what one might expect. */
 	| { kind: 'draft'; savedAt: number; isInstead: boolean }
 	/** There are drafts that cannot be read. */
-	| { kind: 'damaged'; count: number };
+	| { kind: 'damaged'; count: number }
+	/** It could not be read which file each document is in. The texts are all there. */
+	| { kind: 'forgotten' };
 
 /** What is known of the document that is open. */
 export interface DeskState {

@@ -788,6 +788,12 @@ open Distill Distill.English
 					action: { label: 'Save as…', run: saveElsewhere },
 					close
 				};
+			case 'unreachable':
+				return {
+					text: `${fileName} cannot be read now. Your text is kept as a draft.`,
+					action: { label: 'Save as…', run: saveElsewhere },
+					close
+				};
 			case 'record':
 				return {
 					text: `Distill cannot write down that this document is in ${fileName}. When it is opened the next time, it may not know that any more.`,
@@ -822,10 +828,16 @@ open Distill Distill.English
 				return {
 					text:
 						notice.count === 1
-							? 'One of your drafts is damaged, and Distill cannot read it. Its file is still there.'
-							: `${notice.count} of your drafts are damaged, and Distill cannot read them. Their files are still there.`,
+							? 'Distill cannot read one of your drafts. It is damaged, or from a newer Distill. Its file is still there, and nothing is written over it.'
+							: `Distill cannot read ${notice.count} of your drafts. They are damaged, or from a newer Distill. Their files are still there, and nothing is written over them.`,
 					isProblem: true,
 					action: desk.showDamaged && { label: 'Show where', run: desk.showDamaged },
+					close
+				};
+			case 'forgotten':
+				return {
+					text: 'Distill could not read which file each of your documents is in. The texts are all in the File menu, as drafts. Open a file again to go on with it.',
+					isProblem: true,
 					close
 				};
 		}

@@ -8,12 +8,13 @@ import type {
 	Opening
 } from '../../src/lib/platform/platform.ts';
 import type { PageNow, Problem, Said } from './bridge.ts';
-import { codeOf, isMissing, realDisk, type Disk } from './disk.ts';
+import { codeOf, isMissing, NoAnswer, patient, readOwn, realDisk, type Disk } from './disk.ts';
 import type { Draft, Drafts } from './drafts.ts';
 import { canRunPrograms, surroundings } from './programs.ts';
 import {
 	isFileChanged,
 	isFileMissing,
+	isFileUnreachable,
 	isInFile,
 	isSafe,
 	labelOf,
@@ -41,6 +42,8 @@ export interface DocumentsOptions {
 	onstate?: (state: DeskState) => void;
 	/** Calls `run` whenever something may have written to the file. Gives a function that ends this. */
 	watch?: (path: string, run: () => void) => () => void;
+	/** How long a file of the author may take to be read. */
+	patience?: number;
 }
 
 /**
@@ -83,6 +86,8 @@ type Read = { content: string; source: string; form: NonNullable<Draft['form']> 
 const isTrusted = (origin: Origin | undefined) => origin === 'own' || origin === 'allowed';
 
 const largest = 5_000_000;
+/** The format of the record, with the same meaning as that of a draft (`drafts.ts`) */
+const FORMAT = 1;
 const remembered = 1000;
 
 const digest = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
@@ -105,6 +110,10 @@ function put<V>(
 }
 
 function problemOf(name: string, error: unknown): Problem {
+	if (error instanceof NoAnswer)
+		return {
+			problem: `${name} is on a drive that does not answer, so it could not be saved. Your text is kept as a draft. Choose “Save as…” in the File menu to put it somewhere else.`
+		};
 	const code = codeOf(error) ?? codeOf((error as Error).cause);
 	const reason =
 		code === 'ENOSPC' || code === 'EDQUOT'
@@ -130,8 +139,10 @@ function problemOf(name: string, error: unknown): Problem {
 export function createDocuments(
 	memory: string,
 	ask: Questions,
-	{ drafts, disk = realDisk, onstate, watch }: DocumentsOptions
+	{ drafts, disk: allDisk = realDisk, onstate, watch, patience = 3000 }: DocumentsOptions
 ) {
+	/** For the files of the author. What Distill writes for itself is in its own folder, which answers. */
+	const disk = patient(allDisk, patience);
 	let documents = new Map<string, Known>();
 	/** What was in files whose programs could run anyway, so asking again would protect nothing. */
 	let trusted = new Map<string, true>();
@@ -150,17 +161,24 @@ export function createDocuments(
 	/** Files that the person has agreed to write in this way. They are asked again the next time. */
 	const risked = new Set<string>();
 
-	const ready = disk
-		.read(memory)
+	/** `memory` could not be read, and is still there. Nothing may be written over it. */
+	let isUnread = false;
+	/** There was a record, and nobody knows what is in it. */
+	let hasForgotten = false;
+
+	const ready = readOwn(allDisk, memory)
 		.then((data) => {
 			const known = JSON.parse(data.toString('utf8'));
+			if ((known.format ?? 1) > FORMAT) throw new Error('This record is from a newer Distill');
 			const maps = [known.documents, known.trusted, known.written].map((pairs) => new Map(pairs));
 			[documents, trusted, written] = maps as [typeof documents, typeof trusted, typeof written];
 			if (typeof known.open === 'string') open = known.open;
 			isRemembered = true;
 		})
 		.catch((error) => {
-			if (!isMissing(error)) console.error(error);
+			if (isMissing(error)) return;
+			console.error(error);
+			isUnread = hasForgotten = true;
 		});
 
 	/** One after the other, since they are all about the same files. */
@@ -184,6 +202,7 @@ export function createDocuments(
 			disk.write(
 				memory,
 				JSON.stringify({
+					format: FORMAT,
 					documents: [...documents],
 					trusted: [...trusted],
 					written: [...written],
@@ -193,10 +212,15 @@ export function createDocuments(
 		const wasBehind = isBehind;
 		try {
 			await disk.makeFolder(dirname(memory));
+			if (isUnread) {
+				await disk.move(memory, `${memory}.${Date.now()}.unread`);
+				isUnread = false;
+			}
 			await write().catch(async (error) => {
 				if (moved.size === 0) throw error;
 				// The next save would go to the wrong file without a question. Without a record it asks. This needs no room,
 				// and may make enough of it.
+				if (isUnread) throw error;
 				await disk.remove(memory);
 				await write();
 			});
@@ -260,6 +284,7 @@ export function createDocuments(
 				isEdited: digest(writtenAs(text)) !== document.file?.content
 			},
 			isFileMissing(document) && { kind: 'missing' },
+			isFileUnreachable(document) && { kind: 'unreachable' },
 			isBehind && document.file !== undefined && { kind: 'record' },
 			other &&
 				typeof text.now === 'object' &&
@@ -268,7 +293,8 @@ export function createDocuments(
 					entry: entryOf(text.other!, other)
 				},
 			shownFrom && !isInFile(document) && { kind: 'draft', ...shownFrom },
-			damaged > 0 && { kind: 'damaged', count: damaged }
+			damaged > 0 && { kind: 'damaged', count: damaged },
+			hasForgotten && { kind: 'forgotten' }
 		];
 		return all.filter(
 			(notice): notice is DeskNotice => !!notice && !text.closed.has(nameOfNotice(notice, text.now))
@@ -338,7 +364,10 @@ export function createDocuments(
 		try {
 			data = await disk.read(path);
 		} catch (error) {
-			return isMissing(error) ? 'missing' : { problem: `${name} could not be read.` };
+			if (isMissing(error)) return 'missing';
+			if (error instanceof NoAnswer)
+				return { problem: `${name} is on a drive that does not answer.` };
+			return { problem: `${name} could not be read.` };
 		}
 		try {
 			// Other bytes would be lost when the file is saved.
@@ -346,7 +375,9 @@ export function createDocuments(
 			const { source, crlf, details } = readText(text);
 			return { content: digest(data), source, form: { crlf, details }, size: data.length };
 		} catch {
-			return { problem: `${name} is not a text file that Distill can read.` };
+			return {
+				problem: `${name} is no text in UTF-8, which is what Distill reads. If it is a text, save it as UTF-8 in the program that it comes from.`
+			};
 		}
 	}
 
@@ -381,11 +412,12 @@ export function createDocuments(
 		const text = texts.get(id);
 		if (!text || known?.path === undefined) return;
 		const found = await read(known.path);
-		text.now = typeof found === 'object' && 'problem' in found ? undefined : found;
+		text.now = typeof found === 'object' && 'problem' in found ? 'unreachable' : found;
 		if (typeof text.now !== 'object') return;
 		const { content, source, form } = found as Read;
 		// If it is gone once more, that is news again.
-		text.closed.delete(nameOfNotice({ kind: 'missing' }, undefined));
+		for (const kind of ['missing', 'unreachable'] as const)
+			text.closed.delete(nameOfNotice({ kind }, undefined));
 		const isKnown = content === known.content;
 		if (isKnown) text.wasSame = true;
 		else if (source !== text.text) return;
@@ -642,14 +674,14 @@ export function createDocuments(
 			if (!known || !isTrusted(known.origin) || from === id) return;
 			if (from !== undefined && isTrusted(documents.get(from)?.origin)) return;
 			if (!canRunPrograms(surroundings(before, after))) return;
-			put(documents, id, { ...known, origin: 'pasted' });
+			put(documents, id, { ...known, origin: 'pasted' }, isInUse);
 			void inTurn(remember);
 		},
 
 		/** The person has said that its programs may run. */
 		trust(id: string) {
 			const known = documents.get(id);
-			put(documents, id, { ...known, origin: 'allowed' });
+			put(documents, id, { ...known, origin: 'allowed' }, isInUse);
 			if (known?.content) put(trusted, known.content, true);
 			return inTurn(remember);
 		},
@@ -759,6 +791,7 @@ export function createDocuments(
 		dismiss(notice: DeskNotice) {
 			const text = open === undefined ? undefined : texts.get(open);
 			if (notice.kind === 'damaged') damaged = 0;
+			else if (notice.kind === 'forgotten') hasForgotten = false;
 			else text?.closed.add(nameOfNotice(notice, text.now));
 			say();
 		},

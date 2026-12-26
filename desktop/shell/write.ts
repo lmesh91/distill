@@ -10,9 +10,15 @@ export class CannotReplace extends Error {}
 export const copyFor = (path: string) => join(dirname(path), `.distill-${randomUUID()}.new`);
 export const isCopy = (name: string) => /^\.distill-[-0-9a-f]{36}\.new$/.test(name);
 
+/** Some drives, such as those of other computers, know nothing of permissions or of when something is on the disk. The text is written anyway. */
+function ifPossible(error: NodeJS.ErrnoException) {
+	if (!['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EINVAL', 'EPERM'].includes(error.code ?? ''))
+		throw error;
+}
+
 async function fill(file: FileHandle, text: string) {
 	await file.writeFile(text);
-	await file.sync();
+	await file.sync().catch(ifPossible);
 }
 
 /**
@@ -63,7 +69,7 @@ export async function writeSafely(
 		try {
 			await fill(file, text);
 			if (old) {
-				await file.chmod(old.mode);
+				await file.chmod(old.mode).catch(ifPossible);
 				const { uid, gid } = await file.stat();
 				if (uid !== old.uid || gid !== old.gid)
 					await file.chown(old.uid, old.gid).catch(() => (isReplaced = false));
