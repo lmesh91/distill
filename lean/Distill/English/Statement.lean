@@ -227,6 +227,8 @@ where
 /-- "Let A and B be subsets of a set X" is "Let X be a set. Let A and B be subsets of X", and so for "Suppose that R is a relation on a set A". -/
 private def withObjectsInSlots (line : Syntax) : Array Syntax :=
   let isAboutKinds := [``dsLetBe, ``dsLet].any line.isOfKind || (line.isOfKind ``dsSuppose && areAboutKinds line[2][0])
+  -- "Then for every subset A of a set X, P."
+  if [``dsThen, ``dsClaim].any line.isOfKind then #[line.setArgs (line.getArgs.map withObjectsOfClaim)] else
   if !isAboutKinds then #[line] else
     let (before, line) := introducedInSlots line
     before.map (fun d => (mkNode ``dsLet #[mkAtom "Let ", d, mkAtom "."]).raw) |>.push line
@@ -621,7 +623,7 @@ private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
   let isOpen (type : Expr) : Bool := (type.find? fun
     | .forallE x t _ _ => t.getAppFn.isMVar && withoutKind.contains x.eraseMacroScopes
     | _ => false).isSome
-  if let some type := type?.filter (!isOpen ·) then
+  if let some type ← (type?.filter (!isOpen ·)).filterM canBeStated then
     let introduced := binders.flatMap fun b => if b.raw.isOfKind ``Lean.Parser.Term.instBinder then #[] else b.raw[1].getArgs.map (·.getId)
     checkWords (binders.map (·.raw) |>.push claim) introduced type
     return claim
@@ -669,7 +671,7 @@ private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
   modify ({ · with messages := before })
   -- Lean says that `x : ?m` is no element of `G`. That is not what is wrong.
   let isAboutUnknown := isOpen || (← mistakes.toList.anyM fun m => return ((← m.data.toString).splitOn "?m").length > 1)
-  if !isAboutUnknown then modify ({ · with messages := before ++ mistakes }) else
+  if !isAboutUnknown && mistakes.hasErrors then modify ({ · with messages := before ++ mistakes }) else
     let first? (xs : Array Name) : Option Syntax := claim.raw.find? fun | .ident _ _ x _ => xs.contains x.eraseMacroScopes | _ => false
     let known := binders.flatMap fun b => b.raw[1].getArgs.map (·.getId)
     -- "n = n for all n", where nothing says what the second `n` is
@@ -679,6 +681,19 @@ private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
     else if let some x := first? withoutKind then logErrorAt x m!"nothing says what kind of object '{x.getId}' is. Say it, as in '{x.getId} ∈ ℤ'"
     else logErrorAt claim "it is not clear what kind of objects this is about. Introduce them, as in \"Let n be an integer.\""
   `((sorry : Prop))
+where
+  /-- Nothing says what kind of object `R` is made of in "Let R be reflexive". Lean puts a variable there if it can, and that is only seen by
+  letting it try. -/
+  canBeStated (type : Expr) : CommandElabM Bool := do
+    if !type.hasExprMVar then return true
+    let saved ← get
+    modify ({ · with messages := {} })
+    try
+      withReader ({ · with snap? := none }) <| withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) do
+        elabCommand (← `(command| example $binders* : $claim := sorry))
+      return !(← get).messages.hasErrors
+    catch _ => return false
+    finally set saved
 
 /-- Lower statement lines for a theorem, lemma or example, which must have a conclusion. -/
 private def lowerStatementLines (lines : Array Syntax) :
@@ -1189,7 +1204,7 @@ def noteOneKindOfSets (statement : Syntax) (type : Expr) : CommandElabM Unit := 
 def saidOnce : CommandElabM MessageLog := do
   let mut seen : Array (Position × String) := #[]
   let mut log : MessageLog := {}
-  for m in (← get).messages.toList do
+  for m in (← messagesForAuthor (← get).messages).toList do
     let key := (m.pos, ← m.data.toString)
     unless seen.contains key do
       seen := seen.push key

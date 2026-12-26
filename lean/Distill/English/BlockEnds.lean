@@ -53,12 +53,10 @@ private partial def fromParts? (claim : Expr) (before : LocalContext) : MetaM (O
 where
   /-- "R is an equivalence relation" asks for `R x y → R y x`, and what has been shown is perhaps called "R is symmetric". -/
   law? (field : Expr) : MetaM (Option (Expr × String × Expr)) := do
-    let implicit := (← forallTelescope field fun xs _ => xs.filterM fun x => return !(← x.fvarId!.getBinderInfo).isExplicit).size
     for decl in (← getLCtx).decls.toList.reverse.filterMap id do
       if decl.isImplementationDetail || !(← isProp decl.type) then continue
       if ← isDefEq decl.type field then
-        let name := toString decl.userName.eraseMacroScopes
-        return some (mkFVar decl.fvarId, if implicit == 0 then name else s!"({name}{String.join (List.replicate implicit " _")})", decl.type)
+        return some (mkFVar decl.fvarId, ← writtenForField field (toString decl.userName.eraseMacroScopes), decl.type)
     return none
   part? (p : Expr) (isNew := false) : MetaM (Option (Expr × String × Array Expr)) := do
     for decl in (← getLCtx).decls.toList.reverse.filterMap id do

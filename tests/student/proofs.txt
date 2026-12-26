@@ -1174,3 +1174,14 @@ proof
 proof
   Let x ∈ A ∪ B.
   Case 1: x ∈ A. Then x ∈ A.
+
+=== bad no_integer_is_introduced
+  For every integer n, if n ≥ 2, then n > 1.
+proof
+  Let n ≥ 2 be a natural number. Then n > 1.
+
+=== ok since_with_two_conclusions
+  Let A, B, and C be sets. Then A ∩ B ⊆ A ∪ C.
+proof
+  Let x ∈ A ∩ B. Since x ∈ A ∩ B, x ∈ A and x ∈ B.
+  Since x ∈ A, x ∈ A ∪ C.

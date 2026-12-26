@@ -58,7 +58,7 @@ private def introduceOnlyForGranted (body : Syntax) : TacticM Unit := do
   let given := namesGivenBy (← getEnv) body
   introLeadingAmbientBinders body fun x => !given.contains x && (body.find? (·.getId == x)).isSome
 
-private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats do
+private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats <| forAuthor do
   let untouched ← saveState
   let goalBefore? := (← getGoals).head?
   introduceForSentence body
@@ -75,18 +75,23 @@ private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCu
     -- Distill has introduced what the goal is about, and the author does it here.
     if hasIntroduced then
       let failed ← saveState
-      restoreState untouched
+      -- Also what was recorded about the attempt before: its Lean introduces something else.
+      untouched.restore (restoreInfo := true)
       try
         introduceOnlyForGranted body
         modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
         withCurrHeartbeats (withRef refStx (elabSentBody body))
         noteNewObjects before
         return
-      catch _ => restoreState failed
+      catch _ => failed.restore (restoreInfo := true)
     if e matches .error .. then if ← withRef refStx (againForGranted body (elabSentBody body)) then return
     logStepErrorAt (partOf refStx e.getRef) e.toMessageData
     recoverAfterSentenceError body
 where
+  forAuthor (run : TacticM Unit) : TacticM Unit := do
+    let before ← Core.getMessageLog
+    Core.resetMessageLog
+    try run finally Core.setMessageLog (before ++ (← messagesForAuthor (← Core.getMessageLog)))
   getObjects : TacticM LocalContext := do
     if (← getGoals).isEmpty then return {} else withMainContext getLCtx
   /-- The sentence gives these their names, so what has the name there is known, as it is where Lean introduces something. -/

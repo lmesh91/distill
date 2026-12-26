@@ -132,6 +132,27 @@ def saysNothingOf [Monad m] [MonadFileMap m] (name : Name) (place : Syntax) (can
   if isLatexCommand (place.getPos?.getD 0) (← getFileMap).source then return s!"Write the sign that \\{name} stands for. In the editor, \\{name} and a space gives it"
   return s!"nothing above says what '{name}' is" ++ if canBeWord then ". If it is a word, this sentence cannot be read" else ""
 
+/-- What Lean says when it does not know what kind of object something is. An author knows none of these words. -/
+def isAboutUnknownKind (message : String) : Bool :=
+  ["?m", "metavariable", "autoImplicit", "don't know how to synthesize", "AppBuilder", "Function expected at", "type expected, got"].any
+    fun s => (message.splitOn s).length > 1
+
+private def saidToAuthor [Monad m] [MonadFileMap m] [MonadLiftT BaseIO m] (message : MessageData) (place : Syntax) : m MessageData := do
+  let text ← (message.toString : BaseIO String)
+  if let some x := (text.dropPrefix? "Unknown identifier `").bind (·.dropSuffix? "`") then return ← saysNothingOf x.toName place
+  if isAboutUnknownKind text then
+    return "it is not clear what kind of objects this is about. Introduce them in a sentence before, such as \"Let n be an integer.\" or \"Let X be a set.\""
+  return message
+
+/-- What Lean has said about a sentence, for its author. All that is said about a statement or a step in English goes through here. -/
+def messagesForAuthor [Monad m] [MonadFileMap m] [MonadLiftT BaseIO m] (log : MessageLog) : m MessageLog := do
+  let map ← getFileMap
+  let mut said := {}
+  for m in log.toList do
+    let place := Syntax.atom (.synthetic (map.ofPosition m.pos) (map.ofPosition (m.endPos.getD m.pos))) ""
+    said := said.add <| ← if m.severity == .error then do pure { m with data := ← saidToAuthor m.data place } else pure m
+  return said
+
 private def isSpace (c : Char) : Bool := c == ' ' || c == '\t' || c == '\n' || c == '\r'
 
 /-- What to say about the sentence `[start, stop)`, which was read up to `failed`. `stop` is its full stop, if it has one. -/

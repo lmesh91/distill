@@ -726,7 +726,7 @@ private partial def untypedObject? (e : Expr) : Option Name :=
   throw (first?.getD (.error stx "This sentence has no meaning in Lean"))
 
 /-- Put a variable for each type in `e` that nothing says. The names in `e` are still free. -/
-private def forAnyType (e : Expr) : TermElabM Expr := do
+private def forAnyType (letter : Name) (e : Expr) : TermElabM Expr := do
   let xs := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
   let mut unknown ← getMVars e
   for x in xs do unknown := unknown ++ (← getMVars (← inferType x))
@@ -740,12 +740,19 @@ private def forAnyType (e : Expr) : TermElabM Expr := do
     unless type.isSort do continue
     if let some α ← ambientType? type then m.assign α; continue
     -- Lean starts again with a type of this name, which is here then.
-    let some α ← xs.findM? fun x => return (← x.fvarId!.getUserName).eraseMacroScopes == `α | throwAutoBoundImplicitLocal `α
+    let some α ← xs.findM? fun x => return (← x.fvarId!.getUserName).eraseMacroScopes == letter | throwAutoBoundImplicitLocal letter
     -- "If x = y, then y = x" is about any `x` and `y`. "If for all sets A, P, then Q" does not suppose `P` for the sets of one type only.
     let isOfObject ← xs.anyM fun x => return x != α && (← instantiateMVars (← inferType x)) == .mvar m
     let kind ← inferType α
     unless isOfObject && (← isDefEq kind (.sort (.succ (← mkFreshLevelMVar)))) && (← isDefEq type (← instantiateMVars kind)) do
-      throwError "this does not say what the sets in it are sets of. Say it, as in 'a set A of integers'"
+      let withIt? ← xs.findM? fun x => return ((← instantiateMVars (← inferType x)).findMVar? (· == m)).isSome
+      let isSet ← match withIt? with
+        | some x => do let type ← whnfR (← inferType x); pure type.isApp
+        | none => pure <| (e.find? (· matches .const (.str _ "Set") _)).isSome
+      if isSet then throwError "this does not say what the sets in it are sets of. Say it, as in 'a set A of integers'"
+      let some x := withIt? | throwError "this does not say what kind of objects these are. Introduce them, as in \"Let x be an integer.\""
+      let x := (← x.fvarId!.getUserName).eraseMacroScopes
+      throwError "this does not say what kind of object '{x}' is. Say it, as in '{x} ∈ ℤ'"
     m.assign α
   instantiateMVars e
 
@@ -756,10 +763,12 @@ private partial def elabGeneral (body : Syntax) : TermElabM Expr := do
     Term.withoutErrToSorry <| Term.withAutoBoundImplicit do
       let e ← instantiateMVars (← Term.withSynthesize (Term.elabType body))
       -- "If A ⊆ C, then A ∪ B ⊆ C" does not say what these are sets of, so it is about sets of anything.
-      let e ← forAnyType e
+      -- The author can have used `α` for something else.
+      let letter := ([`α, `β, `γ, `ι].find? fun x => (body.find? fun s => s.isIdent && s.getId.eraseMacroScopes == x).isNone).getD `τ
+      let e ← forAnyType letter e
       let xs := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
       -- The type that `forAnyType` has added last is what the others are elements of.
-      let types ← xs.filterM fun x => return (← x.fvarId!.getUserName).eraseMacroScopes == `α
+      let types ← xs.filterM fun x => return (← x.fvarId!.getUserName).eraseMacroScopes == letter
       let e ← mkForallFVars (types ++ xs.filter (!types.contains ·)) (← instantiateMVars e) (usedOnly := true)
       return e.updateForallBinderInfos (xs.toList.map fun _ => some .default)
 
@@ -1088,9 +1097,6 @@ partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := wit
   | ``dpNot => `(¬ $(← sub 1 false))
   | ``dpNeither => `(¬ $(← sub 1 false) ∧ ¬ $(← sub 3 false))
   | ``dpForEvery =>
-    let (before, objects) := introducedInSlots p[1]
-    unless before.isEmpty do
-      return ← propToTerm (before.foldr (fun d rest => mkNode dpForEvery #[mkNullNode, mkNullNode #[d], rest]) (p.setArg 1 objects)) general
     -- "for any two integers m and n and any set A"
     let named := (p[1].getArgs.find? (·.isOfKind dnpDescribed)).elim #[] namesOf
     unless named.isEmpty do checkCount p[0] named.size

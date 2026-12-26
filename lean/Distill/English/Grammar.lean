@@ -210,6 +210,8 @@ private structure Context where
   limit : String.Pos.Raw
   /-- These are facts, and what follows from them comes after: "since P, x ∈ A" is not about `P, x ∈ A`. -/
   areFacts : Bool := false
+  /-- Where the proposition starts that is all of this, if one does. -/
+  start? : Option String.Pos.Raw := none
 
 private structure Memo where
   formulas : Std.HashMap (Nat × Nat) (Array Reading) := {}
@@ -588,7 +590,10 @@ private partial def slotValues (p : String.Pos.Raw) : ReadM (Array Reading) := d
         { r with stx := mkNode dcSlot (#[first.stx] ++ r.stx.getArgs) }
   let introduced ← newObject p
   -- "a set X" is no function `a` with two arguments.
-  let isOwn (r : Reading) := introduced.isEmpty || !(r.stx.find? fun s => s matches .ident _ _ `a _ || s matches .ident _ _ `an _).isSome
+  let isArticle (s : Syntax) := s matches .ident _ _ `a _ || s matches .ident _ _ `an _
+  -- In "a finite set X" as well, also if nobody knows the word "finite".
+  let isBeforeWord (s : Syntax) := s.isOfKind ``Lean.Parser.Term.app && isArticle s[0] && s[1][0].isIdent && !looksLikeVariable s[1][0]
+  let isOwn (r : Reading) := (r.stx.find? fun s => isBeforeWord s || (isArticle s && !introduced.isEmpty)).isNone
   return kinds ++ (objects.map fun r => { r with stx := mkNode dcSlot #[r.stx] }) ++ introduced ++ (one ++ several ++ paired).filter isOwn
 
 /-- "a set X", "a finite set X" -/
@@ -800,6 +805,20 @@ partial def introducedInSlots (stx : Syntax) : Array Syntax × Syntax :=
       let all := parts.foldl (init := #[]) fun all (before, _) => all ++ before.filter fun d => !all.any (·.structEq d)
       (all, .node info kind (parts.map (·.2)))
     | _ => (#[], stx)
+
+/-- A claim that is about every object that a slot in it introduces: "for every subset A of a set X, P" is about every set `X`. That is so for the claim
+itself and for what it says in the end, as in "if P, then for every …". Anywhere else, such as in "if for all subsets A of a set X, P, then Q", it is
+not clear whether `Q` is about this `X`. There the object stays and is refused. -/
+partial def withObjectsOfClaim (claim : Syntax) : Syntax :=
+  if claim.isOfKind dpForEvery then
+    let (before, objects) := introducedInSlots claim[1]
+    before.foldr (init := (claim.setArg 1 objects).setArg 2 (withObjectsOfClaim claim[2])) fun d rest =>
+      mkNode dpForEvery #[mkNullNode, mkNullNode #[d], rest]
+  else if claim.isOfKind dpIf then claim.setArg 3 (withObjectsOfClaim claim[3])
+  else if claim.isOfKind dpImplies then claim.setArg 2 (withObjectsOfClaim claim[2])
+  else if [choiceKind, dpProp, `Distill.English.dpProposition].contains claim.getKind || claim.getKind matches .num .. then
+    claim.setArgs (claim.getArgs.map withObjectsOfClaim)
+  else claim
 
 /-- Whether `stx` says something about one of these objects. -/
 private partial def mentions (names : Array Name) (stx : Syntax) : Bool :=
@@ -1412,12 +1431,14 @@ private partial def list (p : String.Pos.Raw) : ReadM (Array Reading) := do
   let key := (p.byteIdx, (← read).limit.byteIdx)
   if let some known := (← get).lists[key]? then return known
   let chains ← chain p
-  let longer ← go none (chains.map fun r => (#[r.stx], r)) #[]
+  -- "P, Q and R", without a comma before "and", is a list if this is all that is said. "Since P, Q and R" says that `Q` and `R` follow from `P`.
+  let isAll := (← read).start? == some p && !(← read).areFacts
+  let longer ← go isAll none (chains.map fun r => (#[r.stx], r)) #[]
   let result := trim (longer ++ chains)
   modify fun m => { m with lists := m.lists.insert key result }
   return result
 where
-  go (kind? : Option SyntaxNodeKind) (lists : Array (Array Syntax × Reading)) (done : Array Reading) :
+  go (isAll : Bool) (kind? : Option SyntaxNodeKind) (lists : Array (Array Syntax × Reading)) (done : Array Reading) :
       ReadM (Array Reading) := do
     if lists.isEmpty then return done
     let mut done := done
@@ -1442,14 +1463,13 @@ where
       else if kind?.isNone then
         for n in ← chain comma.stop do
           commas := commas.push (parts ++ #[mkNullNode #[comma.stx], n.stx], { n with cost := last.cost + n.cost })
-          -- "P, Q and R", without a comma before "and"
-          for kind in [dpAnd, dpOr] do
+          if isAll then for kind in [dpAnd, dpOr] do
             if n.stx.isOfKind kind && n.stx.getNumArgs > 2 then
               done := done.push { n with
                 stx := mkList kind (parts ++ #[mkNullNode #[comma.stx]] ++ n.stx.getArgs), cost := last.cost + n.cost + 1 }
-    done ← go none (trimBy (·.2) commas) done
-    done ← go (some dpAnd) (trimBy (·.2) ands) done
-    go (some dpOr) (trimBy (·.2) ors) done
+    done ← go isAll none (trimBy (·.2) commas) done
+    done ← go isAll (some dpAnd) (trimBy (·.2) ands) done
+    go isAll (some dpOr) (trimBy (·.2) ors) done
 
 /-- Propositions that start with a word and go on for as long as possible. -/
 private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
@@ -1760,7 +1780,7 @@ private def withPaperDots (read : ParserFn) : ParserFn := fun c s =>
 private def readWith (what : String) (kind : SyntaxNodeKind) (reader : String.Pos.Raw → ReadM (Array Reading))
     (areFacts := false) : ParserFn := withPaperDots fun c s =>
   let limit := sentenceEnd c.inputString s.pos c.endPos
-  let context : Context := { parser := c, state := s, concepts := getConcepts c.env, limit, areFacts }
+  let context : Context := { parser := c, state := s, concepts := getConcepts c.env, limit, areFacts, start? := some s.pos }
   let (readings, memo) := (reader s.pos).run context |>.run {}
   let readings := best readings
   match readings.toList, memo.problem? with

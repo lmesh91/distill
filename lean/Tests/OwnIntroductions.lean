@@ -1,4 +1,4 @@
-import Distill
+import Tests.CodeViewLib
 
 /-!
 A goal that says "for all sets A": the author can introduce `A`, by its name or by another one, or can take it for granted.
@@ -51,5 +51,17 @@ proof
   We show both inclusions.
   Let x ∈ A ∩ B. Then x ∈ A.
   Let x ∈ A. Then x ∈ B. Then x ∈ A ∩ B.
+
+-- Its Lean introduces the same, in Code view, and not what Distill had tried before.
+run_cmd Distill.Tests.below "open Distill Distill.Set Distill.English" do
+  for (goal, steps) in [
+      ("∀ X A : Set α, A ⊆ X → A ∩ X ⊆ X", ["Let A be a subset of a set X.", "Let x ∈ A ∩ X. Then x ∈ X."]),
+      ("∀ X A : Set α, A ⊆ X → A ∩ X ⊆ X", ["Let A be a subset of X.", "Let x ∈ A ∩ X. Then x ∈ X."]),
+      ("∀ A X : Set α, A ⊆ X → A ⊆ X ∪ A", ["Let A and X be sets. Suppose that A ⊆ X.", "Let x ∈ A. Then x ∈ X ∪ A."]),
+      ("∀ X A B : Set α, A ⊆ X → B ⊆ X → A ∩ B ⊆ X", ["Let X be a set. Let A and B be subsets of X.", "Let x ∈ A ∩ B. Then x ∈ A. Then x ∈ X."])] do
+    let source := s!"theorem t : {goal} := by\n  {"\n  ".intercalate steps}\n"
+    let said ← (← read).messagesOf source
+    unless said.isEmpty do throwError "{source}{said}"
+    if let some problem ← codeViewProblem? (← read) source then throwError problem
 
 end Distill.Tests.OwnIntroductions

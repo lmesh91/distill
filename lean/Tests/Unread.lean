@@ -33,7 +33,7 @@ def errorsOf (statement : String) (steps := "  We are done.") : CommandElabM (Ar
 
 /-- What nobody who writes a proof should have to read -/
 def ofLean : List String := ["unexpected identifier", "unexpected token", "expected '.'", "expected 'proof'", "distill_", "?m.", "?α", "_fvar",
-  "synthesize", "Failed to infer", "kernel", "maximum recursion"]
+  "synthesize", "Failed to infer", "kernel", "maximum recursion", "autoImplicit", "metavariable", "Function expected", "AppBuilder", "type expected, got", "Unknown identifier"]
 
 /-- Statements with what the message has to say -/
 def cases : List (String × String) := [
@@ -54,7 +54,22 @@ def cases : List (String × String) := [
   ("  Let A be a set. Then A is a subset of a set X.", "'X' is introduced in the middle of this"),
   ("  Let A be a set. Suppose that A is not a subset of a set X. Then A = A.", "'X' is introduced in the middle of this"),
   ("  There is a subset A of a set X such that A = A.", "'X' is introduced in the middle of this"),
-  ("  Let X be a set. Let A be a subset of a set X. Then A ⊆ X.", "'X' stands for two things")]
+  ("  Let X be a set. Let A be a subset of a set X. Then A ⊆ X.", "'X' stands for two things"),
+  -- Only a claim is about every object that it introduces. "If for all subsets B of a set C, P, then Q": is `Q` about this `C`, or about all of them?
+  ("  Let A and D be sets. If for all subsets B of a set C, B ⊆ A, then D ⊆ A.", "'C' is introduced in the middle of this"),
+  ("  Let A be a set. If for every element x of a set B, x ∈ A, then A = A.", "'B' is introduced in the middle of this"),
+  ("  Let A be a set. Then A = ∅ if and only if for every element x of a set B, x ∉ A.", "'B' is introduced in the middle of this"),
+  ("  Suppose that for every element x of a set A, x ∈ B. Then C ⊆ B.", "'A' is introduced in the middle of this"),
+  ("  Let A be a set. It is not the case that for every element x of a set B, x ∈ A.", "'B' is introduced in the middle of this"),
+  -- Nobody knows what some of this is about.
+  ("  If f x = f y, then x = y.", "does not say what kind of objects these are"),
+  ("  If for all x and y, x = y, then z = w.", "does not say what kind of objects these are"),
+  ("  Let A be a subset of a finite set X. Then A ⊆ X.", "'subset of a finite set' is not a kind of object"),
+  ("  Let A be a subset of a set A. Then A ⊆ A.", "not clear what kind of objects"),
+  ("  A ⊆ B if A is a subset of a set B.", "nothing says what kind of object 'A' is"),
+  ("  Let f : A → B be a function. If f : B → A is injective, then f = f.", "not clear what kind of objects"),
+  ("  If there is a set A such that f : A → A is injective, then f = f.", "not clear what kind of objects"),
+  ("  Let n be an integer. Then n = f(n).", "nothing above says what 'f' is")]
 
 run_cmd
   let mut wrong := #[]
@@ -70,6 +85,10 @@ run_cmd
 run_cmd
   let errors ← errorsOf "  Let A be a set. Then A ⊆ A." "  Let x ∈ A.\n  Then x ∈ A by magic\n  Then x ∈ A."
   unless errors.size == 1 && (errors[0]!.splitOn "This sentence cannot be read. Did you mean this?").length > 1 do throwError "{errors}"
+
+run_cmd
+  let errors ← errorsOf "  For all sets A and X, A ∩ X ⊆ X." "  Let X be a set.\n  Let x ∈ A ∩ X.\n  Then x ∈ X."
+  unless errors[0]? == some "nothing above says what 'A' is" do throwError "{errors}"
 
 /-! ## A function with its sets, in the middle of a sentence -/
 
@@ -146,5 +165,20 @@ proof
   Suppose that x = y. Then y = x.
 
 #check equal_things
+
+distill theorem set of the claim
+  Let P be a proposition. If P, then for all subsets A and B of a set X, A ∩ B ⊆ X.
+proof
+  Suppose P. Let A and B be subsets of a set X. Let x ∈ A ∩ B. Then x ∈ A. Then x ∈ X.
+
+example : ∀ P : Prop, P → ∀ X A B : Set α, A ⊆ X → B ⊆ X → A ∩ B ⊆ X := @set_of_the_claim α
+
+-- `α` is the author's here, so `x` and `y` are elements of something else.
+distill theorem authors letter
+  If x = y and α = β, then β = α.
+proof
+  Suppose that x = y and α = β. Then β = α.
+
+example : ∀ (γ : Type) (x y α β : γ), x = y ∧ α = β → β = α := authors_letter
 
 end Distill.Tests.Unread

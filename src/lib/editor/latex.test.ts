@@ -23,6 +23,25 @@ test('formulas', () => {
 		[tex`$2\frac{1}{2}$`, '2(1/2)'],
 		[tex`$\frac{1}{2}x$`, '(1/2)x'],
 		[tex`$\frac{a+b}{2c}$`, '(a+b)/(2c)'],
+		// The page needs no parentheses where a line of text does.
+		[tex`$a/\frac{b}{c}$, $-\frac{1}{2}$, $a - \frac{1}{2}$`, 'a/(b/c), -(1/2), a - 1/2'],
+		[tex`$\frac{a}{b}!$, $2 \cdot \frac{1}{2}$, $\frac{a}{b}^2$`, '(a/b)!, 2 * (1/2), (a/b)^2'],
+		[tex`$\sqrt{2}x$, $\sqrt{x}y + \sqrt{2}$`, '(√2)x, (√x)y + √2'],
+		[tex`$x^\frac{1}{2}$, $\sqrt\frac{a}{b}$, $2^\sqrt{2}$`, 'x^(1/2), √(a/b), 2^(√2)'],
+		[tex`$f''(x)$ and ` + "``$x''$''", `f''(x) and "x''"`],
+		[tex`$x^12$, $x_12$, $x_1^2$`, 'x^1 * 2, x_1 * 2, x_1^2'],
+		[tex`$x^{-2}$, $x^{-1}$`, 'x^(-2), x⁻¹'],
+		// A sum and a name are about what comes after them.
+		[tex`$\sum_{i=1}^{n}i$, $\log_{2}n$, $\sin^{2}x$`, '∑_{i=1}^n i, log_2 n, sin^2 x'],
+		[tex`$\operatorname{ker}f$, $a\log b$, $\gcd(a,b)$`, 'ker f, a log b, gcd(a,b)'],
+		[tex`$\left( x \right]$ and $\left. x \right|$`, '(x] and x |'],
+		// Signs that are not the same stay apart.
+		[tex`$A \subset B \subseteq C$, $a > b \geq c$`, 'A ⊂ B ⊆ C, a > b ≥ c'],
+		[tex`$\lnot P \leftrightarrow Q \Rightarrow R \to S$`, '¬ P ↔ Q ⇒ R → S'],
+		[tex`$\|x\|$`, '‖x‖'],
+		// Letters in different styles are different letters.
+		[tex`$\mathcal{F}$, $F$, $\mathcal P(A)$, $\mathbf{R}$`, 'ℱ, F, 𝒫(A), ℝ'],
+		[tex`$\mathbf{x} + \underline{A}$`, tex`\mathbf{x} + \underline{A}`],
 		// What is not known stays as it is.
 		[tex`$\foo{x}{y} + \sqrt[3]{x}$`, tex`\foo{x}{y} + \sqrt[3]{x}`],
 		[tex`$\R$ and { x`, tex`\R and { x`]
@@ -42,6 +61,14 @@ test('a line for each paragraph and each item', () => {
 		fromLatex(tex`So \begin{align*} a &= b \\ &= c. \end{align*} Then`),
 		'So a = b = c. Then'
 	);
+	// Two formulas do not become one.
+	const display = [
+		[tex`\begin{align} a &= b \\ [0,1] &\subseteq C \end{align}`, tex`a = b \\ [0,1] ⊆ C`],
+		[tex`\[ \begin{aligned} a &= b, \\[2ex] c &= d \end{aligned} \]`, 'a = b, c = d'],
+		[tex`$f = \begin{cases} 1 & x \end{cases}$`, tex`f = \begin{cases} 1 & x \end{cases}`]
+	];
+	for (const [latex, text] of display) assert.equal(fromLatex(latex), text);
+	assert.equal(fromLatex('One. % note\n\nTwo.\r\n\r\nThree.'), 'One.\nTwo.\nThree.');
 });
 
 test('theorems with their proofs', () => {
@@ -86,6 +113,13 @@ test('what is no LaTeX is pasted as it is', () => {
 		'It costs $5 and $6 today.',
 		tex`x ∈ A \ B`,
 		'  | (x) => $a $b',
+		tex`theorem t : X \(A ∪ B) = Y := by simp`,
+		tex`X \(A ∪ B) = (X \ A) ∩ (X \ B)`,
+		'let s ← `(term| $a+$b)',
+		'instance : Foo where\n  a := $x + $y',
+		'  `$x + $y`',
+		'It costs $5 or US$ 6',
+		'$HOME/$USER',
 		'distill theorem t\n  $x$ is even.'
 	]) {
 		assert.equal(isLatex(text), false, text);

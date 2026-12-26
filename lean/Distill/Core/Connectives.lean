@@ -126,4 +126,11 @@ def partsOfClaim? (claim : Expr) : MetaM (Option (Expr × Array Expr)) := do
     type := type.bindingBody!
   return if fields.isEmpty then none else some (make, fields)
 
+/-- `name`, a proof of `∀ x y, R x y → R y x`, as the proof of a field `∀ {x y}, R x y → R y x`: `name _ _`. For Lean these are the same
+proposition, but it does not read the one where the other belongs. -/
+def writtenForField (field : Expr) (name : String) : MetaM String :=
+  forallTelescope field fun xs _ => do
+    let hidden ← xs.filterM fun x => return !(← x.fvarId!.getBinderInfo).isExplicit
+    return if hidden.isEmpty then name else name ++ String.join (List.replicate hidden.size " _")
+
 end Distill.Core

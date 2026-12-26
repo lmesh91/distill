@@ -1,142 +1,9 @@
-/**
- * Text that was copied from a LaTeX file, as Distill reads it. Markup goes away and commands become signs. No
- * word, number or sign of the mathematics is lost or changed: a command that is not known here stays as it is, so the author
- * sees it, and Distill says that it cannot read it. A `*` is added only where `x^{2}y` would grow together to `x^2y`.
- */
+import { endOf, environmentAt, formula, FORMULAS, LOOKS, Reader, UNSEEN } from './latexFormula.ts';
 
-/** Signs that Distill has a key for are written with it: `2 * k`, `A \ B`, `a | b`. */
-const SIGNS: Record<string, string> = {
-	in: '∈',
-	notin: '∉',
-	ni: '∋',
-	subseteq: '⊆',
-	subset: '⊂',
-	supseteq: '⊇',
-	supset: '⊃',
-	nsubseteq: '⊈',
-	subsetneq: '⊊',
-	cup: '∪',
-	cap: '∩',
-	bigcup: '⋃',
-	bigcap: '⋂',
-	setminus: ' \\ ',
-	smallsetminus: ' \\ ',
-	backslash: ' \\ ',
-	emptyset: '∅',
-	varnothing: '∅',
-	times: '×',
-	cdot: ' * ',
-	ast: ' * ',
-	lt: '<',
-	gt: '>',
-	le: '≤',
-	leq: '≤',
-	leqslant: '≤',
-	ge: '≥',
-	geq: '≥',
-	geqslant: '≥',
-	ne: '≠',
-	neq: '≠',
-	equiv: '≡',
-	approx: '≈',
-	sim: '∼',
-	cong: '≅',
-	mid: ' | ',
-	vert: '|',
-	lvert: '|',
-	rvert: '|',
-	nmid: '∤',
-	to: '→',
-	rightarrow: '→',
-	longrightarrow: '→',
-	mapsto: '↦',
-	longmapsto: '↦',
-	Rightarrow: '⇒',
-	implies: '⇒',
-	Longrightarrow: '⇒',
-	Leftarrow: '⇐',
-	impliedby: '⇐',
-	Leftrightarrow: '⇔',
-	Longleftrightarrow: '⇔',
-	iff: '⇔',
-	leftrightarrow: '↔',
-	neg: '¬',
-	lnot: '¬',
-	wedge: '∧',
-	land: '∧',
-	vee: '∨',
-	lor: '∨',
-	forall: '∀',
-	exists: '∃',
-	circ: '∘',
-	infty: '∞',
-	pm: '±',
-	sum: '∑',
-	prod: '∏',
-	colon: ':',
-	langle: '⟨',
-	rangle: '⟩',
-	lfloor: '⌊',
-	rfloor: '⌋',
-	lceil: '⌈',
-	rceil: '⌉',
-	dots: '...',
-	ldots: '...',
-	cdots: '...',
-	prime: "'",
-	alpha: 'α',
-	beta: 'β',
-	gamma: 'γ',
-	delta: 'δ',
-	varepsilon: 'ε',
-	epsilon: 'ε',
-	eta: 'η',
-	theta: 'θ',
-	kappa: 'κ',
-	lambda: 'λ',
-	mu: 'μ',
-	nu: 'ν',
-	xi: 'ξ',
-	pi: 'π',
-	rho: 'ρ',
-	sigma: 'σ',
-	tau: 'τ',
-	phi: 'φ',
-	varphi: 'φ',
-	chi: 'χ',
-	psi: 'ψ',
-	omega: 'ω',
-	ell: 'ℓ',
-	Gamma: 'Γ',
-	Delta: 'Δ',
-	Theta: 'Θ',
-	Lambda: 'Λ',
-	Sigma: 'Σ',
-	Phi: 'Φ',
-	Psi: 'Ψ',
-	Omega: 'Ω'
-};
-/** Signs that stand between two things, with a space on both sides. */
-const BETWEEN = /^[∈∉∋⊆⊂⊇⊃⊈⊊∪∩×<>≤≥≠≡≈∼≅∤→↦⇒⇐⇔↔∧∨∘]$/;
-/** Names that stay words. */
-const WORDS = 'gcd lcm max min sup inf log ln exp sin cos tan det dim ker lim deg'.split(' ');
-const NUMBERS: Record<string, string> = { N: 'ℕ', Z: 'ℤ', Q: 'ℚ', R: 'ℝ', C: 'ℂ' };
-/** Commands about how the page looks, and nothing else. */
-const LOOKS = new Set(
-	(
-		'quad qquad displaystyle textstyle noindent medskip bigskip smallskip qedhere qed centering left right big Big ' +
-		'bigg Bigg bigl bigr Bigl Bigr limits middle newpage clearpage hfill par newline square blacksquare Box maketitle'
-	).split(' ')
-);
-/** Commands that say how the text in their braces looks. */
-const STYLES = new Set(
-	(
-		'emph textit textbf textsl textrm textsf text mathrm mathit mathsf mathbf operatorname mbox underline ' +
-		'boldsymbol textsc'
-	).split(' ')
-);
-/** Commands with an argument that nobody reads on the page. */
-const UNSEEN = new Set('label vspace hspace index usepackage documentclass'.split(' '));
+/**
+ * Text that was copied from a LaTeX file, as Distill reads it. Markup goes away and commands become signs, and what is left says
+ * the same as the page. Text and formulas are read apart, since the same characters mean something else in them.
+ */
 
 const THEOREMS = new Set(
 	(
@@ -145,184 +12,83 @@ const THEOREMS = new Set(
 	).split(' ')
 );
 const DEFINITIONS = new Set(['definition', 'defn', 'defi', 'dfn']);
-/** Environments that are only a place for formulas. */
-const FORMULAS = new Set(
-	'align equation gather multline alignat math displaymath split aligned gathered center flushleft'.split(
-		' '
-	)
+/** Commands that say how the text in their braces looks. */
+const STYLES = new Set(
+	'emph textit textbf textsl textrm textsf text mbox underline textsc'.split(' ')
 );
+/** Environments that are only a place for text. */
+const PLACES = new Set(['center', 'flushleft']);
 const LISTS = new Set(['itemize', 'enumerate', 'description']);
 
 /** Whether text is LaTeX, and not Lean, where `$x` and `\` mean something else. */
 export function isLatex(text: string): boolean {
-	if (/\\begin\{\w+\*?\}|\\\(|\\\[/.test(text)) return true;
-	// A program, or a file that Distill can read already
-	if (/^\s*(import|open|theorem|def|macro|syntax|elab|notation|example|#\w+|distill)\b/m.test(text))
-		return false;
-	if (/^\s*[|`]/m.test(text)) return false;
-	// `$…$`, but not "$5 and $6"
-	return (
-		/(?<![\\$])(\$\$?)(?=[^\s$])[^$]*[^\s$\\]\1(?![\d$])/.test(text) ||
-		/\$[^$]*\\[A-Za-z]+[^$]*\$/.test(text)
+	const isLean =
+		/`\(/.test(text) ||
+		/^\s*(import|open|namespace|theorem|lemma|instance|structure|def|abbrev|macro|syntax|elab|notation|example|#\w+|distill|[|`])(?!\w)/m.test(
+			text
+		);
+	if (/\\begin\{\w+\*?\}/.test(text)) return !(isLean && text.includes(':='));
+	if (isLean) return false;
+	if (/\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]/.test(text)) return true;
+	// `$…$`, but not "$5 and $6" or `$HOME/$USER`
+	return [...text.matchAll(/(?<![\\$])(\$\$?)([^$]+)\1(?!\$)/g)].some(
+		([, , inner]) =>
+			/\\[A-Za-z{}]/.test(inner) || !/^\s|\s$|\s[A-Za-z]{2,}|[A-Za-z]{4,}/.test(inner)
 	);
 }
 
-const isLetter = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
+const MATH =
+	/^(?:\$\$([\s\S]+?)\$\$|\\\[([\s\S]*?)\\\]|\$((?:\\[\s\S]|[^$\\])+)\$|\\\(([\s\S]*?)\\\))/;
 
-class Reader {
-	readonly text: string;
-	at = 0;
-	constructor(text: string) {
-		this.text = text;
-	}
-
-	get isDone() {
-		return this.at >= this.text.length;
-	}
-	peek = () => this.text[this.at];
-	skipSpace() {
-		while (/\s/.test(this.peek() ?? '')) this.at++;
-	}
-
-	/** What is in the braces, or the one sign that LaTeX takes if there are none. */
-	argument(): string | undefined {
-		const start = this.at;
-		this.skipSpace();
-		if (this.peek() !== '{') {
-			const [found] = /^\\[A-Za-z]+|^[^\s{}$]/.exec(this.text.slice(this.at)) ?? [];
-			if (found === undefined) this.at = start;
-			else this.at += found.length;
-			return found;
-		}
-		let depth = 0;
-		for (let i = this.at; i < this.text.length; i++) {
-			if (this.text[i] === '\\') i++;
-			else if (this.text[i] === '{') depth++;
-			else if (this.text[i] === '}' && --depth === 0) {
-				const inner = this.text.slice(this.at + 1, i);
-				this.at = i + 1;
-				return inner;
-			}
-		}
-		this.at = start;
-		return undefined;
-	}
-	/** What is in the square brackets, if there are some. */
-	option(): string | undefined {
-		const [whole, inner] =
-			/^\s*\[((?:[^[\]{}]|\{[^{}]*\})*)\]/.exec(this.text.slice(this.at)) ?? [];
-		if (whole === undefined) return undefined;
-		this.at += whole.length;
-		return inner;
-	}
-	command(): string {
-		const [name] = /^\\(?:[A-Za-z]+\*?|[\s\S]?)/.exec(this.text.slice(this.at))!;
-		this.at += name.length;
-		return name.slice(1);
-	}
-}
-
-/** One letter with its index, or one number, needs no parentheses. */
-const isOne = (text: string) => /^(\d+|[\p{L}]['′]*(_(\w|\d+))?)$/u.test(text);
-const grouped = (text: string) => (isOne(text) ? text : `(${text})`);
-
-/** A formula or a piece of text without line structure. */
+/** Text with formulas in it, without line structure */
 function inline(source: string): string {
 	const reader = new Reader(source);
+	const rest = () => source.slice(reader.at);
 	let out = '';
-	/** Put a word next to the text before it, with a space if letters would grow together. */
-	const word = (text: string) => {
-		out += (isLetter(out.at(-1)) ? ' ' : '') + text;
-		if (isLetter(reader.peek())) out += ' ';
-	};
 	while (!reader.isDone) {
+		const start = reader.at;
 		const c = reader.peek();
-		if (c === '^' || c === '_') {
-			reader.at++;
-			const start = reader.at;
-			const raw = reader.argument();
-			if (raw === undefined) {
-				out += c;
-				continue;
-			}
-			const inner = inline(raw).trim();
-			const hadBraces = source.slice(start).trimStart().startsWith('{');
-			if (c === '^' && /^('|′)+$/.test(inner)) out += inner;
-			else if (c === '^' && /^[-−]1$/.test(inner)) out += '⁻¹';
-			else if (/^[\p{L}\p{N}]$|^\d+$/u.test(inner)) {
-				out += c + inner;
-				// `a^{2}b` is not `a^2b`, which could be `a^(2b)`.
-				if ((c === '^' || hadBraces) && isLetter(reader.peek())) out += ' * ';
-			} else out += c === '^' ? `^(${inner})` : `_{${inner}}`;
+		const formulas = environmentAt(source, start, FORMULAS);
+		const place = environmentAt(source, start, PLACES);
+		const [math, ...inner] = MATH.exec(rest()) ?? [];
+		if (formulas) {
+			out += ` ${formula(formulas.inner.replace(/^\s*\{\d*\}/, ''))} `;
+			reader.at = formulas.to;
+		} else if (place) {
+			out += ` ${inline(place.inner)} `;
+			reader.at = place.to;
+		} else if (math !== undefined) {
+			const i = inner.findIndex((x) => x !== undefined);
+			const text = formula(inner[i]);
+			// The first two are on a line of their own.
+			out += i < 2 ? ` ${text} ` : text;
+			reader.at += math.length;
 		} else if (c === '\\') {
-			const start = reader.at;
 			const name = reader.command();
-			const base = name.replace(/\*$/, '');
+			const command = name.replace(/\*$/, '');
 			if (name === '\\') {
 				reader.option();
 				out += ' ';
-			} else if ('()[]'.includes(name) && name !== '') out += '';
-			else if (/^[,;:! \n]$/.test(name)) out += ' ';
+			} else if (/^[,;:! \n]$/.test(name)) out += ' ';
 			else if (/^[{}%&#_$]$/.test(name)) out += name;
-			else if (name === '|') out += '‖';
-			else if (base === 'mathbb' || base === 'mathbf' || base === 'Bbb') {
-				const inner = reader.argument() ?? '';
-				out += NUMBERS[inner.trim()] ?? inline(inner);
-			} else if (base === 'mathcal' || base === 'mathscr' || base === 'wp') {
-				const inner = base === 'wp' ? 'P' : (reader.argument() ?? '');
-				out += inner.trim() === 'P' ? '𝒫' : inline(inner);
-			} else if (base === 'frac' || base === 'dfrac' || base === 'tfrac') {
-				const [a, b] = [reader.argument(), reader.argument()].map((s) => inline(s ?? '').trim());
-				const whole = `${grouped(a)}/${grouped(b)}`;
-				const isAlone = !/[\p{L}\p{N})^}]$/u.test(out) && !/^\s*[\p{L}\p{N}({^\\]/u.test(rest());
-				out += isAlone ? whole : `(${whole})`;
-			} else if (base === 'sqrt' && !/^\s*\[/.test(rest()))
-				out += `√${grouped(inline(reader.argument() ?? '').trim())}`;
-			else if (base === 'pmod') out += ` (mod ${inline(reader.argument() ?? '').trim()})`;
-			else if (base === 'bmod' || base === 'mod') word('mod');
-			else if (base === 'not' && /^\s*\\in(?![A-Za-z])/.test(rest())) {
-				reader.skipSpace();
-				reader.command();
-				out += '∉';
-			} else if (base === 'not' && /^\s*=/.test(rest())) {
-				reader.skipSpace();
-				reader.at++;
-				out += '≠';
-			} else if (STYLES.has(base)) out += inline(reader.argument() ?? '');
-			else if (UNSEEN.has(base)) {
+			else if (STYLES.has(command)) out += inline(reader.argument() ?? '');
+			else if (UNSEEN.has(command)) {
 				reader.option();
 				reader.argument();
-			} else if (LOOKS.has(base)) out += ' ';
-			else if (Object.hasOwn(SIGNS, base)) {
-				// The space after a command only ends its name.
-				out += BETWEEN.test(SIGNS[base]) ? ` ${SIGNS[base]} ` : SIGNS[base];
-			} else if (WORDS.includes(base)) word(base);
-			else {
-				// With its arguments as they are, so that nothing of it is lost
-				while (/^[{[]/.test(rest()) && (reader.option() ?? reader.argument()) !== undefined);
-				out += source.slice(start, reader.at);
-			}
-		} else if (c === '$') reader.at++;
-		else if (c === '{') {
-			// Braces that only keep something together
-			const inner = reader.argument();
-			if (inner === undefined) {
-				out += c;
-				reader.at++;
-			} else out += inline(inner);
-		} else if (c === '~' || c === '&') {
-			out += ' ';
-			reader.at++;
+			} else if (LOOKS.has(command)) out += ' ';
+			else if (/^l?dots$/.test(command)) out += '...';
+			else out += source.slice(start, reader.skipArguments());
+		} else if (c === '{' && reader.argument() !== undefined)
+			out += inline(source.slice(start + 1, reader.at - 1));
+		else if (/^(``|'')/.test(rest())) {
+			out += '"';
+			reader.at += 2;
 		} else {
-			out += c;
+			out += c === '~' ? ' ' : c;
 			reader.at++;
 		}
 	}
 	return out;
-
-	function rest() {
-		return source.slice(reader.at);
-	}
 }
 
 /** Lines of text, one for each paragraph. */
@@ -331,7 +97,6 @@ function paragraphs(source: string): string[] {
 		.split(/\n[ \t]*\n/)
 		.map((part) =>
 			inline(part)
-				.replace(/``|''/g, '"')
 				.replace(/[ \t\n]+/g, ' ')
 				.replace(/ ([.,;:?!])(?=\s|$)/g, '$1')
 				.replace(/([([]) | (?=[)\]])/g, '$1')
@@ -362,25 +127,9 @@ function body(source: string): string[] {
 				);
 			}
 			from = environment.lastIndex = end.to;
-		} else if (FORMULAS.has(name)) {
-			// In its sentence, as on the page
-			source = `${source.slice(0, match.index)} ${inner.replace(/^\s*\{\d*\}/, '')} ${source.slice(end.to)}`;
-			environment.lastIndex = match.index;
 		}
 	}
 	return [...lines, ...paragraphs(source.slice(from))];
-}
-
-/** Where the environment that began before `at` ends. */
-function endOf(source: string, at: number, name: string) {
-	const marks = new RegExp(`\\\\(begin|end)\\{${name}\\*?\\}`, 'g');
-	marks.lastIndex = at;
-	let depth = 1;
-	for (let mark = marks.exec(source); mark; mark = marks.exec(source)) {
-		depth += mark[1] === 'begin' ? 1 : -1;
-		if (depth === 0) return { from: mark.index, to: marks.lastIndex };
-	}
-	return undefined;
 }
 
 const indented = (lines: string[]) => lines.map((line) => `  ${line}`);
@@ -404,8 +153,8 @@ export function fromLatex(
 		.replace(/\r\n?/g, '\n')
 		.replace(/^[\s\S]*?\\begin\{document\}/, '')
 		.replace(/\\end\{document\}[\s\S]*$/, '')
-		// Nobody sees a comment on the page, and in Distill `%` is none.
-		.replace(/(?<!\\)%.*\n?/g, '');
+		// Nobody sees a comment on the page, and in Distill `%` is none. An empty line after it is one.
+		.replace(/(?<!\\)%.*(\n(?!\s*\n))?/g, '');
 	const titles = new Set<string>();
 	const newTitle = (given: string | undefined, kind: string) => {
 		const wanted = given === undefined ? '' : titleOf(given);

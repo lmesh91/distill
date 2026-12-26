@@ -1,4 +1,5 @@
 import Distill.Course
+import Tests.CodeViewLib
 
 /-!
 The words of `Distill.Course`, and the message for who uses one of them without it.
@@ -59,5 +60,11 @@ proof
   Suppose that A ⊆ B. Let X be an element of the power set of A. Then X ⊆ A. Since A ⊆ B, X ⊆ B.
   Conversely, suppose that the power set of A is a subset of the power set of B.
   Since A ⊆ A, A is an element of the power set of A. So A is an element of the power set of B. Hence A ⊆ B.
+
+-- The Lean of these checks by itself, also for a law that Lean writes with other brackets.
+run_cmd Distill.Tests.below "open Distill Distill.Set Distill.English" do
+  let given := "distill theorem t\n  Suppose that R is reflexive, symmetric and transitive. Then R is an equivalence relation.\nproof\n"
+  for steps in ["Since R is reflexive, symmetric and transitive, R is an equivalence relation.", "Then R is symmetric. Hence R is an equivalence relation."] do
+    if let some problem ← codeViewProblem? (← read) s!"{given}  {steps}\n" then throwError problem
 
 end Distill.Tests.Course
