@@ -305,16 +305,15 @@ theorem zero_add_peano (a : peano) : a ⊞ peano.zero = a := by
             assert "intersection" in hover_text.lower(), f"Expected intersection atom tooltip, got: {hover_text}"
             print(f"[PASS] 6. Token-level hover tooltip verified: {hover_text.splitlines()[0]}")
 
-            # ── 7. Guide popover 3x2 grid layout ──
-            page.get_by_role("button", name="? Guide").click()
-            time.sleep(0.2)
-            grid_cols = page.locator(".guide-grid").evaluate(
-                "el => getComputedStyle(el).gridTemplateColumns.split(' ').length"
-            )
-            assert grid_cols == 3, f"Expected 3-column (3x2) Guide grid on 1440px, got {grid_cols}"
-            page.get_by_role("button", name="? Guide").click()
-            time.sleep(0.15)
-            print("[PASS] 7. ? Guide popover lays out as 3x2 grid")
+            # ── 7. The question mark opens the guide, and asks nothing about an example ──
+            page.get_by_role("button", name="Guide", exact=True).click()
+            page.wait_for_function("() => window.__distill.getHybridSource().includes('sum of evens')")
+            settle(page)
+            pill_txt = page.locator(".toolbar-status").first.inner_text()
+            assert "Verified" in pill_txt, f"The guide is not verified: {pill_txt!r}"
+            page.locator("select.sample-select").select_option("syntax-guide-examples")
+            settle(page)
+            print("[PASS] 7. The question mark opens the guide, which is verified")
 
             # ── 8. Split view: 0 errors, scroll sync, baselines ──
             page.get_by_role("button", name="Split", exact=True).click()
