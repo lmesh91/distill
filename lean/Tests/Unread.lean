@@ -280,6 +280,15 @@ distill theorem subset in the end
 proof
   Suppose that A ⊆ B. Then A is a subset of B.
 
+example : ∀ (A B : Set α), A ⊆ B → A ⊆ B := subset_in_the_end α
+
+distill theorem two inclusions
+  If A ⊆ X and B ⊆ A, then B ⊆ X.
+proof
+  Suppose that A ⊆ X and B ⊆ A. Let x ∈ B. Then x ∈ A. Then x ∈ X.
+
+example : ∀ (A X B : Set α), A ⊆ X ∧ B ⊆ A → B ⊆ X := two_inclusions α
+
 distill theorem letters in two sentences
   Suppose P or 1 = 2. Suppose not P. Then 1 = 2.
 proof

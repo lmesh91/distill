@@ -761,7 +761,10 @@ private def forAnyType (letter : Name) (e : Expr) : TermElabM Expr := do
     -- Lean starts again with a type of this name, which is here then.
     let some α ← xs.findM? fun x => return (← x.fvarId!.getUserName).eraseMacroScopes == letter | throwAutoBoundImplicitLocal letter
     -- "If x = y, then y = x" is about any `x` and `y`. "If for all sets A, P, then Q" does not suppose `P` for the sets of one type only.
-    let isOfObject ← xs.anyM fun x => return x != α && (← instantiateMVars (← inferType x)) == .mvar m
+    -- "If A ⊆ B, then …" is about any `A` and `B` in the same way.
+    let isOfObject ← xs.anyM fun x => do
+      let type ← instantiateMVars (← inferType x)
+      return x != α && (type == .mvar m || (type.isApp && type.appArg! == .mvar m && type.getAppFn matches .const (.str _ "Set") _))
     let kind ← inferType α
     unless isOfObject && (← isDefEq kind (.sort (.succ (← mkFreshLevelMVar)))) && (← isDefEq type (← instantiateMVars kind)) do
       let withIt? ← xs.findM? fun x => return ((← instantiateMVars (← inferType x)).findMVar? (· == m)).isSome
