@@ -121,7 +121,7 @@ def Unread.explain (u : Unread) : String := Id.run do
 
 /-- Words that `import Distill.Course` brings. `Tests/Course.lean` compares them with what is there. -/
 def courseWords : List String := ["Cartesian", "antisymmetric", "bijection", "bijective", "congruent", "disjoint", "empty", "even", "image", "injection", "nonempty",
-  "odd", "power", "preimage", "prime", "range", "reflexive", "surjection", "symmetric", "transitive"]
+  "odd", "power", "preimage", "prime", "product", "range", "reflexive", "surjection", "symmetric", "transitive"]
 
 /-- Whether the name at `p` is that of a LaTeX command, as in `A \subseteq B`. What is after the sign of a difference is a letter. -/
 def isLatexCommand (p : String.Pos.Raw) (input : String) : Bool :=
