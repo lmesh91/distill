@@ -117,6 +117,8 @@ def dpNeither : SyntaxNodeKind := `Distill.English.dpNeither
 def dpSame : SyntaxNodeKind := `Distill.English.dpSame
 /-- `[[X, words, Y, …], predicate]` -/
 def dpSays : SyntaxNodeKind := `Distill.English.dpSays
+/-- `[x]`, instead of the first words of `dpSame`: this can only be meant if `x` is known. -/
+def dpKnown : SyntaxNodeKind := `Distill.English.dpKnown
 /-- `[message]`: this reading makes no sense, for a reason that does not depend on types -/
 def dpFailed : SyntaxNodeKind := `Distill.English.dpFailed
 /-- `[message]`: why a sentence cannot be read, if no other reading makes sense -/
@@ -1755,7 +1757,8 @@ where
       if isOne && (namesOf d.stx).size > 1 && d.stx[3].getNumArgs > 0 then return #[]
       -- If the sentence can also be read with "for some x" inside of what it says of each, as in "every x satisfies x ≤ k for some k", then its author
       -- is asked which one is meant.
-      if isSome && hides (namesOf d.stx) a.stx && !others.contains d.stop then
+      let isHidden := isSome && hides (namesOf d.stx) a.stx
+      if isHidden && !others.any (d.stop ≤ ·) then
         problem for_.stop "it is not clear whether this is the same object for all that the sentence is about. Say where it comes from, as in \
           'for every even integer n, there is an integer k such that n = 2 * k'"
         return #[]
@@ -1763,6 +1766,12 @@ where
       -- "P for some x, and Q for some y" is two claims, and "P for some x and Q for some y" is, too. "P for all x and Q" can be about all x, so
       -- that needs the comma.
       let comma? ← sign? d.stop ","
+      -- "n = 2 * k for some integer k if and only if n is even"
+      if comma?.isNone && !isRelated a.stx then
+        if let some word ← oneOf? d.stop (relations.map (·.1)) then
+          let kind := (relations.lookup (word.stx.getArgs.toList.map (·.getAtomVal))).getD dpImplies
+          let next := (← proposition word.stop).filter fun r => !isRelated r.stx && !mentions (namesOf d.stx) r.stx
+          return (next.map fun r => { r with stx := mkNode kind #[one.stx, word.stx, r.stx], cost := one.cost + r.cost }) |>.push one
       if comma?.isNone && !isSome then return #[one]
       let some joiner ← oneOf? (comma?.elim d.stop (·.stop)) [["and"], ["or"]] | do
         -- "n = 3 * k for some k, n = 3 * k + 1 for some k, or n = 3 * k + 2 for some k", if this is all that is said
@@ -1786,11 +1795,18 @@ where
         let isSame := mentions (namesOf d.stx) r.stx
         if isSame && (!isSome || (isObject r.stx && startsWithName r.stx)) then continue
         if !isSame && !(isSome && isOne) && isObject r.stx then continue
+        -- In "for some integer x and y > 0", nobody knows what `y` is, unless it has been said before.
+        let next := if isSame || !isObject r.stx then r.stx else
+          let first := (if r.stx.isOfKind dpAnd then r.stx[0] else r.stx)[0]
+          match first.find? (·.isIdent) with
+          | some x => mkNode dpSame #[mkNode dpKnown #[x], r.stx, noWords]
+          | none => r.stx
         let whole := if isSame then a.stx else one.stx
-        let some stx := joined? a.stx whole kind separator (comma?.map (·.stx)) r.stx | do
+        let some stx := joined? a.stx whole kind separator (comma?.map (·.stx)) next | do
           problem r.stop "this can be read in two ways. Say it in two sentences, or use parentheses to say which is meant"
           continue
-        let both := { r with stx, cost := one.cost + r.cost + 1 }
+        -- Another reading of this can have "for some x" inside, and costs as much, so that the author is asked.
+        let both := { r with stx, cost := one.cost + r.cost + if isHidden then 0 else 1 }
         found := found.push (if isSame then about { a with stx, cost := a.cost + r.cost + 1 } for_ quantifier { d with stop := r.stop } else both)
       return found
   /-- "integer k", and not "integers k and m" or "k ∈ A" -/

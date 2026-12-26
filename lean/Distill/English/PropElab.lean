@@ -70,6 +70,8 @@ syntax (name := newInSlot) "distill_newInSlot% " term : term
 /-- `[letter, meaning, other]`: a letter that is a claim by itself, beside claims that are no logic. Nobody means the `f` in "f, g : A → B and h : B → C" so. It has
 to be introduced, and is not taken for any proposition. -/
 syntax (name := letterAsClaim) "distill_letterAsClaim% " ident term (term)? : term
+/-- `[x, P]`: `P`, which only makes sense if the author has said before what `x` is. -/
+syntax (name := knownTerm) "distill_knownTerm% " ident term : term
 /-- `[P]`: `P`, where the sentence does not say the type of every object. -/
 syntax (name := untypedTerm) "distill_untypedTerm% " term : term
 /-- `[[message]]`: a reading that makes no sense. -/
@@ -630,10 +632,22 @@ private def isRequest (e : Exception) : Bool :=
   let x := stx[0][2][0]
   throwErrorAt x "'{x.getId}' is introduced in the middle of this. Introduce it in a sentence before, such as \"Let {x.getId} be a set.\""
 
+/-- Whether something has introduced `x`, and not Lean by itself since nobody else has -/
+private def isIntroduced (x : Name) : TermElabM Bool := do
+  let byLean := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
+  let options ← getOptions
+  let some d := (← getLCtx).findFromUserName? x | return false
+  -- In a statement, what nobody has introduced can be there as an implicit argument.
+  if d.binderInfo.isImplicit && distill.onPaper.get options && !distill.inProof.get options then
+    unless ((distill.saidNames.get options).splitOn " ").contains x.eraseMacroScopes.toString do return false
+  return !byLean.contains d.toExpr
+
+@[term_elab Distill.English.knownTerm] def elabKnownTerm : Term.TermElab := fun stx type? => do
+  unless ← isIntroduced stx[0].getId do throwErrorAt stx[0] "nothing above says what '{stx[0].getId}' is"
+  Term.elabTerm stx[1] type?
+
 @[term_elab Distill.English.letterAsClaim] def elabLetterAsClaim : Term.TermElab := fun stx type? => do
   let x := stx[0]
-  -- Lean introduces these itself, since nobody else has.
-  let byLean := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
   let object? := (← getLCtx).findFromUserName? x.getId
   -- "Neither m nor n is even": unless `m` is a proposition, the same is said of it as of `n`.
   if stx.getNumArgs > 2 then
@@ -641,8 +655,7 @@ private def isRequest (e : Exception) : Bool :=
       | some d => pure (← instantiateMVars d.type).isProp
       | none => pure false
     unless isClaim do return ← Term.elabTerm stx[2] type?
-  let isIntroduced := object?.any (!byLean.contains ·.toExpr)
-  unless isIntroduced do throwErrorAt x "nothing above says what '{x.getId}' is"
+  unless ← isIntroduced x.getId do throwErrorAt x "nothing above says what '{x.getId}' is"
   Term.elabTerm stx[1] type?
 
 @[term_elab Distill.English.ifNewTerm] def elabIfNewTerm : Term.TermElab := fun stx type? => do
@@ -1109,7 +1122,9 @@ partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := wit
     let words := p[0].getArgs.toList.map (·.getAtomVal)
     let count := [("two", 2), ("three", 3), ("four", 4), ("five", 5)].findSome? fun (w, n) => if words.contains w then some n else none
     return term (mkNode ``previousTerm #[mkNullNode #[mkAtomFrom p[0] (toString (count.getD 1))]])
-  | ``dpSame => propToTerm p[1] general
+  | ``dpSame =>
+    let P ← propToTerm p[1] general
+    return if p[0].isOfKind dpKnown then term (mkNode ``knownTerm #[p[0][0], P]) else P
   | ``dpAnd | ``dpOr =>
     let items ← (listItems p).mapM fun item => do
       -- "x ∈ A and B": say that `B` is not a statement.

@@ -1,3 +1,4 @@
+import Distill.English.Introductions
 import Distill.English.Otherwise
 
 /-!
@@ -23,29 +24,15 @@ private def unknownWords (body : Syntax) : TacticM (Array Name) := withMainConte
     unless lctx.usesUserName name || found.contains name do found := found.push name
   return found
 
-/-- A pattern that takes "there is an x such that P and Q" apart and keeps the names in it. -/
-private partial def patternOf (type : Expr) (used : Array Name) : MetaM (String × Array Name) := do
-  let type := (← instantiateMVars type).consumeMData
-  if type.isAppOfArity ``Exists 2 then
-    let .lam x T body _ := type.appArg!.consumeMData | return ("_", used)
-    return ← withLocalDeclD x T fun v => do
-      let (rest, used) ← patternOf (body.instantiate1 v) used
-      return (s!"⟨{x}, {rest}⟩", used)
-  if let some (p, q) := type.and? then
-    let (first, used) ← patternOf p used
-    let (second, used) ← patternOf q used
-    return (s!"⟨{first}, {second}⟩", used)
-  let h ← mkPropHypName type "h" used
-  return (toString h, used.push h)
-
-/-- Whether `type` says that there is an object with one of these names. -/
+/-- Whether `type` says that there is an object with one of these names, alone or among other things: "m = 2 * k for some k, and n > 0". -/
 private partial def namesOneOf (type : Expr) (names : Array Name) : Bool :=
+  if let some (p, q) := type.and? then namesOneOf p.consumeMData names || namesOneOf q.consumeMData names else
   type.isAppOfArity ``Exists 2 && match type.appArg!.consumeMData with
     | .lam x _ body _ => names.contains x.eraseMacroScopes || namesOneOf body.consumeMData names
     | _ => false
 
 private def takeApart (type : Expr) (lean : String) (ref : Syntax) : TacticM Unit := do
-  let (pattern, _) ← withMainContext (patternOf type #[])
+  let (pattern, _) ← withMainContext (patternOfFact type #[])
   let tactic := s!"have {pattern} := {lean}"
   let .ok stx := Parser.runParserCategory (← getEnv) `tactic tactic | throwErrorAt ref "cannot take this fact apart"
   -- Its objects have their own names as long as those are free.

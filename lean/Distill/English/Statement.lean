@@ -828,13 +828,20 @@ def onPaper (act : CommandElabM α) : CommandElabM α := do
   let given := " ".intercalate ((namesGiven (← getRef)).toList.map toString)
   let named := " ".intercalate ((namesInLean (← getRef)).toList.map toString)
   let claimed := " ".intercalate ((claimedLetters (statementOf (← getRef))).toList.eraseDups.map toString)
-  let options (o : Options) : Options := distill.namedInLean.set (distill.given.set (distill.onPaper.set o true) given) named
+  let introduced := inPhrases (statementOf (← getRef)) ++ namesGiven (← getRef)
+  let introduced := " ".intercalate (introduced.toList.eraseDups.map toString)
+  let options (o : Options) : Options := distill.saidNames.set (distill.namedInLean.set (distill.given.set (distill.onPaper.set o true) given) named) introduced
   withScope (fun sc => { sc with opts := distill.claimedLetters.set (options sc.opts) claimed }) act
 where
   /-- Without the proof, which can suppose something else. -/
   statementOf (stx : Syntax) : Syntax := match stx.getArgs.findIdx? (· matches .atom _ "proof" | .atom _ "proof ") with
     | some i => mkNullNode (stx.getArgs.extract 0 i)
     | none => stx
+  /-- All names in phrases such as "an integer n" -/
+  inPhrases (stx : Syntax) : Array Name := Id.run do
+    let mut names := #[]
+    for part in stx.topDown do if part.isOfKind dnpDescribed then names := names ++ namesOf part
+    return names
   /-- The names after "Let", and not those in "for all n" -/
   namesGiven (stx : Syntax) : Array Name := Id.run do
     let mut names := #[]

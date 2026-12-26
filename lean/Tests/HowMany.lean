@@ -86,6 +86,17 @@ run_cmd do
       ("Let a and b be integers. If a = 0 and b = 1, then a and b are neither 0 nor 1.", "a = 0 ∧ b = 1 → (¬a = 0 ∧ ¬b = 0) ∧ ¬a = 1 ∧ ¬b = 1"),
       ("Let a and b be integers. Then a and b are neither even nor positive.", "(¬Even a ∧ ¬Even b) ∧ ¬0 < a ∧ ¬0 < b"),
       ("Let A and B be sets of integers. Then A and B are neither disjoint nor empty.", "¬Disjoint A B ∧ ¬A = ∅ ∧ ¬B = ∅"),
+      -- What `y` is has to be said, and also what is meant if the sentence goes on.
+      ("Let n be an integer. Then n > 0 if and only if n = x + y for some integer x and y > 0.", "error"),
+      ("Let n be an integer. If it is not the case that n = x + y for some integer x and y > 0, then n = 7.", "error"),
+      ("For every integer n, n = 4 * k for some integer k and n > 0.", "(∃ k, n = 4 * k) ∧ n > 0"),
+      ("Let A be a set of integers. Then every x ∈ A satisfies x ≤ k for some integer k, and 0 ∈ A.", "error"),
+      ("Let A be a set of integers. Then every x ∈ A satisfies x ≤ k for some integer k and 0 ∈ A.", "error"),
+      ("Let A be a set of integers. Then every x ∈ A satisfies x ≤ k for some integer k or A = ∅.", "error"),
+      ("Let A be a set of integers. Then every x ∈ A satisfies x ≤ k for some integer k if and only if A = ∅.", "error"),
+      ("Let n be an integer. Then n = 2 * k for some integer k if and only if n is even.", "(∃ k, n = 2 * k) ↔ Even n"),
+      ("Let n be an integer. Then n = 2 * k for some integer k implies n is even.", "(∃ k, n = 2 * k) → Even n"),
+      ("Let n be an integer. Then n = 2 * k for some integer k if and only if k > 3.", "error"),
       ("Let n be an integer. Then n is 0 or positive.", "n = 0 ∨ 0 < n"),
       ("Let m be an integer. Then m is divisible by 2 or 3.", "2 ∣ m ∨ 3 ∣ m"),
       ("Let m be an integer. Then m is 1 or divisible by 2 or 3.", "m = 1 ∨ 2 ∣ m ∨ 3 ∣ m"),
@@ -158,6 +169,17 @@ distill theorem supposed for some two
   Let n be an integer. If n = 2 * a + 2 * b for some integers a and b, then n is even.
 proof
   Suppose that n = 2 * a + 2 * b for some integers a and b. Then n = 2 * (a + b). Hence n is even.
+
+distill theorem supposed two for some
+  Let a, b and c be integers. If a divides b and b divides c, then a divides c.
+proof
+  Suppose that b = a * k for some integer k and c = b * j for some integer j.
+  Then c = a * (k * j). Hence a divides c.
+
+distill theorem supposed for some and more
+  Let m and n be integers. If m = 2 * k for some integer k and n > 0, then m is even.
+proof
+  Suppose that m = 2 * k for some integer k and n > 0. Then m = 2 * k. Hence m is even.
 
 distill theorem other words for some
   Let n be an integer. If n is odd, then n^2 is odd.
