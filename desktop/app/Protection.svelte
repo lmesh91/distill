@@ -9,15 +9,7 @@
 
 	// This is about the programs in documents. It has nothing to do with the protection that the window itself has, so it
 	// does not say that the app is safe.
-	const texts: Record<Protection, { title: string; text: string }> = {
-		checking: {
-			title: 'Programs in documents: finding out…',
-			text: 'Distill is finding out whether this computer can keep the programs in a document away from your files.'
-		},
-		sandbox: {
-			title: 'Programs in documents cannot reach your files',
-			text: 'A document can contain programs, and they run when Lean checks it. On this computer Lean cannot open or change your files, and has no network.'
-		},
+	const texts = {
 		none: {
 			title: 'Programs in documents can reach your files',
 			text: 'A document can contain programs, and they run when Lean checks it. Nothing on this computer keeps Lean away from your files. So Distill only shows documents that are not your own, until you say that one may be checked.'
@@ -28,6 +20,7 @@
 		}
 	};
 	const isWarning = $derived(protection === 'none' || protection === 'unknown');
+	const text = $derived(texts[protection === 'none' ? 'none' : 'unknown']);
 </script>
 
 <svelte:window
@@ -39,31 +32,29 @@
 	}}
 />
 
-<div class="protection">
-	<button
-		class="button ghost small"
-		class:warning={isWarning}
-		type="button"
-		aria-label={texts[protection].title}
-		aria-expanded={isOpen}
-		title={texts[protection].title}
-		onclick={() => (isOpen = !isOpen)}
-	>
-		<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-			<!-- a pixel shield, with a gap if it does not hold -->
-			{#if isWarning}
+<!-- If all is well, there is nothing to say here. Help → About this Distill says it, too. -->
+<div class="protection" data-protection={protection}>
+	{#if isWarning}
+		<button
+			class="button ghost small warning"
+			type="button"
+			aria-label={text.title}
+			aria-expanded={isOpen}
+			title={text.title}
+			onclick={() => (isOpen = !isOpen)}
+		>
+			<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+				<!-- a pixel shield with a gap -->
 				<path
 					d="M2 2h5v1H3v5H2zM9 2h5v6h-1V3H9zM3 8h1v2H3zM12 8h1v2h-1zM4 10h1v2H4zM11 10h1v2h-1zM5 12h2v1H5zM9 12h2v1H9zM7 5h2v4H7zM7 10h2v2H7z"
 				/>
-			{:else}
-				<path d="M2 2h12v6h-1v2h-1v2h-1v1H9v1H7v-1H5v-1H4v-2H3V8H2z" />
-			{/if}
-		</svg>
-	</button>
-	{#if isOpen}
+			</svg>
+		</button>
+	{/if}
+	{#if isWarning && isOpen}
 		<div class="explanation" role="status">
-			<strong>{texts[protection].title}</strong>
-			<p>{texts[protection].text}</p>
+			<strong>{text.title}</strong>
+			<p>{text.text}</p>
 		</div>
 	{/if}
 </div>

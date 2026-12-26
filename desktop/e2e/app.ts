@@ -281,6 +281,13 @@ const alwaysHasOne = 'this system always has a sandbox';
 
 const notice = (page: Page, text: string) =>
 	page.locator('.notice', { hasText: text }).waitFor({ timeout: 60_000 });
+/** The bar only says something about the sandbox if there is none that works. */
+const sandboxWorks = async (page: Page) => {
+	await page
+		.locator('.protection[data-protection="sandbox"]')
+		.waitFor({ state: 'attached', timeout: 60_000 });
+	assert.equal(await page.locator('.protection button').count(), 0);
+};
 const protectionOf = (page: Page, title: string) =>
 	page.locator(`.protection button[title="${title}"]`).waitFor({ timeout: 60_000 });
 
@@ -397,7 +404,7 @@ test('with a sandbox, a program in a file cannot reach other files', async (t) =
 		await close();
 		return t.skip('this computer has no sandbox that works');
 	}
-	await protectionOf(page, 'Programs in documents cannot reach your files');
+	await sandboxWorks(page);
 	await until('the file is open', async () => (await sourceOf(page)).includes('writeFile'));
 	await settle(page);
 	await badge(page, '✕');
@@ -844,17 +851,37 @@ test('files on a drive that hangs hold up neither the drafts nor the end of the 
 	assert.ok(isEnded, 'The app does not end');
 });
 
-test('an example of the guide is a document of its own, and is verified', async (t) => {
-	const { page, close } = await start(t, 'guide');
+test('the question mark opens the guide, and asks if the document is in no file', async (t) => {
+	const { app, page, close } = await start(t, 'guide');
 	await settle(page);
-	const before = await sourceOf(page);
-	await page.getByRole('button', { name: 'Guide' }).click();
-	await page.getByRole('button', { name: 'Try it in a new document' }).first().click();
-	await until('it is open', async () => (await sourceOf(page)).includes('sum of evens'), 5000);
+	const guide = page.getByRole('button', { name: 'Guide', exact: true });
+	const isOpen = async () => (await sourceOf(page)).includes('sum of threevens');
+	// What is there at first is an example, which nobody would miss.
+	await guide.click();
+	await until('the guide is open', isOpen, 5000);
 	await settle(page);
 	await badge(page, '✓ Verified');
+	await picture(page, 'guide');
+
+	await write(page, proof);
+	const mine = await sourceOf(page);
+	await guide.click();
+	await page.getByRole('dialog').waitFor();
+	await picture(page, 'guide-asks');
+	await page.getByRole('button', { name: 'Cancel' }).click();
+	assert.equal(await sourceOf(page), mine);
+	await guide.click();
+	await page.getByRole('button', { name: 'Open the guide' }).click();
+	await until('the guide is open', isOpen, 5000);
 	await page.locator('button[title^="Undo"]').click();
-	assert.equal(await sourceOf(page), before);
+	assert.equal(await sourceOf(page), mine);
+
+	// In a file, it is safe.
+	await answer(app, join(folder, 'mine.lean'));
+	await choose(app, 'Save');
+	await page.locator('.file-state', { hasText: 'Saved' }).waitFor({ timeout: 10_000 });
+	await guide.click();
+	await until('the guide is open', isOpen, 5000);
 	await close();
 });
 
@@ -1521,7 +1548,7 @@ test('there is one bar, with the logo and a switch for dark mode that is remembe
 		await until('the window has its size', () => page.evaluate((w) => innerWidth === w, width));
 		assert.equal(await spills(), false, `at ${width}`);
 		assert.deepEqual(await overlaps(), [], `at ${width}`);
-		for (const name of ['File ▾', 'Document', 'Code', '? Guide', 'Switch to dark theme'])
+		for (const name of ['File ▾', 'Document', 'Code', 'Guide', 'Switch to dark theme'])
 			assert.ok(await isWithin(page, name), `${name} at ${width}`);
 	}
 

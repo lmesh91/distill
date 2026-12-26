@@ -5,7 +5,8 @@
 	import LeanResults from '$lib/components/LeanResults.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
 	import ReportDialog from '$lib/components/ReportDialog.svelte';
-	import SandboxGuide from '$lib/components/SandboxGuide.svelte';
+	import OpenGuideDialog from '$lib/components/OpenGuideDialog.svelte';
+	import GUIDE from '$lib/guide.lean?raw';
 	import StillToShow from '$lib/components/StillToShow.svelte';
 	import ResizeHandle from '$lib/components/ResizeHandle.svelte';
 	import { computeDocumentStatus, uncheckedNotes } from '$lib/document/status';
@@ -59,8 +60,6 @@
 		Suggestion
 	} from '$lib/lean/client';
 
-	/** What the examples of the guide are checked with, in `lean/Tests/Guide.lean` */
-	const GUIDE_HEADER = 'import Distill.Course\nopen Distill Distill.English';
 	const SAMPLES: Record<string, { label: string; code: string }> = {
 		'english-intersection': {
 			label: 'English: subset property of intersection',
@@ -105,7 +104,7 @@ theorem add_zero_eq (n : Nat) : n + 0 = n := rfl
 `
 		},
 		'syntax-guide-examples': {
-			label: 'Guide: supported proof constructions',
+			label: 'English and Lean in one document',
 			code: `import Distill
 open Distill Distill.Set Distill.English
 
@@ -136,6 +135,8 @@ theorem subset_inter_example {α : Type} (A B : Set α) : A ∩ B ⊆ B ∩ A :=
   exact ⟨hB, hA⟩
 `
 		},
+		/** `lean/Tests/Guide.lean` checks that all of it is verified. */
+		guide: { label: 'Guide', code: GUIDE },
 		blank: {
 			label: 'Blank document',
 			code: `import Distill.Course
@@ -172,7 +173,8 @@ open Distill Distill.English
 	// Default to fullscreen Obsidian-style Document view (Proof context hidden with hairline)
 	let viewMode = $state<'document' | 'split' | 'code'>('document');
 	let showContext = $state(false);
-	let showGuide = $state(false);
+	/** The author is asked whether the guide may take the place of their document. */
+	let isGuideAsked = $state(false);
 	let report = $state.raw<Report | null>(null);
 	let syncScroll = $state(true);
 
@@ -700,18 +702,16 @@ open Distill Distill.English
 		isGivenWaiting = false;
 	}
 
-	/**
-	 * An example of the guide. It is a document of its own, so it does not depend on what the author has imported or has not finished. Theirs stays
-	 * a draft, and undo goes back to it.
-	 */
-	function tryExample(example: string) {
-		showGuide = false;
-		begin(`${GUIDE_HEADER}\n\n${example}\n`);
+	/** The guide is a document that uses what Distill can do. */
+	function openGuide() {
+		isGuideAsked = false;
+		if (hybridSource !== GUIDE) begin(GUIDE);
 	}
-
-	function openGuideExamples() {
-		begin(SAMPLES['syntax-guide-examples'].code);
-		showGuide = false;
+	function askForGuide() {
+		showFileMenu = false;
+		const isWorthAQuestion = !isSample(hybridSource) && hybridSource.trim() !== '';
+		if (isWorthAQuestion && known.label !== 'Saved') isGuideAsked = true;
+		else openGuide();
 	}
 
 	let fileProblem = $state('');
@@ -1151,7 +1151,6 @@ open Distill Distill.English
 	}}
 	onkeydown={(e) => {
 		if (e.key === 'Escape') {
-			showGuide = false;
 			showFileMenu = false;
 		}
 		if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 's') {
@@ -1349,11 +1348,11 @@ open Distill Distill.English
 			<button
 				type="button"
 				class="tool-btn"
-				class:active={showGuide}
-				onclick={() => (showGuide = !showGuide)}
-				title="How to write a proof"
+				onclick={askForGuide}
+				aria-label="Guide"
+				title="Guide: a document with examples of everything"
 			>
-				? Guide
+				?
 			</button>
 			{#if showContext}
 				<button
@@ -1395,11 +1394,11 @@ open Distill Distill.English
 		{/if}
 	{/each}
 
-	{#if showGuide}
-		<SandboxGuide
-			onopenexamples={openGuideExamples}
-			onuse={tryExample}
-			onclose={() => (showGuide = false)}
+	{#if isGuideAsked}
+		<OpenGuideDialog
+			isKept={known.notices.every(({ kind }) => kind !== 'problem')}
+			onopen={openGuide}
+			onclose={() => (isGuideAsked = false)}
 		/>
 	{/if}
 

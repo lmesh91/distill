@@ -46,9 +46,9 @@ This also installs Bubblewrap, which keeps programs in a document away from your
 
 **The first start can take a minute or two**, above all on Windows, where a virus scanner reads every part of the app once. You can write meanwhile. Later starts take a few seconds. If Distill says that your computer took too long, click **Try again**.
 
-The shield at the top says whether programs in a document can reach your files. A document from somebody else can contain programs, so where nothing stops them Distill shows such a document and asks before it checks it.
+A document from somebody else can contain programs. Distill keeps them away from your files. If your computer does not allow that, a shield at the top says so, and Distill asks before it checks such a document.
 
-Then write [your first proof](first-proof.md), or choose an example in the guide, behind the question mark.
+Then write [your first proof](first-proof.md), or click on the question mark: it opens a document with an example of everything.
 
 ## Where your work is
 

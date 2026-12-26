@@ -97,7 +97,7 @@ Two things in the app are called a sandbox elsewhere, and they have nothing to d
 | What could go wrong    | A mistake in the page lets a document run JavaScript                                                                                                                      | A document contains a program, and Lean runs it. That is no mistake: Lean is made for it     |
 | What stands in the way | Chromium's sandbox, and Electron's settings: no Node in the page, a preload script with a few functions, a content security policy, no navigation, windows or permissions | A sandbox of the system around Lean's processes, where there is one: `desktop/shell/lean.ts` |
 | Where                  | Every system                                                                                                                                                              | Linux with Bubblewrap, macOS with `sandbox-exec`, Windows with Distill's `confine.exe`       |
-| In the app             | Not mentioned                                                                                                                                                             | The shield in the bar                                                                        |
+| In the app             | Not mentioned                                                                                                                                                             | A shield in the bar if it does not hold, and Help → About this Distill                       |
 
 **The first says nothing about the second.** Lean is a program of its own beside the window, and the window's sandbox does not hold it. In this file, "the sandbox" is the one around Lean.
 
@@ -197,8 +197,8 @@ Why the Mac build is still signed: on Apple silicon [every program needs a signa
 
 The packages are made and tested by GitHub's machines. These things need a person:
 
-- **Ubuntu 24.04 and later, from the installed `.deb`:** does the app start, and does the shield say "Programs in documents cannot reach your files"? Ubuntu restricts what Bubblewrap needs. The workflow starts the app with that restriction, and its pictures show the shield, but does not insist on it. If the shield says that they can, the app still works, and only shows what is not the author's own.
-- **macOS:** the steps above, the shield, checking a proof, and saving a file.
+- **Ubuntu 24.04 and later, from the installed `.deb`:** does the app start without a shield in the bar, which would be a warning? Ubuntu restricts what Bubblewrap needs. The workflow starts the app with that restriction, and its pictures show the bar, but does not insist on it. If there is a shield, the app still works, and only shows what is not the author's own.
+- **macOS:** the steps above, that there is no shield, checking a proof, and saving a file.
 - **Windows:** everything: the start, checking a proof, opening and saving, that a file from somebody else is checked in the sandbox, that a document with too much memory is stopped, that text is not lost when the disk is full, and that no Lean is left when the app is closed.
 
 ### Signing, for later

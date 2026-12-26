@@ -515,9 +515,13 @@ def check_drafts(page):
     page.get_by_title("Undo (Ctrl+Z)").click()
     settle(page)
     assert ty.source_of(page) == edited, "undo does not bring the document back"
-    page.get_by_role("button", name="? Guide").click()
-    page.get_by_role("button", name="Open live examples").click()
+    page.get_by_role("button", name="Guide", exact=True).click()
+    page.get_by_role("button", name="Cancel").click()
+    assert ty.source_of(page) == edited, "the guide opens although the author said no"
+    page.get_by_role("button", name="Guide", exact=True).click()
+    page.get_by_role("button", name="Open the guide").click()
     settle(page)
+    assert "sum of evens" in ty.source_of(page)
     assert ty.source_of(page) != edited
     menu("subset property of intersection").first.click()
     settle(page)
