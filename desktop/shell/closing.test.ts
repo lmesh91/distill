@@ -347,7 +347,7 @@ test('what the person has asked for comes first, and the window stays open if it
 		const { did, run } = setup({
 			async requestsAreDone() {
 				did.push('request');
-				if (!isDone) failedAt = Date.now();
+				if (!isDone) failedAt = performance.now();
 			},
 			hasFailedSince: (time) => failedAt >= time
 		});
@@ -374,7 +374,7 @@ test('something that the person asks for at the last moment is waited for, too',
 test('a request that fails while the page is asked keeps the window open', async () => {
 	let failedAt = -Infinity;
 	const { run } = setup({
-		holdPage: async () => ((failedAt = Date.now()), 'said'),
+		holdPage: async () => ((failedAt = performance.now()), 'said'),
 		hasFailedSince: (time) => failedAt >= time
 	});
 	assert.equal(await run(), false);
@@ -387,24 +387,16 @@ test('who has given up on the files closes, whatever comes out of them', async (
 		requestsAreDone: () => new Promise(() => {}),
 		hasRequests: () => true,
 		hasFailedSince: (time) => failedAt >= time,
-		askToWait: async () => (asked++, (failedAt = Date.now()), 'close')
+		askToWait: async () => (asked++, (failedAt = performance.now()), 'close')
 	});
 	assert.equal(await run(), true);
 	assert.equal(asked, 1);
 });
 
-test('who closes right after something went wrong stays once, and can close later', async () => {
-	const failedAt = Date.now() - 300;
-	const { run } = setup({ hasFailedSince: (time) => failedAt >= time });
-	assert.equal(await run(), false);
-	await setTimeout(800);
-	assert.equal(await run(), true);
-});
-
 test('a request that fails while drafts are written keeps the window open, too', async () => {
 	let failedAt = -Infinity;
 	const { run } = setup({
-		draftsAreWritten: async () => void (failedAt = Date.now()),
+		draftsAreWritten: async () => void (failedAt = performance.now()),
 		hasFailedSince: (time) => failedAt >= time
 	});
 	assert.equal(await run(), false);

@@ -31,7 +31,9 @@ async function setup() {
 	const wire = {
 		/** Whether a message is lost, by what the page asks and the texts that it has. */
 		isLost: (() => false) as (what: string, texts: string[]) => boolean,
-		path: file
+		path: file as string | undefined,
+		/** How long a message takes. */
+		delay: (() => 1) as (what: string) => number
 	};
 	let onState: (state: VersionedState) => void = () => {};
 	let page!: Parameters<Bridge['onClosing']>[0];
@@ -52,7 +54,7 @@ async function setup() {
 		const answer = answerWith(documents, what as (...values: unknown[]) => unknown);
 		return async (now: PageNow, ...values: unknown[]) => {
 			const sent = structuredClone([now, ...values]) as [PageNow, ...unknown[]];
-			await pause(1);
+			await pause(wire.delay(name));
 			const texts = sent[0].waiting.map(({ source }) => source);
 			if (wire.isLost(name, texts)) throw new Error('injected');
 			const result = await answer(...sent);
@@ -73,7 +75,7 @@ async function setup() {
 			remove: on('remove', documents.remove),
 			open: on('open', documents.open),
 			openFileOf: on('openFileOf', documents.openFileOf),
-			openDropped: on('openDropped', () => documents.openAt(wire.path)),
+			openDropped: on('openDropped', () => documents.openAt(wire.path!)),
 			save: on('save', documents.save),
 			export: on('export', documents.export)
 		} as unknown as Bridge['desk']
@@ -354,4 +356,82 @@ test('no text is lost, however often the wire fails', async () => {
 		assert.equal(await close(), true);
 		for (const [id, text] of wanted) assert.equal(drafts.textOf(id), text);
 	}
+});
+
+test('who has read what went wrong can close, whatever the clock says', async () => {
+	const { wire, file, desk, begin, close } = await setup();
+	begin('one');
+	await pause(20);
+	wire.path = join(file, 'nowhere', 'x.lean');
+	await assert.rejects(desk.export('x.lean', 'lean'));
+	const now = mock.method(Date, 'now', () => 0);
+	assert.equal(await close(), false);
+	await pause(1100);
+	assert.equal(await close(), true);
+	now.mock.restore();
+});
+
+test('who has cancelled can close at once', async () => {
+	const { wire, desk, begin, close } = await setup();
+	begin('one');
+	await pause(20);
+	wire.path = undefined;
+	await desk.save('one', 'one', true);
+	assert.equal(await close(), true);
+});
+
+test('a text that another message has brought is not called lost', async () => {
+	const { wire, begin, type, desk, state } = await setup();
+	begin('one');
+	wire.isLost = (what) => what === 'put';
+	type('one LAST');
+	await pause(300);
+	assert.equal(state().label, 'Not saved');
+	// The question is slower, and is lost, while the text arrives beside it.
+	wire.isLost = (what) => what === 'list';
+	wire.delay = (what) => (what === 'list' ? 1500 : 1);
+	const list = desk.list();
+	type('one LAST.');
+	await list;
+	assert.deepEqual(state().notices, []);
+	assert.notEqual(state().label, 'Not saved');
+});
+
+test('what is deleted stays so, also if something else is said at the same time', async () => {
+	const { wire, begin, type, desk, drafts } = await setup();
+	const first = begin('one');
+	wire.isLost = (what) => what === 'put';
+	type('one LAST');
+	const second = begin('two');
+	await pause(20);
+	wire.isLost = () => false;
+	const removed = desk.remove(entry(first));
+	type('two and more');
+	await desk.list();
+	await removed;
+	await again();
+	await drafts.settle();
+	assert.equal(drafts.textOf(first), undefined);
+	assert.equal(drafts.textOf(second), 'two and more');
+	// If it could not be deleted, it is still there.
+	wire.isLost = (what) => what !== 'list';
+	const third = begin('three');
+	begin('four');
+	await assert.rejects(async () => desk.remove(entry(third)));
+	wire.isLost = () => false;
+	assert.ok((await desk.list()).some(({ id }) => id === third));
+});
+
+test('a file menu without an answer still has what was not sent', async () => {
+	const { wire, begin, desk } = await setup();
+	const first = begin('distill theorem one');
+	wire.isLost = () => true;
+	begin('two');
+	await pause(20);
+	const third = begin('three');
+	begin('four');
+	const ids = (await desk.list()).map(({ id }) => id);
+	assert.ok(ids.includes(third) && ids.includes(first));
+	wire.isLost = () => false;
+	await again();
 });

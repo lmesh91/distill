@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { after, test } from 'node:test';
+import { after, mock, test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
 import { mayClose } from './closing.ts';
 import { createDocuments, type Questions } from './documents.ts';
@@ -836,4 +836,25 @@ test('a text of a document that is not open any more is kept, and does not bring
 	await drafts.settle();
 	assert.equal(drafts.textOf('A'), 'one and more');
 	assert.ok(documents.list().some(({ id }) => id === 'A'));
+});
+
+test('one text that cannot be taken does not keep the others away', async () => {
+	const { documents, drafts } = setup('');
+	await documents.load();
+	const { set } = drafts;
+	drafts.set = (draft) => {
+		if (draft.text === 'bad') throw new Error('injected');
+		set(draft);
+	};
+	const log = mock.method(console, 'error', () => {});
+	const waiting = ['good', 'bad', 'good too'].map((source, version) => ({
+		id: source,
+		version,
+		source,
+		isSample: false
+	}));
+	assert.deepEqual(documents.hear({ shown: 'good', waiting }), [0, 2]);
+	log.mock.restore();
+	assert.equal(documents.opening()?.id, 'good');
+	assert.ok((await documents.lost()).some(({ id }) => id === 'bad'));
 });

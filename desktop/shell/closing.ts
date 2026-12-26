@@ -18,7 +18,7 @@ export interface ClosingOptions {
 	requestsAreDone: () => Promise<unknown>;
 	/** Whether something of that kind is not done yet. */
 	hasRequests: () => boolean;
-	/** Whether something of that kind was not done after this time, since they have changed their mind or it did not work. */
+	/** Whether something of that kind was not done after this time of `performance.now()`, since they changed their mind or it did not work. */
 	hasFailedSince: (time: number) => boolean;
 	/** Ends when every draft is written, or cannot be. */
 	draftsAreWritten: () => Promise<unknown>;
@@ -59,8 +59,7 @@ const most = 20;
  */
 export async function mayClose(options: ClosingOptions): Promise<boolean> {
 	const { changes, hasFailedSince, lostWithoutFiles, askAboutLoss, askToWait } = options;
-	/** Who saves and closes at once has not read yet what went wrong a moment ago. */
-	const since = Date.now() - 1000;
+	const since = performance.now();
 	const patience = options.patience ?? { page: 2000, files: 10_000 };
 	/** What the person does not want to wait for any longer. */
 	const isGivenUp = { page: false, files: false };

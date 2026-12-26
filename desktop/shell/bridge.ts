@@ -67,7 +67,10 @@ export interface Said {
 	isSample: boolean;
 }
 
-/** What the page has. It comes with everything that the page asks, and the program takes it before it answers. */
+/**
+ * What the page has. It comes with everything that the page asks, and the program takes it before it answers. Electron keeps the order of
+ * the messages of one page, so a text never arrives after a newer one.
+ */
 export interface PageNow {
 	/** The document that it shows. */
 	shown: string;

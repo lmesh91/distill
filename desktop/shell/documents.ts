@@ -571,18 +571,19 @@ export function createDocuments(
 
 	/** What the person has asked for and is not done, with the questions that belong to it */
 	const requests = new Set<Promise<unknown>>();
-	let failedAt = -Infinity;
+	/** When the last of that did not work, and when the person last changed their mind about it, by a clock that nobody can set */
+	let [failedAt, cancelledAt] = [-Infinity, -Infinity];
 	function requested<T extends object>(what: () => Promise<T | undefined>): Promise<T | undefined> {
 		const result = oneAfterTheOther(what);
 		const end: Promise<unknown> = result
 			.then(
-				(value) => value !== undefined && !('problem' in value),
-				() => false
+				(value) => {
+					if (value === undefined) cancelledAt = performance.now();
+					else if ('problem' in value) failedAt = performance.now();
+				},
+				() => void (failedAt = performance.now())
 			)
-			.then((isDone) => {
-				if (!isDone) failedAt = Date.now();
-				requests.delete(end);
-			});
+			.finally(() => requests.delete(end));
 		requests.add(end);
 		return result;
 	}
@@ -604,8 +605,11 @@ export function createDocuments(
 
 		/** Ends when nothing is left that the person has asked for. This waits for the dialogs, too. */
 		requestsAreDone: () => Promise.all(requests),
-		/** Whether some of that was not done in the end, after this time. */
-		hasFailedSince: (time: number) => failedAt >= time,
+		/**
+		 * Whether some of that was not done in the end, after this time of `performance.now()`. Who saves and closes at once has not read yet
+		 * what went wrong a moment before, and knows what they have cancelled.
+		 */
+		hasFailedSince: (time: number) => failedAt >= time - 1000 || cancelledAt >= time,
 		hasRequests: () => requests.size > 0,
 
 		// ── Whose text it is ──
@@ -705,7 +709,15 @@ export function createDocuments(
 
 		/** Take what the page has. The answer is which texts are known here now. */
 		hear({ shown, waiting }: PageNow): number[] {
-			waiting.forEach(take);
+			const taken: number[] = [];
+			for (const said of waiting)
+				try {
+					take(said);
+					taken.push(said.version);
+				} catch (error) {
+					// The others have nothing to do with it.
+					console.error(error);
+				}
 			if (open !== shown && texts.has(shown)) {
 				// The page has gone back to another document, and nobody has looked at its file meanwhile.
 				const hasFile = documents.get(shown)?.path !== undefined;
@@ -714,7 +726,7 @@ export function createDocuments(
 				say();
 				if (hasFile) void look();
 			}
-			return waiting.map(({ version }) => version);
+			return taken;
 		},
 
 		/** Grows with every text that comes from the page. */

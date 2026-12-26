@@ -1,6 +1,7 @@
+import { titleOf } from '../../src/lib/editor/drafts.ts';
 import { createSteady } from '../../src/lib/editor/steady.ts';
 import type { Desk, DeskNotice, DeskState } from '../../src/lib/platform/platform.ts';
-import type { Answer, Bridge, PageNow, Problem } from '../shell/bridge.ts';
+import type { Answer, Bridge, PageNow, Problem, Said } from '../shell/bridge.ts';
 import { createOutbox } from './outbox.ts';
 
 /**
@@ -101,7 +102,19 @@ export function createAppDesk(bridge: Pick<Bridge, 'desk' | 'onClosing'>): Desk 
 		},
 		keep: steady.now,
 
-		list: async () => (await ask(desk.list)) ?? [],
+		async list() {
+			try {
+				return (await ask(desk.list)) ?? [];
+			} catch (error) {
+				console.error(error);
+				const isOther = ({ id, isSample }: Said) => id !== shown.id && !isSample;
+				const savedAt = Date.now();
+				return outbox
+					.all()
+					.filter(isOther)
+					.map(({ id, source }) => ({ id, title: titleOf(source), savedAt }));
+			}
+		},
 		async openDraft({ id }) {
 			try {
 				return await ask((page) => desk.openDraft(page, id));
@@ -112,7 +125,7 @@ export function createAppDesk(bridge: Pick<Bridge, 'desk' | 'onClosing'>): Desk 
 			}
 		},
 		async remove({ id }) {
-			await ask((page) => desk.remove(page, id));
+			await outbox.without(id, () => ask((page) => desk.remove(page, id)));
 		},
 
 		open: () => ask(desk.open),

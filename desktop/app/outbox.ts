@@ -27,8 +27,10 @@ export function createOutbox({ send, shown, onchange, retry = 1000 }: OutboxOpti
 	const failed = new Set<string>();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
-	/** Distill has the text of an example anyway. */
-	const wasRefused = ({ id, isSample }: Said) => void (isSample || failed.add(id));
+	function leave(id: string) {
+		waiting.delete(id);
+		failed.delete(id);
+	}
 	const now = (): PageNow => ({ shown: shown(), waiting: [...waiting.values()] });
 
 	async function ask<T extends { taken: number[] }>(
@@ -44,13 +46,10 @@ export function createOutbox({ send, shown, onchange, retry = 1000 }: OutboxOpti
 		} finally {
 			for (const said of page.waiting) {
 				onTheWay.delete(said.version);
-				const isTaken = taken.includes(said.version);
-				if (!isTaken) wasRefused(said);
-				// A newer one can have come meanwhile, and has to be taken itself.
-				else if (waiting.get(said.id) === said) {
-					waiting.delete(said.id);
-					failed.delete(said.id);
-				}
+				// A newer one can have come meanwhile, and has to be taken itself. Or another message was faster.
+				if (waiting.get(said.id) !== said) continue;
+				if (taken.includes(said.version)) leave(said.id);
+				else if (!said.isSample) failed.add(said.id);
 			}
 			if (waiting.size > 0) timer ??= setTimeout(flush, retry);
 			onchange();
@@ -71,6 +70,18 @@ export function createOutbox({ send, shown, onchange, retry = 1000 }: OutboxOpti
 		ask,
 		flush,
 		now,
+		all: () => [...waiting.values()],
+		/** The author deletes this document, so its text is not sent any more. If they cannot, it comes back. */
+		async without(id: string, remove: () => Promise<unknown>) {
+			const said = waiting.get(id);
+			leave(id);
+			try {
+				await remove();
+			} catch (error) {
+				if (said && !waiting.has(id)) waiting.set(id, said);
+				throw error;
+			}
+		},
 		get: (id: string): Said | undefined => waiting.get(id),
 		/** The documents with a text that could not be sent, and has not been since. */
 		failed: () => [...failed]
