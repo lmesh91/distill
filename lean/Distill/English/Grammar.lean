@@ -566,6 +566,23 @@ where
       if joiner?.isSome then return more.push { stx := mkNullNode parts, stop := next.stop, cost }
       else return more
 
+/-- `a = b`, and not `a + b` -/
+private def isClaim : Syntax → Bool
+  | .node _ _ #[_, .atom _ sign, _] => ["=", "≠", "<", "≤", ">", "≥", "∈", "∉", "⊆", "∣", "∧", "∨", "→", "↔"].contains sign.trimAscii.toString
+  | _ => false
+
+/-- How many of `[P, word, Q, word, …]` hold: "at least one of them", "not two of them", or both. It is said with "and", "or" and "not", so that all
+that Distill knows and checks about those is also true of "exactly one of". -/
+private def howMany (parts : Array Syntax) (atLeastOne atMostOne : Bool) : Syntax := Id.run do
+  let claims := (Array.range parts.size).filterMap fun i => if i % 2 == 0 then parts[i]? else none
+  let mut all := if atLeastOne then #[(mkNode dpOr parts).raw] else #[]
+  if atMostOne then
+    for i in [0:claims.size] do
+      for j in [i + 1:claims.size] do
+        all := all.push (mkNode dpNot #[noWords, mkNode dpAnd #[claims[i]!, noWords, claims[j]!]])
+  if all.size == 1 then return all[0]!
+  return mkNode dpAnd ((all.flatMap fun claim => #[claim, noWords]).pop)
+
 mutual
 
 /-- What can fill a slot: a formula, several, or a kind of object as in "set of integers". -/
@@ -577,9 +594,6 @@ private partial def slotValues (p : String.Pos.Raw) : ReadM (Array Reading) := d
     let isKind := kinds.any (·.stop == r.stop)
     { r with stx := mkNode dcSlot #[r.stx], cost := r.cost + if isKind then 2 else 0 }
   -- In "since 2 divides p, 2 = 1 or 2 = p" the number that 2 divides is `p`.
-  let isClaim : Syntax → Bool
-    | .node _ _ #[_, .atom _ sign, _] => ["=", "≠", "<", "≤", ">", "≥", "∈", "∉", "⊆", "∣"].contains sign.trimAscii.toString
-    | _ => false
   let several := (← listOf formulas ["and", "or"] p).filterMap fun r =>
     if (r.stx.getArgs.extract 1 r.stx.getNumArgs).any isClaim then none
     else some { r with stx := mkNode dcSlot r.stx.getArgs, cost := r.cost + 1 }
@@ -997,13 +1011,16 @@ private partial def predicate (p : String.Pos.Raw) (isPlural : Bool) : ReadM (Ar
         let cost := d.cost + if d.stx[1].getNumArgs == 0 then 4 else 0
         found := found.push { d with stx := mkNode dvNoun #[joined #[verb, article.stx], d.stx], cost }
     else
-      let one := (← adjective start).map fun a => { a with stx := mkNullNode #[a.stx] }
+      let values ← value start
+      let one := ((← adjective start) ++ values).map fun a => { a with stx := mkNullNode #[a.stx] }
       let several ← listOf (if isNegated then adjective else adjectiveInList) ["and", "but", "or"] start
       -- "is not even or odd" is neither, but "is not even and odd" can be one of them.
       let (unclear, several) := several.partition fun a =>
         isNegated && both?.isNone && !a.stx.getArgs.any fun s => s.isOfKind nullKind && hasWord s ["or"]
       unless unclear.isEmpty do problem (unclear.foldl (max · ·.stop) start) isNotAnd
-      let adjectives := one ++ several
+      -- "is 0 or 1"
+      let severalValues ← if values.isEmpty then pure #[] else listOf value ["or"] start
+      let adjectives := one ++ several ++ severalValues
       found := adjectives.map fun a => { a with stx := mkNode dvAdjectives #[verb, a.stx] }
       if both?.isNone && !isNegated then
         for (first, joiner) in [("either", "or"), ("neither", "nor")] do
@@ -1034,6 +1051,11 @@ private partial def predicate (p : String.Pos.Raw) (isPlural : Bool) : ReadM (Ar
   return (← adjective p).map fun a => { a with stx := mkNode dvAdjectives #[noWords, mkNullNode #[a.stx]] }
 
 where
+  /-- "n is 0" says that `n` is equal to 0. A word that nobody knows is no value, and "A is B" can say more than that they are equal. -/
+  value (p : String.Pos.Raw) : ReadM (Array Reading) := do
+    let isLetters (s : Syntax) := (s.find? fun part => part.isIdent && !looksLikeVariable part).isNone
+    return ((← formulas p).filter fun f => !f.stx.isIdent && isLetters f.stx && !isClaim f.stx).map fun f =>
+      { f with stx := mkNode dcAdjective #[mkAtom "equal", mkAtom "to", mkNode dcSlot #[f.stx]], cost := f.cost + 1 }
   /-- A word that says how this follows, and nothing about the subject. -/
   adverb? (p : String.Pos.Raw) : ReadM (Option Reading) :=
     oneOf? p [["therefore"], ["thus"], ["hence"], ["also"], ["clearly"], ["again"], ["indeed"], ["then"], ["always"]]
@@ -1147,13 +1169,18 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
           let hold? ← oneOf? r.stop [["hold"], ["are", "true"]]
           found := found.push { r with
             stx := mkNode dpSame #[opening.stx, r.stx, hold?.elim noWords (·.stx)], stop := hold?.elim r.stop (·.stop) }
-  | "at" =>
-    if let some first ← words? p ["at", "least", "one", "of"] then
+  | "at" | "exactly" =>
+    -- "At least one of P and Q holds", "Exactly one of m and n is even"
+    if let some first ← oneOf? p [["at", "least", "one", "of"], ["exactly", "one", "of"], ["at", "most", "one", "of"]] then
       for fs in ← listOf formulas ["and"] first.stop do
-        if let some holds ← oneOf? fs.stop [["holds"], ["is", "true"]] then
-          let parts := fs.stx.getArgs.mapIdx fun i s => if i % 2 == 0 then (mkNode dpTerm #[s, noWords]).raw else s
-          found := found.push { holds with
-            stx := mkNode dpSame #[first.stx, mkNode dpOr parts, holds.stx], cost := fs.cost }
+        let holds : Array (Reading × (Syntax → Syntax) × Syntax) := (← oneOf? fs.stop [["holds"], ["is", "true"]]).toArray.map fun holds =>
+          (holds, fun f => (mkNode dpTerm #[f, noWords]).raw, holds.stx)
+        let says : Array (Reading × (Syntax → Syntax) × Syntax) := (← predicate fs.stop (isPlural := false)).map fun v =>
+          (v, fun f => (mkNode dpSays #[mkNullNode #[f], v.stx]).raw, noWords)
+        for (last, claim, after) in holds ++ says do
+          let parts := fs.stx.getArgs.mapIdx fun i s => if i % 2 == 0 then claim s else s
+          let claims := howMany parts (hasWord first.stx ["least", "exactly"]) (hasWord first.stx ["most", "exactly"])
+          found := found.push { last with stx := mkNode dpSame #[first.stx, claims, after], cost := fs.cost + last.cost }
   | "they" => if let some they ← words? p ["they"] then found := found ++ (← ofBoth they)
   | "not" =>
     -- "Not every integer is even"
@@ -1161,6 +1188,10 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
       if ["every", "all", "each"].contains (← wordAt not_.stop) then
         for r in ← simple not_.stop do
           if r.stx.isOfKind dpSaysOf then found := found.push { r with stx := mkNode dpNot #[not_.stx, r.stx] }
+      -- "Not both m and n are even"
+      if (← wordAt not_.stop) == "both" then
+        for r in ← simple not_.stop do
+          found := found.push { r with stx := mkNode dpNot #[not_.stx, r.stx] }
   | "it" =>
     if let some it ← words? p ["it"] then
       for v in ← predicate it.stop (isPlural := false) do
@@ -1445,9 +1476,27 @@ private partial def list (p : String.Pos.Raw) : ReadM (Array Reading) := do
   let isAll := (← read).start? == some p && !(← read).areFacts
   let longer ← go isAll none (chains.map fun r => (#[r.stx], r)) #[]
   let result := trim (longer ++ chains)
+  let mut exclusive := #[]
+  for r in result do
+    let some parts := twoOf? r.stx | continue
+    let start := ((← sign? r.stop ",").map (·.stop)).getD r.stop
+    let some words ← oneOf? start [["but", "not", "both"], ["and", "not", "both"], ["but", "not", "both", "of", "them"]] | continue
+    exclusive := exclusive.push { r with stx := mkNode dpSame #[noWords, howMany parts true true, words.stx], stop := words.stop }
+  let result := result ++ exclusive
   modify fun m => { m with lists := m.lists.insert key result }
   return result
 where
+  /-- `[P, "or", Q]` in "P or Q", "either P or Q" and "m or n is even" -/
+  twoOf? (stx : Syntax) : Option (Array Syntax) :=
+    if stx.isOfKind dpSame && hasWord stx[0] ["either"] then twoOf? stx[1]
+    else if stx.isOfKind dpOr && stx.getNumArgs == 3 then some stx.getArgs
+    else if stx.isOfKind dpSays && stx[0].getNumArgs == 3 && hasWord stx[0][1] ["or"] then
+      some #[stx.setArg 0 (mkNullNode #[stx[0][0]]), stx[0][1], stx.setArg 0 (mkNullNode #[stx[0][2]])]
+    else if stx.isOfKind dpSays && stx[0].getNumArgs == 1 && stx[1].isOfKind dvAdjectives && !hasWord stx[1][0] ["not"] &&
+        !hasWord stx[1][0] ["neither"] && stx[1][1].getNumArgs == 3 && hasWord stx[1][1][1] ["or"] then
+      let says (a : Syntax) := stx.setArg 1 (stx[1].setArg 1 (mkNullNode #[a]))
+      some #[says stx[1][1][0], stx[1][1][1], says stx[1][1][2]]
+    else none
   go (isAll : Bool) (kind? : Option SyntaxNodeKind) (lists : Array (Array Syntax × Reading)) (done : Array Reading) :
       ReadM (Array Reading) := do
     if lists.isEmpty then return done
