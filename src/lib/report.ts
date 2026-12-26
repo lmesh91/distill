@@ -30,7 +30,6 @@ const DECLARES =
 const COMMAND =
 	/^(distill \w|@\[|#\w|(private|protected|noncomputable|partial|unsafe|scoped|local|nonrec|open|end|namespace|section|variable|universe|set_option|import|theorem|lemma|def|abbrev|axiom|example|structure|inductive|class|instance|notation|infix\w*|prefix|postfix|macro\w*|syntax|elab\w*|attribute|deriving instance|initialize|run_cmd|mutual|alias)\b)/;
 const isAttribute = (line: string) => /^@\[[^\]]*\]\s*$/.test(line);
-const isComment = (line: string) => /^\s*(--|\/-)/.test(line);
 
 /** The commands of a document, as the lines from `start` to before `end`, without the comments between them. */
 function commandsOf(lines: string[]): { start: number; end: number }[] {
@@ -43,16 +42,18 @@ function commandsOf(lines: string[]): { start: number; end: number }[] {
 		found.push({ start: i, end: lines.length });
 		if (last) last.end = i;
 	});
-	for (const each of found) {
-		// A comment at the margin begins something else, and so may one at the end.
-		for (let i = each.start + 1; i < each.end; i++) if (/^(--|\/-)/.test(lines[i])) each.end = i;
-		while (each.end > each.start + 1 && /^\s*$/.test(lines[each.end - 1])) each.end--;
-		while (
-			each.end > each.start + 1 &&
-			(isComment(lines[each.end - 1]) || lines[each.end - 1].trim() === '')
-		)
-			each.end--;
-	}
+	for (const each of found)
+		// Comments at the end can be about something else, or have a name in them.
+		while (each.end > each.start + 1) {
+			const last = lines[each.end - 1];
+			if (last.trim() === '' || /^\s*--/.test(last)) each.end--;
+			else if (/-\/\s*$/.test(last)) {
+				let start = each.end - 1;
+				while (start > each.start && !lines[start].includes('/-')) start--;
+				if (!/^\s*\/-/.test(lines[start])) break;
+				each.end = start;
+			} else break;
+		}
 	return found;
 }
 
