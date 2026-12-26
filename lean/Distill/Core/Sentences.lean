@@ -439,7 +439,9 @@ where
   bind {α : Type} (needsTypes : Bool) (x : Name) (type body : Expr) (index : Nat)
       (k : Phrase → Option SaidConcept → (object body : Expr) → MetaM α) : MetaM α := do
     let name ← boundName x index
-    let noun? ← if needsTypes then typeNoun? type else pure none
+    -- A type is a type, in whichever universe Lean has it.
+    let kind := if type.isSort && !type.isProp then .sort (.succ .zero) else type
+    let noun? ← if needsTypes then typeNoun? kind else pure none
     let mut shown := mathPhrase name
     if needsTypes && noun?.isNone then
       let type_ ← ppExprClean type

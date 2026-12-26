@@ -35,9 +35,8 @@ distill noun "mapping[ from {α} to {β}]" (α : Sort u) (β : Sort v) := α →
 /-- It gives one object of the second kind for each object of the first kind. -/
 distill noun "map[ from {α} to {β}]" (α : Sort u) (β : Sort v) := α → β
 distill noun List "list[ of {1}]"
--- In any universe, since nobody says which one.
 /-- A kind of object, such as the natural numbers. -/
-distill noun "type" := Type u
+distill noun "type" := Type
 /-- One of the things that a type is made of. -/
 distill noun "element of {α}" (α : Sort u) := α
 
