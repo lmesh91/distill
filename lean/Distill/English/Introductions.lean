@@ -45,7 +45,7 @@ private def nameStrongObject (name : Name) (type? : Option Syntax) : TacticM Boo
   return true
 
 /-- The number of an induction has its type already, and the author can only be right or wrong about it. -/
-private def checkTypeOf (x : Name) (type : Syntax) (isInduction := true) : TacticM Unit := withMainContext do
+def checkTypeOf (x : Name) (type : Syntax) (isInduction := true) : TacticM Unit := withMainContext do
   let known ← instantiateMVars (← getLocalDeclFromUserName x).type
   let said ← Term.withoutErrToSorry <| Tactic.elabTerm type none
   unless ← isDefEq known said do 
@@ -153,13 +153,13 @@ partial def introduceFact (propStx : Syntax) : TacticM Unit := do
   -- "Assume P k for some k ≥ 0" names the number in the step of an induction, and `k ≥ 0` has to be true.
   if let some (phrase, facts) := saidOfSome? propStx then
     if let some d ← observing? (withMainContext (introduced #[] phrase)) then
-      if let #[x] := d.names then if ← nameInductionObject x.getId propStx then
+      let ofNumber (x : Ident) : TacticM Unit := do
         if let some type := d.type? then checkTypeOf x.getId type
         for condition in d.conditions do
           let claim ← withMainContext do instantiateMVars (← Tactic.elabTermEnsuringType condition (mkSort Level.zero))
           discard <| withMainContext (proveClaimWithAudit claim #[] .none)
         for fact in facts do introduceFact fact
-        return
+      if let #[x] := d.names then if ← nameInductionObject x.getId propStx then return ← ofNumber x
   introduceNamesOf propStx
   introLeadingAmbientBinders
   let termStx ← distillPropToTerm propStx
@@ -271,14 +271,5 @@ partial def introduce (items : Array (Intro Syntax)) : TacticM Unit := do
 /-- "…, and b an odd integer" -/
 @[distill_clause dscObjects] def elabObjects : ClauseElab := fun clause _ => do
   introduce #[.described (listItems clause[0][0]) clause[3]]
-
-@[distill_clause Move.introduce]
-def elabIntroduce : ClauseElab := onMove fun _ move _ => do
-  let .introduce items := move | throwUnsupportedSyntax
-  -- "Case 1. Suppose P."
-  if let (some step, #[.fact fact]) := ((← getGoalTracking).caseOpens?, items) then
-    if step + 1 == (← getGoalTracking).currentStepIdx then
-      return ← elabClause (mkNode ``dcOpenCase #[mkAtom "", fact])
-  introduce items
 
 end Distill.English

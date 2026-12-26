@@ -212,4 +212,24 @@ distill def twice said
 distill def capped
   Let A be a set of integers. We say that A is capped if every x ∈ A satisfies x ≤ k for some integer k.
 
+-- In an induction, "for some k" names the number, however it says what holds for it.
+theorem step_of_statement (n : Nat) : 0 + n = n := by
+  We prove this by induction on n.
+  Base case: 0 + 0 = 0.
+  Now assume the statement is true for some k ≥ 0.
+  Then 0 + (k + 1) = (0 + k) + 1 = k + 1.
+theorem step_of_formula (n : Nat) : 0 + n = n := by
+  We prove this by induction on n.
+  Base case: 0 + 0 = 0.
+  Now assume that 0 + k = k for some k ≥ 0.
+  Then 0 + (k + 1) = (0 + k) + 1 = k + 1.
+
+/-- error: this does not say that 'k ≥ 1'. The step is about every k -/
+#guard_msgs (error) in
+theorem step_from_one (n : Nat) : 0 + n = n := by
+  We prove this by induction on n.
+  Base case: 0 + 0 = 0.
+  Suppose the claim is true for some k ≥ 1.
+  Then 0 + (k + 1) = (0 + k) + 1 = k + 1.
+
 end Distill.Tests.HowMany
