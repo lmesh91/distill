@@ -29,7 +29,7 @@ async function start(folder: string, path: string, disk: Disk = realDisk) {
 			mayReplace: async () => true,
 			mayRisk: async () => true
 		},
-		{ drafts, disk, onstate: (state) => states.push(state), patience: 100 }
+		{ drafts, disk, onstate: (state) => states.push(state), patience: 100, slow: 100 }
 	);
 	const unread = await documents.load();
 	return {
@@ -335,34 +335,128 @@ test(
 	}
 );
 
-test('a save that hangs holds up no other file, and is said', async () => {
-	const folder = await mkdtemp(join(tmpdir(), 'distill-'));
-	const [slow, healthy] = [join(folder, 'slow.lean'), join(folder, 'healthy.lean')];
-	await writeFile(slow, 'x\n');
-	await writeFile(healthy, 'y\n');
+/** A disk that ends a write to `path` only when it is told to. */
+function slowDisk(path: string) {
 	const held = Promise.withResolvers<void>();
-	const begun = Promise.withResolvers<void>();
-	const { app, id } = await opened(folder, slow, {
+	const disk: Disk = {
 		...realDisk,
-		write: async (path, ...rest) => {
-			begun.resolve();
-			if (path === slow) await held.promise;
-			return realDisk.write(path, ...rest);
+		write: async (to, ...rest) => {
+			await realDisk.write(to, ...rest);
+			if (to === path) await held.promise;
 		}
+	};
+	return { held, disk };
+}
+const isSaid = async (app: { kinds: () => string[] }, kind: string) => {
+	for (let i = 0; i < 100 && !app.kinds().includes(kind); i++)
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	assert.ok(app.kinds().includes(kind), `${kind} is not among ${app.kinds().join()}`);
+};
+
+test('a save that takes long goes on by itself, and holds up nothing else', async () => {
+	const folder = await mkdtemp(join(tmpdir(), 'distill-'));
+	const path = (name: string) => join(folder, `${name}.lean`);
+	await writeFile(path('slow'), 'x\n');
+	await writeFile(path('healthy'), 'y\n');
+	const { held, disk } = slowDisk(path('slow'));
+	const { app, id } = await opened(folder, path('slow'), disk);
+	assert.deepEqual(await app.documents.save(id, 'mine\n', false), {
+		name: 'slow.lean',
+		isSlow: true
 	});
-	const saved = app.documents.save(id, 'mine\n', false);
-	await begun.promise;
-	assert.ok(!app.kinds().includes('saving'));
-	await new Promise((resolve) => setTimeout(resolve, 5200));
-	assert.ok(app.kinds().includes('saving'));
-	const other = await app.documents.openAt(healthy);
+	await isSaid(app, 'saving');
+	// To save it again there would have two write to one file.
+	const again = await app.documents.save(id, 'mine 2\n', false);
+	assert.ok(again && 'problem' in again && /still being saved/.test(again.problem));
+
+	const other = await app.documents.openAt(path('healthy'));
 	assert.ok(other && 'source' in other && other.source === 'y\n');
+	assert.deepEqual(await app.documents.save(other.id, 'z\n', false), { name: 'healthy.lean' });
+
+	await app.documents.openDraft(id);
 	held.resolve();
-	assert.deepEqual(await saved, { name: 'slow.lean' });
-	assert.equal(await readFile(slow, 'utf8'), 'mine\n');
-	assert.equal(app.documents.stateOf(id)?.label, 'Saved');
+	await app.documents.settle();
+	assert.equal(await readFile(path('slow'), 'utf8'), 'mine\n');
+	assert.equal(app.documents.stateOf(id)?.label, 'Edited');
+	assert.deepEqual(app.kinds(), []);
 	await app.end();
 });
+
+test('who saves elsewhere while a drive hangs stays there', async () => {
+	const folder = await mkdtemp(join(tmpdir(), 'distill-'));
+	const [slow, elsewhere] = [join(folder, 'slow.lean'), join(folder, 'elsewhere.lean')];
+	await writeFile(slow, 'x\n');
+	const { held, disk } = slowDisk(slow);
+	const { id } = await (async () => {
+		const first = await opened(folder, slow);
+		await first.app.end();
+		return first;
+	})();
+	const app = await start(folder, elsewhere, disk);
+	await app.documents.save(id, 'mine\n', false);
+	assert.deepEqual(await app.documents.save(id, 'mine 2\n', true), { name: 'elsewhere.lean' });
+	held.resolve();
+	await app.documents.settle();
+	const state = app.documents.stateOf(id);
+	assert.deepEqual([state?.fileName, state?.label], ['elsewhere.lean', 'Saved']);
+	await app.end();
+});
+
+test('a save that fails after nobody waited for it any more is told', async () => {
+	const folder = await mkdtemp(join(tmpdir(), 'distill-'));
+	const file = join(folder, 'a.lean');
+	await writeFile(file, 'x\n');
+	const held = Promise.withResolvers<void>();
+	const { app, id } = await opened(folder, file, {
+		...realDisk,
+		write: async (path, ...rest) => {
+			if (path !== file) return realDisk.write(path, ...rest);
+			await held.promise;
+			throw error('ENOSPC');
+		}
+	});
+	await app.documents.save(id, 'mine\n', false);
+	held.resolve();
+	await isSaid(app, 'failed');
+	const notice = app.state()?.notices.find(({ kind }) => kind === 'failed');
+	assert.ok(notice?.kind === 'failed' && /no room/.test(notice.problem));
+	app.documents.dismiss(notice);
+	assert.deepEqual(app.kinds(), []);
+	await app.end();
+});
+
+test('what another program writes at the end of a save is seen', async () => {
+	const folder = await mkdtemp(join(tmpdir(), 'distill-'));
+	const file = join(folder, 'a.lean');
+	await writeFile(file, 'x\n');
+	const { held, disk } = slowDisk(file);
+	const { app, id } = await opened(folder, file, disk);
+	await app.documents.save(id, 'mine\n', false);
+	await writeFile(file, 'theirs\n');
+	await app.documents.look();
+	held.resolve();
+	await app.end();
+	assert.equal(app.documents.stateOf(id)?.label, 'File changed');
+});
+
+test(
+	'during a save, its file is one file by its other name, too',
+	{ skip: !hasLinks },
+	async () => {
+		const folder = await mkdtemp(join(tmpdir(), 'distill-'));
+		const [file, link] = [join(folder, 'a.lean'), join(folder, 'b.lean')];
+		await writeFile(file, 'x\n');
+		await symlink(file, link);
+		const { held, disk } = slowDisk(file);
+		const { app, id } = await opened(folder, file, disk);
+		const saved = app.documents.save(id, 'mine\n', false);
+		setTimeout(held.resolve, 40);
+		const opening = await app.documents.openAt(link);
+		assert.ok(opening && 'id' in opening && opening.id === id);
+		await saved;
+		await app.end();
+	}
+);
 
 test('if nobody says whether it was saved, the copy next to the file is cleared away later', async () => {
 	const folder = await mkdtemp(join(tmpdir(), 'distill-'));

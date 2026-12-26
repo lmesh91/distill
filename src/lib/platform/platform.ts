@@ -40,6 +40,8 @@ export type DeskNotice =
 	| { kind: 'missing' }
 	/** It has been written to its file for a while, and that is not done. */
 	| { kind: 'saving'; isKept: boolean }
+	/** That did not work in the end. */
+	| { kind: 'failed'; problem: string }
 	/** Its file cannot be read now, such as on a drive that does not answer. */
 	| { kind: 'unreachable'; isKept: boolean }
 	/** It cannot be written down which file the document is in, so the next start may not know. */

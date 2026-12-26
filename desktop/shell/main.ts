@@ -464,7 +464,7 @@ async function closeWindow() {
 				await asking(() =>
 					dialog.showMessageBox(window!, { type: 'error', message: result.problem })
 				);
-			return result !== undefined && 'name' in result;
+			return result !== undefined && 'name' in result && !result.isSlow;
 		},
 		async askAboutLoss(lost) {
 			const names = listOf(lost.map(({ title }) => `“${title}”`));
@@ -642,7 +642,13 @@ if (lockedOut !== undefined) {
 		if (given !== undefined) {
 			// So that the document from the last time does not go to Lean first. If this does not work, the page tries again and says why not.
 			const path = given;
-			const opened = await documents.openAt(path).catch(() => undefined);
+			let isLate = false;
+			const opened = await Promise.race([
+				documents.openAt(path, () => !isLate).catch(() => undefined),
+				// A drive can hang, and somebody who sees no window clicks again.
+				new Promise<undefined>((resolve) => setTimeout(resolve, 2000))
+			]);
+			isLate = true;
 			// Another one can have come meanwhile.
 			if (opened && !('problem' in opened) && given === path) given = undefined;
 		}

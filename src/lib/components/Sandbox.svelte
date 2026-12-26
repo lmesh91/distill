@@ -692,9 +692,12 @@ open Distill Distill.English
 		report = reportAbout(hybridSource, leanDiagnostics, cursorPos.line, toolbarStatus);
 	}
 
+	/** The system has asked for a file while a report was open. */
+	let isGivenWaiting = false;
 	function closeReport() {
 		report = null;
-		if (desk.openGiven) void openGiven();
+		if (isGivenWaiting) void openGiven();
+		isGivenWaiting = false;
 	}
 
 	/**
@@ -823,8 +826,11 @@ open Distill Distill.English
 			case 'saving':
 				return {
 					text: `${fileName} is still being saved. Its drive is slow, or does not answer.${notice.isKept ? ' Your text is kept as a draft.' : ''}`,
+					action: { label: 'Save as…', run: saveElsewhere },
 					close
 				};
+			case 'failed':
+				return { text: notice.problem, isProblem: true, close };
 			case 'unreachable':
 				return {
 					text: notice.isKept
@@ -953,6 +959,7 @@ open Distill Distill.English
 		return platform.onCommand?.((command) => {
 			// While a report is open, the document behind it stays as it is. A file from the system waits until then.
 			if (!report || ['save', 'save-as', 'export'].includes(command)) commands[command]();
+			else if (command === 'given') isGivenWaiting = true;
 		});
 	});
 	/** Move the menu to the left, and let it scroll, as far as the window is too small for it. */

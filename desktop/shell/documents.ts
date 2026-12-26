@@ -46,6 +46,8 @@ export interface DocumentsOptions {
 	watch?: (path: string, run: () => void) => () => void;
 	/** How long a file of the author may take to be read. */
 	patience?: number;
+	/** After this time, a save goes on by itself, and the author hears that it is not done. */
+	slow?: number;
 }
 
 /**
@@ -82,6 +84,20 @@ interface Text extends Omit<Draft, 'id'> {
 	other?: string;
 	/** The notices that the author has closed, by what they were about. */
 	closed: Set<string>;
+	/** A save that nobody waited for any more has failed. */
+	failure?: string;
+}
+
+/** A file that is just being written */
+interface Writing {
+	/** The document whose text this is */
+	id?: string;
+	path: string;
+	real?: string;
+	copy: string;
+	/** The author does not wait for it any more, and has been told. */
+	isSlow: boolean;
+	end: Promise<void>;
 }
 
 /** What is in a file, and how the text is written there. */
@@ -143,7 +159,15 @@ function problemOf(name: string, error: unknown): Problem {
 export function createDocuments(
 	memory: string,
 	ask: Questions,
-	{ drafts, disk: own = realDisk, files = own, onstate, watch, patience = 3000 }: DocumentsOptions
+	{
+		drafts,
+		disk: own = realDisk,
+		files = own,
+		onstate,
+		watch,
+		patience = 3000,
+		slow = 5000
+	}: DocumentsOptions
 ) {
 	/** For the files of the author. What Distill writes for itself is in its own folder, which answers. */
 	const disk = patient(files, patience);
@@ -151,13 +175,20 @@ export function createDocuments(
 	const chosen = patient(files, 4 * patience);
 	/** Where a path leads to, if that can be found out now. */
 	const realOf = (path: string) => disk.real(path).catch(() => undefined);
-	/** What is just being written, by the document or the file. Nobody else touches these until that is done. */
-	const writing = new Map<
-		string | symbol,
-		{ path: string; isSlow: boolean; end: Promise<unknown> }
-	>();
-	const isBeingWritten = (path: string | undefined) =>
-		[...writing.values()].some((each) => each.path === path);
+	/** What is just being written. Nobody else touches these files until that is done. */
+	const writing = new Set<Writing>();
+	const isBeingWritten = (path: string, real?: string) =>
+		[...writing].some((each) => each.path === path || (real !== undefined && each.real === real));
+	/** Ends when nothing is written there any more, or after `patience`: a drive can hang. The answer is whether it can be used now. */
+	async function free(path: string): Promise<boolean> {
+		const real = writing.size > 0 ? await realOf(path) : undefined;
+		const ends = [...writing]
+			.filter((each) => each.path === path || (real !== undefined && each.real === real))
+			.map(({ end }) => end);
+		if (ends.length === 0) return true;
+		const enough = new Promise((resolve) => setTimeout(resolve, patience, 'late').unref());
+		return (await Promise.race([Promise.all(ends), enough])) !== 'late';
+	}
 	let documents = new Map<string, Known>();
 	/** What was in files whose programs could run anyway, so asking again would protect nothing. */
 	let trusted = new Map<string, true>();
@@ -298,7 +329,11 @@ export function createDocuments(
 				isKnown: text.wasSame === true,
 				isEdited: digest(writtenAs(text)) !== document.file?.content
 			},
-			writing.get(id)?.isSlow && { kind: 'saving', isKept: drafts.textOf(id) === text.text },
+			[...writing].some((each) => each.id === id && each.isSlow) && {
+				kind: 'saving',
+				isKept: drafts.textOf(id) === text.text
+			},
+			text.failure !== undefined && { kind: 'failed', problem: text.failure },
 			isFileMissing(document) && { kind: 'missing' },
 			isFileUnreachable(document) && { kind: 'unreachable', isKept: isSafe(document) },
 			isBehind && document.file !== undefined && { kind: 'record' },
@@ -403,7 +438,7 @@ export function createDocuments(
 	/** If something was about to be written, find out whether it was, and clear away what is left of it. */
 	async function settle(id: string): Promise<Known | undefined> {
 		const known = documents.get(id);
-		if (!known?.next || writing.has(id)) return known;
+		if (!known?.next || [...writing].some((each) => each.id === id)) return known;
 		const { next } = known;
 		const contentOf = (path: string) =>
 			disk.read(path).then(digest, (error) => {
@@ -478,7 +513,6 @@ export function createDocuments(
 		isWanted = () => true
 	): Promise<Opening | Problem | undefined> {
 		// What is read now could be the old text or the new one.
-		if (isBeingWritten(path)) return { problem: `${basename(path)} is still being saved.` };
 		const found = await read(path, chosen);
 		if (found === 'missing') return { problem: `${basename(path)} could not be read.` };
 		if ('problem' in found) return found;
@@ -490,6 +524,8 @@ export function createDocuments(
 		/** The documents that have come from this file before, the newest first. */
 		const same: string[] = [];
 		const real = await realOf(path);
+		// What has been read could be the old text or the new one.
+		if (isBeingWritten(path, real)) return { problem: `${basename(path)} is still being saved.` };
 		const candidates = await Promise.all(
 			[...documents].map(async ([id, before]) => {
 				const known = before.next ? await settle(id) : before;
@@ -556,104 +592,142 @@ export function createDocuments(
 		return show(id, text);
 	}
 
-	/** `openPath`, after a save of this file. One that hangs is not waited for. */
-	async function openAfterSaving(path: string | undefined, isAsItIs: boolean) {
+	/** `openPath`, after a save of this file */
+	async function openAfterSaving(
+		path: string | undefined,
+		isAsItIs: boolean,
+		isWanted?: () => boolean
+	) {
 		if (path === undefined) return undefined;
-		const ends = [...writing.values()].filter((each) => each.path === path).map(({ end }) => end);
-		const enough = new Promise((resolve) => setTimeout(resolve, patience).unref());
-		if (ends.length > 0) await Promise.race([Promise.all(ends), enough]);
-		return inTurn(() => openPath(path, isAsItIs));
+		await free(path);
+		return inTurn(() => openPath(path, isAsItIs, isWanted));
 	}
 
-	type Outcome = { written: string } | { found: string } | 'risk' | Problem;
+	type Outcome = { written: string } | { found: string } | 'risk' | 'slow' | Problem;
 	/**
 	 * Write to `path`, if there is what the author knows of, or `agreed`. A drive can take long or hang, so the turn of others only waits for what comes
-	 * before and after.
+	 * before and after. If it is `slow`, the author does not wait either. It goes on, and ends as it would have. `onwritten` is a part of that.
 	 */
 	async function write(
 		id: string | undefined,
 		path: string,
 		text: string,
 		expected: string | undefined,
-		agreed: string | undefined
+		agreed: string | undefined,
+		onwritten?: () => void
 	): Promise<Outcome> {
-		const name = basename(path);
+		if (!(await free(path)))
+			return {
+				problem: `${basename(path)} is still being saved from before. Save it again when that is done, or choose “Save as…” in the File menu.`
+			};
 		const content = digest(text);
-		const key = id ?? Symbol(name);
-		const done = Promise.withResolvers<void>();
-		let slow: NodeJS.Timeout | undefined;
-		let real: string | undefined;
-		let copy = '';
-		/** From a save that nobody has heard the end of */
-		let older: string | undefined;
-		try {
-			const found = await inTurn(async () => {
-				real = await realOf(path);
-				copy = copyFor(real ?? path);
-				const found = await disk.read(path).then(digest, (error) => {
-					if (isMissing(error)) return undefined;
-					throw error;
-				});
-				const isExpected = [undefined, expected, agreed, content].includes(found);
-				if (expected !== undefined && !isExpected) return found;
-				// Written down before, in case that Distill ends in between.
-				if (id !== undefined) {
-					older = documents.get(id)?.next?.copy;
-					const next = { path, content, copy };
-					const known: Known = { origin: 'file', ...documents.get(id), next };
-					if (known.path !== undefined && known.path !== path) moved.add(id);
-					put(documents, id, known, isInUse);
-					await remember();
-				}
-				const state = { path, isSlow: false, end: done.promise };
-				writing.set(key, state);
-				slow = setTimeout(() => {
-					state.isSlow = true;
-					say();
-				}, 5000).unref();
-				return undefined;
+		type Begun = { now: Writing; outcome: Promise<Outcome> };
+		const begun = await inTurn(async (): Promise<Begun | { found: string } | Problem> => {
+			const real = await realOf(path);
+			const now: Writing = {
+				id,
+				path,
+				real,
+				copy: copyFor(real ?? path),
+				isSlow: false,
+				end: ready
+			};
+			let found: string | undefined;
+			try {
+				found = await disk.read(path).then(digest);
+			} catch (error) {
+				if (!isMissing(error)) return problemOf(basename(path), error);
+			}
+			const isExpected = [undefined, expected, agreed, content].includes(found);
+			if (expected !== undefined && !isExpected) return { found: found! };
+			// Written down before, in case that Distill ends in between.
+			let older: string | undefined;
+			if (id !== undefined) {
+				older = documents.get(id)?.next?.copy;
+				const known: Known = {
+					origin: 'file',
+					...documents.get(id),
+					next: { path, content, copy: now.copy }
+				};
+				if (known.path !== undefined && known.path !== path) moved.add(id);
+				put(documents, id, known, isInUse);
+				await remember();
+			}
+			writing.add(now);
+			const outcome = perform(now, text, onwritten).finally(() => {
+				// From a save that nobody has heard the end of
+				const isInUse = [...writing].some(({ copy }) => copy === older);
+				if (older !== undefined && !isInUse) void disk.remove(older).catch(console.error);
 			});
-			if (found !== undefined) return { found };
-			await disk.write(path, text, false, copy).catch((error) => {
-				if (!(error instanceof CannotReplace) || !risked.has(path)) throw error;
-				return disk.write(path, text, true);
-			});
-			if (older !== undefined) await disk.remove(older).catch(console.error);
-			return await inTurn(async () => {
-				writing.delete(key);
-				put(written, path, content);
-				const { source } = readText(text);
-				if (id !== undefined) {
-					const { origin = 'file' } = documents.get(id) ?? {};
-					put(documents, id, { origin, path, real, content, isMine: true }, isInUse);
-				}
-				for (const [other, { path: place }] of documents)
-					if (place === path && texts.has(other))
-						// It is no other program that has changed the file of those.
-						Object.assign(texts.get(other)!, {
-							now: { content, source },
-							wasSame: other === id
-						});
-				say();
-				return { written: content };
-			});
-		} catch (error) {
-			return await inTurn(async () => {
-				writing.delete(key);
-				// If nobody answered, nobody knows what is in the file and next to it. `settle` finds out later.
-				if (id !== undefined && !(error instanceof NoAnswer)) {
-					moved.delete(id);
-					put(documents, id, { origin: 'file', ...documents.get(id), next: undefined }, isInUse);
-					await remember();
-				}
-				return error instanceof CannotReplace ? 'risk' : problemOf(name, error);
-			});
-		} finally {
-			clearTimeout(slow);
-			writing.delete(key);
-			done.resolve();
+			now.end = outcome.then(() => {});
+			return { now, outcome };
+		});
+		if (!('outcome' in begun)) return begun;
+		const { now, outcome } = begun;
+		let timer: NodeJS.Timeout | undefined;
+		const enough = new Promise<'slow'>((resolve) => {
+			timer = setTimeout(resolve, slow, 'slow').unref();
+		});
+		const first = await Promise.race([outcome, enough]);
+		clearTimeout(timer);
+		if (first === 'slow') {
+			now.isSlow = true;
 			say();
 		}
+		return first;
+	}
+
+	/** The part of `write` that can take long, and what is known after it. It never throws. */
+	async function perform(now: Writing, text: string, onwritten?: () => void): Promise<Outcome> {
+		const { id, path, real, copy } = now;
+		const content = digest(text);
+		const failed = await disk
+			.write(path, text, false, copy)
+			.catch((error) => {
+				if (!(error instanceof CannotReplace) || !risked.has(path)) throw error;
+				return disk.write(path, text, true);
+			})
+			.then(
+				() => undefined,
+				(error) => ({ error })
+			);
+		const outcome = await inTurn(async (): Promise<Outcome> => {
+			writing.delete(now);
+			const known = id === undefined ? undefined : documents.get(id);
+			/** The author has saved it in another place meanwhile. */
+			const isLast = known?.next?.copy === copy;
+			if (failed) {
+				const { error } = failed;
+				// If nobody answered, nobody knows what is in the file and next to it. `settle` finds out later.
+				if (id !== undefined && isLast && !(error instanceof NoAnswer)) {
+					moved.delete(id);
+					put(documents, id, { ...known, next: undefined }, isInUse);
+					await remember();
+				}
+				const problem = problemOf(basename(path), error);
+				if (now.isSlow && isLast && id !== undefined && texts.has(id))
+					texts.get(id)!.failure = problem.problem;
+				return error instanceof CannotReplace && !now.isSlow ? 'risk' : problem;
+			}
+			put(written, path, content);
+			const { source } = readText(text);
+			if (id !== undefined && isLast)
+				put(documents, id, { origin: known.origin, path, real, content, isMine: true }, isInUse);
+			for (const [other, { path: place }] of documents)
+				if (place === path && texts.has(other))
+					// It is no other program that has changed the file of those.
+					Object.assign(texts.get(other)!, { now: { content, source }, wasSame: other === id });
+			if (id === undefined || isLast) onwritten?.();
+			await remember();
+			return { written: content };
+		}).catch((error) => {
+			console.error(error);
+			writing.delete(now);
+			return problemOf(basename(path), error);
+		});
+		// Another program can have written to it at the end, when nobody looked.
+		void look();
+		return outcome;
 	}
 
 	/** Write, and ask the person if there is something to ask. Nothing else waits for their answer. */
@@ -661,20 +735,21 @@ export function createDocuments(
 		id: string | undefined,
 		path: string,
 		text: string,
-		expected: string | undefined
-	): Promise<string | Problem | undefined> {
+		expected: string | undefined,
+		onwritten?: () => void
+	): Promise<{ written: string } | 'slow' | Problem | undefined> {
 		let agreed: string | undefined;
 		for (;;) {
-			const outcome = await write(id, path, text, expected, agreed);
+			const outcome = await write(id, path, text, expected, agreed, onwritten);
 			if (outcome === 'risk') {
 				if (!(await ask.mayRisk(basename(path)))) return undefined;
 				risked.add(path);
-			} else if ('found' in outcome) {
+			} else if (typeof outcome === 'object' && 'found' in outcome) {
 				const isOwn = id !== undefined && documents.get(id)?.path === path;
 				const isKnown = isOwn && texts.get(id)?.wasSame === true;
 				if (!(await ask.mayReplace(basename(path), isKnown))) return undefined;
 				agreed = outcome.found;
-			} else return 'written' in outcome ? outcome.written : outcome;
+			} else return outcome;
 		}
 	}
 
@@ -720,7 +795,7 @@ export function createDocuments(
 		/** Ends when nothing is being read or written. It waits for no dialog. */
 		async settle() {
 			await inTurn(async () => {});
-			while (writing.size > 0) await Promise.all([...writing.values()].map(({ end }) => end));
+			while (writing.size > 0) await Promise.all([...writing].map(({ end }) => end));
 			await inTurn(async () => {});
 		},
 
@@ -881,6 +956,7 @@ export function createDocuments(
 			const text = open === undefined ? undefined : texts.get(open);
 			if (notice.kind === 'damaged') damaged = 0;
 			else if (notice.kind === 'forgotten') hasForgotten = false;
+			else if (notice.kind === 'failed' && text) text.failure = undefined;
 			else text?.closed.add(nameOfNotice(notice, text.now));
 			say();
 		},
@@ -910,17 +986,20 @@ export function createDocuments(
 		},
 
 		/** What is at a path that the person has dropped on the window. */
-		openAt: (path: string) => openAfterSaving(path, false),
+		openAt: (path: string, isWanted?: () => boolean) => openAfterSaving(path, false, isWanted),
 
 		/** What is in the file of a document now, whatever the author has made of it. */
 		openFileOf: (id: string) => openAfterSaving(documents.get(id)?.path, true),
 
-		/** Save a document as it is now, with `source` if the page has a newer text for it. */
+		/**
+		 * If `isSlow`, it is not done yet, and goes on.
+		 * Save a document as it is now, with `source` if the page has a newer text for it.
+		 */
 		save(
 			id: string,
 			source: string | undefined,
 			isElsewhere: boolean
-		): Promise<{ name: string } | Problem | undefined> {
+		): Promise<{ name: string; isSlow?: boolean } | Problem | undefined> {
 			// The author can go on typing while this waits for something.
 			const text = texts.get(id) ?? begun(id, source ?? '');
 			if (source !== undefined && source !== text.text)
@@ -935,23 +1014,24 @@ export function createDocuments(
 				if (path === undefined) return undefined;
 				const now = writtenAs({ text: saved, form: text.form });
 				const expected = path === known?.path ? known.content : written.get(path);
-				const content = await writeOrAsk(id, path, now, expected);
-				if (typeof content !== 'string') {
+				text.failure = undefined;
+				const outcome = await writeOrAsk(id, path, now, expected, () => {
+					const { crlf, details } = readText(now);
+					if (isTrusted(documents.get(id)?.origin)) put(trusted, digest(now), true);
+					// It can have been deleted from the list, and then opened again as a new one.
+					if (texts.get(id) !== text) return;
+					text.form = { crlf, details };
+					text.failure = text.shownFrom = text.other = undefined;
+					text.closed.clear();
+					keep(id, text);
+					watchOpen();
+				});
+				if (outcome === undefined || (outcome !== 'slow' && 'problem' in outcome)) {
 					await look();
-					return content;
+					return outcome;
 				}
-				const { crlf, details } = readText(now);
-				if (isTrusted(documents.get(id)?.origin)) put(trusted, content, true);
-				text.form = { crlf, details };
-				text.now = { content, source: saved };
-				text.wasSame = true;
-				text.shownFrom = text.other = undefined;
-				text.closed.clear();
-				keep(id, text);
-				await inTurn(remember);
-				watchOpen();
-				say();
-				return { name: basename(path) };
+				await inTurn(async () => say());
+				return { name: basename(path), ...(outcome === 'slow' && { isSlow: true }) };
 			});
 		},
 
@@ -959,9 +1039,8 @@ export function createDocuments(
 			requested(async (): Promise<{ name: string } | Problem | undefined> => {
 				const path = await ask.whereToSave(basename(name));
 				if (path === undefined) return undefined;
-				const now = await writeOrAsk(undefined, path, text, written.get(path));
-				if (typeof now !== 'string') return now;
-				await inTurn(remember);
+				const outcome = await writeOrAsk(undefined, path, text, written.get(path));
+				if (outcome === undefined || (outcome !== 'slow' && 'problem' in outcome)) return outcome;
 				return { name: basename(path) };
 			})
 	};

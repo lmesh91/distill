@@ -97,7 +97,9 @@ class World {
 				this.onwrite(path, text);
 				this.files.set(path, text);
 				this.byOthers.delete(path);
-				await step();
+				// The new text can be there for a while before anybody says that it is written.
+				const isSlow = path.startsWith('/files/') && this.random() < 0.3;
+				for (let i = isSlow ? 60 : 1; i > 0; i--) await step();
 			},
 			stamp: async (path) => this.files.get(path) ?? '',
 			move: async (from, to) => {
