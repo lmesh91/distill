@@ -1372,6 +1372,9 @@ private def elabDistillTheoremLike
     checkNames stx[3] info.type
     checkSymbols stx[3] info.type
     noteOneKindOfSets stx[3] info.type
+    -- Whatever went wrong: a statement that is not all understood is never shown as one that is.
+    if info.type.hasSorry && !stx.hasMissing && !(← get).messages.hasErrors then
+      logErrorAt (stx[3].getArgs.back?.getD stx[3]) "this sentence could not be understood. Say it in other words, or in several sentences"
     runTermElabM fun _ => askForNumbers stx[3] binders concl info.type
   if (← getEnv).contains fullName then liftCoreM (registerName fullName title (some kind))
 

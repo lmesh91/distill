@@ -84,7 +84,7 @@ private def afterNames : Std.HashSet String := .ofList [
 
 /-- Words that start a proposition, and so are not the name of a function in `every x`. -/
 private def openingWords : Std.HashSet String := .ofList [
-  "there", "every", "each", "no", "neither", "either", "both", "some", "all", "any", "it", "not"]
+  "there", "every", "each", "no", "neither", "either", "both", "some", "all", "any", "it", "not", "at", "exactly"]
 
 private def quantifiers : Std.HashSet String := .ofList ["every", "all", "any", "each"]
 
@@ -345,7 +345,8 @@ private def problem (p : String.Pos.Raw) (message : String) : ReadM Unit :=
 
 /-- Whether these words have one of `ws` in them. -/
 def hasWord (words : Syntax) (ws : List String) : Bool :=
-  (words.find? fun | .atom _ a => ws.contains a | _ => false).isSome
+  -- At the beginning of a sentence, a word has a capital letter.
+  (words.find? fun | .atom _ a => ws.contains a || ws.contains a.decapitalize | _ => false).isSome
 
 /-! ### Formulas -/
 
@@ -580,8 +581,30 @@ private def howMany (parts : Array Syntax) (atLeastOne atMostOne : Bool) : Synta
     for i in [0:claims.size] do
       for j in [i + 1:claims.size] do
         all := all.push (mkNode dpNot #[noWords, mkNode dpAnd #[claims[i]!, noWords, claims[j]!]])
-  if all.size == 1 then return all[0]!
+  if let #[one] := all then return one
   return mkNode dpAnd ((all.flatMap fun claim => #[claim, noWords]).pop)
+
+/-- "P or Q, but not both", for each reading of "P or Q" -/
+private partial def butNotBoth (readings : Array Reading) : ReadM (Array Reading) := do
+  let mut found := #[]
+  for r in readings do
+    let some parts := twoOf? r.stx | continue
+    let start := ((← sign? r.stop ",").map (·.stop)).getD r.stop
+    let some words ← oneOf? start [["but", "not", "both", "of", "them"], ["but", "not", "both"], ["and", "not", "both"]] | continue
+    found := found.push { r with stx := mkNode dpSame #[noWords, howMany parts true true, words.stx], stop := words.stop }
+  return found
+where
+  /-- `[P, "or", Q]` in "P or Q", "either P or Q" and "m or n is even" -/
+  twoOf? (stx : Syntax) : Option (Array Syntax) :=
+    if stx.isOfKind dpSame && hasWord stx[0] ["either"] then twoOf? stx[1]
+    else if stx.isOfKind dpOr && stx.getNumArgs == 3 then some stx.getArgs
+    else if stx.isOfKind dpSays && stx[0].getNumArgs == 3 && hasWord stx[0][1] ["or"] then
+      some #[stx.setArg 0 (mkNullNode #[stx[0][0]]), stx[0][1], stx.setArg 0 (mkNullNode #[stx[0][2]])]
+    else if stx.isOfKind dpSays && stx[0].getNumArgs == 1 && stx[1].isOfKind dvAdjectives && !hasWord stx[1][0] ["not"] &&
+        !hasWord stx[1][0] ["neither"] && stx[1][1].getNumArgs == 3 && hasWord stx[1][1][1] ["or"] then
+      let says (a : Syntax) := stx.setArg 1 (stx[1].setArg 1 (mkNullNode #[a]))
+      some #[says stx[1][1][0], stx[1][1][1], says stx[1][1][2]]
+    else none
 
 mutual
 
@@ -1177,7 +1200,8 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
           (holds, fun f => (mkNode dpTerm #[f, noWords]).raw, holds.stx)
         let says : Array (Reading × (Syntax → Syntax) × Syntax) := (← predicate fs.stop (isPlural := false)).map fun v =>
           (v, fun f => (mkNode dpSays #[mkNullNode #[f], v.stx]).raw, noWords)
-        for (last, claim, after) in holds ++ says do
+        -- "is true" is not a word for an object.
+        for (last, claim, after) in if holds.isEmpty then says else holds do
           let parts := fs.stx.getArgs.mapIdx fun i s => if i % 2 == 0 then claim s else s
           let claims := howMany parts (hasWord first.stx ["least", "exactly"]) (hasWord first.stx ["most", "exactly"])
           found := found.push { last with stx := mkNode dpSame #[first.stx, claims, after], cost := fs.cost + last.cost }
@@ -1476,27 +1500,10 @@ private partial def list (p : String.Pos.Raw) : ReadM (Array Reading) := do
   let isAll := (← read).start? == some p && !(← read).areFacts
   let longer ← go isAll none (chains.map fun r => (#[r.stx], r)) #[]
   let result := trim (longer ++ chains)
-  let mut exclusive := #[]
-  for r in result do
-    let some parts := twoOf? r.stx | continue
-    let start := ((← sign? r.stop ",").map (·.stop)).getD r.stop
-    let some words ← oneOf? start [["but", "not", "both"], ["and", "not", "both"], ["but", "not", "both", "of", "them"]] | continue
-    exclusive := exclusive.push { r with stx := mkNode dpSame #[noWords, howMany parts true true, words.stx], stop := words.stop }
-  let result := result ++ exclusive
+  let result := result ++ (← butNotBoth result)
   modify fun m => { m with lists := m.lists.insert key result }
   return result
 where
-  /-- `[P, "or", Q]` in "P or Q", "either P or Q" and "m or n is even" -/
-  twoOf? (stx : Syntax) : Option (Array Syntax) :=
-    if stx.isOfKind dpSame && hasWord stx[0] ["either"] then twoOf? stx[1]
-    else if stx.isOfKind dpOr && stx.getNumArgs == 3 then some stx.getArgs
-    else if stx.isOfKind dpSays && stx[0].getNumArgs == 3 && hasWord stx[0][1] ["or"] then
-      some #[stx.setArg 0 (mkNullNode #[stx[0][0]]), stx[0][1], stx.setArg 0 (mkNullNode #[stx[0][2]])]
-    else if stx.isOfKind dpSays && stx[0].getNumArgs == 1 && stx[1].isOfKind dvAdjectives && !hasWord stx[1][0] ["not"] &&
-        !hasWord stx[1][0] ["neither"] && stx[1][1].getNumArgs == 3 && hasWord stx[1][1][1] ["or"] then
-      let says (a : Syntax) := stx.setArg 1 (stx[1].setArg 1 (mkNullNode #[a]))
-      some #[says stx[1][1][0], stx[1][1][1], says stx[1][1][2]]
-    else none
   go (isAll : Bool) (kind? : Option SyntaxNodeKind) (lists : Array (Array Syntax × Reading)) (done : Array Reading) :
       ReadM (Array Reading) := do
     if lists.isEmpty then return done
@@ -1724,7 +1731,7 @@ private partial def proposition (p : String.Pos.Raw) : ReadM (Array Reading) := 
   let opened ← prefixed p
   let claims ← several (← related p)
   let trailing ← flat <$> claims.mapM forObjects
-  let result := trim (opened ++ trailing ++ claims)
+  let result := trim (opened ++ trailing ++ (← butNotBoth trailing) ++ claims)
   modify fun m => { m with propositions := m.propositions.insert key result }
   return result
 where
@@ -1735,10 +1742,20 @@ where
     flat <$> (← described quantifier.stop (named := true)).mapM fun d => do
       let one := about a for_ quantifier d
       -- "P for some x, and Q for some y" is two claims.
-      let some comma ← sign? d.stop "," | return #[one]
-      let some and_ ← words? comma.stop ["and"] | return #[one]
+      -- "P for some x and Q for some y" is, too. "P for all x and Q" can be about all x, so that needs the comma.
+      let comma? ← sign? d.stop ","
+      if comma?.isNone && !hasWord quantifier.stx ["some"] then return #[one]
+      let some and_ ← oneOf? (comma?.elim d.stop (·.stop)) [["and"], ["or"]] | do
+        -- "n = 3 * k for some k, n = 3 * k + 1 for some k, or n = 3 * k + 2 for some k", if this is all that is said
+        let some comma := comma? | return #[one]
+        unless (← read).start? == some p && !(← read).areFacts && hasWord quantifier.stx ["some"] do return #[one]
+        let more := (← proposition comma.stop).filter fun r =>
+          (r.stx.isOfKind dpOr || r.stx.isOfKind dpAnd) && !mentions (namesOf d.stx) r.stx
+        return more.map (fun (r : Reading) => { r with
+          stx := mkList r.stx.getKind #[one.stx, mkNullNode #[comma.stx], r.stx], cost := one.cost + r.cost + 1 }) |>.push one
+      let kind := if hasWord and_.stx ["or"] then dpOr else dpAnd
       if stepWords.contains (← wordAt and_.stop) then return #[one]
-      let separator := joined #[comma.stx, and_.stx]
+      let separator := joined (comma?.toArray.map (·.stx) ++ #[and_.stx])
       -- "for some x, and y > x" and "for some x, and y > 3" can also be about two objects.
       let isObject (stx : Syntax) :=
         let first := if stx.isOfKind dpAnd then stx[0] else stx
@@ -1747,13 +1764,18 @@ where
       -- "n = 2 * k for some k, and n * n = 4 * k * k" says both of the same `k`.
       let startsWithName (stx : Syntax) := (if stx.isOfKind dpAnd then stx[0] else stx)[0][0].isIdent
       let after ← proposition and_.stop
+      -- "P for some x and Q or R"
+      let isOther (r : Reading) := comma?.isNone && r.stx.isOfKind (if kind == dpOr then dpAnd else dpOr)
+      if let some r := (more ++ after).find? isOther then
+        problem r.stop "'and' and 'or' together can be read in two ways. Add a comma or parentheses, as in 'P and Q, or R'"
+      let (more, after) := (more.filter (!isOther ·), after.filter (!isOther ·))
       let same := if !hasWord quantifier.stx ["some"] then #[] else after.filter fun r =>
         mentions (namesOf d.stx) r.stx && !(isObject r.stx && startsWithName r.stx)
       let ofSame := same.map fun r =>
-        let both : Reading := { a with stx := mkList dpAnd #[a.stx, separator, r.stx], cost := a.cost + r.cost + 1 }
+        let both : Reading := { a with stx := mkList kind #[a.stx, separator, r.stx], cost := a.cost + r.cost + 1 }
         about both for_ quantifier { d with stop := r.stop }
       return more.map (fun (r : Reading) => { r with
-        stx := mkList dpAnd #[one.stx, separator, r.stx], cost := one.cost + r.cost + 1 }) ++ ofSame |>.push one
+        stx := mkList kind #[one.stx, separator, r.stx], cost := one.cost + r.cost + 1 }) ++ ofSame |>.push one
   about (a for_ quantifier d : Reading) : Reading :=
       let make (stx : Syntax) :=
         mkNode dpFor #[stx, joined #[for_.stx, quantifier.stx], mkNullNode #[d.stx]]

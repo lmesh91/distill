@@ -68,6 +68,10 @@ def closesDirectly (g : MVarId) (close : MVarId → TacticM Bool) : TacticM Bool
   let facts ← g.withContext do
     (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => return !d.isImplementationDetail && (← isProp d.type)
   let facts := facts.map (·.fvarId)
+  -- The last equations, also if the proof has used something else: with "n is even and odd" before it, "n = 2 * a" is not needed.
+  let equations := (← g.withContext do facts.filterMapM fun f => do
+    let type ← instantiateMVars (← f.getType)
+    return if type.consumeMData.isEq then some type else none).reverse.extract 0 4
   -- "a - b = 2 * x + 1" can be put into the claim, and then no fact is needed any more.
   let mut rules : SimpTheorems := {}
   for fact in facts do
@@ -93,7 +97,7 @@ def closesDirectly (g : MVarId) (close : MVarId → TacticM Bool) : TacticM Bool
     start.restore
   let known ← g.withContext do (facts.extract 0 4).mapM fun f => do instantiateMVars (← f.getType)
   let isSum ← g.withContext do
-    (conjuncts (← instantiateMVars (← g.getType))).allM (isSumOf · known close)
+    (conjuncts (← instantiateMVars (← g.getType))).allM (isSumOf · (known ++ equations.filter (!known.contains ·)) close)
   if isSum then done.restore
   return isSum
 

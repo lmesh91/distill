@@ -1373,7 +1373,9 @@ injective", the `f` is in a list with something that is no logic, so that alone 
 partial def claimedLetters (p : Syntax) (isListed := false) : Array Name :=
   if p.isOfKind choiceKind then
     -- One of the readings can be wrong about that.
-    let readings := p.getArgs.map (claimedLetters · isListed)
+    -- A reading with a word that nobody knows says nothing about that: "P and Q are true" is about no objects that are "true".
+    let known := p.getArgs.filter fun r => (r.find? (·.isOfKind dcUnknown)).isNone
+    let readings := (if known.isEmpty then p.getArgs else known).map (claimedLetters · isListed)
     (readings[0]?.getD #[]).filter fun x => readings.all (·.contains x)
   else if p.isOfKind dpNeither && !isLogic p then #[p[1], p[3]].flatMap (claimedLetters · true)
   else if p.isOfKind dpTerm then
