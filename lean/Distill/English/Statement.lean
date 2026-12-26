@@ -700,7 +700,7 @@ private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
     else if let some x := first? (withoutKind.filter known.contains) then
       logErrorAt x m!"'{x.getId}' stands for something already. Give what is meant here another name"
     else if let some x := first? withoutKind then logErrorAt x m!"nothing says what kind of object '{x.getId}' is. Say it, as in '{x.getId} ∈ ℤ'"
-    else logErrorAt claim "it is not clear what kind of objects this is about. Introduce them, as in \"Let n be an integer.\""
+    else logErrorAt claim "this does not fit together, or it is not clear what kind of objects it is about. Introduce them, as in \"Let n be an integer.\""
   `((sorry : Prop))
 where
   /-- What makes sense line by line can still be no theorem, if nothing says what kind of object `R` is. Lean puts a variable for that if it can,

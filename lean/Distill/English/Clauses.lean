@@ -180,6 +180,9 @@ def elabProve : ClauseElab := onMove fun c move _ => do
     if !matched then
       matched ← goToPartWhere fun g => g.withContext do withReducible (isDefEq (← g.getType) pTy)
     if !matched then matched ← isSomethingOfThis pTy
+    -- "R is symmetric" is a law of "R is an equivalence relation", which Lean writes out.
+    if !matched then
+      matched ← goToPartWhere fun g => g.withContext do isDefEq (← g.getType) pTy
     if !matched then
       let pStr ← goals[0]!.withContext (ppExprOneLine pTy)
       if goals.length == 1 then

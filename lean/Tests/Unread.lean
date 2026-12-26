@@ -69,10 +69,10 @@ def cases : List (String × String) := [
   ("  If f x = f y, then x = y.", "does not say what kind of objects these are"),
   ("  If for all x and y, x = y, then z = w.", "does not say what kind of objects these are"),
   ("  Let A be a subset of a finite set X. Then A ⊆ X.", "'subset of a finite set' is not a kind of object"),
-  ("  Let A be a subset of a set A. Then A ⊆ A.", "not clear what kind of objects"),
+  ("  Let A be a subset of a set A. Then A ⊆ A.", "it is not clear what kind of objects it is about"),
   ("  A ⊆ B if A is a subset of a set B.", "nothing says what kind of object 'A' is"),
-  ("  Let f : A → B be a function. If f : B → A is injective, then f = f.", "not clear what kind of objects"),
-  ("  If there is a set A such that f : A → A is injective, then f = f.", "not clear what kind of objects"),
+  ("  Let f : A → B be a function. If f : B → A is injective, then f = f.", "it is not clear what kind of objects it is about"),
+  ("  If there is a set A such that f : A → A is injective, then f = f.", "it is not clear what kind of objects it is about"),
   ("  Let n be an integer. Then n = f(n).", "nothing above says what 'f' is")]
 
 run_cmd

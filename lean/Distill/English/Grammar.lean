@@ -916,6 +916,8 @@ where
   withNames (parts : Array Syntax) (start : Reading) (canOmit : Bool) : ReadM (Array Reading) := do
     let mut found := #[]
     for r in ← names start.stop do
+      -- "Every prime number" is about no prime that is called "number".
+      let start := { start with cost := start.cost + if (listItems r.stx).all looksLikeVariable then 0 else 1 }
       found := found ++ (← afterNames parts r.stx noWords { r with cost := start.cost })
       if let some type ← typeAfter r then
         found := found ++ (← afterNames parts r.stx type.stx { type with cost := start.cost + type.cost })

@@ -1038,7 +1038,15 @@ partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term :=
 partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := withRef p do
   let args := p.getArgs
   let sub (i : Nat) (general := general) : TermElabM Term := propToTerm p[i] general
+  -- "f, g : A → B and h : B → C" is no list of three claims. A letter alone is one only if somebody has said so, or if all of them are such letters.
+  let checkItems (p : Syntax) : TermElabM Unit := do
+    let letter? (item : Syntax) : Option Syntax := if item.isOfKind dpTerm && item[0].isIdent then some item[0] else none
+    if (listItems p).all (letter? · |>.isSome) then return
+    for item in listItems p do if let some x := letter? item then
+      if !(← getLCtx).usesUserName x.getId && (← resolveGlobalName x.getId).isEmpty then
+        throwErrorAt x "nothing above says what '{x.getId}' is"
   let implication (a b : Nat) : TermElabM Term := do
+    if p[a].isOfKind dpAnd || p[a].isOfKind dpOr then checkItems p[a]
     -- "If f : A → B is injective and g : B → C is injective, then …": each part can say what kind of object something is, for all that comes
     -- after it, so this is "if …, then if …, then …".
     if (saysWhatKind? p[a]).isSome then
@@ -1077,6 +1085,7 @@ partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := wit
     return term (mkNode ``previousTerm #[mkNullNode #[mkAtomFrom p[0] (toString (count.getD 1))]])
   | ``dpSame => propToTerm p[1] general
   | ``dpAnd | ``dpOr =>
+    checkItems p
     let items ← (listItems p).mapM fun item =>
       -- "x ∈ A and B": say that `B` is not a statement.
       if item.isOfKind dpTerm then meaning item[0] (hasWords := true) else propToTerm item general

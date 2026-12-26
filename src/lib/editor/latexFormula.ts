@@ -248,7 +248,7 @@ interface Piece {
 	/** `a/b` or `√a`, which can need parentheses */
 	made?: 'fraction' | 'root';
 	/** It ends with an index or an exponent without parentheses. */
-	hasIndex?: boolean;
+	end?: '_' | '^';
 }
 
 /** One letter with its index, or one number, needs no parentheses. */
@@ -331,7 +331,8 @@ function pieceOf(command: string, reader: Reader): Piece | undefined {
 		case 'operatorname': {
 			const inner = reader.argument()?.trim() ?? '';
 			if (!/^[A-Za-z]+$/.test(inner)) return undefined;
-			return { text: inner, kind: inner.length > 1 ? 'name' : 'factor' };
+			// "R" in upright letters is another one than R.
+			return inner.length > 1 ? { text: inner, kind: 'name' } : undefined;
 		}
 		case 'mathcal':
 		case 'mathscr':
@@ -380,7 +381,7 @@ function piecesOf(source: string): Piece[] {
 			const inner = formula(raw).trim();
 			const piece = base();
 			const isPlain = /^[\p{L}\p{N}]$|^\d+$/u.test(inner);
-			piece.hasIndex = isPlain;
+			piece.end = isPlain ? c : undefined;
 			if (c === '^' && /^['′]+$/.test(inner)) piece.text += inner;
 			else if (c === '^' && /^[-−]1$/.test(inner)) piece.text += '⁻¹';
 			else if (isPlain) piece.text += c + inner;
@@ -452,12 +453,14 @@ export function formula(source: string): string {
 	const isAlone = (before: number, after: number) => {
 		const isSum = isAny(before, 'sum') && isAny(neighbor(before, -1), 'factor', 'close');
 		return (
-			(pieces[before] === undefined || isSum || isAny(before, 'relation', 'open', 'space')) &&
+			(pieces[before] === undefined ||
+				isSum ||
+				(isAny(before, 'relation', 'open', 'space') && pieces[before].text !== '|')) &&
 			(pieces[after] === undefined || isAny(after, 'relation', 'sum', 'close', 'space'))
 		);
 	};
 	return pieces
-		.map(({ text, kind, made, hasIndex }, i) => {
+		.map(({ text, kind, made, end }, i) => {
 			const [before, after] = [neighbor(i, -1), neighbor(i, 1)];
 			if (kind === 'space') {
 				if (text === ' ' || !pieces[before] || !pieces[after]) return ' ';
@@ -469,14 +472,10 @@ export function formula(source: string): string {
 			if (made === 'fraction' && !isAlone(before, after)) return `(${text})`;
 			if (made === 'root' && isAny(after, 'factor', 'name', 'open', 'tight', 'unknown'))
 				return `(${text})`;
-			// `a^{2}b` is not `a^2b`, which could be `a^(2b)`.
-			if (
-				hasIndex &&
-				kind === 'factor' &&
-				isAny(after, 'factor') &&
-				startsWithLetter(pieces[after].text)
-			)
-				return `${text} * `;
+			// `a^{2}b` is not `a^2b`, which could be `a^(2b)`. `a_{12}b` is `a_12b`, but `a_1 2` is no `a_12`. With a space, it is up to the author.
+			const next = pieces[i + 1]?.text;
+			if (end && kind === 'factor' && isAny(i + 1, 'factor') && startsWithLetter(next))
+				return end === '^' || /^\d/.test(next) ? `${text} * ` : text;
 			// Words do not grow together with what is next to them, and `∑_{i=1}^{n}i` neither.
 			const isWord = isAny(i, 'name', 'unknown') || isAny(i + 1, 'name');
 			return isWord && endsWithLetter(text) && startsWithLetter(pieces[i + 1]?.text)

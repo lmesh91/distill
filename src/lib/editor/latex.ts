@@ -22,9 +22,10 @@ const LISTS = new Set(['itemize', 'enumerate', 'description']);
 
 /** Whether text is LaTeX, and not Lean, where `$x` and `\` mean something else. */
 export function isLatex(text: string): boolean {
+	// A line of Lean, and not one that begins with "open sets" or "lemma 3:"
 	const isLean =
 		/`\(/.test(text) ||
-		/^\s*(import|open|namespace|theorem|lemma|instance|structure|def|abbrev|macro|syntax|elab|notation|example|#\w+|distill|[|`])(?!\w)/m.test(
+		/^\s*((import|open|namespace) [A-Z]|(theorem|lemma|def|abbrev|structure|instance)( [\p{L}_][^\s:]*)? *([({[].*)?(:|where\b)|example\s*[({[:]|(macro|syntax|elab|notation)\b.*=>|#\w+|distill (theorem|lemma|def|example)\b|[|`])/mu.test(
 			text
 		);
 	if (/\\begin\{\w+\*?\}/.test(text)) return !(isLean && text.includes(':='));

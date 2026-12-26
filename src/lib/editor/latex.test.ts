@@ -19,7 +19,9 @@ test('formulas', () => {
 		[tex`$\text{for all } x$`, 'for all x'],
 		// Factors and fractions stay apart.
 		[tex`$x^{2}y$`, 'x^2 * y'],
-		[tex`$a_{12}b$`, 'a_12 * b'],
+		[tex`$a_{12}b$, $x_1 R x_2$, $x^2 R y^2$`, 'a_12b, x_1 R x_2, x^2 R y^2'],
+		[tex`$|x|\frac{a}{b}$, $\mathrm{R}$`, tex`|x|(a/b), \mathrm{R}`],
+		[tex`$\sqrt{2}(x+1)$, $\mathrm{a b}$`, tex`(√2)(x+1), \mathrm{a b}`],
 		[tex`$2\frac{1}{2}$`, '2(1/2)'],
 		[tex`$\frac{1}{2}x$`, '(1/2)x'],
 		[tex`$\frac{a+b}{2c}$`, '(a+b)/(2c)'],
@@ -125,6 +127,18 @@ test('what is no LaTeX is pasted as it is', () => {
 		assert.equal(isLatex(text), false, text);
 		assert.equal(pastedText(text, '  '), text);
 	}
+});
+
+test('words that Lean has, too, begin a line of LaTeX', () => {
+	for (const text of [
+		'open sets $U$',
+		'structure of $G$',
+		'example of $x$:',
+		'instance $x$',
+		'lemma 3: $x$',
+		'Lemma 3 $x$'
+	])
+		assert.ok(isLatex(text), text);
 });
 
 test('what is pasted goes on with the indentation of its line', () => {

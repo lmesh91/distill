@@ -134,15 +134,15 @@ def saysNothingOf [Monad m] [MonadFileMap m] (name : Name) (place : Syntax) (can
 
 /-- What Lean says when it does not know what kind of object something is. An author knows none of these words. -/
 def isAboutUnknownKind (message : String) : Bool :=
-  ["?m", "metavariable", "autoImplicit", "don't know how to synthesize", "AppBuilder", "Function expected at", "type expected, got"].any
+  ["?m", "metavariable", "autoImplicit", "don't know how to synthesize", "AppBuilder", "Function expected at", "type expected, got", "free variable"].any
     fun s => (message.splitOn s).length > 1
 
 private def saidToAuthor [Monad m] [MonadFileMap m] [MonadLiftT BaseIO m] (message : MessageData) (place : Syntax) : m MessageData := do
   let text ← (message.toString : BaseIO String)
   if let some x := (text.dropPrefix? "Unknown identifier `").bind (·.dropSuffix? "`") then return ← saysNothingOf x.toName place
   if isAboutUnknownKind text then
-    return "it is not clear what kind of objects this is about. Introduce them in a sentence before, such as \"Let n be an integer.\" or \"Let X be a set.\""
-  if (text.splitOn "failed to synthesize instance").length > 1 then
+    return "this does not fit together, or it is not clear what kind of objects it is about. Introduce them in a sentence before, such as \"Let n be an integer.\" or \"Let X be a set.\""
+  if ["failed to synthesize", "ype mismatch"].any fun s => (text.splitOn s).length > 1 then
     return "this cannot be said about these objects, or nothing above says what kind of objects they are"
   return message
 
