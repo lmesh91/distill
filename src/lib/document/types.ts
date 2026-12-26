@@ -184,6 +184,8 @@ export type DocBlock = PreludeBlock | ProseBlock | DeclBlock | RemarkBlock;
 export interface BlockDocument {
 	blocks: DocBlock[];
 	structuredFromLean: boolean;
+	/** What Lean says that a command can start with here, also commands that the author has made. */
+	commandWords?: readonly string[];
 	/** Which of the documents that were opened this is, since undo goes from one to another. */
 	openId?: string;
 }
@@ -443,6 +445,7 @@ export function cloneBlock(b: DocBlock): DocBlock {
 export const cloneBlockDocument = (doc: BlockDocument): BlockDocument => ({
 	structuredFromLean: doc.structuredFromLean,
 	blocks: doc.blocks.map(cloneBlock),
+	...(doc.commandWords && { commandWords: doc.commandWords }),
 	...(doc.openId !== undefined && { openId: doc.openId })
 });
 

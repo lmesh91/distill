@@ -29,15 +29,16 @@ import {
 import {
 	computeBlockLineSpans,
 	headerKeywords,
-	editProse,
 	linesOfBlock,
 	parseTopLevelBlocks,
 	placesInSource,
 	serializeBlocks,
 	sourceLines,
-	serializeProseBlock
+	joinNewWords,
+	sourceOfProse
 } from './serialize.ts';
 import { sanitizeEnglishText } from './reconcile.ts';
+import { editComment, linesInsideBlocks } from './comments.ts';
 import { goesOnFrom, type Joined } from './pieces.ts';
 
 export const makeAuthoredStep = (
@@ -84,17 +85,13 @@ const linesToAuthoredSteps = (
 /** The blocks that a document without an answer from Lean is shown as. */
 function unstructuredBlocks(doc: BlockDocument): DocBlock[] {
 	const rawLines = doc.blocks.flatMap((b) =>
-		b.kind === 'prelude'
-			? b.rawLines
-			: b.kind === 'prose'
-				? (b.rawLeanLines ?? serializeProseBlock(b.lines))
-				: []
+		b.kind === 'prelude' ? b.rawLines : b.kind === 'prose' ? sourceOfProse(b) : []
 	);
 	const typedIn = doc.blocks.flatMap((b) =>
 		b.kind === 'prelude'
 			? b.rawLines.map((_, i) => b.typedIn?.[i])
 			: b.kind === 'prose'
-				? (b.rawLeanLines ?? serializeProseBlock(b.lines)).map(() => undefined)
+				? sourceOfProse(b).map(() => undefined)
 				: []
 	);
 	return parseTopLevelBlocks(rawLines, false, typedIn);
@@ -166,7 +163,7 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 		for (let bi = 0; bi < parsed.length; bi++) {
 			const b = parsed[bi];
 			if (b.kind === 'prose') {
-				const lean = b.rawLeanLines ?? serializeProseBlock(b.lines);
+				const lean = sourceOfProse(b);
 				pushOwned(view === 'lean' ? lean : b.lines, 'prose', b.id, bi, cursor);
 				cursor += lean.length;
 			} else if (b.kind === 'prelude') {
@@ -202,7 +199,7 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 					owners[owners.length - b.rawLines.length + i].typedIn = lang;
 				});
 		} else if (b.kind === 'prose') {
-			const out = view === 'lean' ? (b.rawLeanLines ?? serializeProseBlock(b.lines)) : b.lines;
+			const out = view === 'lean' ? sourceOfProse(b) : b.lines;
 			pushOwned(out, 'prose', b.id, bi, bSpan.start, {
 				maxLine: Math.max(bSpan.start, bSpan.end - 1),
 				isRaw: view === 'lean',
@@ -665,6 +662,7 @@ function applyOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 		case 'replace_unstructured':
 			return {
 				structuredFromLean: false,
+				...(doc.commandWords && { commandWords: doc.commandWords }),
 				blocks: [
 					{
 						id: makeBlockId('pre'),
@@ -684,7 +682,7 @@ function applyOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 		case 'replace_block_range': {
 			const blocks = [...doc.blocks];
 			blocks.splice(op.startIdx, op.deleteCount, ...op.blocks.map(cloneBlock));
-			return { ...doc, blocks };
+			return { ...doc, blocks: joinNewWords(blocks) };
 		}
 		case 'replace_prose':
 			return mapBlock(op.blockId, (b) =>
@@ -692,7 +690,7 @@ function applyOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 					? {
 							...b,
 							lines: [...op.lines],
-							rawLeanLines: b.rawLeanLines && editProse(b.rawLeanLines, op.lines)
+							rawLeanLines: b.rawLeanLines && editComment(b.rawLeanLines, op.lines)
 						}
 					: b
 			);
@@ -896,7 +894,7 @@ function rawLinesForUnit(doc: BlockDocument, u: AtomicViewUnit): TypedLines {
 	}
 	if (b.kind === 'remark') return inOneView(b.rawLines);
 	if (b.kind === 'prose') {
-		const raw = b.rawLeanLines ?? serializeProseBlock(b.lines);
+		const raw = sourceOfProse(b);
 		return inOneView(u.line === undefined ? raw : [raw[u.line]]);
 	}
 	if (u.kind === 'header')
@@ -1087,7 +1085,11 @@ function reconstructRangePreservingUntouched(
 		lines: edited,
 		typedIn: before.map((o) => (o?.kind === 'prelude' ? o.typedIn : prevProj.view)),
 		// Prose does not show the signs around it, so without them it has to become prose again.
-		isNew: before.map((o) => o === undefined || o.kind === 'prose')
+		// `def` can become `definition`, which is a word.
+		isNew: before.map(
+			(o) =>
+				o === undefined || o.kind === 'prose' || (o.kind === 'prelude' && o.typedIn === 'english')
+		)
 	};
 	const headers = units
 		.filter((u) => u.kind === 'header' && u.start >= editStart && u.start < editEnd)
@@ -1356,8 +1358,9 @@ function opFor(
 	const isBetweenBlocks =
 		changedFrom === toLineExcl &&
 		above !== undefined &&
-		changedFrom < total &&
-		above.blockId !== prevProj.owners[changedFrom].blockId;
+		(changedFrom < total
+			? above.blockId !== prevProj.owners[changedFrom].blockId
+			: view === 'english' && above.kind === 'prose');
 	const fromLine = isBetweenBlocks && above.kind !== 'header' ? changedFrom - 1 : changedFrom;
 	const { bullet, blockId: sectionBlock, stepPath } = prevProj.owners[fromLine] ?? {};
 	if (fromLine === toLineExcl && bullet && sectionBlock && stepPath) {
@@ -1393,6 +1396,13 @@ function opFor(
 			first,
 			last
 		);
+	const newBlocks = (lines: string[]) =>
+		parseTopLevelBlocks(
+			lines,
+			view === 'english',
+			lines.map(() => view),
+			doc.commandWords
+		);
 	/**
 	 * What takes the place of a block of prose when some of its lines change in Document view. Its other
 	 * lines stay prose, also around a line that has become a command.
@@ -1406,22 +1416,52 @@ function opFor(
 			toLineExcl,
 			(o) => o.blockId === prevProj.owners[fromLine].blockId
 		);
-		const raw = prose.rawLeanLines ?? serializeProseBlock(prose.lines);
-		const withLines = (lines: string[]): DocBlock[] =>
+		const raw = sourceOfProse(prose);
+		const isBlank = (l: string) => l.trim() === '';
+		const inBlock = linesInsideBlocks(slice);
+		const blankLines = (lines: string[]): DocBlock[] =>
 			lines.length === 0
 				? []
-				: [{ ...prose, id: makeBlockId('prose'), lines, rawLeanLines: editProse(raw, lines) }];
+				: [
+						{
+							id: makeBlockId('pre'),
+							kind: 'prelude',
+							rawLines: lines,
+							typedIn: lines.map(() => view)
+						}
+					];
+		const blanksAtEnd = (lines: string[]) =>
+			lines.length - 1 - lines.findLastIndex((l) => !isBlank(l));
+		/**
+		 * The comment with these lines. New blank lines under its text are no part of it if something else follows, or if it is `-- …`,
+		 * so that what comes next can be anything. In `/-! … -/`, the text goes on.
+		 */
+		const withLines = (lines: string[]): DocBlock[] => {
+			if (lines.every(isBlank)) return blankLines(lines);
+			const goesOn = lines === slice && (inBlock[slice.length - 1] || !raw[0].startsWith('--'));
+			const added = Math.max(0, blanksAtEnd(lines) - blanksAtEnd(prose.lines));
+			const end = goesOn ? lines.length : lines.length - added;
+			const text = lines.slice(0, end);
+			return [
+				{
+					...prose,
+					id: makeBlockId('prose'),
+					lines: text,
+					rawLeanLines: prose.rawLeanLines && editComment(prose.rawLeanLines, text)
+				},
+				...blankLines(lines.slice(end))
+			];
+		};
 		const [from, to] = [fromLine - start, toLineExcl + deltaLines - start];
+		if (inBlock[from]) return withLines(slice);
 		const typed = slice.slice(from, to);
-		const asBlocks = parseTopLevelBlocks(
-			typed,
-			true,
-			typed.map(() => view)
+		const asBlocks = newBlocks(typed);
+		const isText = asBlocks.every((b) =>
+			b.kind === 'prelude'
+				? b.rawLines.every((l) => l === '' || leadingWhitespace(l) !== '')
+				: b.kind === 'prose' && !b.rawLeanLines
 		);
-		const isCommand = asBlocks.some(
-			(b) => b.kind === 'prelude' && b.rawLines.some((l) => l !== '' && leadingWhitespace(l) === '')
-		);
-		if (!isCommand) return withLines(slice);
+		if (isText) return withLines(slice);
 		return [...withLines(slice.slice(0, from)), ...asBlocks, ...withLines(slice.slice(to))];
 	};
 	const proseIdx = prevProj.owners[fromLine]?.blockIdx;
@@ -1441,9 +1481,9 @@ function opFor(
 		else {
 			const source = editedSource(parsed, 0, parsed.blocks.length - 1);
 			const isNewWords = view === 'english' && source.isNew;
-			blocks = parseTopLevelBlocks(source.lines, isNewWords, source.typedIn);
+			blocks = parseTopLevelBlocks(source.lines, isNewWords, source.typedIn, doc.commandWords);
 		}
-		const written = blocks.flatMap(linesOfBlock);
+		const written = joinNewWords(blocks).flatMap(linesOfBlock);
 		return {
 			op: 'replace_unstructured',
 			rawLines: written.map((l) => l.text),
@@ -1458,7 +1498,12 @@ function opFor(
 			op: 'replace_block_range' as const,
 			startIdx: first,
 			deleteCount: last - first + 1,
-			blocks: parseTopLevelBlocks(slice.lines, view === 'english' && slice.isNew, slice.typedIn)
+			blocks: parseTopLevelBlocks(
+				slice.lines,
+				view === 'english' && slice.isNew,
+				slice.typedIn,
+				doc.commandWords
+			)
 		};
 	};
 
@@ -1500,14 +1545,10 @@ function opFor(
 
 	if (fromLine >= prevProj.owners.length) {
 		return {
-			op: 'insert_block',
-			index: doc.blocks.length,
-			block: {
-				id: makeBlockId('pre'),
-				kind: 'prelude',
-				rawLines: newLines.slice(prevProj.lines.length),
-				typedIn: newLines.slice(prevProj.lines.length).map(() => view)
-			}
+			op: 'replace_block_range',
+			startIdx: doc.blocks.length,
+			deleteCount: 0,
+			blocks: newBlocks(newLines.slice(prevProj.lines.length))
 		};
 	}
 
@@ -1516,12 +1557,6 @@ function opFor(
 		if (range) return replaceRange(...range);
 	}
 
-	const newBlocks = (lines: string[]) =>
-		parseTopLevelBlocks(
-			lines,
-			view === 'english',
-			lines.map(() => view)
-		);
 	if (isBetweenBlocks && above.kind === 'header') {
 		return {
 			op: 'replace_block_range',

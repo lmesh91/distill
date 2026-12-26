@@ -42,6 +42,7 @@ import {
 	type EnglishLine
 } from '../document/serialize.ts';
 import { changeKeepsLines } from '../levels/lockedLines.ts';
+import { commentsInLean, richComments } from './comments.ts';
 import { placeholdersIn } from './templates.ts';
 import { segmentsFromParts } from '../richText/parse.ts';
 import { renderSegments } from '../richText/render.ts';
@@ -71,7 +72,7 @@ export interface StepMeta {
 
 export type LineRole =
 	| { kind: 'preamble' }
-	| { kind: 'prose' }
+	| { kind: 'prose'; blockId: string }
 	| { kind: 'remark' }
 	| {
 			kind: 'callout_header';
@@ -613,57 +614,6 @@ function addHangingLine(
 		builder.add(line.from, line.from + indent, Decoration.mark({ class: 'cm-distill-indent' }));
 }
 
-function renderProseLineDecorations(
-	builder: RangeSetBuilder<Decoration>,
-	view: EditorView,
-	line: { from: number; to: number; text: string },
-	hlClass: string
-) {
-	const text = line.text;
-	const hMatch = text.match(/^(#{1,3})\s+/);
-	const cls = hMatch ? `cm-distill-prose-h${hMatch[1].length}` : 'cm-distill-prose-body';
-	builder.add(line.from, line.from, Decoration.line({ class: `${cls}${hlClass}` }));
-	if (cursorInRange(view, line.from, line.to)) return;
-	const decos: Array<{ from: number; to: number; deco: Decoration }> = [];
-	let scanStart = 0;
-	if (hMatch) {
-		decos.push({ from: line.from, to: line.from + hMatch[0].length, deco: Decoration.replace({}) });
-		scanStart = hMatch[0].length;
-	}
-	const sub = text.slice(scanStart);
-	const mdRe = /\$([^$\n]+)\$|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
-	let m: RegExpExecArray | null;
-	while ((m = mdRe.exec(sub)) !== null) {
-		const f = line.from + scanStart + m.index;
-		const t = f + m[0].length;
-		if (m[1])
-			decos.push({
-				from: f,
-				to: t,
-				deco: Decoration.replace({ widget: new KaTeXInlineWidget(m[0], m[1].trim()) })
-			});
-		else if (m[2]) {
-			decos.push({ from: f, to: f + 2, deco: Decoration.replace({}) });
-			decos.push({
-				from: f + 2,
-				to: t - 2,
-				deco: Decoration.mark({ class: 'cm-distill-prose-bold' })
-			});
-			decos.push({ from: t - 2, to: t, deco: Decoration.replace({}) });
-		} else if (m[3]) {
-			decos.push({ from: f, to: f + 1, deco: Decoration.replace({}) });
-			decos.push({
-				from: f + 1,
-				to: t - 1,
-				deco: Decoration.mark({ class: 'cm-distill-prose-italic' })
-			});
-			decos.push({ from: t - 1, to: t, deco: Decoration.replace({}) });
-		}
-	}
-	decos.sort((a, b) => a.from - b.from || a.to - b.to);
-	for (const d of decos) builder.add(d.from, d.to, d.deco);
-}
-
 function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 	const builder = new RangeSetBuilder<Decoration>();
 	const doc = view.state.doc;
@@ -700,7 +650,8 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				: line.number;
 		switch (role.kind) {
 			case 'prose':
-				renderProseLineDecorations(builder, view, line, hlClass);
+				// `richComments` shows it.
+				if (hlClass) builder.add(line.from, line.from, Decoration.line({ class: hlClass.trim() }));
 				break;
 			case 'remark':
 				addHangingLine(builder, line, `cm-distill-remark-line${hlClass}`);
@@ -1009,7 +960,7 @@ export function buildPreviewMeta(
 		const owner = proj.owners[vl];
 		const text = lines[vl] ?? '';
 		if (owner.kind === 'prose') {
-			lineRoles.set(vl, { kind: 'prose' });
+			lineRoles.set(vl, { kind: 'prose', blockId: owner.blockId });
 			continue;
 		}
 		if (owner.kind === 'prelude') {
@@ -1219,8 +1170,37 @@ const headerIsOnePiece = EditorView.atomicRanges.of((view) => {
 export const livePreviewCompartment = new Compartment();
 
 /** CodeMirror 6 extension rendering inline KaTeX/math live-preview widgets while keeping raw source editable. */
+const proseOf = new WeakMap<
+	LivePreviewMeta,
+	{ doc: DocText; comments: ReturnType<typeof commentsInLean> }
+>();
+
+/** The lines of Document view that are text between the declarations */
+const richProse = richComments((state) => {
+	const meta = state.field(previewMetaField);
+	const { doc } = state;
+	const known = proseOf.get(meta);
+	if (known?.doc === doc) return known.comments;
+	const comments: ReturnType<typeof commentsInLean> = [];
+	let last: string | undefined;
+	for (let n = 1; n <= doc.lines; n++) {
+		const role = meta.lineRoles?.get(n - 1);
+		const id = role?.kind === 'prose' ? role.blockId : undefined;
+		if (id !== undefined) {
+			const { from, to, text } = doc.line(n);
+			if (id !== last) comments.push({ from, to, lines: [], signs: [] });
+			const comment = comments[comments.length - 1];
+			comment.to = to;
+			comment.lines.push({ start: from, text });
+		}
+		last = id;
+	}
+	proseOf.set(meta, { doc, comments });
+	return comments;
+});
+
 export function livePreviewExtension(enabled = true): Extension {
 	return enabled
-		? [previewMetaField, highlightLinesField, livePreviewPlugin, headerIsOnePiece]
+		? [previewMetaField, highlightLinesField, livePreviewPlugin, headerIsOnePiece, richProse]
 		: [previewMetaField, highlightLinesField];
 }

@@ -57,11 +57,17 @@
 		<button type="button" onclick={() => dialog?.close()}>Cancel</button>
 		<button type="button" onclick={copy}>{copied || 'Copy'}</button>
 		{#if form}
-			<a class="main" href={form} target="_blank" rel="noopener noreferrer"
+			<a class="main" href={form} target="_blank" rel="external noopener noreferrer"
 				>Open the form on GitHub</a
 			>
 		{:else}
-			<a class="main" href={EMPTY_FORM} target="_blank" rel="noopener noreferrer" onclick={copy}>
+			<a
+				class="main"
+				href={EMPTY_FORM}
+				target="_blank"
+				rel="external noopener noreferrer"
+				onclick={copy}
+			>
 				Copy, and open the form on GitHub
 			</a>
 		{/if}

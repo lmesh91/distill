@@ -26,6 +26,7 @@
 	import 'katex/dist/katex.min.css';
 	import '$lib/styles/livePreview.css';
 	import '$lib/styles/editorDiagnostics.css';
+	import '$lib/styles/comments.css';
 	import { outline, setOutlines, shownAgain, type ProofOutline } from '$lib/editor/outline';
 	import { insertMenu } from '$lib/editor/insertMenu';
 	import { atomHover } from '$lib/editor/atomHover';
@@ -118,12 +119,42 @@
 		return indentLess(edView);
 	}
 
+	/** Enter in a comment: a list goes on with its next item, and ends if there is nothing in the last one. */
+	function enterInText(
+		edView: EditorView,
+		line: { from: number; to: number; text: string }
+	): boolean {
+		const { head } = edView.state.selection.main;
+		const item = /^(\s*)([-*+]|\d+[.)])( +)(\[[ xX]\] )?/.exec(line.text);
+		const [indent = ''] = /^\s*/.exec(line.text) ?? [];
+		if (item && head === line.to && item[0].length === line.text.length) {
+			// Right under an item, Markdown takes text for a part of it, so an empty line ends the list.
+			edView.dispatch({
+				changes: { from: line.from, to: line.to, insert: '\n' },
+				selection: { anchor: line.from + 1 }
+			});
+			return true;
+		}
+		const number = item && /\d+/.exec(item[2]);
+		const sign = number ? item[2].replace(number[0], String(Number(number[0]) + 1)) : item?.[2];
+		const isInItem = item && head >= line.from + item[0].length;
+		const start = isInItem ? `${item[1]}${sign}${item[3]}${item[4] ? '[ ] ' : ''}` : indent;
+		edView.dispatch({
+			changes: { from: head, insert: `\n${start}` },
+			selection: { anchor: head + 1 + start.length },
+			scrollIntoView: true
+		});
+		return true;
+	}
+
 	/** Automatic indentation on Enter: continues at proof depth and auto-indents nested structures. */
 	function handleSmartEnter(edView: EditorView): boolean {
 		const sel = edView.state.selection.main;
 		if (!sel.empty) return false;
 		const line = edView.state.doc.lineAt(sel.from);
 		const text = line.text;
+		const role = edView.state.field(previewMetaField).lineRoles?.get(line.number - 1);
+		if (role?.kind === 'prose') return enterInText(edView, line);
 		const currentIndent = text.match(/^(\s*)/)?.[1] ?? '';
 		let nextIndent = currentIndent;
 		const beforeCursor = text.slice(0, sel.from - line.from).trimEnd();
@@ -287,11 +318,11 @@
 					const doc = state.doc.toString();
 					const isTaken = (title: string) =>
 						doc.split('\n').some((line) => line.replace(/^\s*distill \w+ /, '').trim() === title);
-					return pastedText(
-						text,
-						state.doc.sliceString(state.doc.lineAt(from).from, from),
-						isTaken
-					);
+					const line = state.doc.lineAt(from);
+					const role = state.field(previewMetaField).lineRoles?.get(line.number - 1)?.kind;
+					const isOutside = !role || role === 'prose' || role === 'preamble';
+					const before = state.doc.sliceString(line.from, from);
+					return pastedText(text, before, isTaken, isOutside && !/^\s/.test(before));
 				}),
 				livePreviewExtension(true),
 				atomHover,

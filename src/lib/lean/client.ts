@@ -249,6 +249,8 @@ export type DocumentInspection = {
 	notations?: NotationEntry[];
 	mathSpans?: MathSpan[];
 	wordSpans?: WordSpan[];
+	/** What a command can start with at the end of the file. */
+	commandWords?: string[];
 	symbolAtoms?: AtomInfo[];
 	/** Without it, nothing is known about what is not in `declarations`. */
 	accounting?: Accounting;

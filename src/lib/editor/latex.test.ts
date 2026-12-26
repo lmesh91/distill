@@ -145,3 +145,40 @@ test('what is pasted goes on with the indentation of its line', () => {
 	assert.equal(pastedText('Let $x$.\n\nThen $y$.', '  '), 'Let x.\n  Then y.');
 	assert.equal(pastedText('$x$', '  Let '), 'x');
 });
+
+test('outside of the declarations, text stays LaTeX and Markdown', () => {
+	const paste = (text: string) => pastedText(text, '', undefined, true);
+	const markdown = 'We write $x \\in A$, and\n\n- $\\inf A$';
+	assert.equal(paste(markdown), markdown);
+	assert.equal(
+		paste(
+			tex`\section{Sets}Let \emph{all} be $x \in A$. \[ \inf A = 0 \]
+
+It costs 5\$.
+\subsection{More}
+\begin{itemize}\item one $a_1$ \item two\end{itemize}
+\begin{align*} a &= b \\ &= c \end{align*}
+\begin{theorem}[Self] Let $A$ be a set. Then $A \subseteq A$.\end{theorem}
+So \textbf{this} holds.`
+		),
+		tex`# Sets
+
+Let *all* be $x \in A$. $$\inf A = 0$$
+
+It costs 5\$.
+
+## More
+
+- one $a_1$
+- two
+
+$$\begin{aligned} a &= b \\ &= c \end{aligned}$$
+
+distill theorem Self
+  Let A be a set. Then A ⊆ A.
+
+So **this** holds.`
+	);
+	// In a proof, it is what Distill reads.
+	assert.equal(pastedText('Let $x \\in A$.', '  '), 'Let x ∈ A.');
+});

@@ -1,0 +1,139 @@
+/* Comments between the declarations, as rich text in both views (`editor/comments.ts`) */
+.cm-editor .cm-distill-prose {
+	/* In Code view, the rest is colored as a comment and set as code. */
+	--color-code-comment: currentColor;
+	/* What a line has at its sides */
+	--pad: 14px;
+	font-family: var(--font-reading);
+	color: var(--color-text);
+}
+
+.english-editor .cm-editor .cm-distill-prose {
+	--pad: 6px;
+}
+
+.cm-editor .cm-distill-prose-body {
+	font-size: 1.02em;
+	line-height: 1.72;
+}
+
+.cm-editor .cm-distill-prose-h1 {
+	font-size: 1.55em;
+	font-weight: 700;
+	line-height: 1.35;
+	padding-top: 10px;
+	padding-bottom: 4px;
+}
+
+.cm-editor .cm-distill-prose-h2 {
+	font-size: 1.25em;
+	font-weight: 700;
+	line-height: 1.4;
+	padding-top: 8px;
+	padding-bottom: 3px;
+}
+
+.cm-editor .cm-distill-prose-h3,
+.cm-editor .cm-distill-prose-h4,
+.cm-editor .cm-distill-prose-h5,
+.cm-editor .cm-distill-prose-h6 {
+	font-size: 1.08em;
+	font-weight: 600;
+	line-height: 1.45;
+	padding-top: 6px;
+}
+
+.cm-editor .cm-distill-prose-h5,
+.cm-editor .cm-distill-prose-h6 {
+	font-size: 1em;
+}
+
+.cm-editor .cm-distill-prose-bold {
+	font-weight: 700;
+}
+
+.cm-editor .cm-distill-prose-italic {
+	font-style: italic;
+}
+
+.cm-editor .cm-distill-prose-strike {
+	text-decoration: line-through;
+}
+
+.cm-editor .cm-distill-prose-link {
+	color: var(--color-brand);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+/* The signs of Markdown and of Lean, where the cursor is */
+.cm-editor .cm-distill-prose-mark {
+	color: var(--color-text-subtle);
+	font-weight: 400;
+	font-style: normal;
+}
+
+.cm-editor .cm-distill-prose-code {
+	padding: 0.1em 0.3em;
+	border-radius: 3px;
+	background: var(--color-surface-sunken);
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+	font-family: var(--font-mono);
+	font-size: 0.88em;
+}
+
+.cm-editor .cm-distill-prose-code-line,
+.cm-editor .cm-distill-prose-table {
+	font-family: var(--font-mono);
+	font-size: 0.88em;
+	line-height: 1.6;
+	white-space: pre-wrap;
+}
+
+.cm-editor .cm-distill-prose-code-line {
+	margin-left: var(--pad);
+	margin-right: var(--pad);
+	padding-left: 12px;
+	background: var(--color-surface-sunken);
+}
+
+.cm-editor .cm-distill-prose-fence {
+	line-height: 1.75;
+	color: var(--color-text-subtle);
+}
+
+.cm-editor .cm-distill-prose-quote {
+	border-left: 3px solid var(--color-border-subtle);
+	margin-left: calc(var(--pad) - 3px);
+	padding-left: 12px;
+	color: var(--color-text-muted);
+}
+
+/* The rows that an item wraps to start under its text. */
+.cm-editor .cm-distill-prose-list {
+	padding-left: calc(var(--pad) + var(--depth, 1) * 1.1em);
+	text-indent: -1.1em;
+}
+
+.cm-editor .cm-distill-prose-sign {
+	display: inline-block;
+	min-width: 0.6em;
+	text-indent: 0;
+	color: var(--color-text-muted);
+}
+
+.cm-editor .cm-distill-prose-rule {
+	background: linear-gradient(var(--color-border), var(--color-border)) center / calc(100% - 28px)
+		1px no-repeat;
+}
+
+.cm-editor .cm-distill-prose-display {
+	padding: 0.5em 14px;
+	overflow-x: auto;
+	text-align: center;
+	text-indent: 0;
+	font-family: var(--font-reading);
+	font-size: 1.05em;
+	color: var(--color-text);
+}

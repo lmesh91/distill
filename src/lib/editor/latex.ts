@@ -41,8 +41,20 @@ export function isLatex(text: string): boolean {
 const MATH =
 	/^(?:\$\$([\s\S]+?)\$\$|\\\[([\s\S]*?)\\\]|\$((?:\\[\s\S]|[^$\\])+)\$|\\\(([\s\S]*?)\\\))/;
 
-/** Text with formulas in it, without line structure */
-function inline(source: string): string {
+/** A formula of an environment such as `align`, as it is written in Markdown */
+const displayed = (tex: string) =>
+	/&|\\\\/.test(tex) ? `$$\\begin{aligned}${tex}\\end{aligned}$$` : `$$${tex.trim()}$$`;
+
+/** How text looks, in Markdown */
+const inMarkdown = (command: string, text: string) =>
+	command === 'textbf'
+		? `**${text}**`
+		: /^(?:emph|text(?:it|sl))$/.test(command)
+			? `*${text}*`
+			: text;
+
+/** Text with formulas in it, without line structure. As a `comment`, it is Markdown, and its formulas stay LaTeX. */
+function inline(source: string, isComment = false): string {
 	const reader = new Reader(source);
 	const rest = () => source.slice(reader.at);
 	let out = '';
@@ -53,15 +65,17 @@ function inline(source: string): string {
 		const place = environmentAt(source, start, PLACES);
 		const [math, ...inner] = MATH.exec(rest()) ?? [];
 		if (formulas) {
-			out += ` ${formula(formulas.inner.replace(/^\s*\{\d*\}/, ''))} `;
+			const tex = formulas.inner.replace(/^\s*\{\d*\}/, '');
+			out += ` ${isComment ? displayed(tex) : formula(tex)} `;
 			reader.at = formulas.to;
 		} else if (place) {
-			out += ` ${inline(place.inner)} `;
+			out += ` ${inline(place.inner, isComment)} `;
 			reader.at = place.to;
 		} else if (math !== undefined) {
 			const i = inner.findIndex((x) => x !== undefined);
-			const text = formula(inner[i]);
 			// The first two are on a line of their own.
+			const sign = i < 2 ? '$$' : '$';
+			const text = isComment ? `${sign}${inner[i].trim()}${sign}` : formula(inner[i]);
 			out += i < 2 ? ` ${text} ` : text;
 			reader.at += math.length;
 		} else if (c === '\\') {
@@ -71,16 +85,19 @@ function inline(source: string): string {
 				reader.option();
 				out += ' ';
 			} else if (/^[,;:! \n]$/.test(name)) out += ' ';
-			else if (/^[{}%&#_$]$/.test(name)) out += name;
-			else if (STYLES.has(command)) out += inline(reader.argument() ?? '');
-			else if (UNSEEN.has(command)) {
+			else if (/^[{}%&#_$]$/.test(name))
+				out += isComment && /[#_$]/.test(name) ? `\\${name}` : name;
+			else if (STYLES.has(command)) {
+				const text = inline(reader.argument() ?? '', isComment);
+				out += isComment ? inMarkdown(command, text) : text;
+			} else if (UNSEEN.has(command)) {
 				reader.option();
 				reader.argument();
 			} else if (LOOKS.has(command)) out += ' ';
 			else if (/^l?dots$/.test(command)) out += '...';
 			else out += source.slice(start, reader.skipArguments());
 		} else if (c === '{' && reader.argument() !== undefined)
-			out += inline(source.slice(start + 1, reader.at - 1));
+			out += inline(source.slice(start + 1, reader.at - 1), isComment);
 		else if (/^(``|'')/.test(rest())) {
 			out += '"';
 			reader.at += 2;
@@ -93,11 +110,11 @@ function inline(source: string): string {
 }
 
 /** Lines of text, one for each paragraph. */
-function paragraphs(source: string): string[] {
+function paragraphs(source: string, isComment = false): string[] {
 	return source
 		.split(/\n[ \t]*\n/)
 		.map((part) =>
-			inline(part)
+			inline(part, isComment)
 				.replace(/[ \t\n]+/g, ' ')
 				.replace(/ ([.,;:?!])(?=\s|$)/g, '$1')
 				.replace(/([([]) | (?=[)\]])/g, '$1')
@@ -107,7 +124,7 @@ function paragraphs(source: string): string[] {
 }
 
 /** The body of a statement or a proof: paragraphs, and lists with a line for each item. */
-function body(source: string): string[] {
+function body(source: string, isComment = false): string[] {
 	const lines: string[] = [];
 	let from = 0;
 	const environment = /\\begin\{(\w+)\*?\}/g;
@@ -117,11 +134,11 @@ function body(source: string): string[] {
 		if (end === undefined) continue;
 		const inner = source.slice(match.index + open.length, end.from);
 		if (LISTS.has(name)) {
-			lines.push(...paragraphs(source.slice(from, match.index)));
+			lines.push(...paragraphs(source.slice(from, match.index), isComment));
 			const items = inner.replace(/^\s*\[[^\]]*\]/, '').split(/\\item(?![A-Za-z])/);
 			for (const item of items.slice(1)) {
 				const [, mark, text] = /^\s*(?:\[([^\]]*)\])?([\s\S]*)$/.exec(item)!;
-				const [first = '', ...others] = body(text);
+				const [first = '', ...others] = body(text, isComment);
 				lines.push(
 					`${mark === undefined ? '-' : inline(mark)} ${first}`,
 					...others.map((l) => `  ${l}`)
@@ -130,7 +147,7 @@ function body(source: string): string[] {
 			from = environment.lastIndex = end.to;
 		}
 	}
-	return [...lines, ...paragraphs(source.slice(from))];
+	return [...lines, ...paragraphs(source.slice(from), isComment)];
 }
 
 const indented = (lines: string[]) => lines.map((line) => `  ${line}`);
@@ -148,7 +165,8 @@ const titleOf = (option: string) =>
  */
 export function fromLatex(
 	source: string,
-	isTaken: (title: string) => boolean = () => false
+	isTaken: (title: string) => boolean = () => false,
+	isOutside = false
 ): string {
 	const text = source
 		.replace(/\r\n?/g, '\n')
@@ -169,9 +187,17 @@ export function fromLatex(
 	};
 	const blocks: string[] = [];
 	const plain = (part: string) => {
-		const heading = /\\(?:sub)*(?:section|chapter|paragraph)\*?\s*\{([^{}]*)\}/g;
-		const lines = body(part.replace(heading, (_, title) => `\n\n${title}\n\n`));
-		if (lines.length > 0) blocks.push(lines.join('\n'));
+		const heading = /\\((?:sub)*)(?:section|chapter|paragraph)\*?\s*\{([^{}]*)\}/g;
+		const signOf = (subs: string) => (isOutside ? `${'#'.repeat(1 + subs.length / 3)} ` : '');
+		const lines = body(
+			part.replace(heading, (_, subs, title) => `\n\n${signOf(subs)}${title}\n\n`),
+			isOutside
+		);
+		const isItem = (line = '') => /^(?:- | )/.test(line);
+		const text = lines.map((line, i) =>
+			i === 0 ? line : (isOutside && !(isItem(line) && isItem(lines[i - 1])) ? '\n\n' : '\n') + line
+		);
+		if (lines.length > 0) blocks.push(text.join(''));
 	};
 	const environment = /\\begin\{(\w+)\*?\}/g;
 	let from = 0;
@@ -206,13 +232,21 @@ export function fromLatex(
 	return blocks.join('\n\n');
 }
 
-/** Text that is pasted or dropped after `before`, the start of its line. */
+/**
+ * Text that is pasted or dropped after `before`, the start of its line. Outside of the declarations (`isOutside`), text is Markdown, which has
+ * formulas in LaTeX, too.
+ */
 export function pastedText(
 	text: string,
 	before: string,
-	isTaken?: (title: string) => boolean
+	isTaken?: (title: string) => boolean,
+	isOutside = false
 ): string {
-	if (!isLatex(text)) return text;
+	if (
+		!isLatex(text) ||
+		(isOutside && !/\\(?:begin|(?:sub)*section|chapter)\s*\*?\{|\\[([]/.test(text))
+	)
+		return text;
 	const [indent] = /^\s*/.exec(before)!;
-	return fromLatex(text, isTaken).replace(/\n(?=.)/g, `\n${indent}`);
+	return fromLatex(text, isTaken, isOutside).replace(/\n(?=.)/g, `\n${indent}`);
 }

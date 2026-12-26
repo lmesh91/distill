@@ -1,4 +1,4 @@
-import { Prec, type Extension } from '@codemirror/state';
+import { Facet, Prec, type EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap, showTooltip, type Tooltip } from '@codemirror/view';
 
 /**
@@ -299,11 +299,18 @@ export function matchingAbbreviations(
 	return dedup;
 }
 
-function activeMatch(view: EditorView): AbbreviationMatch | null {
-	const sel = view.state.selection.main;
-	if (!sel.empty) return null;
-	const line = view.state.doc.lineAt(sel.head);
-	return findAbbreviationAt(line.text, line.from, sel.head);
+/** Says where text is LaTeX. There, `\\inf` is an infimum and not `∞`, so nothing is replaced. */
+export const isLatexAt = Facet.define<(state: EditorState, pos: number) => boolean>();
+
+function matchAt(state: EditorState, pos: number): AbbreviationMatch | null {
+	const line = state.doc.lineAt(pos);
+	const match = findAbbreviationAt(line.text, line.from, pos);
+	return match && !state.facet(isLatexAt).some((is) => is(state, pos)) ? match : null;
+}
+
+function activeMatch({ state }: { state: EditorState }): AbbreviationMatch | null {
+	const { empty, head } = state.selection.main;
+	return empty ? matchAt(state, head) : null;
 }
 
 function commitMatch(view: EditorView, append = ''): boolean {
@@ -322,10 +329,7 @@ function commitMatch(view: EditorView, append = ''): boolean {
 }
 
 const unicodeTooltip = showTooltip.compute(['doc', 'selection'], (state): Tooltip | null => {
-	const sel = state.selection.main;
-	if (!sel.empty) return null;
-	const line = state.doc.lineAt(sel.head);
-	const match = findAbbreviationAt(line.text, line.from, sel.head);
+	const match = activeMatch({ state });
 	if (!match || !match.query) return null;
 	const items = matchingAbbreviations(match.query, 6);
 	if (items.length === 0) return null;
@@ -370,8 +374,7 @@ const unicodeTooltip = showTooltip.compute(['doc', 'selection'], (state): Toolti
 
 const unicodeInputHandler = EditorView.inputHandler.of((view, from, to, text) => {
 	if (from !== to || text.length !== 1 || !TRIGGER_CHARS.has(text)) return false;
-	const line = view.state.doc.lineAt(from);
-	const match = findAbbreviationAt(line.text, line.from, from);
+	const match = matchAt(view.state, from);
 	if (!match || !match.query || !match.exact) return false;
 	// Allow typing `\.` for `·` without triggering on the dot itself
 	if (text === '.' && match.query === '') return false;

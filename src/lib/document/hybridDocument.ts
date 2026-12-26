@@ -1,9 +1,5 @@
 export * from './types.ts';
 export {
-	escapeProseText,
-	unescapeProseText,
-	serializeProseBlock,
-	parseProseBlock,
 	parseTopLevelBlocks,
 	hasActiveDistillEnglishOpen,
 	serializeBlocks,

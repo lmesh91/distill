@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseTopLevelBlocks } from './serialize.ts';
+import { commentAt, textOfComment, writeComment } from './comments.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,12 +10,10 @@ import {
 	createBlockHistory,
 	getDeclBlocks,
 	mapViewChangeToOp,
-	parseProseBlock,
 	projectView,
 	pushBlockHistory,
 	redoBlockHistory,
 	serializeBlocks,
-	serializeProseBlock,
 	toggleStepExpanded,
 	undoBlockHistory,
 	type BlockDocument,
@@ -81,8 +80,8 @@ test('Property test: prose serialize -> parse is exact identity across 250 varie
 	];
 
 	for (const lines of fixedCases) {
-		const serialized = serializeProseBlock(lines);
-		const parsed = parseProseBlock(serialized);
+		const serialized = writeComment(lines);
+		const parsed = textOfComment(serialized);
 		assert.deepEqual(
 			parsed,
 			lines,
@@ -107,17 +106,17 @@ test('Property test: prose serialize -> parse is exact identity across 250 varie
 			}
 			lines.push(indent + parts.join(' '));
 		}
-		const serialized = serializeProseBlock(lines);
+		const serialized = writeComment(lines);
 		// Verify serialized Lean doc-comment is balanced and never leaks an unescaped closing `-/` inside
-		assert.ok(serialized[0].startsWith('/-!'), `must open with /-!: ${JSON.stringify(serialized)}`);
-		assert.ok(
-			serialized[serialized.length - 1].endsWith('-/'),
-			`must close with -/: ${JSON.stringify(serialized)}`
+		assert.equal(
+			commentAt([...serialized, 'theorem x'], 0)?.end,
+			serialized.length,
+			`must end where it ends: ${JSON.stringify(serialized)}`
 		);
-		const parsed = parseProseBlock(serialized);
+		const parsed = textOfComment(serialized);
 		assert.deepEqual(
 			parsed,
-			lines,
+			lines.some((l) => l.trim()) ? lines : null,
 			`iter ${iter} round-trip failed for ${JSON.stringify(lines)} -> ${JSON.stringify(serialized)}`
 		);
 	}
@@ -356,15 +355,16 @@ test('Block operations touch only target block, preserve untouched blocks byte-i
 	);
 });
 
-test('Architecture guard: no regex classification of Lean source outside serialize.ts', () => {
+test('Architecture guard: no regex classification of Lean source outside serialize.ts and comments.ts', () => {
 	const here = path.dirname(fileURLToPath(import.meta.url));
 	const docDir = here;
 	const livePreviewPath = path.resolve(here, '../editor/livePreview.ts');
 
-	// 1. No regex literals at all in src/lib/document/*.ts except serialize.ts and *.test.ts
+	// 1. No regex literals at all in src/lib/document/*.ts except serialize.ts, comments.ts (the only one that knows how a comment is written) and *.test.ts
 	const regexLiteralRe = /(^|[^\w$)\]'"`])\/(?![/*])(?:\\.|[^/\\\n])+\/[gimsuy]*/;
 	for (const entry of fs.readdirSync(docDir)) {
-		if (!entry.endsWith('.ts') || entry.endsWith('.test.ts') || entry === 'serialize.ts') continue;
+		if (!entry.endsWith('.ts') || entry.endsWith('.test.ts')) continue;
+		if (entry === 'serialize.ts' || entry === 'comments.ts') continue;
 		const full = path.join(docDir, entry);
 		const lines = fs.readFileSync(full, 'utf8').split('\n');
 		for (let i = 0; i < lines.length; i++) {

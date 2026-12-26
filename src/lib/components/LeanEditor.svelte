@@ -1,5 +1,6 @@
 <script lang="ts">
 	import '$lib/styles/editorDiagnostics.css';
+	import '$lib/styles/comments.css';
 	import { onMount, type Snippet } from 'svelte';
 	import {
 		EditorSelection,
@@ -40,6 +41,7 @@
 		setSemanticTokens
 	} from '$lib/lean/semanticHighlight';
 	import { leanUnicode } from '$lib/lean/unicode';
+	import { richCommentsInLean } from '$lib/editor/comments';
 	import { livePreviewCompartment, livePreviewExtension } from '$lib/editor/livePreview';
 	import { changeKeepsLines, nearestFreeLine } from '$lib/levels/lockedLines';
 	import { getPlatform } from '$lib/platform/platform';
@@ -254,6 +256,7 @@
 				lean(),
 				leanUnicode(),
 				livePreviewCompartment.of(livePreviewExtension(livePreview)),
+				richCommentsInLean,
 				leanDiagnostics(),
 				leanSemanticHighlight(),
 				locked,

@@ -337,6 +337,7 @@ export function reconcileInspection(
 	const decls = inspection?.declarations ?? [];
 	if (!inspection || decls.length === 0) {
 		const next = cloneBlockDocument(doc);
+		if (inspection?.commandWords) next.commandWords = inspection.commandWords;
 		if (!next.structuredFromLean) return next;
 		const spans = computeBlockLineSpans(next);
 		next.blocks.forEach((b, bi) => {
@@ -375,7 +376,10 @@ export function reconcileInspection(
 		pieces.joined[line] ? { joined: pieces.joined[line] } : {};
 	/** The blocks of what is not in a declaration. */
 	const blocksBetween = (from: number, to: number): DocBlock[] => {
-		const found = parseTopLevelBlocks(slice(from, to), false);
+		const lines = slice(from, to);
+		// With a line for each piece, it is known in which view each of them was typed.
+		const typedIn = lines.length === to - from ? lines.map((_, i) => languageAt(from + i)) : [];
+		const found = parseTopLevelBlocks(lines, false, typedIn);
 		if (found[0] && pieces.joined[from]) found[0].joined = pieces.joined[from];
 		return found;
 	};
@@ -776,5 +780,9 @@ export function reconcileInspection(
 		if (bodyEndExcl < nextDeclStart) blocks.push(...blocksBetween(bodyEndExcl, nextDeclStart));
 	}
 
-	return { blocks, structuredFromLean: true };
+	return {
+		blocks,
+		structuredFromLean: true,
+		commandWords: inspection.commandWords ?? doc.commandWords
+	};
 }

@@ -9,6 +9,7 @@ What an independent review found, checked in the editor itself, with Lean behind
   - `consumers`: a declaration in Lean and something that uses it. After an edit of its English that changes nothing,
     what uses it still works, with the file as it is and with the Lean that Code view shows;
   - `prose`: an edit in a comment changes the comment and nothing else.
+  - `comments`: text that is typed outside of a declaration becomes a comment, and both views show comments as rich text.
 
 The rest is about the proof context, which belongs to the cursor as it is now, and about what the author
 wrote, which survives a reload and another document. Pass part of a check's name to run only that.
@@ -210,6 +211,57 @@ def check_prose(page):
     assert ty.source_of(page) == before, ty.source_of(page)
     assert badge(page) == "✓ Verified", badge(page)
     print("[PASS] a comment that is open for a while")
+
+
+def check_comments(page):
+    """Text between the declarations, typed by hand: Markdown in the document, and comments in the source."""
+    top = "import Distill\nopen Distill Distill.English\n\n"
+    syntax = 'syntax "conjecture " str : command\nmacro_rules | `(conjecture $_) => `(#eval 1)\n'
+    end = "\ntheorem last : True := trivial\n"
+    typed = {
+        "We show that $\\inf A \\in B$ is *small*.": "-- We show that $\\inf A \\in B$ is *small*.",
+        "defining things takes time": "-- defining things takes time",
+        "# Sets": "/-! # Sets -/",
+        # Enter goes on with the list, and ends it when an item is empty.
+        "- one\ntwo\n\nEnd.": "/-!\n- one\n- two\n\nEnd.\n-/",
+        "```\ntheorem x : False\n```": "/-!\n```\ntheorem x : False\n```\n-/",
+        "-- by hand": "-- by hand",
+        "/- by hand -/": "/- by hand -/",
+        'conjecture "it holds"': 'conjecture "it holds"',
+        "Words.\ntheorem x : True := trivial": "-- Words.\ntheorem x : True := trivial",
+    }
+    for text, comment in typed.items():
+        for pause in (False, True):
+            load(page, f"{top}{syntax}\n\n{end}")
+            show(page, "document")
+            lines = ty.editor_state(page, "document")["lines"]
+            at = next(i for i, l in enumerate(lines) if "macro_rules" in l) + 2
+            ty.put_cursor(page, "document", at)
+            half = len(text) // 2 if pause else 0
+            ty.type_text(page, text[:half])
+            if pause:
+                # Lean answers in the middle of a word.
+                settle(page)
+                page.wait_for_timeout(1300)
+            ty.type_text(page, text[half:])
+            settle(page)
+            source = ty.source_of(page)
+            assert f"\n{comment}\n{end}" in source, f"{text!r}, {'with' if pause else 'without'} a pause:\n{source}"
+            assert source.startswith(top + syntax) and source.endswith(end), source
+            if comment.startswith(("--", "/-")):
+                assert badge(page) == "✓ Verified", f"{text!r}: {badge(page)} {title(page)}"
+        print(f"[PASS] typed outside of a declaration: {text.splitlines()[0]}")
+
+    load(page, f"{top}-- **Bold**, $x \\in A$ and `code`\n\n/-- About *this*. -/{end}")
+    for view in ("document", "code"):
+        show(page, view)
+        page.evaluate("() => document.activeElement.blur()")
+        editor = page.locator(".english-editor .cm-content" if view == "document" else ".cm-editor:has(.cm-lineNumbers) .cm-content")
+        shown = editor.inner_text()
+        assert "**" not in shown and "`" not in shown and "$" not in shown and "-- " not in shown, f"{view}: {shown}"
+        assert editor.locator(".cm-distill-prose .katex").count() == 1, view
+    assert "/--" not in shown and "*this*" not in shown, shown
+    print("[PASS] comments are rich text in both views")
 
 
 def check_unknown_command(page):
@@ -1085,6 +1137,7 @@ CHECKS = {
     "new line at the end": check_new_line_at_end,
     "context": check_context,
     "prose": check_prose,
+    "comments": check_comments,
     "unknown command": check_unknown_command,
     "there and back": check_there_and_back,
     "drafts": check_drafts,

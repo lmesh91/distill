@@ -113,6 +113,18 @@ function typist(doc: BlockDocument, view: 'english' | 'lean') {
 const lineEndsTrimmed = (text: string) =>
 	text.trim() === '' ? '' : text.replace(/[^\S\n]+$/gm, '');
 
+/** Document view shows a comment that somebody writes with the signs of Lean without them, where it has words. */
+const withoutSigns = (projected: string, typed: string): string => {
+	const shown = projected.split('\n');
+	return typed
+		.split('\n')
+		.map((line, i) => {
+			const words = line.startsWith('--') ? line.slice(line.startsWith('-- ') ? 3 : 2) : line;
+			return shown[i] !== line && shown[i] === words ? words : line;
+		})
+		.join('\n');
+};
+
 test('a new line at the end stays when its indentation is deleted', () => {
 	for (const view of ['english', 'lean'] as const)
 		for (const source of typingSources.filter(Boolean)) {
@@ -153,7 +165,9 @@ test('what is typed is what the document has, for any keys at any place', () => 
 			if (view === 'english' && typed.text().includes('/-')) continue;
 			assert.equal(
 				lineEndsTrimmed(typed.projected()),
-				lineEndsTrimmed(typed.text()),
+				lineEndsTrimmed(
+					view === 'english' ? withoutSigns(typed.projected(), typed.text()) : typed.text()
+				),
 				`run ${run}, ${view}: ${done.join(' ')}`
 			);
 		}

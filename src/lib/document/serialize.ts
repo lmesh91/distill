@@ -1,3 +1,10 @@
+import {
+	commentAt,
+	isPlainText,
+	linesInsideBlocks,
+	textOfComment,
+	writeComment
+} from './comments.ts';
 import { goesOnFrom, type Joined } from './pieces.ts';
 import {
 	anyAuthoredStep,
@@ -7,118 +14,16 @@ import {
 	type BlockDocument,
 	type DeclBlock,
 	type DocBlock,
+	type ProseBlock,
 	type StepLanguage,
 	type StepNode
 } from './types.ts';
 
-/**
- * Single serialization and prose-escaping module for the typed block model.
- * Prose <-> `/-! ... -/` escaping lives ONLY here.
- */
+/** The source of a block of prose */
+export const sourceOfProse = (block: ProseBlock): string[] =>
+	block.rawLeanLines ?? writeComment(block.lines);
 
-/** Escape `/-` and `-/` markers inside prose so it stays safe inside a Lean block comment. */
-export function escapeProseText(s: string): string {
-	return s.replace(/~/g, '~~').replace(/\/-/g, '/~-').replace(/-\//g, '-~/');
-}
-
-/** Inverse of `escapeProseText` when parsing a `/-! distill:prose` block back to plain text. */
-export function unescapeProseText(s: string): string {
-	return s.replace(/-~\//g, '-/').replace(/\/~-/g, '/-').replace(/~~/g, '~');
-}
-
-/** Wrap plain prose lines in a `/-! distill:prose ... -/` Lean comment block. */
-export function serializeProseBlock(lines: string[]): string[] {
-	if (lines.length === 0) return ['/-!', '-/'];
-	if (lines.length === 1) return [`/-! ${escapeProseText(lines[0])} -/`];
-	return ['/-!', ...lines.map(escapeProseText), '-/'];
-}
-
-/** The lines of a block of prose, each with what stands around it in the source. */
-function proseLines(raw: string[]): { before: string; text: string; after: string }[] {
-	const out: { before: string; text: string; after: string }[] = [];
-	raw.forEach((line, i) => {
-		let [before, text, after] = ['', line, ''];
-		if (i === 0) {
-			const opening = /^\s*\/-! ?/.exec(text)?.[0] ?? '';
-			[before, text] = [opening, text.slice(opening.length)];
-		}
-		if (i === raw.length - 1) {
-			const closing = / ?-\/\s*$/.exec(text)?.[0] ?? '';
-			[text, after] = [text.slice(0, text.length - closing.length), closing];
-		}
-		out.push({ before, text, after });
-	});
-	return out;
-}
-
-/**
- * The source `raw` of a block of prose with `lines` for its text. The lines that stay the same, and the
- * way that the comment opens and closes, stay as they are written.
- */
-export function editProse(raw: string[], lines: string[]): string[] {
-	const old = proseLines(raw);
-	// A line with nothing but the opening or the closing of the comment has no text.
-	const isShown = (p: (typeof old)[number]) => p.text !== '' || (p.before === '' && p.after === '');
-	const slots = old.filter(isShown);
-	const shown = parseProseBlock(raw);
-	if (!shown || shown.length !== slots.length || lines.length === 0)
-		return serializeProseBlock(lines);
-	let top = 0;
-	while (top < lines.length && top < shown.length && lines[top] === shown[top]) top++;
-	let bottom = 0;
-	while (
-		bottom < Math.min(lines.length, shown.length) - top &&
-		lines[lines.length - 1 - bottom] === shown[shown.length - 1 - bottom]
-	)
-		bottom++;
-	const first = old.indexOf(slots[0]);
-	const last = old.indexOf(slots[slots.length - 1]);
-	const edited = lines.map((line, i) => {
-		const kept =
-			i < top
-				? slots[i]
-				: i >= lines.length - bottom
-					? slots[slots.length - (lines.length - i)]
-					: null;
-		return kept?.text ?? escapeProseText(line);
-	});
-	const { before } = slots[0];
-	const { after } = slots[slots.length - 1];
-	// An empty line next to a sign of the comment would not be a line of its text.
-	const isEmpty = (line: string) => line.trim() === '';
-	if (after && isEmpty(edited[edited.length - 1])) edited.push(after.trim());
-	else edited[edited.length - 1] += after;
-	if (before && isEmpty(edited[0])) edited.unshift(before.trim());
-	else edited[0] = before + edited[0];
-	return [...raw.slice(0, first), ...edited, ...raw.slice(last + 1)];
-}
-
-/** Extract unescaped prose lines from a `/-! distill:prose ... -/` block, or `null` if not one. */
-export function parseProseBlock(leanLines: string[]): string[] | null {
-	if (leanLines.length === 0) return null;
-	const first = leanLines[0].trim();
-	if (!first.startsWith('/-!')) return null;
-	if (leanLines.length === 1) {
-		if (!first.endsWith('-/') || first.length < 5) return null;
-		const inner = first.slice(3, -2);
-		const unpadded =
-			inner.startsWith(' ') && inner.endsWith(' ') && inner.length >= 2
-				? inner.slice(1, -1)
-				: inner.trim();
-		return [unescapeProseText(unpadded)];
-	}
-	const last = leanLines[leanLines.length - 1].trimEnd();
-	if (!last.endsWith('-/')) return null;
-	const firstRest = first.slice(3);
-	const body: string[] = [];
-	if (firstRest.length > 0)
-		body.push(unescapeProseText(firstRest.startsWith(' ') ? firstRest.slice(1) : firstRest));
-	for (let i = 1; i < leanLines.length - 1; i++) body.push(unescapeProseText(leanLines[i]));
-	const lastText = last.slice(0, -2).trimEnd();
-	if (lastText) body.push(unescapeProseText(lastText));
-	return body;
-}
-
+/** What a command can start with, for as long as Lean has not said it (`BlockDocument.commandWords`) */
 const LEAN_TOP_LEVEL_WORDS = new Set([
 	'import',
 	'open',
@@ -261,33 +166,32 @@ export function frameEnglish(lines: string[]): (EnglishLine | null)[] {
 	});
 }
 
-function isLeanCommandLine(line: string): boolean {
+/** Whether a line starts a command or goes on with one. `words` are what Lean says that a command can start with. */
+function isCommandLine(line: string, words: ReadonlySet<string>): boolean {
 	const t = line.trim();
-	if (
-		!t ||
-		t.startsWith('--') ||
-		t.startsWith('/-') ||
-		t.startsWith('@[') ||
-		t.startsWith('|') ||
-		line[0] === ' ' ||
-		line[0] === '\t'
-	)
-		return true;
-	return LEAN_TOP_LEVEL_WORDS.has(firstWord(t));
+	const isRowOfTable = t.length > 1 && t.endsWith('|');
+	if (!t || t.startsWith('@[') || (t.startsWith('|') && !isRowOfTable)) return true;
+	if (leadingWhitespace(line) !== '') return true;
+	const word = firstWord(t);
+	return LEAN_TOP_LEVEL_WORDS.has(word) || (/^[\p{L}#]/u.test(word) && words.has(word));
 }
+
+/** Whether a line can start a comment of Lean. `---` is a line across the page in Markdown. */
+const startsComment = (line: string): boolean =>
+	/^\s*\/-/.test(line) || (line.startsWith('--') && !/^-{3,}\s*$/.test(line));
 
 /**
  * Partition a Lean/Distill source file into top-level `DocBlock`s (theorems, prose, preamble, code).
  * `typedIn` says which view each line was typed in.
  *
- * Words that are new in Document view become prose: `isNewWords` says which lines can be that. Nothing else
- * does. What an author wrote in a file can be a command that Distill does not know, and as prose it would be
- * gone.
+ * Comments are prose, and so are words that are new in Document view: `isNewWords` says which lines can be that. Nothing else is. What an
+ * author wrote in a file can be a command that Distill does not know, and as prose it would be gone.
  */
 export function parseTopLevelBlocks(
 	lines: string[],
 	isNewWords: boolean | boolean[] = false,
-	typedIn: (StepLanguage | undefined)[] = []
+	typedIn: (StepLanguage | undefined)[] = [],
+	commandWords: readonly string[] = []
 ): DocBlock[] {
 	const blocks: DocBlock[] = [];
 	let preludeBuf: string[] = [];
@@ -303,84 +207,85 @@ export function parseTopLevelBlocks(
 		});
 		preludeBuf = [];
 	};
+	const pushProse = (prose: Pick<ProseBlock, 'lines' | 'rawLeanLines'>) => {
+		flushPrelude();
+		blocks.push({ id: makeBlockId('prose'), kind: 'prose', ...prose });
+	};
 
-	const canBeWords = (ln: number) => (isNewWords === true ? true : isNewWords && isNewWords[ln]);
-	const declRanges = isNewWords ? frameFallbackDecls(lines) : [];
+	const words = new Set(commandWords);
+	const canBeWords = (ln: number): boolean =>
+		isNewWords === true ? true : Boolean(isNewWords && isNewWords[ln]);
+	// What is in a block of code of new words is no code of this file.
+	const newLines = isNewWords ? lines.map((l, ln) => (canBeWords(ln) ? l : '')) : [];
+	const inBlock = linesInsideBlocks(newLines).map((is, ln) => is && canBeWords(ln));
+	const declRanges = isNewWords
+		? frameFallbackDecls(lines.map((l, ln) => (inBlock[ln] ? '' : l)))
+		: [];
 	const isInFallbackDecl = (ln: number): boolean =>
 		declRanges.some((r) => ln >= r.startLine && ln <= r.endLine);
+	const areWords = (ln: number): boolean =>
+		canBeWords(ln) &&
+		!isInFallbackDecl(ln) &&
+		!startsComment(lines[ln]) &&
+		!isCommandLine(lines[ln], words);
+	/** Whether a line goes on with the words above it. */
+	const goesOn = (ln: number): boolean =>
+		inBlock[ln] ||
+		areWords(ln) ||
+		(canBeWords(ln) && lines[ln].trim() !== '' && /^\s/.test(lines[ln]));
 	let i = 0;
 	while (i < lines.length) {
-		const line = lines[i];
-		const t = line.trim();
-
-		if (t.startsWith('/-!')) {
-			if (t.endsWith('-/') && t.length >= 5) {
-				const parsed = parseProseBlock([line]);
-				if (parsed?.length) {
-					flushPrelude();
-					blocks.push({
-						id: makeBlockId('prose'),
-						kind: 'prose',
-						lines: parsed,
-						rawLeanLines: [line]
-					});
-					i++;
-					continue;
-				}
-			} else {
-				let end = i + 1;
-				while (end < lines.length && !lines[end].trimEnd().endsWith('-/')) end++;
-				if (end < lines.length) {
-					const rawSlice = lines.slice(i, end + 1);
-					const parsed = parseProseBlock(rawSlice);
-					// Nothing would be shown of a comment without words.
-					if (parsed?.length) {
-						flushPrelude();
-						blocks.push({
-							id: makeBlockId('prose'),
-							kind: 'prose',
-							lines: parsed,
-							rawLeanLines: rawSlice
-						});
-						i = end + 1;
-						continue;
-					}
-				}
-			}
-		}
-
-		if (t.startsWith('/-')) {
-			preludeBuf.push(line);
-			if (!t.includes('-/')) {
-				while (++i < lines.length) {
-					preludeBuf.push(lines[i]);
-					if (lines[i].includes('-/')) break;
-				}
-			}
-			i++;
+		if (areWords(i)) {
+			let end = i + 1;
+			while (end < lines.length && goesOn(end)) end++;
+			pushProse({ lines: lines.slice(i, end) });
+			i = end;
 			continue;
 		}
-
-		if (canBeWords(i)) {
-			if (isInFallbackDecl(i)) {
-				preludeBuf.push(line);
-				i++;
-				continue;
-			}
-			if (t && !isLeanCommandLine(line)) {
-				flushPrelude();
-				blocks.push({ id: makeBlockId('prose'), kind: 'prose', lines: [line] });
-				i++;
-				continue;
-			}
+		const comment = isInFallbackDecl(i) ? null : commentAt(lines, i);
+		const raw = comment && lines.slice(i, comment.end);
+		// Nothing would be shown of a comment without words.
+		const text = raw && textOfComment(raw);
+		if (text) {
+			pushProse({ lines: text, rawLeanLines: raw });
+			i = comment.end;
+			continue;
 		}
-
-		preludeBuf.push(line);
+		if (/^\s*\/-/.test(lines[i]) && !comment) {
+			// Nothing in it is a command, or a comment of its own.
+			do preludeBuf.push(lines[i]);
+			while (!lines[i++].includes('-/') && i < lines.length);
+			continue;
+		}
+		preludeBuf.push(lines[i]);
 		i++;
 	}
 
 	flushPrelude();
-	return blocks;
+	return joinNewWords(blocks);
+}
+
+/** New plain text right under a comment of `-- …` goes on with it. What is written there stays as it is. */
+export function joinNewWords(blocks: DocBlock[]): DocBlock[] {
+	const out: DocBlock[] = [];
+	for (const block of blocks) {
+		const above = out.at(-1);
+		const goesOn =
+			above?.kind === 'prose' &&
+			block.kind === 'prose' &&
+			!block.rawLeanLines &&
+			!block.joined &&
+			sourceOfProse(above)[0].startsWith('--') &&
+			isPlainText(block.lines);
+		if (goesOn)
+			out[out.length - 1] = {
+				...above,
+				lines: [...above.lines, ...block.lines],
+				rawLeanLines: [...sourceOfProse(above), ...sourceOfProse(block)]
+			};
+		else out.push(block);
+	}
+	return out;
 }
 
 /** Return `true` if `open Distill.English` is already active in the file's top-level lines. */
@@ -476,7 +381,7 @@ function ownLinesOf(block: DocBlock): SourceLine[] {
 		}));
 	if (block.kind === 'remark') return block.rawLines.map((text, offset) => ({ text, offset }));
 	if (block.kind === 'prose')
-		return (block.rawLeanLines ?? serializeProseBlock(block.lines)).map((text, offset) => ({
+		return sourceOfProse(block).map((text, offset) => ({
 			text,
 			offset
 		}));
