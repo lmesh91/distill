@@ -15,7 +15,13 @@ import { createDrafts } from '../shell/drafts.ts';
 import { createAppDesk } from './desk.ts';
 
 const folder = await mkdtemp(join(tmpdir(), 'distill-desk-'));
-after(() => rm(folder, { recursive: true, force: true, maxRetries: 5 }));
+/** A page goes on trying until it is heard, so these tests only end if it is in the end. */
+const wires: { isLost: (what: string, texts: string[]) => boolean }[] = [];
+after(async () => {
+	for (const wire of wires) wire.isLost = () => false;
+	await again();
+	await rm(folder, { recursive: true, force: true, maxRetries: 5 });
+});
 mock.method(console, 'error', () => {});
 
 let count = 0;
@@ -35,6 +41,7 @@ async function setup() {
 		/** How long a message takes. */
 		delay: (() => 1) as (what: string) => number
 	};
+	wires.push(wire);
 	let onState: (state: VersionedState) => void = () => {};
 	let page!: Parameters<Bridge['onClosing']>[0];
 	const drafts = createDrafts(join(data, 'drafts'), () => documents.draftsChanged());
