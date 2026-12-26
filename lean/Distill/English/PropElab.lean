@@ -128,9 +128,6 @@ private def ambientType? (type : Expr) : MetaM (Option Expr) := do
     if d.isImplementationDetail then continue
     let t ← whnf (← instantiateMVars d.type)
     if t.isSort && !t.isProp then if ← isDefEq type t then return some d.toExpr
-    -- `forAnyType` has just added this one. If nothing says more about it, as in "If x = y, then y = x", it is a type.
-    if t.isMVar && d.userName.eraseMacroScopes == `α then
-      if ← isDefEq t (.sort (.succ (← mkFreshLevelMVar))) <&&> isDefEq type (← instantiateMVars t) then return some d.toExpr
   return none
 
 /-- "Two" before one name, or before three, is a mistake that the author has to know about. -/
@@ -738,10 +735,15 @@ private def forAnyType (e : Expr) : TermElabM Expr := do
     if (← m.isAssigned) || outside.contains m then continue
     let type ← whnf (← instantiateMVars (← m.getType))
     unless type.isSort do continue
-    match ← ambientType? type with
-    | some α => m.assign α
-    -- Lean starts again with a type of this name.
-    | none => throwAutoBoundImplicitLocal `α
+    if let some α ← ambientType? type then m.assign α; continue
+    -- Lean starts again with a type of this name, which is here then.
+    let some α ← xs.findM? fun x => return (← x.fvarId!.getUserName).eraseMacroScopes == `α | throwAutoBoundImplicitLocal `α
+    -- "If x = y, then y = x" is about any `x` and `y`. "If for all sets A, P, then Q" does not suppose `P` for the sets of one type only.
+    let isOfObject ← xs.anyM fun x => return x != α && (← instantiateMVars (← inferType x)) == .mvar m
+    let kind ← inferType α
+    unless isOfObject && (← isDefEq kind (.sort (.succ (← mkFreshLevelMVar)))) && (← isDefEq type (← instantiateMVars kind)) do
+      throwError "this does not say what the sets in it are sets of. Say it, as in 'a set A of integers'"
+    m.assign α
   instantiateMVars e
 
 /-- Elaborate `P`, and bind the names in it that are not known. Only what looks like a variable is one:
