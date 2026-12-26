@@ -1,4 +1,5 @@
 import type { Diagnostic, DocumentInspection, Unchecked } from '$lib/lean/client';
+import { isDisconnected, STOPPED } from './leanStatus.ts';
 import { isFullyVerified, statedDifferently, type Disagreements } from './verification.ts';
 
 export type ViewMode = 'document' | 'code' | 'split';
@@ -100,10 +101,13 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 	const awaitingInitialInspection =
 		!structuredFromLean &&
 		inspection === null &&
+		// Lean can have answered that it knows nothing about the text, such as when that does not import Distill.
+		!inspectionIsCurrent &&
 		lastEditAt === 0 &&
 		!docHasErrors &&
 		hybridSource.trim().length > 0 &&
-		leanStatus !== 'Disconnected' &&
+		!isDisconnected(leanStatus) &&
+		leanStatus !== STOPPED &&
 		leanStatus !== 'Error' &&
 		leanStatus !== 'Offline';
 

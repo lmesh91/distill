@@ -1,4 +1,5 @@
 import type { Diagnostic } from '$lib/lean/client';
+import { isDisconnected, STOPPED } from '../document/leanStatus.ts';
 
 export type ResultTone = 'pending' | 'success' | 'warning' | 'error' | 'offline';
 
@@ -60,7 +61,8 @@ export function summarizeLeanResults(status: string, diagnostics: Diagnostic[]):
 	const counts = { errors, warnings, items };
 
 	if (
-		status.startsWith('Disconnected') ||
+		isDisconnected(status) ||
+		status === STOPPED ||
 		status.startsWith('Unable') ||
 		status.includes('failed')
 	) {

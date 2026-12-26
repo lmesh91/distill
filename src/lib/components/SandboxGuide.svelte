@@ -9,7 +9,7 @@
 	}: {
 		/** Show the document with an example of everything. */
 		onopenexamples: () => void;
-		/** Write this example at the end of the document. */
+		/** Open this example as a document of its own. */
 		onuse: (example: string) => void;
 		onclose: () => void;
 	} = $props();
@@ -30,7 +30,7 @@
 				<p>{part.about}</p>
 				<pre>{part.example}</pre>
 				<button type="button" class="use" onclick={() => onuse(part.example)}>
-					Add this to my document
+					Try it in a new document
 				</button>
 			</section>
 		{/each}
