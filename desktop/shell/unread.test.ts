@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, open, rm, symlink, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, test } from 'node:test';
+import { after, afterEach, test } from 'node:test';
 import type { DeskState } from '../../src/lib/platform/platform.ts';
 import { NoAnswer, realDisk, type Disk } from './disk.ts';
 import { createDocuments } from './documents.ts';
@@ -14,6 +14,10 @@ import { createDrafts } from './drafts.ts';
 const quiet = console.error;
 console.error = () => {};
 afterEach(() => assert.notEqual(console.error, quiet));
+
+// The app has a window that keeps it going while a save hangs.
+const going = setInterval(() => {}, 1000);
+after(() => clearInterval(going));
 
 const error = (code: string) => Object.assign(new Error(code), { code });
 const work = 'old text\nTWO HOURS OF WORK\n';
@@ -29,7 +33,7 @@ async function start(folder: string, path: string, disk: Disk = realDisk) {
 			mayReplace: async () => true,
 			mayRisk: async () => true
 		},
-		{ drafts, disk, onstate: (state) => states.push(state), patience: 100, slow: 100 }
+		{ drafts, disk, onstate: (state) => states.push(state), patience: 100, slow: 1000 }
 	);
 	const unread = await documents.load();
 	return {
