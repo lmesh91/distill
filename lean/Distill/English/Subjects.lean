@@ -125,7 +125,9 @@ private partial def lastSubjects (env : Environment) (clause : Syntax) (isWhich 
 where
   isEquation (p : Syntax) : Bool := p.isOfKind dpTerm && p[0].isOfKind ``«term_=_»
   ofProp (p : Syntax) : Array Syntax := match Claim.of p with
-    | .same claim _ | .implies _ claim | .forEvery _ claim | .thereIs _ _ (some claim) => ofProp claim
+    | .same claim _ | .forEvery _ claim | .thereIs _ _ (some claim) => ofProp claim
+    -- In "Q if P, which is even", what is even is right before it, in `P`, and that is not claimed.
+    | .implies _ claim => if isWhich && !(p.getArgs.back?.any (·.structEq claim)) then #[] else ofProp claim
     | .and parts =>
       -- "a = b = c" is about `a` and `c`.
       let isChain := parts.all isEquation && p.getArgs.all fun s => !s.isOfKind nullKind || s.getNumArgs == 0
@@ -162,6 +164,8 @@ where
     two (← (facts.flatMap extractFactList).mapM left?)
   ofProp (p : Syntax) : Option (Syntax × Syntax) := match Claim.of p with
     | .same claim _ | .thereIs _ _ (some claim) => ofProp claim
+    -- "a = b and c = d for all k"
+    | .forEvery _ claim => if p.isOfKind dpFor then ofProp claim else none
     | .and parts => do two (← parts.mapM left?)
     | .saysOf subjects _ => two (subjects.map withoutNoun)
     | .kind described => two (namesInRelation described)

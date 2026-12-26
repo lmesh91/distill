@@ -219,4 +219,14 @@ run_cmd do
 -- An author's own notation with `×` counts, and in Lean `×` is Lean's.
 example : Int × Int := (1, 2)
 
+-- In "Q if P, which is …", what comes before "which" is in `P`, and nobody claims that.
+/-- error: it is not clear what this is about. Say it as a sentence of its own -/
+#guard_msgs (error) in
+distill theorem which after a condition
+  Let m and n be integers. If n = m - 1 and m = 5, then n = 4.
+proof
+  Suppose that n = m - 1 and m = 5.
+  We have n = 4 if m = 5, which is even.
+  Hence n = 4.
+
 end Distill.Tests.OrdinaryHomework
