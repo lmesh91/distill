@@ -11,7 +11,7 @@
 		"prebuild": "npm run build:worker",
 		"dev": "vite dev",
 		"relay": "node relay/server.ts",
-		"test": "node --test",
+		"test": "node --test --test-timeout=300000",
 		"test:auth": "node --test src/lib/server/auth.test.ts",
 		"test:admin": "node --test src/lib/server/admin.test.ts",
 		"test:relay": "node --test relay/server.test.ts",
