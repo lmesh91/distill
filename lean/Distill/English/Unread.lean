@@ -150,7 +150,11 @@ private def saidToAuthor [Monad m] [MonadFileMap m] [MonadLiftT BaseIO m] (messa
 def messagesForAuthor [Monad m] [MonadFileMap m] [MonadLiftT BaseIO m] (log : MessageLog) : m MessageLog := do
   let map ← getFileMap
   let mut said := {}
+  let isVague (m : Message) : BaseIO Bool := return m.severity == .error && isAboutUnknownKind (← m.data.toString)
+  -- If nobody knows what a "field" is, then Lean does not know what its elements are, either. That is said once.
+  let hasReason ← log.toList.anyM fun m => return m.severity == .error && !(← (isVague m : BaseIO Bool))
   for m in log.toList do
+    if hasReason then if ← (isVague m : BaseIO Bool) then continue
     let place := Syntax.atom (.synthetic (map.ofPosition m.pos) (map.ofPosition (m.endPos.getD m.pos))) ""
     said := said.add <| ← if m.severity == .error then do pure { m with data := ← saidToAuthor m.data place } else pure m
   return said

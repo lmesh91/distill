@@ -686,8 +686,6 @@ private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
       let mistakes := (← get).messages.toList.filter (·.severity == .error)
       modify ({ · with messages := now })
       if let some mistake := mistakes[0]? then
-        -- A word that nobody knows has been reported, and Lean does not know what it is about, either.
-        if now.hasErrors && isAboutUnknownKind (← mistake.data.toString) then return claim
         -- What Lean calls `?m` is no help. In "Let X be a set. Suppose that A ⊆ X", nobody has said what `A` is.
         let unknown ← if !isAboutUnknownKind (← mistake.data.toString) then pure #[] else
           runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders (binders.extract 0 n) fun _ => unknownNames.unknownIn ⟨line⟩
