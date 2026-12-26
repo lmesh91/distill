@@ -1015,3 +1015,162 @@ proof
   Let A be a set of integers. Then 3 ∈ {n ∈ ℤ | A = {n | n ∈ A}}.
 proof
   Then 3 ∈ {n ∈ ℤ | A = {n | n ∈ A}}.
+
+=== ok course_parity_square
+  If n is an odd integer, then n^2 is odd.
+proof
+  Suppose that n is an odd integer.
+  Then n = 2k + 1 for some integer k.
+  So n^2 = (2k + 1)^2 = 4k^2 + 4k + 1 = 2(2k^2 + 2k) + 1.
+  Since 2k^2 + 2k is an integer, n^2 is odd.
+
+=== ok course_contrapositive
+  Let n be an integer. If n^2 is even, then n is even.
+proof
+  We prove the contrapositive.
+  Suppose that n is not even.
+  Then n is odd, so n = 2k + 1 for some integer k.
+  Then n^2 = 2(2k^2 + 2k) + 1, so n^2 is odd.
+  Therefore n^2 is not even.
+
+=== ok course_divides_sum
+  Let a, b and c be integers. If a | b and a | c, then a | b + c.
+proof
+  Suppose that a | b and a | c.
+  Then there exist integers k and m such that b = ak and c = am.
+  Hence b + c = ak + am = a(k + m).
+  Therefore a | b + c.
+
+=== ok course_divides_trans
+  Let a, b and c be integers. Suppose that a divides b and b divides c. Then a divides c.
+proof
+  Since a divides b, b = ak for some integer k.
+  Since b divides c, c = bm for some integer m.
+  Then c = (ak)m = a(km).
+  Thus a divides c.
+
+=== ok course_demorgan
+  Let A, B and C be sets. Then A \ (B ∪ C) = (A \ B) ∩ (A \ C).
+proof
+  Let x ∈ A \ (B ∪ C).
+  Then x ∈ A and x ∉ B ∪ C.
+  So x ∉ B and x ∉ C.
+  Hence x ∈ A \ B and x ∈ A \ C.
+  Therefore x ∈ (A \ B) ∩ (A \ C).
+  Conversely, let x ∈ (A \ B) ∩ (A \ C).
+  Then x ∈ A, x ∉ B and x ∉ C.
+  So x ∉ B ∪ C.
+  Therefore x ∈ A \ (B ∪ C).
+
+=== ok course_subset_iff
+  Let A and B be sets. Then A ⊆ B if and only if A ∩ B = A.
+proof
+  Suppose that A ⊆ B. We show that A ∩ B = A.
+  Let x ∈ A ∩ B. Then x ∈ A.
+  Now let x ∈ A. Since A ⊆ B, x ∈ B. So x ∈ A ∩ B.
+  Conversely, suppose that A ∩ B = A.
+  Let x ∈ A. Then x ∈ A ∩ B. Hence x ∈ B.
+
+=== ok course_distributive
+  Let A, B and C be sets. Then A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C).
+proof
+  Let x ∈ A ∩ (B ∪ C). Then x ∈ A and x ∈ B ∪ C.
+  So x ∈ B or x ∈ C.
+  Case 1: x ∈ B. Then x ∈ A ∩ B, so x ∈ (A ∩ B) ∪ (A ∩ C).
+  Case 2: x ∈ C. Then x ∈ A ∩ C, so x ∈ (A ∩ B) ∪ (A ∩ C).
+  Conversely, let x ∈ (A ∩ B) ∪ (A ∩ C).
+  Case 1: x ∈ A ∩ B. Then x ∈ A and x ∈ B. So x ∈ A ∩ (B ∪ C).
+  Case 2: x ∈ A ∩ C. Then x ∈ A and x ∈ C. So x ∈ A ∩ (B ∪ C).
+
+=== ok course_surj_comp
+  If f : A → B is surjective and g : B → C is surjective, then g ∘ f is surjective.
+proof
+  Suppose that f : A → B is surjective and g : B → C is surjective.
+  Let z ∈ C.
+  Since g is surjective, there exists y ∈ B such that g(y) = z.
+  Since f is surjective, there exists x ∈ A such that f(x) = y.
+  Then (g ∘ f)(x) = g(f(x)) = g(y) = z.
+  Hence g ∘ f is surjective.
+
+=== ok course_inj_linear
+  Let f : ℤ → ℤ be given by f(n) = 3n + 1. Then f is injective.
+proof
+  Let a, b ∈ ℤ and suppose that f(a) = f(b).
+  Then 3a + 1 = 3b + 1.
+  So 3a = 3b, and hence a = b.
+
+=== ok course_not_surj
+  Let f : ℤ → ℤ be given by f(n) = 2n. Then f is not surjective.
+proof
+  Suppose, for contradiction, that f is surjective.
+  Then there exists n ∈ ℤ such that f(n) = 1.
+  So 2n = 1.
+  This is a contradiction.
+
+=== ok course_equiv_mod
+  Let R be the relation on ℤ defined by a R b if and only if 5 | a - b. Then R is transitive.
+proof
+  Let a, b, c ∈ ℤ. Suppose that a R b and b R c.
+  Then 5 | a - b and 5 | b - c.
+  So a - b = 5k and b - c = 5m for some integers k and m.
+  Then a - c = (a - b) + (b - c) = 5k + 5m = 5(k + m).
+  Hence 5 | a - c, so a R c.
+
+=== ok course_sum_induction
+  For all n ∈ ℕ, 3 | n^3 + 2n.
+proof
+  We use induction on n.
+  Base case: If n = 0, then n^3 + 2n = 0, and 3 | 0.
+  Inductive step: Suppose that 3 | n^3 + 2n.
+  Then (n + 1)^3 + 2(n + 1) = (n^3 + 2n) + 3(n^2 + n + 1).
+  Since 3 | n^3 + 2n and 3 | 3(n^2 + n + 1), 3 | (n + 1)^3 + 2(n + 1).
+
+=== ok course_ineq_induction
+  For every natural number n, n < 2^n.
+proof
+  We proceed by induction on n.
+  If n = 0, then 0 < 1 = 2^0.
+  Suppose that n < 2^n.
+  Then n + 1 < 2^n + 1 ≤ 2^n + 2^n = 2^(n+1).
+
+=== ok course_exists_unique
+  There is a unique integer x such that 2x + 3 = 7.
+proof
+  Let x = 2. Then 2x + 3 = 7.
+  Suppose that y is an integer with 2y + 3 = 7.
+  Then 2y = 4, so y = 2.
+
+=== ok course_counterexample
+  It is not the case that for all integers n, if n^2 > 0 then n > 0.
+proof
+  Take n = -1. Then n^2 = 1 > 0, but n is not positive.
+
+=== ok course_cases_parity
+  For every integer n, n^2 + n is even.
+proof
+  Let n be an integer. Then n is even or n is odd.
+  Case 1: n is even. Then n = 2k for some integer k. So n^2 + n = 4k^2 + 2k = 2(2k^2 + k).
+  Hence n^2 + n is even.
+  Case 2: n is odd. Then n = 2k + 1 for some integer k. So n^2 + n = 2(2k^2 + 3k + 1).
+  Hence n^2 + n is even.
+
+=== ok cases_of_a_union
+  Let A, B and C be sets. Then (A ∩ B) ∪ (A ∩ C) ⊆ A ∩ (B ∪ C).
+proof
+  Let x ∈ (A ∩ B) ∪ (A ∩ C).
+  Case 1: x ∈ A ∩ B. So x ∈ A ∩ (B ∪ C).
+  Case 2: x ∈ A ∩ C. Hence x ∈ A ∩ (B ∪ C).
+
+=== ok cases_of_three_sets
+  Let A, B, C and D be sets. Suppose that A ⊆ D, B ⊆ D and C ⊆ D. Then A ∪ B ∪ C ⊆ D.
+proof
+  Let x ∈ A ∪ B ∪ C.
+  Case 1: x ∈ A. Then x ∈ D.
+  Case 2: x ∈ B. Then x ∈ D.
+  Case 3: x ∈ C. Then x ∈ D.
+
+=== bad a_case_is_missing
+  Let A and B be sets. Then A ∪ B ⊆ A.
+proof
+  Let x ∈ A ∪ B.
+  Case 1: x ∈ A. Then x ∈ A.

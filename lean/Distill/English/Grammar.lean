@@ -1422,6 +1422,11 @@ where
       else if kind?.isNone then
         for n in ← chain comma.stop do
           commas := commas.push (parts ++ #[mkNullNode #[comma.stx], n.stx], { n with cost := last.cost + n.cost })
+          -- "P, Q and R", without a comma before "and"
+          for kind in [dpAnd, dpOr] do
+            if n.stx.isOfKind kind && n.stx.getNumArgs > 2 then
+              done := done.push { n with
+                stx := mkList kind (parts ++ #[mkNullNode #[comma.stx]] ++ n.stx.getArgs), cost := last.cost + n.cost + 1 }
     done ← go none (trimBy (·.2) commas) done
     done ← go (some dpAnd) (trimBy (·.2) ands) done
     go (some dpOr) (trimBy (·.2) ors) done

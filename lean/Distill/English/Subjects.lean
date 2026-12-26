@@ -43,7 +43,7 @@ private def aboutThisValue? (clause : Syntax) : TacticM (Option Syntax) := do
     let some v ← observing? (Term.withoutErrToSorry <| Tactic.elabTerm value none) | return false
     return (← kabstract goal v).hasLooseBVars
   if !occurs then return none
-  noteValue condition[1] x.getId value
+  noteValue condition x.getId value
   some <$> clause.replaceM fun s => return if s == claim then some (mkNode dpProp #[condition[3]]) else none
 
 /-- "If n = 0, then Q" in the base case of an induction on `n` is `Q`, where `n` is `0`. -/
@@ -69,7 +69,7 @@ def inBaseCase (clause : Syntax) : TacticM Syntax := do
       if holds then
         let conclusion := mkNode dpProp #[← put condition[3]]
         -- `n` is `0` here, for everyone who reads the sentence.
-        noteValue condition[1] x value
+        noteValue condition x value
         return ← clause.replaceM fun s => return if s == claim then some conclusion else none
   return clause
 
