@@ -113,8 +113,8 @@ async function setup() {
 					const sent = structuredClone(await page.hold());
 					const texts = sent.waiting.map(({ source }) => source);
 					if (wire.isLost('close', texts)) return new Promise(() => {});
-					documents.hear(pageNow(sent));
-					return 'said';
+					const { length } = documents.hear(pageNow(sent));
+					return length === sent.waiting.length ? 'said' : new Promise(() => {});
 				},
 				askAboutCrash: async () => 'close',
 				changes: documents.changes,
@@ -419,7 +419,9 @@ test('what is deleted stays so, also if something else is said at the same time'
 	begin('four');
 	await assert.rejects(async () => desk.remove(entry(third)));
 	wire.isLost = () => false;
-	assert.ok((await desk.list()).some(({ id }) => id === third));
+	await again();
+	await drafts.settle();
+	assert.equal(drafts.textOf(third), 'three');
 });
 
 test('a file menu without an answer still has what was not sent', async () => {

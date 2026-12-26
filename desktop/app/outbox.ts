@@ -27,6 +27,12 @@ export function createOutbox({ send, shown, onchange, retry = 1000 }: OutboxOpti
 	const failed = new Set<string>();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
+	/** It is said again after a while. Distill has the text of an example anyway, so nobody has to know about that. */
+	function isRefused({ id, isSample }: Said) {
+		if (!isSample) failed.add(id);
+		timer ??= setTimeout(flush, retry);
+		onchange();
+	}
 	function leave(id: string) {
 		waiting.delete(id);
 		failed.delete(id);
@@ -49,9 +55,8 @@ export function createOutbox({ send, shown, onchange, retry = 1000 }: OutboxOpti
 				// A newer one can have come meanwhile, and has to be taken itself. Or another message was faster.
 				if (waiting.get(said.id) !== said) continue;
 				if (taken.includes(said.version)) leave(said.id);
-				else if (!said.isSample) failed.add(said.id);
+				else isRefused(said);
 			}
-			if (waiting.size > 0) timer ??= setTimeout(flush, retry);
 			onchange();
 		}
 	}
@@ -78,7 +83,10 @@ export function createOutbox({ send, shown, onchange, retry = 1000 }: OutboxOpti
 			try {
 				await remove();
 			} catch (error) {
-				if (said && !waiting.has(id)) waiting.set(id, said);
+				if (said && !waiting.has(id)) {
+					waiting.set(id, said);
+					isRefused(said);
+				}
 				throw error;
 			}
 		},

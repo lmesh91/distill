@@ -280,8 +280,9 @@ function holdPage(): Promise<'said' | 'gone'> {
 	const onGone = () => resolve('gone');
 	const onAnswer = (event: IpcMainEvent, answered: number, page: unknown) => {
 		if (!isPage(event) || answered !== number) return;
-		documents.hear(pageNow(page));
-		resolve('said');
+		const { shown, waiting } = pageNow(page);
+		// Otherwise something is only on the page, and the person is asked.
+		if (documents.hear({ shown, waiting }).length === waiting.length) resolve('said');
 	};
 	contents.on('render-process-gone', onGone);
 	ipcMain.on(CHANNELS.readyToClose, onAnswer);
