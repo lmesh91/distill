@@ -53,6 +53,33 @@ run_cmd do
         "(∃ k, n = 3 * k) ∨ (∃ k, n = 3 * k + 1) ∨ ∃ k, n = 3 * k + 2"),
       ("Let n be an integer. Then n = 2 * k for some integer k or n is odd, but not both.", "((∃ k, n = 2 * k) ∨ Odd n) ∧ ¬((∃ k, n = 2 * k) ∧ Odd n)"),
       ("Let n be an integer. If n = 2 * a for some integer a and n is even or n is odd, then n > 0.", "error"),
+      -- "for some k" changes nothing about what belongs together.
+      ("Let n be an integer. Then n is odd if and only if n = 2 * k + 1 for some integer k or n = 4 * k for some integer k.",
+        "Odd n ↔ (∃ k, n = 2 * k + 1) ∨ ∃ k, n = 4 * k"),
+      ("Let n be an integer. Then n > 0 implies n = 2 * k for some integer k or n is odd.", "n > 0 → (∃ k, n = 2 * k) ∨ Odd n"),
+      ("Let n be an integer. Then n > 0 if n = 2 * k for some integer k and n is odd.", "(∃ k, n = 2 * k) ∧ Odd n → n > 0"),
+      ("Let n be an integer. Then n = 2 * k for some integer k and n > 0 if and only if n is even.", "(∃ k, n = 2 * k) ∧ n > 0 ↔ Even n"),
+      ("Let n be an integer. Then n is even if and only if n = 2 * k for some integer k, n = 3 * k for some integer k, or n = 5 * k for some integer k.",
+        "Even n ↔ (∃ k, n = 2 * k) ∨ (∃ k, n = 3 * k) ∨ ∃ k, n = 5 * k"),
+      ("Let n be an integer. Then n is even if and only if n = 2 * k for some integer k, and n is not odd.", "error"),
+      ("Let n be an integer. Then n is even, or n = 2 * k + 1 for some integer k and n is not even.", "error"),
+      ("Let n be an integer. Then n is even, and n = 2 * k for some integer k or n = 0.", "error"),
+      ("Let n be an integer. Then n is even, or n = 2 * k + 1 for some integer k, and n is not even.", "error"),
+      ("Let a and b be integers. If a is even or a = 2 * k for some integer k and b is odd, then b = 4.", "error"),
+      -- There can be another `k` for each of them.
+      ("At most one of 2 and 4 is 2 * k for some integer k.", "error"),
+      ("Every even integer is 2 * k for some integer k.", "error"),
+      ("No integer is 2 * k for some integer k.", "error"),
+      ("Let m and n be integers. If neither m nor n is 2 * k for some integer k, then m * n is odd.", "error"),
+      ("Let m and n be integers. If exactly one of m and n is 2 * k for some integer k, then m + n is odd.", "error"),
+      ("Let m and n be integers. If m and n are 2 * k for some integer k, then m + n is even.", "error"),
+      ("Let n be an integer. If n is not 2 * k for some integer k, then n is odd.", "error"),
+      ("Let n be an integer. If n is not equal to 2 * k for some integer k, then n is odd.", "error"),
+      ("For every even integer n, n is 2 * k for some integer k.", "∀ (n : Int), Even n → ∃ k, n = 2 * k"),
+      ("Let n be an integer. Then n is 0 or positive.", "n = 0 ∨ 0 < n"),
+      ("Let n be an integer. Then n % 3 is neither 1 nor 2.", "¬n % 3 = 1 ∧ ¬n % 3 = 2"),
+      ("Let n be an integer. Then n is 2 * (n + 1).", "n = 2 * (n + 1)"),
+      ("For every integer x there is a y with y > x.", "∀ (x : Int), ∃ y, y > x"),
       -- Not said of three, and not an equation of an equation.
       ("Let n be an integer. Then n > 1 or n < 5 or n = 3, but not both.", "error"),
       ("Let x be an integer. If x is 5 = 3, then x > 1.", "error"),
@@ -88,5 +115,24 @@ proof
     Suppose that a is 0. Then a * b = 0. This is a contradiction.
   We show that b is not 0.
     Suppose that b is 0. Then a * b = 0. This is a contradiction.
+
+-- Not both are odd, so one of them is even: arithmetic with remainders
+distill theorem both odd
+  Let a and b be integers. If a * b is odd, then a and b are both odd.
+proof
+  Suppose, for contradiction, that a or b is even.
+  In both cases, a * b is even. This is a contradiction. ∎
+
+distill theorem both odd contrapositive
+  Let a and b be integers. If a * b is odd, then a is odd and b is odd.
+proof
+  We prove the contrapositive. Suppose that a is even or b is even, so a * b is even in both cases.
+
+-- "We have P, so Q": another form with a comma does not hide it.
+distill theorem not odd
+  Let a be an integer. Suppose a is not odd. Then a is even.
+proof
+  We have that a is not odd, so a is even.
+  QED
 
 end Distill.Tests.HowMany
