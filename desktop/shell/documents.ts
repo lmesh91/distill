@@ -7,7 +7,7 @@ import type {
 	DraftEntry,
 	Opening
 } from '../../src/lib/platform/platform.ts';
-import type { Problem } from './bridge.ts';
+import type { PageNow, Problem, Said } from './bridge.ts';
 import { codeOf, isMissing, realDisk, type Disk } from './disk.ts';
 import type { Draft, Drafts } from './drafts.ts';
 import { canRunPrograms, surroundings } from './programs.ts';
@@ -569,18 +569,32 @@ export function createDocuments(
 		return result;
 	}
 
-	/** What the person has asked for and is not done, with the questions that belong to it: whether something was written in the end */
-	const requests = new Set<Promise<boolean>>();
+	/** What the person has asked for and is not done, with the questions that belong to it */
+	const requests = new Set<Promise<unknown>>();
+	let failedAt = -Infinity;
 	function requested<T extends object>(what: () => Promise<T | undefined>): Promise<T | undefined> {
 		const result = oneAfterTheOther(what);
-		const isDone: Promise<boolean> = result
+		const end: Promise<unknown> = result
 			.then(
 				(value) => value !== undefined && !('problem' in value),
 				() => false
 			)
-			.finally(() => requests.delete(isDone));
-		requests.add(isDone);
+			.then((isDone) => {
+				if (!isDone) failedAt = Date.now();
+				requests.delete(end);
+			});
+		requests.add(end);
 		return result;
+	}
+
+	/** The page has this text for a document. */
+	function take({ id, version, source, isSample }: Said) {
+		const text = texts.get(id) ?? begun(id, source);
+		if (text.text !== source || text.version === 0) changes++;
+		if (text.text !== source) text.savedAt = Date.now();
+		Object.assign(text, { text: source, version, isSample });
+		keep(id, text);
+		say();
 	}
 
 	return {
@@ -588,13 +602,10 @@ export function createDocuments(
 		/** Ends when nothing is being read or written. It waits for no dialog. */
 		settle: () => inTurn(async () => {}),
 
-		/** Ends when everything is done that the person has asked for, and says whether all of it was. This waits for the dialogs, too. */
-		async requestsAreDone(): Promise<boolean> {
-			let areDone = true;
-			while (requests.size > 0)
-				for (const isDone of await Promise.all(requests)) areDone &&= isDone;
-			return areDone;
-		},
+		/** Ends when nothing is left that the person has asked for. This waits for the dialogs, too. */
+		requestsAreDone: () => Promise.all(requests),
+		/** Whether some of that was not done in the end, after this time. */
+		hasFailedSince: (time: number) => failedAt >= time,
 		hasRequests: () => requests.size > 0,
 
 		// ── Whose text it is ──
@@ -692,24 +703,20 @@ export function createDocuments(
 		/** A draft was written, or cannot be. That is tried again every few seconds. */
 		draftsChanged: () => (drafts.problem() ? void look() : say()),
 
-		/** The page has this text for a document, and shows it, or shows another one now and could not say this before. */
-		put(id: string, version: number, source: string, isSample: boolean, isShown = true) {
-			const text = texts.get(id) ?? begun(id, source);
-			if (text.text !== source || text.version === 0) changes++;
-			if (text.text !== source) text.savedAt = Date.now();
-			Object.assign(text, { text: source, version, isSample });
-			if (!isShown) {
-				keep(id, text);
-				return say();
+		/** Take what the page has. The answer is which texts are known here now. */
+		hear({ shown, waiting }: PageNow): number[] {
+			waiting.forEach(take);
+			if (open !== shown && texts.has(shown)) {
+				// The page has gone back to another document, and nobody has looked at its file meanwhile.
+				const hasFile = documents.get(shown)?.path !== undefined;
+				if (hasFile) texts.get(shown)!.now = undefined;
+				setOpen(shown);
+				say();
+				if (hasFile) void look();
 			}
-			const isBack = open !== id && documents.get(id)?.path !== undefined;
-			// The page has gone back to another document, and nobody has looked at its file meanwhile.
-			if (isBack) text.now = undefined;
-			setOpen(id);
-			keep(id, text);
-			say();
-			if (isBack) void look();
+			return waiting.map(({ version }) => version);
 		},
+
 		/** Grows with every text that comes from the page. */
 		changes: () => changes,
 

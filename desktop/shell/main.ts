@@ -15,6 +15,7 @@ import { unwatchFile, watchFile } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Command, DeskNotice } from '../../src/lib/platform/platform.ts';
+import { answerWith, pageNow, text } from './answer.ts';
 import { CHANNELS } from './bridge.ts';
 import { mayClose } from './closing.ts';
 import { createDocuments, type Questions } from './documents.ts';
@@ -146,23 +147,14 @@ const documents = createDocuments(join(app.getPath('userData'), 'documents.json'
 	}
 });
 
-/** Answers the page, and nothing else that asks. What it is told about an error is in words for the author. */
-function answer<T>(channel: string, what: (...values: unknown[]) => Promise<T>) {
-	ipcMain.handle(channel, async (event, ...values) => {
-		if (!isPage(event)) return undefined;
-		try {
-			return await what(...values);
-		} catch (error) {
-			console.error(error);
-			return { problem: 'This did not work.' };
-		}
+/** Answers the page, and nothing else that asks. */
+function answer<T>(channel: string, what: (...values: unknown[]) => Promise<T> | T) {
+	const run = answerWith(documents, what);
+	ipcMain.handle(channel, (event, ...values) => {
+		if (!isPage(event)) throw new Error('Only the page of the app is answered.');
+		return run(values[0], ...values.slice(1));
 	});
 }
-
-const text = (value: unknown): string => {
-	if (typeof value !== 'string') throw new TypeError('Expected a text');
-	return value;
-};
 
 answer(CHANNELS.open, documents.open);
 answer(CHANNELS.dropped, async (path) =>
@@ -193,13 +185,9 @@ function hear(channel: string, what: (...values: unknown[]) => void) {
 	});
 }
 
-// An error goes back to the page, which keeps the text and says it again.
-ipcMain.handle(CHANNELS.put, (event, id, version, source, isSample, isShown) => {
-	if (!isPage(event)) throw new Error('This is not the page.');
-	documents.put(text(id), Number(version), text(source), isSample === true, isShown === true);
-});
+answer(CHANNELS.put, () => {});
 hear(CHANNELS.dismiss, (notice) => documents.dismiss(notice as DeskNotice));
-answer(CHANNELS.list, async () => documents.list());
+answer(CHANNELS.list, documents.list);
 answer(CHANNELS.openDraft, (id) => documents.openDraft(text(id)));
 answer(CHANNELS.removeDraft, async (id) => documents.remove(text(id)));
 let damaged: string[] = [];
@@ -290,8 +278,10 @@ function holdPage(): Promise<'said' | 'gone'> {
 	if (!contents || contents.isCrashed()) return Promise.resolve('gone');
 	const number = ++asked;
 	const onGone = () => resolve('gone');
-	const onAnswer = (event: IpcMainEvent, answered: number) => {
-		if (isPage(event) && answered === number) resolve('said');
+	const onAnswer = (event: IpcMainEvent, answered: number, page: unknown) => {
+		if (!isPage(event) || answered !== number) return;
+		documents.hear(pageNow(page));
+		resolve('said');
 	};
 	contents.on('render-process-gone', onGone);
 	ipcMain.on(CHANNELS.readyToClose, onAnswer);
@@ -330,6 +320,7 @@ async function closeWindow() {
 		filesAreSaved: documents.settle,
 		requestsAreDone: documents.requestsAreDone,
 		hasRequests: documents.hasRequests,
+		hasFailedSince: documents.hasFailedSince,
 		draftsAreWritten: drafts.settle,
 		lost: documents.lost,
 		lostWithoutFiles: documents.lostWithoutFiles,

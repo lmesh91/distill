@@ -58,42 +58,57 @@ export interface Problem {
 /** `version` is the last text of the page that this is about. */
 export type VersionedState = DeskState & { version: number };
 
+/** A text of a document. The page counts its texts, over all documents. */
+export interface Said {
+	id: string;
+	version: number;
+	source: string;
+	/** Distill has this text anyway, so nobody would miss it. */
+	isSample: boolean;
+}
+
+/** What the page has. It comes with everything that the page asks, and the program takes it before it answers. */
+export interface PageNow {
+	/** The document that it shows. */
+	shown: string;
+	/** The newest text of each document that the program has not said to have. */
+	waiting: Said[];
+}
+
+/** `taken`: the versions that the program has now. That does not mean that they are on the disk. */
+export interface Answer<T> {
+	taken: number[];
+	value: T;
+}
+type Ask<Values extends unknown[], T> = (page: PageNow, ...values: Values) => Promise<Answer<T>>;
+
 /** All that the page can ask of the program around it. `preload.ts` puts it in `window.distill`. */
 export interface Bridge {
 	startLean(onmessage: (message: ToPage) => void): { send(message: FromPage): void; stop(): void };
 	/** Everything about the author's documents. `documents.ts` is behind it, and knows more than the page. */
 	desk: {
 		opening(): Opening | undefined;
-		/**
-		 * The page counts what it says, and `state` gives the number back. Ends when the program has the text, which does not mean that
-		 * it is on the disk. `isShown`: it is the document that is open.
-		 */
-		put(
-			id: string,
-			version: number,
-			source: string,
-			isSample: boolean,
-			isShown: boolean
-		): Promise<void>;
+		/** Only says what the page has. */
+		put: Ask<[], void>;
+		/** Gives the number of the last text that this is about. */
 		onState(run: (state: VersionedState) => void): () => void;
 		dismiss(notice: DeskNotice): void;
-		list(): Promise<DraftEntry[]>;
-		openDraft(id: string): Promise<Opening | Problem | undefined>;
-		remove(id: string): Promise<void>;
+		list: Ask<[], DraftEntry[] | Problem>;
+		openDraft: Ask<[id: string], Opening | Problem | undefined>;
+		remove: Ask<[id: string], void | Problem>;
 		showDamaged(): void;
-		open(): Promise<Opening | Problem | undefined>;
-		openFileOf(id: string): Promise<Opening | Problem | undefined>;
+		open: Ask<[], Opening | Problem | undefined>;
+		openFileOf: Ask<[id: string], Opening | Problem | undefined>;
 		/** The page has a file only if a person has dropped it there, and never learns where it is. */
-		openDropped(file: File): Promise<Opening | Problem | undefined>;
-		save(
-			id: string,
-			source: string,
-			isElsewhere: boolean
-		): Promise<{ name: string } | Problem | undefined>;
-		export(name: string, text: string): Promise<{ name: string } | Problem | undefined>;
+		openDropped: Ask<[file: File], Opening | Problem | undefined>;
+		save: Ask<
+			[id: string, source: string, isElsewhere: boolean],
+			{ name: string } | Problem | undefined
+		>;
+		export: Ask<[name: string, text: string], { name: string } | Problem | undefined>;
 	};
-	/** Calls `hold` before the window closes, which waits until that has ended, and `letGo` if it stays open. */
-	onClosing(page: { hold: () => void | Promise<void>; letGo: () => void }): () => void;
+	/** Calls `hold` before the window closes, which waits for what the page has, and `letGo` if it stays open. */
+	onClosing(page: { hold: () => Promise<PageNow>; letGo: () => void }): () => void;
 	/** Calls `run` for what is chosen in the menu, until the function that it returns is called. */
 	onCommand(run: (command: Command) => void): () => void;
 }

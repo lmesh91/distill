@@ -1197,7 +1197,8 @@ test('a text that the program did not take is kept until it does, whatever docum
 		main.isBroken = true;
 		ipcMain.removeHandler('desk:put');
 		ipcMain.handle('desk:put', (event, ...values) => {
-			if (main.isBroken && String(values[2]).includes('LAST')) throw new Error('injected');
+			const isLast = JSON.stringify(values).includes('LAST');
+			if (main.isBroken && isLast) throw new Error('injected');
 			return take(event, ...values);
 		});
 	});
@@ -1211,9 +1212,11 @@ test('a text that the program did not take is kept until it does, whatever docum
 	const next = await start(t, 'not-taken');
 	const kept = await next.page.evaluate(async () => {
 		const { desk } = (window as unknown as { distill: Bridge }).distill;
-		const drafts = await desk.list();
-		const texts = await Promise.all(drafts.map(({ id }) => desk.openDraft(id)));
-		return texts.map((opening) => (opening && 'source' in opening ? opening.source : ''));
+		const page = { shown: '', waiting: [] };
+		const { value: drafts } = await desk.list(page);
+		if ('problem' in drafts) return [];
+		const answers = await Promise.all(drafts.map(({ id }) => desk.openDraft(page, id)));
+		return answers.map(({ value }) => (value && 'source' in value ? value.source : ''));
 	});
 	assert.ok(
 		kept.some((source) => source.includes('-- first LAST')),
@@ -1278,18 +1281,15 @@ test('a page that was taken over cannot start many Leans or break the program', 
 		server(['not json', 'null']);
 		await new Promise((resolve) => window.setTimeout(resolve, 6000));
 		Array.from({ length: 20 }, () => server([]));
-		await distill.desk.save({} as string, 'a', false);
-		const isTaken = distill.desk.put({} as string, 1, 'a', false, true);
-		ends.push(
-			await isTaken.then(
-				() => 'taken',
-				() => 'not taken'
-			)
-		);
+		const waiting = [{ id: {} as string, version: 1, source: 'a', isSample: false }];
+		await distill.desk.save({ shown: 'a', waiting: [] }, {} as string, 'a', false);
+		await distill.desk.list(null as unknown as Parameters<typeof distill.desk.list>[0]);
+		const isTaken = distill.desk.put({ shown: 'a', waiting }).then(({ taken }) => taken.length);
+		ends.push(`${await isTaken} taken`);
 		distill.desk.dismiss(null as unknown as Parameters<typeof distill.desk.dismiss>[0]);
 		return ends;
 	});
-	assert.deepEqual(ended, ['Lean stopped', 'not taken']);
+	assert.deepEqual(ended, ['Lean stopped', '0 taken']);
 	await setTimeout(4000);
 	assert.deepEqual(await app.evaluate(() => (globalThis as { errors?: string[] }).errors), []);
 	const folders = await readdir(join(folder, 'taken-over/lean'));

@@ -29,23 +29,23 @@ const bridge: Bridge = {
 	},
 	desk: {
 		opening: () => ipcRenderer.sendSync(CHANNELS.opening) ?? undefined,
-		put: (...text) => ipcRenderer.invoke(CHANNELS.put, ...text),
+		put: (page) => ipcRenderer.invoke(CHANNELS.put, page),
 		onState: (run) => listen(CHANNELS.state, run),
 		dismiss: (notice) => ipcRenderer.send(CHANNELS.dismiss, notice),
-		list: () => ipcRenderer.invoke(CHANNELS.list),
-		openDraft: (id) => ipcRenderer.invoke(CHANNELS.openDraft, id),
-		remove: (id) => ipcRenderer.invoke(CHANNELS.removeDraft, id),
+		list: (page) => ipcRenderer.invoke(CHANNELS.list, page),
+		openDraft: (page, id) => ipcRenderer.invoke(CHANNELS.openDraft, page, id),
+		remove: (page, id) => ipcRenderer.invoke(CHANNELS.removeDraft, page, id),
 		showDamaged: () => ipcRenderer.send(CHANNELS.showDamaged),
-		open: () => ipcRenderer.invoke(CHANNELS.open),
-		openFileOf: (id) => ipcRenderer.invoke(CHANNELS.openFileOf, id),
-		openDropped: (file) => ipcRenderer.invoke(CHANNELS.dropped, webUtils.getPathForFile(file)),
-		save: (...document) => ipcRenderer.invoke(CHANNELS.save, ...document),
-		export: (name, text) => ipcRenderer.invoke(CHANNELS.export, name, text)
+		open: (page) => ipcRenderer.invoke(CHANNELS.open, page),
+		openFileOf: (page, id) => ipcRenderer.invoke(CHANNELS.openFileOf, page, id),
+		openDropped: (page, file) =>
+			ipcRenderer.invoke(CHANNELS.dropped, page, webUtils.getPathForFile(file)),
+		save: (page, ...document) => ipcRenderer.invoke(CHANNELS.save, page, ...document),
+		export: (page, name, text) => ipcRenderer.invoke(CHANNELS.export, page, name, text)
 	},
 	onClosing({ hold, letGo }) {
 		answerClosing = async (number) => {
-			await hold();
-			ipcRenderer.send(CHANNELS.readyToClose, number);
+			ipcRenderer.send(CHANNELS.readyToClose, number, await hold());
 		};
 		if (askedToClose !== undefined) void answerClosing(askedToClose);
 		const end = listen(CHANNELS.stay, letGo);

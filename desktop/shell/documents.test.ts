@@ -22,6 +22,11 @@ import { realDisk } from './disk.ts';
 import { createDrafts } from './drafts.ts';
 import { writeSafely } from './write.ts';
 
+const saying = (id: string, version: number, source: string, isSample: boolean, shown = id) => ({
+	shown,
+	waiting: [{ id, version, source, isSample }]
+});
+
 const folder = await mkdtemp(join(tmpdir(), 'distill-files-'));
 // What a test did last can still be written down.
 after(() => rm(folder, { recursive: true, force: true, maxRetries: 5 }));
@@ -113,7 +118,7 @@ test('two drafts of one file: neither writes over what the other one has not see
 		name: 'shared.lean'
 	});
 	assert.equal(no.documents.stateOf(newer.id)?.label, 'Saved');
-	no.documents.put(newer.id, 1, 'two', false);
+	no.documents.hear(saying(newer.id, 1, 'two', false));
 	// The page has gone back to it, so its file is looked at before anything is said.
 	assert.equal(no.documents.stateOf(newer.id)?.label, undefined);
 	await no.documents.settle();
@@ -269,7 +274,7 @@ test('a file that is opened again is the same document, unless something else is
 	assert.equal((await openFrom({ documents, ...all })).id, first.id);
 
 	// With changes the author gets those, and the file only if they ask for it.
-	documents.put(first.id, 1, 'one, mine', false);
+	documents.hear(saying(first.id, 1, 'one, mine', false));
 	assert.deepEqual(await openFrom({ documents, ...all }), { id: first.id, text: 'one, mine' });
 	const [notice] = documents.stateOf(first.id)!.notices;
 	assert.ok(notice?.kind === 'draft' && notice.isInstead);
@@ -303,7 +308,7 @@ test(
 		await symlink(path, other);
 		const all = setup(path);
 		const { id } = await openFrom(all);
-		all.documents.put(id, 1, 'an hour of work', false);
+		all.documents.hear(saying(id, 1, 'an hour of work', false));
 		const again = await all.documents.openAt(other);
 		assert.deepEqual(again, { id, source: 'an hour of work' });
 	}
@@ -362,7 +367,7 @@ test('a save waits for its dialog, and nothing else does', async () => {
 		},
 		{ drafts }
 	);
-	documents.put('mine', 1, 'words', false);
+	documents.hear(saying('mine', 1, 'words', false));
 	void documents.save('mine', 'words', false);
 	await documents.settle();
 	await drafts.settle();
@@ -373,11 +378,11 @@ test('without the record of the documents, the last draft is what opens', async 
 	const path = join(folder, 'unused.lean');
 	const first = setup(path);
 	for (const text of ['older', 'newer']) {
-		first.documents.put(text, 1, text, false);
+		first.documents.hear(saying(text, 1, text, false));
 		await first.drafts.settle();
 		await new Promise((resolve) => setTimeout(resolve, 5));
 	}
-	first.documents.put('older', 2, 'older', false);
+	first.documents.hear(saying('older', 2, 'older', false));
 	await first.documents.settle();
 	const second = setup(path, { memory: first.memory });
 	await second.documents.load();
@@ -421,7 +426,7 @@ test('a save is noted before it begins, so that a crash in the middle leaves not
 		);
 		const opening = await documents.open();
 		assert.ok(opening && 'id' in opening);
-		documents.put(opening.id, 1, 'two', false);
+		documents.hear(saying(opening.id, 1, 'two', false));
 		void documents.save(opening.id, 'two', false);
 		await begun.promise;
 		await drafts.settle();
@@ -447,7 +452,7 @@ test('a start shows the file if the author has changed nothing since, and their 
 		await writeFile(path, 'one');
 		const first = setup(path);
 		const { id } = await openFrom(first);
-		first.documents.put(id, 1, last, false);
+		first.documents.hear(saying(id, 1, last, false));
 		if (isSaved) await first.documents.save(id, last, false);
 		await first.drafts.settle();
 		await first.documents.settle();
@@ -476,7 +481,7 @@ test('a notice that was closed comes back only for something new, and equal text
 	const { documents, asked } = all;
 	const { id } = await openFrom(all);
 	const kinds = () => documents.stateOf(id)!.notices.map(({ kind }) => kind);
-	documents.put(id, 1, 'mine', false);
+	documents.hear(saying(id, 1, 'mine', false));
 	await writeFile(path, 'two');
 	await documents.look();
 	assert.deepEqual(kinds(), ['changed']);
@@ -489,10 +494,10 @@ test('a notice that was closed comes back only for something new, and equal text
 	assert.deepEqual(kinds(), ['changed']);
 
 	// The author writes the same. From there on it is one text again, and nobody is asked.
-	documents.put(id, 2, 'three', false);
+	documents.hear(saying(id, 2, 'three', false));
 	await documents.look();
 	assert.equal(documents.stateOf(id)?.label, 'Saved');
-	documents.put(id, 3, 'three, and more', false);
+	documents.hear(saying(id, 3, 'three, and more', false));
 	assert.equal(documents.stateOf(id)?.label, 'Edited');
 	assert.deepEqual(await documents.save(id, 'three, and more', false), { name: 'closed.lean' });
 	assert.deepEqual(asked, []);
@@ -507,7 +512,7 @@ test('other line ends are nobody’s change, and are kept, also after a restart'
 		await writeFile(path, before);
 		const first = setup(path, { memory: `form-${name}` });
 		const { id } = await openFrom(first);
-		first.documents.put(id, 1, 'x\ny\n', false);
+		first.documents.hear(saying(id, 1, 'x\ny\n', false));
 		await writeFile(path, after);
 		await first.documents.look();
 		assert.equal(first.documents.stateOf(id)?.label, 'Saved');
@@ -619,7 +624,7 @@ test('a file that takes long at the start does not take the page away from what 
 	);
 	await documents.load(20);
 	assert.deepEqual(documents.opening(), { id, source: 'one' });
-	documents.put(id, 1, 'one', false);
+	documents.hear(saying(id, 1, 'one', false));
 	assert.equal(states.at(-1), 'true undefined');
 	answers.resolve();
 	await documents.settle();
@@ -726,7 +731,7 @@ test('after going back to another document its file is watched, and not the one 
 	assert.ok('id' in opening!);
 	await documents.openAt(two);
 	assert.equal(watched?.path, two);
-	documents.put(opening.id, 1, 'one', false);
+	documents.hear(saying(opening.id, 1, 'one', false));
 	assert.equal(watched?.path, one);
 	await documents.settle();
 	assert.equal(documents.stateOf(opening.id)?.label, 'Saved');
@@ -784,7 +789,7 @@ test('the window waits for “Save as…”, a replacement and an export, whatev
 				id = opening.id;
 				await writeFile(path, 'from another program');
 			} else documents.begin(id);
-			documents.put(id, 1, 'the proof', false);
+			documents.hear(saying(id, 1, 'the proof', false));
 			const request =
 				mode === 'export'
 					? documents.export('paper.lean', 'the proof')
@@ -796,6 +801,7 @@ test('the window waits for “Save as…”, a replacement and an export, whatev
 				askAboutCrash: async () => assert.fail(),
 				changes: documents.changes,
 				requestsAreDone: documents.requestsAreDone,
+				hasFailedSince: documents.hasFailedSince,
 				hasRequests: documents.hasRequests,
 				filesAreSaved: documents.settle,
 				draftsAreWritten: drafts.settle,
@@ -823,9 +829,9 @@ test('a text of a document that is not open any more is kept, and does not bring
 	await documents.load();
 	documents.begin('A');
 	documents.begin('B');
-	documents.put('A', 1, 'one', false);
-	documents.put('B', 3, 'two', false);
-	documents.put('A', 2, 'one and more', false, false);
+	documents.hear(saying('A', 1, 'one', false));
+	documents.hear(saying('B', 3, 'two', false));
+	documents.hear(saying('A', 2, 'one and more', false, 'B'));
 	assert.equal(documents.opening()?.id, 'B');
 	await drafts.settle();
 	assert.equal(drafts.textOf('A'), 'one and more');

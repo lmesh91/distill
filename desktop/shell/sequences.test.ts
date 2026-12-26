@@ -11,6 +11,11 @@ import type { Disk } from './disk.ts';
 import { createDocuments } from './documents.ts';
 import { createDrafts } from './drafts.ts';
 
+const saying = (id: string, version: number, source: string, isSample: boolean, shown = id) => ({
+	shown,
+	waiting: [{ id, version, source, isSample }]
+});
+
 function randomFrom(seed: number) {
 	let state = seed * 2654435761 + 1;
 	return () => {
@@ -205,7 +210,7 @@ async function play(seed: number, steps: number) {
 			known.since.add(text);
 			mine.set(id, known);
 		}
-		app.documents.put(id, page.version, text, isSample);
+		app.documents.hear(saying(id, page.version, text, isSample));
 	}
 	function follow(opening: unknown) {
 		const isOpening = !!opening && typeof opening === 'object' && 'source' in opening;

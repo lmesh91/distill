@@ -14,13 +14,12 @@ export interface ClosingOptions {
 	changes: () => number;
 	/** Ends when every file is saved that the person wanted to save. */
 	filesAreSaved: () => Promise<unknown>;
-	/**
-	 * Ends when everything is done that the person has asked for, such as "Save as…", with the questions that belong to it. `false`: it
-	 * was not, since they have changed their mind or it did not work.
-	 */
-	requestsAreDone: () => Promise<boolean>;
+	/** Ends when nothing is left that the person has asked for, such as "Save as…", with the questions that belong to it. */
+	requestsAreDone: () => Promise<unknown>;
 	/** Whether something of that kind is not done yet. */
 	hasRequests: () => boolean;
+	/** Whether something of that kind was not done after this time, since they have changed their mind or it did not work. */
+	hasFailedSince: (time: number) => boolean;
 	/** Ends when every draft is written, or cannot be. */
 	draftsAreWritten: () => Promise<unknown>;
 	/** The documents whose last text is nowhere but here, after a look at the files. */
@@ -59,7 +58,9 @@ const most = 20;
  * and has nothing new.
  */
 export async function mayClose(options: ClosingOptions): Promise<boolean> {
-	const { changes, lostWithoutFiles, askAboutLoss, askToWait } = options;
+	const { changes, hasFailedSince, lostWithoutFiles, askAboutLoss, askToWait } = options;
+	/** Who saves and closes at once has not read yet what went wrong a moment ago. */
+	const since = Date.now() - 1000;
 	const patience = options.patience ?? { page: 2000, files: 10_000 };
 	/** What the person does not want to wait for any longer. */
 	const isGivenUp = { page: false, files: false };
@@ -103,7 +104,9 @@ export async function mayClose(options: ClosingOptions): Promise<boolean> {
 			await hold();
 			// Whatever is written from here on has at least this.
 			const said = changes();
-			if ((await waitFor('files', options.requestsAreDone)) === false) return false;
+			await waitFor('files', options.requestsAreDone);
+			// They have cancelled, or have to read what went wrong.
+			if (!isGivenUp.files && hasFailedSince(since)) return false;
 			await waitFor('files', options.filesAreSaved);
 			await waitFor('files', options.draftsAreWritten);
 			const left = (await waitFor('files', options.lost)) ?? lostWithoutFiles();
@@ -119,7 +122,7 @@ export async function mayClose(options: ClosingOptions): Promise<boolean> {
 			await hold();
 			// Nothing has come since then, so all of it is on the disk.
 			const isIdle = isGivenUp.files || !options.hasRequests();
-			if (changes() === said && isIdle) return true;
+			if (changes() === said && isIdle) return isGivenUp.files || !hasFailedSince(since);
 			if (round % most > 0) continue;
 			const choice = await askToWait('page', new AbortController().signal);
 			if (choice !== 'wait') return choice === 'close';

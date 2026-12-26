@@ -1,21 +1,12 @@
-import { titleOf } from '../../src/lib/editor/drafts.ts';
 import { createSteady } from '../../src/lib/editor/steady.ts';
-import type { Desk, DeskNotice, DeskState, Opening } from '../../src/lib/platform/platform.ts';
-import type { Bridge, Problem } from '../shell/bridge.ts';
+import type { Desk, DeskNotice, DeskState } from '../../src/lib/platform/platform.ts';
+import type { Answer, Bridge, PageNow, Problem } from '../shell/bridge.ts';
 import { createOutbox } from './outbox.ts';
-
-async function orThrow<T extends object>(
-	result: Promise<T | Problem | undefined>
-): Promise<T | undefined> {
-	const value = await result;
-	if (value && 'problem' in value) throw new Error(value.problem);
-	return value as T | undefined;
-}
 
 /**
  * The page's side of the author's documents. The program around it knows how they are to their files and drafts
  * (`documents.ts`), and this only says what the page shows, and hands on what is known about it. What the program has not taken
- * yet is in the `outbox`, and nowhere else but here, so whoever asks for a document looks there first.
+ * yet is in the `outbox`, and nowhere else. It goes with everything that the page asks.
  */
 export function createAppDesk(bridge: Pick<Bridge, 'desk' | 'onClosing'>): Desk {
 	const { desk } = bridge;
@@ -43,18 +34,15 @@ export function createAppDesk(bridge: Pick<Bridge, 'desk' | 'onClosing'>): Desk 
 	}
 	const tell = () => listeners.forEach((run) => run(state()));
 
-	const outbox = createOutbox({
-		// One that has waited while the author went to another document does not bring its document back.
-		send: async (said) =>
-			desk.put(said.id, said.version, said.source, said.isSample, said.id === shown.id),
-		onchange: tell
-	});
-	const steady = createSteady(outbox.now, { quiet: 250, most: 700 });
-	/** What the program gives for a document, or what it has not heard of it yet. */
-	async function newest(asked: Promise<Opening | undefined>, id?: string) {
-		const opening = await asked;
-		const waiting = outbox.get(opening?.id ?? id ?? '');
-		return waiting ? { ...opening, id: waiting.id, source: waiting.source } : opening;
+	const outbox = createOutbox({ send: desk.put, shown: () => shown.id, onchange: tell });
+	const steady = createSteady(outbox.flush, { quiet: 250, most: 700 });
+	/** What the program answers, after it has taken what the page has. */
+	async function ask<T>(
+		request: (page: PageNow) => Promise<Answer<T | Problem | undefined>>
+	): Promise<T | undefined> {
+		const { value } = await outbox.ask(request);
+		if (value && typeof value === 'object' && 'problem' in value) throw new Error(value.problem);
+		return value;
 	}
 
 	desk.onState((next) => {
@@ -76,9 +64,7 @@ export function createAppDesk(bridge: Pick<Bridge, 'desk' | 'onClosing'>): Desk 
 				holding = new Promise((resolve) => setTimeout(resolve, 50));
 			}
 			await holding;
-			steady.now();
-			// Also those of other documents. If the program does not take them, the person is asked.
-			await outbox.empty();
+			return outbox.now();
 		},
 		letGo() {
 			holding = undefined;
@@ -115,35 +101,28 @@ export function createAppDesk(bridge: Pick<Bridge, 'desk' | 'onClosing'>): Desk 
 		},
 		keep: steady.now,
 
-		async list() {
-			const kept = await desk.list();
-			const unheard = outbox.all().filter(({ id, isSample }) => id !== shown.id && !isSample);
-			const isUnheard = (id: string) => unheard.some((said) => said.id === id);
-			return [
-				...unheard.map(({ id, source }) => ({
-					...kept.find((entry) => entry.id === id),
-					id,
-					title: titleOf(source),
-					savedAt: Date.now()
-				})),
-				...kept.filter(({ id }) => !isUnheard(id))
-			];
+		list: async () => (await ask(desk.list)) ?? [],
+		async openDraft({ id }) {
+			try {
+				return await ask((page) => desk.openDraft(page, id));
+			} catch (error) {
+				const said = outbox.get(id);
+				if (!said) throw error;
+				return { id, source: said.source };
+			}
 		},
-		openDraft: ({ id }) => newest(orThrow(desk.openDraft(id)), id),
-		remove({ id }) {
-			outbox.drop(id);
-			return desk.remove(id);
+		async remove({ id }) {
+			await ask((page) => desk.remove(page, id));
 		},
 
-		open: () => newest(orThrow(desk.open())),
-		openDropped: (file) => newest(orThrow(desk.openDropped(file))),
-		openFileOf: (id) => orThrow(desk.openFileOf(id)),
+		open: () => ask(desk.open),
+		openDropped: (file) => ask((page) => desk.openDropped(page, file)),
+		openFileOf: (id) => ask((page) => desk.openFileOf(page, id)),
 		async save(id, source, isElsewhere) {
-			steady.now();
-			await orThrow(desk.save(id, source, isElsewhere));
+			await ask((page) => desk.save(page, id, source, isElsewhere));
 		},
 		async export(name, text) {
-			await orThrow(desk.export(name, text));
+			await ask((page) => desk.export(page, name, text));
 		},
 
 		dismiss: desk.dismiss,
