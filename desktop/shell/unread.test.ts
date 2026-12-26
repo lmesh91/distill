@@ -485,31 +485,70 @@ test('an export that fails late is told', async () => {
 	await app.end();
 });
 
-test('the copy of a save that nobody waits for is cleared away by the next start', async () => {
+test('a copy stays while the save after it is not in its file, and a drive that hangs at the next start holds up nothing', async () => {
 	const folder = await mkdtemp(join(tmpdir(), 'distill-'));
-	const [hangs, elsewhere] = [join(folder, 'hangs.lean'), join(folder, 'elsewhere.lean')];
+	const [hangs, full] = [join(folder, 'hangs.lean'), join(folder, 'full.lean')];
 	await writeFile(hangs, 'x\n');
 	const first = await opened(folder, hangs);
 	await first.app.end();
-	const app = await start(folder, elsewhere, {
+	const never = new Promise<never>(() => {});
+	const app = await start(folder, full, {
 		...realDisk,
 		write: async (path, text, isInPlaceFine, copy) => {
+			if (path === full) throw error('ENOSPC');
 			if (path !== hangs) return realDisk.write(path, text, isInPlaceFine, copy);
 			await writeFile(copy!, text);
-			await new Promise(() => {});
+			return never;
 		}
 	});
 	await app.documents.save(first.id, 'mine\n', false);
-	assert.deepEqual(await app.documents.save(first.id, 'mine 2\n', true), {
-		name: 'elsewhere.lean'
-	});
+	const elsewhere = await app.documents.save(first.id, 'mine\n', true);
+	assert.ok(elsewhere && 'problem' in elsewhere);
 	await app.drafts.settle();
-	const copies = async () => (await readdir(folder)).filter((name) => name.endsWith('.new'));
-	assert.equal((await copies()).length, 1);
-	const next = await start(folder, elsewhere);
+	const copies = (await readdir(folder)).filter((name) => name.endsWith('.new'));
+	assert.equal(copies.length, 1);
+	assert.equal(await readFile(join(folder, copies[0]), 'utf8'), 'mine\n');
+
+	const healthy = join(folder, 'healthy.lean');
+	await writeFile(healthy, 'y\n');
+	const next = await start(folder, healthy, {
+		...realDisk,
+		read: (path) => (path === hangs || path.endsWith('.new') ? never : realDisk.read(path)),
+		remove: (path) => (path.endsWith('.new') ? never : realDisk.remove(path))
+	});
+	const opening = await next.documents.open();
+	assert.ok(opening && 'source' in opening && opening.source === 'y\n');
 	await next.end();
-	assert.deepEqual(await copies(), []);
-	assert.equal(await readFile(elsewhere, 'utf8'), 'mine 2\n');
+});
+
+test('each save that failed late is told, with advice that fits what is open', async () => {
+	const folder = await mkdtemp(join(tmpdir(), 'distill-'));
+	const paths = ['p', 'q', 'o'].map((name) => join(folder, `${name}.lean`));
+	for (const path of paths) await writeFile(path, 'x\n');
+	const held = Promise.withResolvers<void>();
+	const app = await start(folder, paths[0], {
+		...realDisk,
+		write: async (path, ...rest) => {
+			if (!paths.includes(path)) return realDisk.write(path, ...rest);
+			await held.promise;
+			throw error('ENOSPC');
+		}
+	});
+	for (const path of paths.slice(0, 2)) {
+		const opening = await app.documents.openAt(path);
+		assert.ok(opening && 'id' in opening);
+		await app.documents.save(opening.id, 'mine\n', false);
+	}
+	await app.documents.openAt(paths[2]);
+	held.resolve();
+	await app.end();
+	for (const name of ['p.lean', 'q.lean']) {
+		const notice = app.state()?.notices.find(({ kind }) => kind === 'failed');
+		assert.ok(notice?.kind === 'failed' && notice.problem.startsWith(name));
+		assert.doesNotMatch(notice.problem, /Save as/);
+		app.documents.dismiss(notice);
+	}
+	assert.ok(!app.kinds().includes('failed'));
 });
 
 test('what another program writes at the end of a save is seen', async () => {

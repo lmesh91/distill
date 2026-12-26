@@ -64,7 +64,7 @@ export async function tryAgain<T>(what: () => Promise<T>, waits = [50, 200, 600]
 export class NoAnswer extends Error {}
 
 /**
- * The same disk, where nobody waits longer than `patience` to read a file of the author. While one does not answer, it is not asked again, and
+ * The same disk, where nobody waits longer than `patience` to read or delete a file of the author. While one does not answer, it is not asked again, and
  * the others are not held up.
  */
 export function patient(disk: Disk, patience: number): Disk {
@@ -87,6 +87,7 @@ export function patient(disk: Disk, patience: number): Disk {
 	return {
 		...disk,
 		read: (path) => within(path, () => disk.read(path)),
-		real: (path) => within(path, () => disk.real(path))
+		real: (path) => within(path, () => disk.real(path)),
+		remove: (path) => within(path, () => disk.remove(path))
 	};
 }
