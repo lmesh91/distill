@@ -68,6 +68,7 @@ def cases : List (String × String) := [
   ("  If A, B ⊆ C and D ⊆ C, then D ⊆ C.", "nothing above says what 'A' is"),
   ("  Let P be a proposition. If P and for every subset A of a set X, A ⊆ X, then P.", "'X' is introduced in the middle of this"),
   ("  Let P be a proposition. Then P or for every subset A of a set X, A ⊆ X.", "'X' is introduced in the middle of this"),
+  ("  If n < 1, then if n is an integer, then n = 0.", "something is said about 'n' before it is said what it is"),
   ("  Suppose x ∈ A and P. Then P.", "this does not fit together"),
   ("  Let X be a set. Suppose there is a set A such that A ⊆ X. Suppose X ⊆ A. Then X ⊆ A.", "'A' is only introduced inside of a claim"),
   ("  Let X be a set. Suppose there is x ∈ X. Then x ∈ X.", "'x' is only introduced inside of a claim"),
@@ -238,6 +239,40 @@ proof
   Let x, y, and n be integers. Then x + y + n = y + x + n.
 
 example : ∀ x y n : Int, x + y + n = y + x + n := numbers_in_a_list
+
+-- What `n` is counts for all of the sentence, wherever it says it. For natural numbers, this would follow: n = 0.
+distill theorem kind at the end
+  If n < 1 and n is an integer, then n ≤ 0.
+proof
+  Suppose that n < 1 and n is an integer. Then n ≤ 0.
+
+example : ∀ n : Int, n < 1 → n ≤ 0 := kind_at_the_end
+
+distill theorem neither of two
+  If neither m nor n is even, then m is not even.
+proof
+  Suppose that neither m nor n is even. Then m is not even.
+
+example : ∀ m n : Int, ¬Even m ∧ ¬Even n → ¬Even m := neither_of_two
+
+distill theorem neither of two elements
+  Let A be a set. If neither x nor y ∈ A, then x ∉ A.
+proof
+  Suppose that neither x nor y ∈ A. Then x ∉ A.
+
+example : ∀ (A : Set α) (x y : α), ¬x ∈ A ∧ ¬y ∈ A → ¬x ∈ A := @neither_of_two_elements α
+
+distill theorem letters in two sentences
+  Suppose P or 1 = 2. Suppose not P. Then 1 = 2.
+proof
+  Then 1 = 2.
+
+distill theorem another x
+  Let A and B be sets. Suppose that for every x ∈ A, x ∈ B. If x ∉ B, then x ∉ A.
+proof
+  Suppose that x ∉ B. Then x ∉ A.
+
+example : ∀ (A B : Set α), (∀ x, x ∈ A → x ∈ B) → ∀ x, x ∉ B → x ∉ A := @another_x α
 
 -- Letters are propositions where the sentence uses them so.
 distill theorem excluded middle

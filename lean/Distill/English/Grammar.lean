@@ -831,6 +831,13 @@ private partial def mentions (names : Array Name) (stx : Syntax) : Bool :=
     let names := names.filter (!own.contains ·)
     stx.getArgs.any (mentions names)
 
+/-- The names in `stx` that it does not introduce itself: `B` in "for every x ∈ A, x ∈ B", and `A`, but not `x` -/
+partial def freeNames (stx : Syntax) : Array Name :=
+  if stx.isIdent then #[stx.getId] else
+  let own := if [dpForEvery, dpExists, dpFor, dpSaysOf].any stx.isOfKind then
+    stx.getArgs.flatMap (fun a => if a.isOfKind dnpDescribed then #[a] else a.getArgs.filter (·.isOfKind dnpDescribed)) |>.flatMap namesOf else #[]
+  (stx.getArgs.flatMap freeNames).filter (!own.contains ·)
+
 /-- `[P, words, Q, …]` as one node. `P and Q` in a list of "and" is two items of it. -/
 private def mkList (kind : SyntaxNodeKind) (parts : Array Syntax) : Syntax :=
   if parts.size == 1 then parts[0]! else

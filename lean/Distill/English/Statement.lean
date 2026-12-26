@@ -354,7 +354,8 @@ private def sharesNames (binders : Array (TSyntax `Lean.Parser.Term.bracketedBin
     let mut names := #[]
     for part in stx.topDown do if part.isIdent then names := names.push part.getId
     return names
-  let others := (lines.filter (· != line)).flatMap namesIn
+  -- "Suppose that for every x ∈ A, x ∈ B. If x ∉ B, then x ∉ A": the first sentence says nothing about the `x` of the second.
+  let others := (lines.filter (· != line)).flatMap freeNames
   if !(namesIn claim).any others.contains then return false
   -- Words such as "even" are names, too, but they are known.
   let unknown ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => unknownNames claim
@@ -558,7 +559,7 @@ where
     -- "Suppose there is x ∈ X. Then x ∈ X": this is about the `x` that there is, and what is said about that has ended.
     for x in news do if before.any fun b => (introducedNames b).any (·.1 == x) then
       let place := (fact.raw.find? fun s => s.isIdent && s.getId.eraseMacroScopes == x).getD fact
-      throwErrorAt place "above, '{x}' is only introduced inside of a claim. Give it a name before, such as \"Let {x} ∈ X.\", or use another letter here"
+      throwErrorAt place "above, '{x}' is only introduced inside of a claim, and ends with it. Introduce it in a sentence of its own, or use another letter here"
     -- In "for all a ∈ G, a * a = b", nobody can tell whether `b` is an object that comes before the `a`, or a mistake.
     unless news.all (namesOutside fact).contains do return #[]
     return if ← makesSense (before ++ (← news.mapM fun x => `(bracketedBinder| {$(mkIdent x) : _}))) then news else #[]
@@ -816,8 +817,14 @@ def forAuthor (act : CommandElabM Unit) : CommandElabM Unit := do
 def onPaper (act : CommandElabM α) : CommandElabM α := do
   let given := " ".intercalate ((namesGiven (← getRef)).toList.map toString)
   let named := " ".intercalate ((namesInLean (← getRef)).toList.map toString)
-  withScope (fun sc => { sc with opts := distill.namedInLean.set (distill.given.set (distill.onPaper.set sc.opts true) given) named }) act
+  let claimed := " ".intercalate ((claimedLetters (statementOf (← getRef))).toList.eraseDups.map toString)
+  let options (o : Options) : Options := distill.namedInLean.set (distill.given.set (distill.onPaper.set o true) given) named
+  withScope (fun sc => { sc with opts := distill.claimedLetters.set (options sc.opts) claimed }) act
 where
+  /-- Without the proof, which can suppose something else. -/
+  statementOf (stx : Syntax) : Syntax := match stx.getArgs.findIdx? (· matches .atom _ "proof" | .atom _ "proof ") with
+    | some i => mkNullNode (stx.getArgs.extract 0 i)
+    | none => stx
   /-- The names after "Let", and not those in "for all n" -/
   namesGiven (stx : Syntax) : Array Name := Id.run do
     let mut names := #[]
@@ -1163,6 +1170,7 @@ def askForNumbers (statement : Syntax) (binders : Array (TSyntax `Lean.Parser.Te
   if !hasGuessable type then return
   let unsaid ← try unsaidNumbers binders claim catch _ => pure (withoutType binders claim type)
   if unsaid.isEmpty then return
+  if ← ((binders.map (·.raw)).push claim.raw).anyM (checkKindSaidLater · (unsaid.free ++ unsaid.bound.map (·.1))) then return
   -- The sentence that first mentions one of them.
   let asked := unsaid.free ++ unsaid.bound.map (·.1) ++ unsaid.about
   let mentions (stx : Syntax) := (stx.find? fun | .ident _ _ x _ => asked.contains x.eraseMacroScopes | _ => false).isSome

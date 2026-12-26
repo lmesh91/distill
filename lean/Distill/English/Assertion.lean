@@ -274,6 +274,18 @@ register_option distill.kindsAround : String := { defValue := "", descr := "(int
 def kindsOfNumbersIn (e : Expr) : List Name :=
   (guessedNumbers.map (·.1) ++ [``Rat]).filter fun n => (e.find? (·.isConstOf n)).isSome
 
+/-- "If n < 1, then if n is an integer, then n = 0": Lean has chosen natural numbers for `n` before it comes to what `n` is, and natural numbers are
+integers, too. Then the author has said what it is, and Lean has read something else. -/
+partial def checkKindSaidLater (stx : Syntax) (guessed : Array Name) : TermElabM Bool := do
+  let isGuessed (x : Syntax) := x.isIdent && guessed.contains x.getId.eraseMacroScopes
+  let rec found? (s : Syntax) : Option Syntax :=
+    let objects := if s.isOfKind `Distill.English.ofKindTerm then s.getArgs.extract 2 s.getNumArgs
+      else if s.isOfKind `Distill.English.ifNewTerm then s[0].getArgs else #[]
+    objects.find? isGuessed <|> s.getArgs.findSome? found?
+  let some x := found? stx | return false
+  logErrorAt x m!"something is said about '{x.getId.eraseMacroScopes}' before it is said what it is. Say that first, as in \"Let {x.getId.eraseMacroScopes} be an integer.\""
+  return true
+
 /-- "Then for all k, k ≥ 0" is true for natural numbers, and the author may mean integers. A statement asks about all of its lines
 (`askForNumbers`), and a proof about each of its sentences, whatever they are for: everything that a sentence claims goes through here. `e` is
 what Lean made of `claim`. -/
@@ -290,6 +302,7 @@ def askInProof (claim : Syntax) (type? : Option Expr) (e : Expr) : TermElabM Uni
       return (({} : Unsaid).inside e, type?.isNone && hasSomeNumber (← instantiateMVars (← inferType e)))
     catch _ => pure ({}, false)
     finally saved.restore
+  if ← checkKindSaidLater claim (unsaid.free ++ unsaid.bound.map (·.1)) then return
   let taken (e : Expr) := (guessedNumbers.find? fun (n, _) => (e.find? (·.isConstOf n)).isSome).elim "natural numbers" (·.2)
   let some (x, isExists) := unsaid.bound[0]? | do
     -- "Let m = 3": what comes after it is about this kind of number, too.

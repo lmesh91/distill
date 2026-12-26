@@ -1062,7 +1062,10 @@ partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := wit
     let isNeeded (item : Syntax) : Bool := (saysWhatKind? item).any fun (_, phrase) => phrase[3].getNumArgs > 0 || (phrase.find? fun s =>
       s.isOfKind objectInSlot || (s.isOfKind dcNoun && (conceptsOf env s).any (·.sense == .type))).isSome
     if p[a].isOfKind dpAnd && (listItems p[a]).any isNeeded then
-      let nested := (listItems p[a]).pop.foldr (init := mkNode dpIf #[mkNullNode, (listItems p[a]).back!, mkNullNode, p[b]])
+      -- What kind of objects these are comes first, wherever the sentence says it: "n < 1 and n is an integer" is about integers.
+      let (kinds, others) := (listItems p[a]).partition (saysWhatKind? · |>.isSome)
+      let items := kinds ++ others
+      let nested := items.pop.foldr (init := mkNode dpIf #[mkNullNode, items.back!, mkNullNode, p[b]])
         fun item rest => mkNode dpIf #[mkNullNode, item, mkNullNode, rest]
       return ← propToTerm nested general
     if let some (names, phrase) ← saysWhatKindHere? p[a] then
@@ -1336,6 +1339,8 @@ def mainReading (p : Syntax) : Syntax := Id.run do
   let p := if p.isOfKind dpProp then p[0] else p
   return if p.isOfKind choiceKind then p[0][0] else p
 
+register_option distill.claimedLetters : String := { defValue := "", descr := "(internal) letters that the statement uses as propositions" }
+
 /-- Whether this is a statement of logic: `P`, "not P", "P and if Q, then P", `P → Q`. -/
 private partial def isLogic (p : Syntax) : Bool :=
   if p.isOfKind dpTerm then isFormula p[0]
@@ -1352,8 +1357,13 @@ private partial def lettersIn (stx : Syntax) : Array Name := if stx.isIdent then
 
 /-- The letters that a sentence uses as propositions: `P` in "not P", in "if P, then Q", and in "P or not P". In "f, g : A → B and h : B → C are
 injective", the `f` is in a list with something that is no logic, so that alone does not say that it is one. -/
-private partial def claimedLetters (p : Syntax) (isListed := false) : Array Name :=
-  if p.isOfKind dpTerm then
+partial def claimedLetters (p : Syntax) (isListed := false) : Array Name :=
+  if p.isOfKind choiceKind then
+    -- One of the readings can be wrong about that.
+    let readings := p.getArgs.map (claimedLetters · isListed)
+    (readings[0]?.getD #[]).filter fun x => readings.all (·.contains x)
+  else if p.isOfKind dpNeither && !isLogic p then #[p[1], p[3]].flatMap (claimedLetters · true)
+  else if p.isOfKind dpTerm then
     if p[0].isIdent then if isListed then #[] else #[p[0].getId] else if isLogic p then lettersIn p else #[]
   else if p.isOfKind dpAnd || p.isOfKind dpOr then
     let isListed := !(listItems p).all isLogic
@@ -1365,11 +1375,20 @@ private partial def claimedLetters (p : Syntax) (isListed := false) : Array Name
 /-- See `letterAsClaim`. -/
 private partial def markLetters (claimed : Array Name) (p : Syntax) : Syntax :=
   let p := p.setArgs (p.getArgs.map (markLetters claimed))
-  if !(p.isOfKind dpAnd || p.isOfKind dpOr) then p else
-    p.setArgs <| p.getArgs.map fun item =>
-      if item.isOfKind dpTerm && item[0].isIdent && isOneLetter item[0].getId.toString && !claimed.contains item[0].getId then
-        item.setArg 0 (mkNode ``letterAsClaim #[item[0], item[0]])
-      else item
+  let isLone (item : Syntax) := item.isOfKind dpTerm && item[0].isIdent && isOneLetter item[0].getId.toString && !claimed.contains item[0].getId
+  let mark (item : Syntax) := if isLone item then item.setArg 0 (mkNode ``letterAsClaim #[item[0], item[0]]) else item
+  if p.isOfKind dpNeither then
+    -- "Neither m nor n is even" says the same of both.
+    let said? := if isLone p[1] then sameOf? p[1][0] p[3] else none
+    p.setArg 1 (said?.getD (mark p[1])) |>.setArg 3 (mark p[3])
+  else if p.isOfKind dpAnd || p.isOfKind dpOr then p.setArgs (p.getArgs.map mark) else p
+where
+  /-- What `claim` says about its subject, said about `x` -/
+  sameOf? (x claim : Syntax) : Option Syntax :=
+    if claim.isOfKind dpSays then some (claim.setArg 0 (mkNullNode #[x]))
+    else if claim.isOfKind dpTerm && claim[0].getNumArgs == 3 && claim[0][0].isIdent && claim[0][1].isAtom then some (claim.setArg 0 (claim[0].setArg 0 x))
+    else if claim.isOfKind dpProp then (sameOf? x claim[0]).map (claim.setArg 0)
+    else none
 
 /-- Translate a proposition in English to a Lean term. With `autoGeneralize` (in proof steps), names
 that are not known in "if P, then Q" stand for any object. -/
@@ -1378,7 +1397,9 @@ def distillPropToTerm (p : Syntax) (autoGeneralize : Bool := true) : TermElabM T
 where distillFormulaToTerm (p : Syntax) (autoGeneralize : Bool) : TermElabM Term := do
   let p := if p.isOfKind ``dpProposition then p[0] else p
   if !(isRanked p || isGrammarNode p) then return ← meaning p
-  return untyped p (← nameObjects (← propToTerm (markLetters (claimedLetters p) p) autoGeneralize))
+  -- "Suppose P. Then P or 1 = 2.": other sentences of the statement can say that `P` is a proposition.
+  let claimed := ((distill.claimedLetters.get (← getOptions)).splitOn " ").toArray.map Name.mkSimple
+  return untyped p (← nameObjects (← propToTerm (markLetters (claimedLetters p ++ claimed) p) autoGeneralize))
 
 /-- A proposition in English inside of a formula: "n is even and n > 0" in `{n ∈ ℤ | n is even and n > 0}` -/
 syntax (name := englishTerm) "distill_english% " inBracesParser : term
