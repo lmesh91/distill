@@ -98,3 +98,7 @@ npm run test:browser
 
 Submissions use Lean 4.36.0’s `lake comparator` to check the required theorem against a trusted level challenge. Level authors must configure the `verification` field described in the API documentation; existing levels without it return 503 when submitted. Code submissions use a separate HTTP API. See the [API documentation](docs/api/README.md)
 for setup, request and response formats, limits, and testing.
+
+## License
+
+Distill is under the [Apache License 2.0](LICENSE), like Lean and Mathlib. Whoever contributes agrees that their contribution is, too.
