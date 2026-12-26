@@ -45,6 +45,8 @@ proof
   Thus m + n is even.
 ```
 
+`import Distill.Course` instead of `import Distill` brings the usual words of a first course: even, odd, prime, congruent, power set, image, disjoint, bijective, reflexive, symmetric, transitive and a few more. Then a file does not define them itself.
+
 `Homework/Sums.lean` uses the word and the theorem:
 
 ```lean

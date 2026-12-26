@@ -40,8 +40,29 @@ def introduceForSentence (body : Syntax) : TacticM Unit := do
     introLeadingAmbientBinders body
     if !needsWholeGoal (← getEnv) body then introLeadingPropArrows
 
-private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats do
+/-- The names that a sentence gives to objects: `A` in "Let A be a subset of X" -/
+private partial def namesGivenBy (env : Environment) (body : Syntax) : Array Name :=
+  let rec inPhrases (stx : Syntax) : Array Name := (if stx.isOfKind dnpDescribed then namesOf stx else #[]) ++ stx.getArgs.flatMap inPhrases
+  inPhrases body ++ match readMove? env (clauseOf env (mainClause body)) with
+    | some (.introduce items) => items.flatMap fun
+      | .object x _ => #[x.getId]
+      | .described names _ => names.map (·.getId)
+      | .member fact => if fact[0].isIdent then #[fact[0].getId] else #[]
+      | .fact fact => (extractFactList (mainReading fact)).flatMap fun f => ((saysWhatKind? (mainReading f)).elim #[] (·.1)).map (·.getId)
+    | _ => #[]
+
+/-- For the first sentence of a proof: only what it takes for granted is introduced before it. "Let A be a subset of X" is about the `X` of the goal, and
+introduces the `A` itself, by this name or by another one. -/
+private def introduceOnlyForGranted (body : Syntax) : TacticM Unit := do
+  discard syncGoalTrackingDecl
+  let given := namesGivenBy (← getEnv) body
+  introLeadingAmbientBinders body fun x => !given.contains x && (body.find? (·.getId == x)).isSome
+
+private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats <| forAuthor do
+  let untouched ← saveState
+  let goalBefore? := (← getGoals).head?
   introduceForSentence body
+  let hasIntroduced := goalBefore? != (← getGoals).head?
   modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
   let saved ← saveState
   let before ← getObjects
@@ -51,10 +72,26 @@ private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCu
     noteNewObjects before
   catch e =>
     restoreState saved
+    -- Distill has introduced what the goal is about, and the author does it here.
+    if hasIntroduced then
+      let failed ← saveState
+      -- Also what was recorded about the attempt before: its Lean introduces something else.
+      untouched.restore (restoreInfo := true)
+      try
+        introduceOnlyForGranted body
+        modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
+        withCurrHeartbeats (withRef refStx (elabSentBody body))
+        noteNewObjects before
+        return
+      catch _ => failed.restore (restoreInfo := true)
     if e matches .error .. then if ← withRef refStx (againForGranted body (elabSentBody body)) then return
     logStepErrorAt (partOf refStx e.getRef) e.toMessageData
     recoverAfterSentenceError body
 where
+  forAuthor (run : TacticM Unit) : TacticM Unit := do
+    let before ← Core.getMessageLog
+    Core.resetMessageLog
+    try run finally Core.setMessageLog (before ++ (← messagesForAuthor (← Core.getMessageLog)))
   getObjects : TacticM LocalContext := do
     if (← getGoals).isEmpty then return {} else withMainContext getLCtx
   /-- The sentence gives these their names, so what has the name there is known, as it is where Lean introduces something. -/

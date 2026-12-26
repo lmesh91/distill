@@ -1,0 +1,218 @@
+import { endOf, environmentAt, formula, FORMULAS, LOOKS, Reader, UNSEEN } from './latexFormula.ts';
+
+/**
+ * Text that was copied from a LaTeX file, as Distill reads it. Markup goes away and commands become signs, and what is left says
+ * the same as the page. Text and formulas are read apart, since the same characters mean something else in them.
+ */
+
+const THEOREMS = new Set(
+	(
+		'theorem lemma proposition corollary claim fact exercise problem question thm lem prop cor ex prob ' +
+		'statement example'
+	).split(' ')
+);
+const DEFINITIONS = new Set(['definition', 'defn', 'defi', 'dfn']);
+/** Commands that say how the text in their braces looks. */
+const STYLES = new Set(
+	'emph textit textbf textsl textrm textsf text mbox underline textsc'.split(' ')
+);
+/** Environments that are only a place for text. */
+const PLACES = new Set(['center', 'flushleft']);
+const LISTS = new Set(['itemize', 'enumerate', 'description']);
+
+/** Whether text is LaTeX, and not Lean, where `$x` and `\` mean something else. */
+export function isLatex(text: string): boolean {
+	// A line of Lean, and not one that begins with "open sets" or "lemma 3:"
+	const isLean =
+		/`\(/.test(text) ||
+		/^\s*((import|open|namespace) [A-Z]|(theorem|lemma|def|abbrev|structure|instance)( [\p{L}_][^\s:]*)? *([({[].*)?(:|where\b)|example\s*[({[:]|(macro|syntax|elab|notation)\b.*=>|#\w+|distill (theorem|lemma|def|example)\b|[|`])/mu.test(
+			text
+		);
+	if (/\\begin\{\w+\*?\}/.test(text)) return !(isLean && text.includes(':='));
+	if (isLean) return false;
+	if (/\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]/.test(text)) return true;
+	// `$…$`, but not "$5 and $6" or `$HOME/$USER`
+	return [...text.matchAll(/(?<![\\$])(\$\$?)([^$]+)\1(?!\$)/g)].some(
+		([, , inner]) =>
+			/\\[A-Za-z{}]/.test(inner) || !/^\s|\s$|\s[A-Za-z]{2,}|[A-Za-z]{4,}/.test(inner)
+	);
+}
+
+const MATH =
+	/^(?:\$\$([\s\S]+?)\$\$|\\\[([\s\S]*?)\\\]|\$((?:\\[\s\S]|[^$\\])+)\$|\\\(([\s\S]*?)\\\))/;
+
+/** Text with formulas in it, without line structure */
+function inline(source: string): string {
+	const reader = new Reader(source);
+	const rest = () => source.slice(reader.at);
+	let out = '';
+	while (!reader.isDone) {
+		const start = reader.at;
+		const c = reader.peek();
+		const formulas = environmentAt(source, start, FORMULAS);
+		const place = environmentAt(source, start, PLACES);
+		const [math, ...inner] = MATH.exec(rest()) ?? [];
+		if (formulas) {
+			out += ` ${formula(formulas.inner.replace(/^\s*\{\d*\}/, ''))} `;
+			reader.at = formulas.to;
+		} else if (place) {
+			out += ` ${inline(place.inner)} `;
+			reader.at = place.to;
+		} else if (math !== undefined) {
+			const i = inner.findIndex((x) => x !== undefined);
+			const text = formula(inner[i]);
+			// The first two are on a line of their own.
+			out += i < 2 ? ` ${text} ` : text;
+			reader.at += math.length;
+		} else if (c === '\\') {
+			const name = reader.command();
+			const command = name.replace(/\*$/, '');
+			if (name === '\\') {
+				reader.option();
+				out += ' ';
+			} else if (/^[,;:! \n]$/.test(name)) out += ' ';
+			else if (/^[{}%&#_$]$/.test(name)) out += name;
+			else if (STYLES.has(command)) out += inline(reader.argument() ?? '');
+			else if (UNSEEN.has(command)) {
+				reader.option();
+				reader.argument();
+			} else if (LOOKS.has(command)) out += ' ';
+			else if (/^l?dots$/.test(command)) out += '...';
+			else out += source.slice(start, reader.skipArguments());
+		} else if (c === '{' && reader.argument() !== undefined)
+			out += inline(source.slice(start + 1, reader.at - 1));
+		else if (/^(``|'')/.test(rest())) {
+			out += '"';
+			reader.at += 2;
+		} else {
+			out += c === '~' ? ' ' : c;
+			reader.at++;
+		}
+	}
+	return out;
+}
+
+/** Lines of text, one for each paragraph. */
+function paragraphs(source: string): string[] {
+	return source
+		.split(/\n[ \t]*\n/)
+		.map((part) =>
+			inline(part)
+				.replace(/[ \t\n]+/g, ' ')
+				.replace(/ ([.,;:?!])(?=\s|$)/g, '$1')
+				.replace(/([([]) | (?=[)\]])/g, '$1')
+				.trim()
+		)
+		.filter((line) => line !== '');
+}
+
+/** The body of a statement or a proof: paragraphs, and lists with a line for each item. */
+function body(source: string): string[] {
+	const lines: string[] = [];
+	let from = 0;
+	const environment = /\\begin\{(\w+)\*?\}/g;
+	for (let match = environment.exec(source); match; match = environment.exec(source)) {
+		const [open, name] = match;
+		const end = endOf(source, match.index + open.length, name);
+		if (end === undefined) continue;
+		const inner = source.slice(match.index + open.length, end.from);
+		if (LISTS.has(name)) {
+			lines.push(...paragraphs(source.slice(from, match.index)));
+			const items = inner.replace(/^\s*\[[^\]]*\]/, '').split(/\\item(?![A-Za-z])/);
+			for (const item of items.slice(1)) {
+				const [, mark, text] = /^\s*(?:\[([^\]]*)\])?([\s\S]*)$/.exec(item)!;
+				const [first = '', ...others] = body(text);
+				lines.push(
+					`${mark === undefined ? '-' : inline(mark)} ${first}`,
+					...others.map((l) => `  ${l}`)
+				);
+			}
+			from = environment.lastIndex = end.to;
+		}
+	}
+	return [...lines, ...paragraphs(source.slice(from))];
+}
+
+const indented = (lines: string[]) => lines.map((line) => `  ${line}`);
+
+/** A title as Distill has it: words, without the signs that could end it. */
+const titleOf = (option: string) =>
+	inline(option)
+		.replace(/[^\p{L}\p{N}' -]/gu, ' ')
+		.replace(/\s+/g, ' ')
+		.trim();
+
+/**
+ * The text that LaTeX stands for. `isTaken` says which titles are in the document already, since a theorem without a name in
+ * LaTeX needs one here.
+ */
+export function fromLatex(
+	source: string,
+	isTaken: (title: string) => boolean = () => false
+): string {
+	const text = source
+		.replace(/\r\n?/g, '\n')
+		.replace(/^[\s\S]*?\\begin\{document\}/, '')
+		.replace(/\\end\{document\}[\s\S]*$/, '')
+		// Nobody sees a comment on the page, and in Distill `%` is none. An empty line after it is one.
+		.replace(/(?<!\\)%.*(\n(?!\s*\n))?/g, '');
+	const titles = new Set<string>();
+	const newTitle = (given: string | undefined, kind: string) => {
+		const wanted = given === undefined ? '' : titleOf(given);
+		const base = wanted || `untitled ${kind}`;
+		for (let i = 1; ; i++) {
+			const title = i === 1 ? base : `${base} ${i}`;
+			if (titles.has(title) || isTaken(title)) continue;
+			titles.add(title);
+			return title;
+		}
+	};
+	const blocks: string[] = [];
+	const plain = (part: string) => {
+		const heading = /\\(?:sub)*(?:section|chapter|paragraph)\*?\s*\{([^{}]*)\}/g;
+		const lines = body(part.replace(heading, (_, title) => `\n\n${title}\n\n`));
+		if (lines.length > 0) blocks.push(lines.join('\n'));
+	};
+	const environment = /\\begin\{(\w+)\*?\}/g;
+	let from = 0;
+	let hasStatement = false;
+	for (let match = environment.exec(text); match; match = environment.exec(text)) {
+		const [open, name] = match;
+		const isStatement = THEOREMS.has(name) || DEFINITIONS.has(name);
+		if (!isStatement && name !== 'proof' && name !== 'solution') continue;
+		const end = endOf(text, match.index + open.length, name);
+		if (end === undefined) continue;
+		const between = text.slice(from, match.index);
+		if (body(between).length > 0) {
+			plain(between);
+			hasStatement = false;
+		}
+		const [, option, inner] = /^\s*(?:\[([^\]]*)\])?([\s\S]*)$/.exec(
+			text.slice(match.index + open.length, end.from)
+		)!;
+		const lines = indented(body(inner));
+		if (isStatement) {
+			const kind = DEFINITIONS.has(name) ? 'definition' : 'theorem';
+			const keyword = kind === 'definition' ? 'distill def' : 'distill theorem';
+			blocks.push([`${keyword} ${newTitle(option, kind)}`, ...lines].join('\n'));
+			hasStatement = kind === 'theorem';
+		} else if (hasStatement) {
+			blocks.push(`${blocks.pop()}\nproof\n${lines.join('\n')}`);
+			hasStatement = false;
+		} else blocks.push(['proof', ...lines].join('\n'));
+		from = environment.lastIndex = end.to;
+	}
+	plain(text.slice(from));
+	return blocks.join('\n\n');
+}
+
+/** Text that is pasted or dropped after `before`, the start of its line. */
+export function pastedText(
+	text: string,
+	before: string,
+	isTaken?: (title: string) => boolean
+): string {
+	if (!isLatex(text)) return text;
+	const [indent] = /^\s*/.exec(before)!;
+	return fromLatex(text, isTaken).replace(/\n(?=.)/g, `\n${indent}`);
+}

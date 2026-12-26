@@ -191,19 +191,24 @@ def readNumbers (text : String) : List (String × Nat) :=
 end Survey
 
 unsafe def main (args : List String) : IO UInt32 := do
-  let env ← importDistill
+  -- Each takes a gigabyte, so they are loaded when they are needed, and once.
+  let library := importDistill
+  -- What the corpus talks about, and Lean's library does not
+  let course := importDistill #[`Distill.Course]
   let (flags, names) := args.partition (·.startsWith "--")
   let list := flags.contains "--list"
   match names with
-  | "sentences" :: topics => IO.println (← surveySentences env topics list).text; return 0
-  | "library" :: files => IO.println (← surveyLibrary env files list).text; return 0
+  | "sentences" :: topics => IO.println (← surveySentences (← course) topics list).text; return 0
+  | "library" :: files => IO.println (← surveyLibrary (← library) files list).text; return 0
   | "proofread" :: files =>
-    let gallery ← surveyGallery env files true
+    let gallery ← surveyGallery (← library) files true
     IO.println gallery.text
     return if flags.contains "--check" && !gallery.isClean then 1 else 0
   | _ :: _ => IO.eprintln "usage: lake exe survey [sentences | library | proofread] [--list] [--write | --check]"; return 1
   | [] =>
-    let sentences ← surveySentences env [] list
+    let course ← course
+    let sentences ← surveySentences course [] list
+    let env ← library
     let library ← surveyLibrary env [] list
     let gallery ← surveyGallery env [] list
     let numbers := sentences.numbers ++ library.numbers ++ gallery.numbers
@@ -223,7 +228,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         --write` in `lean/`. CI runs `lake exe survey --check`, which fails when one of these numbers gets \
         worse, when something stops working that is not in `gaps.txt`, and when anything at all is misread.\n\n" ++ sentences.text ++ "\n" ++ library.text ++ "\n" ++ gallery.text
     if flags.contains "--check" then
-      if let some wrong ← misjudged? env then
+      if let some wrong ← misjudged? course then
         IO.eprintln wrong
         return 1
       let findings : Findings := {

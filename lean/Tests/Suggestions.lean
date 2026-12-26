@@ -23,13 +23,13 @@ example (A B : Set α) (h : A ⊆ B) (x : α) (hx : x ∈ A) : x ∈ B := by
   It is thus established that x ∈ B.
 
 -- The claim would be the opposite without "not".
-/-- error: parse error near 'is surely not'; closest supported forms: `This is a contradiction.` | `Since P, Q (by ...).` | `Thus P (by ...).` -/
+/-- error: 'is surely not the case, …' cannot be read here, after 'It'. Sentences that can be read: `It suffices to show that P.` -/
 #guard_msgs in
 example (A B : Set α) (h : A ⊆ B) (x : α) (hx : x ∈ A) : x ∈ B := by
   It is surely not the case, I think, that x ∈ B.
 
 -- `5 5` can be read, but makes no sense.
-/-- error: parse error near 'Banana 5 5'; closest supported forms: `Applying <theorem> gives P.` | `Because P, we have that Q (by ...).` | `Take x = a.` -/
+/-- error: 'Banana 5 5' cannot be read here. Sentences that can be read: `Since P, Q.` | `Therefore, P.` | `We show that P.` -/
 #guard_msgs in
 example (A B : Set α) (h : A ⊆ B) (x : α) (hx : x ∈ A) : x ∈ B := by
   Banana 5 5.

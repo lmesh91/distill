@@ -101,7 +101,7 @@ private def documents : List (String × Outcome × String) := [
   ("late assumption", .refused late, "distill theorem demo\n  Then False.\n  Suppose that False.\nproof\n  assumption"),
   ("two conclusions", .refused "one conclusion", "distill theorem demo\n  Then True.\n  Then False.\nproof\n  trivial"),
   /- Parts of a definition that were left out. -/
-  ("type of a value", .refused "failed to synthesize",
+  ("type of a value", .refused "cannot be said about these objects",
     "distill def poly\n  Let n be a natural number.\n  : String\n  We define poly n to be n + 1."),
   ("integer value", .same "example : poly 0 = -5 := by decide",
     "distill def poly\n  Let n be a natural number.\n  : Int\n  We define poly n to be n - 5."),

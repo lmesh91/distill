@@ -126,10 +126,12 @@ def dpUnless : SyntaxNodeKind := `Distill.English.dpUnless
 /-- `[P, words, [described, words, described, …]]`: "x < y for some y" -/
 def dpFor : SyntaxNodeKind := `Distill.English.dpFor
 /-- `[described]`, which says of objects with these names what kind they are: "x, y ∈ ℤ", or "x, y ∈ ℤ
-are odd", which is "x, y ∈ ℤ that are odd" -/
+are odd", which is "x, y ∈ ℤ that are odd". In the same way "f : A → B is injective" is "a function f : A → B that is injective". -/
 def dpObjects : SyntaxNodeKind := `Distill.English.dpObjects
 /-- `[words]`: "the previous two relations are true". The second to last word says how many. -/
 def dpPrevious : SyntaxNodeKind := `Distill.English.dpPrevious
+/-- `[described]` in a slot: "a set X" in "subsets of a set X", which introduces `X` as well. See `introducedInSlots`. -/
+def objectInSlot : SyntaxNodeKind := `Distill.English.newInSlot
 /-- `[word, described, predicate]` -/
 def dpSaysOf : SyntaxNodeKind := `Distill.English.dpSaysOf
 
@@ -208,6 +210,8 @@ private structure Context where
   limit : String.Pos.Raw
   /-- These are facts, and what follows from them comes after: "since P, x ∈ A" is not about `P, x ∈ A`. -/
   areFacts : Bool := false
+  /-- Where the proposition starts that is all of this, if one does. -/
+  start? : Option String.Pos.Raw := none
 
 private structure Memo where
   formulas : Std.HashMap (Nat × Nat) (Array Reading) := {}
@@ -584,7 +588,27 @@ private partial def slotValues (p : String.Pos.Raw) : ReadM (Array Reading) := d
     if let some first ← words? p [first] then
       paired := paired ++ (← listOf formulas [joiner] first.stop).map fun r =>
         { r with stx := mkNode dcSlot (#[first.stx] ++ r.stx.getArgs) }
-  return kinds ++ (objects.map fun r => { r with stx := mkNode dcSlot #[r.stx] }) ++ one ++ several ++ paired
+  let introduced ← newObject p
+  -- "a set X" is no function `a` with two arguments.
+  let isArticle (s : Syntax) := s matches .ident _ _ `a _ || s matches .ident _ _ `an _
+  -- In "a finite set X" as well, also if nobody knows the word "finite".
+  let isBeforeWord (s : Syntax) := s.isOfKind ``Lean.Parser.Term.app && isArticle s[0] && s[1][0].isIdent && !looksLikeVariable s[1][0]
+  let isOwn (r : Reading) := (r.stx.find? fun s => isBeforeWord s || (isArticle s && !introduced.isEmpty)).isNone
+  return kinds ++ (objects.map fun r => { r with stx := mkNode dcSlot #[r.stx] }) ++ introduced ++ (one ++ several ++ paired).filter isOwn
+
+/-- "a set X", "a finite set X" -/
+private partial def newObject (p : String.Pos.Raw) : ReadM (Array Reading) := do
+  let some article ← oneOf? p [["a"], ["an"]] | return #[]
+  let mut found := #[]
+  let adjectives := (← concept .adjective article.stop).map fun (r, _) => ({ r with stx := mkNullNode #[r.stx] } : Reading)
+  for before in adjectives.push { stx := noWords, stop := article.stop } do
+    for (noun, _) in ← concept .noun before.stop do
+      for xs in ← names noun.stop do
+        -- "a function from a set A to B, and C": only one name belongs to "a".
+        if xs.stx.getNumArgs == 1 && looksLikeVariable xs.stx[0] then
+          let new := mkNode dnpDescribed #[before.stx, mkNullNode #[noun.stx], xs.stx, noWords, noWords, noWords]
+          found := found.push { xs with stx := mkNode dcSlot #[mkNode objectInSlot #[new]], cost := before.cost + noun.cost }
+  return found
 
 /-- "the square of n" -/
 private partial def theOperation (p : String.Pos.Raw) : ReadM (Array Reading) := do
@@ -763,9 +787,38 @@ def namesOf (described : Syntax) : Array Name :=
   let related := if described[3].getNumArgs == 1 then (described[3][0].find? (·.isIdent)).toArray else #[]
   (inNoun ++ listItems described[2] ++ related).map (·.getId)
 
-/-- "x, y ∈ ℤ" as the names in it. -/
+/-- "x, y ∈ ℤ" and "f : A → B" as the names in it. -/
 def namesInRelation (described : Syntax) : Array Syntax :=
-  listItems described[2] ++ (described[3].getArgs.back?.bind (·.find? (·.isIdent))).toArray
+  let isTyped := described[3].getNumArgs == 2
+  listItems described[2] ++ if isTyped then #[] else (described[3].getArgs.back?.bind (·.find? (·.isIdent))).toArray
+
+/-- What the slots in `stx` introduce, and `stx` with only the names: "a set X" and "subsets of X". Whoever introduces an object with such a
+phrase introduces these before it. In a claim, "A is a subset of a set X" would say that there is such a set, so there they stay and are refused. -/
+partial def introducedInSlots (stx : Syntax) : Array Syntax × Syntax :=
+  if stx.isOfKind objectInSlot then
+    let (before, new) := introducedInSlots stx[0]
+    -- Two readings of a phrase introduce the same object once.
+    (if before.any (·.structEq new) then before else before.push new, new[2][0])
+  else match stx with
+    | .node info kind args =>
+      let parts := args.map introducedInSlots
+      let all := parts.foldl (init := #[]) fun all (before, _) => all ++ before.filter fun d => !all.any (·.structEq d)
+      (all, .node info kind (parts.map (·.2)))
+    | _ => (#[], stx)
+
+/-- A claim that is about every object that a slot in it introduces: "for every subset A of a set X, P" is about every set `X`. That is so for the claim
+itself and for what it says in the end, as in "if P, then for every …". Anywhere else, such as in "if for all subsets A of a set X, P, then Q", it is
+not clear whether `Q` is about this `X`. There the object stays and is refused. -/
+partial def withObjectsOfClaim (claim : Syntax) : Syntax :=
+  if claim.isOfKind dpForEvery then
+    let (before, objects) := introducedInSlots claim[1]
+    before.foldr (init := (claim.setArg 1 objects).setArg 2 (withObjectsOfClaim claim[2])) fun d rest =>
+      mkNode dpForEvery #[mkNullNode, mkNullNode #[d], rest]
+  else if claim.isOfKind dpIf then claim.setArg 3 (withObjectsOfClaim claim[3])
+  else if claim.isOfKind dpImplies then claim.setArg 2 (withObjectsOfClaim claim[2])
+  else if [choiceKind, dpProp, `Distill.English.dpProposition].contains claim.getKind || claim.getKind matches .num .. then
+    claim.setArgs (claim.getArgs.map withObjectsOfClaim)
+  else claim
 
 /-- Whether `stx` says something about one of these objects. -/
 private partial def mentions (names : Array Name) (stx : Syntax) : Bool :=
@@ -777,6 +830,14 @@ private partial def mentions (names : Array Name) (stx : Syntax) : Bool :=
         |>.flatMap namesOf else #[]
     let names := names.filter (!own.contains ·)
     stx.getArgs.any (mentions names)
+
+/-- The names in `stx` that something else can be about, too: `B` in "for every x ∈ A, x ∈ B", and `A`, but not `x`. In "there is x ∈ A", it is, since a
+reader goes on with the `x` that there is. -/
+partial def freeNames (stx : Syntax) : Array Name :=
+  if stx.isIdent then #[stx.getId] else
+  let own := if stx.isOfKind dpForEvery || (stx.isOfKind dpFor && !hasWord stx[1] ["some"]) then
+    stx.getArgs.flatMap (fun a => if a.isOfKind dnpDescribed then #[a] else a.getArgs.filter (·.isOfKind dnpDescribed)) |>.flatMap namesOf else #[]
+  (stx.getArgs.flatMap freeNames).filter (!own.contains ·)
 
 /-- `[P, words, Q, …]` as one node. `P and Q` in a list of "and" is two items of it. -/
 private def mkList (kind : SyntaxNodeKind) (parts : Array Syntax) : Syntax :=
@@ -863,6 +924,8 @@ where
   withNames (parts : Array Syntax) (start : Reading) (canOmit : Bool) : ReadM (Array Reading) := do
     let mut found := #[]
     for r in ← names start.stop do
+      -- "Every prime number" is about no prime that is called "number".
+      let start := { start with cost := start.cost + if (listItems r.stx).all looksLikeVariable then 0 else 1 }
       found := found ++ (← afterNames parts r.stx noWords { r with cost := start.cost })
       if let some type ← typeAfter r then
         found := found ++ (← afterNames parts r.stx type.stx { type with cost := start.cost + type.cost })
@@ -1121,6 +1184,7 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
             found := found.push { r with
               stx := mkNode dpSame #[opening.stx, r.stx, closing.stx], stop := closing.stop }
   found := found ++ (← ofSides p)
+  found := found ++ (← typed p)
   -- "The sum of m and n is 5"
   for object in ← theOperation p do
     if let some equation := relationOutOfSlot? object.stx then
@@ -1245,6 +1309,42 @@ where
       let some is ← oneOf? its.stop [["is", "equal", "to"], ["equals"], ["is"]] | continue
       for f in ← formulas is.stop do found := found.push { f with stx := equation its.stx (word its.stx side) f.stx }
     return found
+  /-- "f : A → B is injective", and "f : A → B and g : B → C are injective" -/
+  typed (p : String.Pos.Raw) : ReadM (Array Reading) := do
+    let mut found := #[]
+    let mut lists := (← typedNames p).map fun (d, isPlural) => (#[d], #[], isPlural)
+    -- As many as there are, and not more than a sentence can have
+    for _ in [0:6] do
+      if lists.isEmpty then break
+      let mut longer := #[]
+      for (objects, separators, isPlural) in lists do
+        let some last := objects.back? | continue
+        for v in ← predicate last.stop isPlural do
+          -- What is said is said of each, and something that is about two of them is refused.
+          let parts := objects.mapIdx fun i d =>
+            let object := (mkNode dpObjects #[d.stx.setArg 5 (mkNullNode #[noWords, v.stx])]).raw
+            if i == 0 then #[object] else #[separators[i - 1]!, object]
+          found := found.push { v with stx := mkList dpAnd parts.flatten, cost := (objects.map (·.cost)).sum + v.cost }
+        let comma? ← sign? last.stop ","
+        let and? ← words? (comma?.elim last.stop (·.stop)) ["and"]
+        if comma?.isNone && and?.isNone then continue
+        let separator := joined (comma?.toArray.map (·.stx) ++ and?.toArray.map (·.stx))
+        for (d, _) in ← typedNames ((and? <|> comma?).elim last.stop (·.stop)) do
+          longer := longer.push (objects.push d, separators.push separator, true)
+      lists := longer
+    return found
+  /-- "f, g : A → B", as a noun phrase, and whether these are several -/
+  typedNames (p : String.Pos.Raw) : ReadM (Array (Reading × Bool)) := do
+    let mut found := #[]
+    for xs in ← names p do
+      unless (listItems xs.stx).all looksLikeVariable do continue
+      let some colon ← sign? xs.stop ":" | continue
+      for type in ← formulas colon.stop do
+        -- "Note n: x is even" says nothing about the kind of `n`.
+        unless type.stx.isOfKind ``Lean.Parser.Term.arrow do continue
+        let relation := mkNullNode #[colon.stx, type.stx]
+        found := found.push ({ type with stx := mkNode dnpDescribed #[noWords, noWords, xs.stx, relation, noWords, noWords] }, decide (xs.stx.getNumArgs > 1))
+    return found
   isMembership (stx : Syntax) : Bool :=
     isRelation stx && (stx.find? fun s => s matches .atom _ "∈").isSome
   previous? (p : String.Pos.Raw) : ReadM (Option Reading) := do
@@ -1341,12 +1441,14 @@ private partial def list (p : String.Pos.Raw) : ReadM (Array Reading) := do
   let key := (p.byteIdx, (← read).limit.byteIdx)
   if let some known := (← get).lists[key]? then return known
   let chains ← chain p
-  let longer ← go none (chains.map fun r => (#[r.stx], r)) #[]
+  -- "P, Q and R", without a comma before "and", is a list if this is all that is said. "Since P, Q and R" says that `Q` and `R` follow from `P`.
+  let isAll := (← read).start? == some p && !(← read).areFacts
+  let longer ← go isAll none (chains.map fun r => (#[r.stx], r)) #[]
   let result := trim (longer ++ chains)
   modify fun m => { m with lists := m.lists.insert key result }
   return result
 where
-  go (kind? : Option SyntaxNodeKind) (lists : Array (Array Syntax × Reading)) (done : Array Reading) :
+  go (isAll : Bool) (kind? : Option SyntaxNodeKind) (lists : Array (Array Syntax × Reading)) (done : Array Reading) :
       ReadM (Array Reading) := do
     if lists.isEmpty then return done
     let mut done := done
@@ -1371,9 +1473,13 @@ where
       else if kind?.isNone then
         for n in ← chain comma.stop do
           commas := commas.push (parts ++ #[mkNullNode #[comma.stx], n.stx], { n with cost := last.cost + n.cost })
-    done ← go none (trimBy (·.2) commas) done
-    done ← go (some dpAnd) (trimBy (·.2) ands) done
-    go (some dpOr) (trimBy (·.2) ors) done
+          if isAll then for kind in [dpAnd, dpOr] do
+            if n.stx.isOfKind kind && n.stx.getNumArgs > 2 then
+              done := done.push { n with
+                stx := mkList kind (parts ++ #[mkNullNode #[comma.stx]] ++ n.stx.getArgs), cost := last.cost + n.cost + 1 }
+    done ← go isAll none (trimBy (·.2) commas) done
+    done ← go isAll (some dpAnd) (trimBy (·.2) ands) done
+    go isAll (some dpOr) (trimBy (·.2) ors) done
 
 /-- Propositions that start with a word and go on for as long as possible. -/
 private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
@@ -1420,19 +1526,23 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
         return (← proposition comma.stop).map fun b => { b with
           stx := mkNode dpFor #[b.stx, joined #[for_.stx, some_.stx], mkNullNode #[d.stx]], cost := d.cost + b.cost }
     let isGiven := hasWord for_.stx ["Given", "given"]
-    let article? ← if isGiven then oneOf? for_.stop [["a"], ["an"], ["some"], ["any"]] else pure none
+    let article? ← oneOf? for_.stop (if isGiven then [["a"], ["an"], ["some"], ["any"]] else [["a"], ["an"]])
     let for_ := article?.elim for_ fun a => { a with stx := joined #[for_.stx, a.stx] }
     let some quantifier := (← quantifier? for_.stop) <|>
-      (if isGiven then some { stx := noWords, stop := for_.stop } else none) | return #[]
+      some { stx := noWords, stop := for_.stop } | return #[]
+    -- "For integers m and n, P" and "for x ∈ A, P" need no "all", if it is said what kind of objects these are.
+    let needsKind := !isGiven && quantifier.stx.getNumArgs == 0
     let start := { quantifier with stx := joined #[for_.stx, quantifier.stx] }
     flat <$> (← objects quantifier.stop #[] isGiven).mapM fun ds => do
       -- In "for all h: P", nobody says what `h` is, and `P` could be its type.
       let comma? ← pause? ds.stop
       let isSaid := comma?.any (·.stx.getAtomVal.trimAscii.toString == ",") || ds.stx.getArgs.back?.any fun d =>
         d.isOfKind dnpDescribed && (d[1].getNumArgs > 0 || d[3].getNumArgs > 0)
-      if comma?.isNone && (← wordAt ds.stop) != "there" then return #[]
       let start' := comma?.elim ds.stop (·.stop)
       let have? ← oneOf? start' [["we", "have", "that"], ["we", "have"], ["it", "holds", "that"]]
+      if comma?.isNone && have?.isNone && (← wordAt ds.stop) != "there" then return #[]
+      let saysKind (d : Syntax) := !d.isOfKind dnpDescribed || d[1].getNumArgs > 0 || (d[3].find? (· matches .atom _ "∈")).isSome
+      if needsKind && !(comma?.isSome && ds.stx.getArgs.all saysKind) then return #[]
       let words := comma?.toArray.map (·.stx) ++ have?.toArray.map (·.stx)
       let claims := (← proposition (have?.elim start' (·.stop))).filter fun b => isSaid || comma?.isNone || !(b.stx.isOfKind dpTerm && b.stx[0].isIdent)
       return claims.map fun b => { b with
@@ -1684,7 +1794,7 @@ private def withPaperDots (read : ParserFn) : ParserFn := fun c s =>
 private def readWith (what : String) (kind : SyntaxNodeKind) (reader : String.Pos.Raw → ReadM (Array Reading))
     (areFacts := false) : ParserFn := withPaperDots fun c s =>
   let limit := sentenceEnd c.inputString s.pos c.endPos
-  let context : Context := { parser := c, state := s, concepts := getConcepts c.env, limit, areFacts }
+  let context : Context := { parser := c, state := s, concepts := getConcepts c.env, limit, areFacts, start? := some s.pos }
   let (readings, memo) := (reader s.pos).run context |>.run {}
   let readings := best readings
   match readings.toList, memo.problem? with

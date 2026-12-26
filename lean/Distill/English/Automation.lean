@@ -329,6 +329,11 @@ private def tryDirectMatch (factExprs : Array Expr) (reason : ResolvedReason) (g
       catch _ => pure ()
       restoreState s
     let tgtWhnf ← whnf target
+    if let some (make, fields) ← partsOfClaim? tgtWhnf then
+      let proofs ← fields.mapM fun field => factExprs.findSomeM? fun fact => do matchExprForProp fact (← inferType fact) field
+      if proofs.all (·.isSome) then
+        g.assign (mkAppN make (proofs.filterMap id))
+        return true
     if h : fuel > 0 then
       if tgtWhnf.isAppOfArity ``And 2 then
         let s ← saveState

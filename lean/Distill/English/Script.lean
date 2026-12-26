@@ -1,3 +1,4 @@
+import Distill.Core.Connectives
 import Distill.Core.Context
 import Distill.Core.Phrase
 
@@ -420,6 +421,10 @@ partial def formatCleanProofTerm (e : Expr) : MetaM String := do
   if e.isAppOfArity ``And.intro 4 then
     let args := e.getAppArgs
     return s!"⟨{← formatCleanProofTerm args[2]!}, {← formatCleanProofTerm args[3]!}⟩"
+  if e.getAppFn.constName?.any (← getEnv).isConstructor then if let some (make, fields) ← partsOfClaim? (← inferType e) then
+    if e.getAppFn == make.getAppFn then
+      let proofs := e.getAppArgs.extract make.getAppNumArgs e.getAppNumArgs
+      return s!"⟨{", ".intercalate (← (fields.zip proofs).mapM fun (field, h) => do writtenForField field (← formatCleanProofTerm h)).toList}⟩"
   -- That `0 < 2` is for Lean to see, not something to write a term for.
   let env ← getEnv
   let isComputed (p type : Expr) : MetaM Bool := do

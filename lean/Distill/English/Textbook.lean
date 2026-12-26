@@ -268,7 +268,7 @@ private def declareMembers (stx : Syntax) (preface : Preface) (head : String) (m
     checkSymbols stx[4] type
   catch e => set { saved with infoState := (← get).infoState }; throw e
 
-private def elabSet (stx body : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
+private def elabSet (stx body : Syntax) (preface : Preface) : CommandElabM Unit := onPaper <| forAuthor do
   let set : Ident := ⟨body[5]⟩
   recordUse set
   let setBinder ← `(bracketedBinder| ($set : Type _))
@@ -332,7 +332,7 @@ def describes (stx : Syntax) (name : Name) : CommandElabM Bool := onPaper <|
         (← types.allM fun t => hasLaws.anyM (same t ·.type)) && (← hasLaws.allM fun l => types.anyM (same · l.type))
 
 /-- "A commutative ring is a ring R such that for all a, b ∈ R:" and "A field is a commutative ring K that is also a division ring." -/
-private def elabIs (stx body : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
+private def elabIs (stx body : Syntax) (preface : Preface) : CommandElabM Unit := onPaper <| forAuthor do
   if let some (name, _) := preface.operations? then throwErrorAt name "the definition below begins with something that has its operations already"
   let set : Ident := ⟨body[5]⟩
   recordUse set
@@ -362,7 +362,7 @@ private def elabIs (stx body : Syntax) (preface : Preface) : CommandElabM Unit :
   declareMembers stx preface s!"class {name} ({set.getId} : Type u) extends {", ".intercalate parents.toList} where" (g.members ++ laws)
 
 /-- "An interval consists of integers a and b such that a ≤ b." -/
-private def elabConsists (stx body : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
+private def elabConsists (stx body : Syntax) (preface : Preface) : CommandElabM Unit := onPaper <| forAuthor do
   let mut objects : Array Binder := #[]
   for said in body[4].getSepArgs do
     objects := objects ++ (← plainBinders #[introductionOf said[said.getNumArgs - 1]] true objects)
@@ -401,7 +401,7 @@ private def kindNamed (place : Syntax) (itself : List String) (type : Ident) (no
   let #[b] ← plainBinders #[madeAt place stx] true | throwErrorAt place "'{said}' has to be one kind of object"
   return (nameAndType b).2
 
-private def elabRules (stx body : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
+private def elabRules (stx body : Syntax) (preface : Preface) : CommandElabM Unit := onPaper <| forAuthor do
   let title := extractTitlePhrase stx[2]
   let many := writtenWords body[1]
   let rules := body[10].getArgs

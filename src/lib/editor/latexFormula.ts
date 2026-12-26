@@ -1,0 +1,489 @@
+/**
+ * A formula in LaTeX, as Distill reads it.
+ *
+ * It is first taken apart into pieces: only then is it known what stands next to a fraction, a root or an index, and so where
+ * parentheses belong that the page does without. A command that is not known here stays as it is, so the author sees it, and
+ * Distill says that it cannot read it. That is better than a guess: `\mathbf{x}` is not `x`.
+ */
+
+/** Signs that Distill has a key for are written with it: `2 * k`, `A \ B`, `a | b`. */
+const SIGNS: Record<string, string> = {
+	in: '∈',
+	notin: '∉',
+	ni: '∋',
+	subseteq: '⊆',
+	subset: '⊂',
+	supseteq: '⊇',
+	supset: '⊃',
+	nsubseteq: '⊈',
+	subsetneq: '⊊',
+	cup: '∪',
+	cap: '∩',
+	bigcup: '⋃',
+	bigcap: '⋂',
+	setminus: ' \\ ',
+	smallsetminus: ' \\ ',
+	backslash: ' \\ ',
+	emptyset: '∅',
+	varnothing: '∅',
+	times: '×',
+	cdot: ' * ',
+	ast: ' * ',
+	lt: '<',
+	gt: '>',
+	le: '≤',
+	leq: '≤',
+	leqslant: '≤',
+	ge: '≥',
+	geq: '≥',
+	geqslant: '≥',
+	ne: '≠',
+	neq: '≠',
+	equiv: '≡',
+	approx: '≈',
+	sim: '∼',
+	cong: '≅',
+	mid: ' | ',
+	vert: '|',
+	lvert: '|',
+	rvert: '|',
+	nmid: '∤',
+	to: '→',
+	rightarrow: '→',
+	longrightarrow: '→',
+	mapsto: '↦',
+	longmapsto: '↦',
+	Rightarrow: '⇒',
+	implies: '⇒',
+	Longrightarrow: '⇒',
+	Leftarrow: '⇐',
+	impliedby: '⇐',
+	Leftrightarrow: '⇔',
+	Longleftrightarrow: '⇔',
+	iff: '⇔',
+	leftrightarrow: '↔',
+	neg: '¬',
+	lnot: '¬',
+	wedge: '∧',
+	land: '∧',
+	vee: '∨',
+	lor: '∨',
+	forall: '∀',
+	exists: '∃',
+	circ: '∘',
+	infty: '∞',
+	pm: '±',
+	sum: '∑',
+	prod: '∏',
+	colon: ':',
+	langle: '⟨',
+	rangle: '⟩',
+	lfloor: '⌊',
+	rfloor: '⌋',
+	lceil: '⌈',
+	rceil: '⌉',
+	dots: '...',
+	ldots: '...',
+	cdots: '...',
+	prime: "'",
+	alpha: 'α',
+	beta: 'β',
+	gamma: 'γ',
+	delta: 'δ',
+	varepsilon: 'ε',
+	epsilon: 'ε',
+	eta: 'η',
+	theta: 'θ',
+	kappa: 'κ',
+	lambda: 'λ',
+	mu: 'μ',
+	nu: 'ν',
+	xi: 'ξ',
+	pi: 'π',
+	rho: 'ρ',
+	sigma: 'σ',
+	tau: 'τ',
+	phi: 'φ',
+	varphi: 'φ',
+	chi: 'χ',
+	psi: 'ψ',
+	omega: 'ω',
+	ell: 'ℓ',
+	Gamma: 'Γ',
+	Delta: 'Δ',
+	Theta: 'Θ',
+	Lambda: 'Λ',
+	Sigma: 'Σ',
+	Phi: 'Φ',
+	Psi: 'Ψ',
+	Omega: 'Ω'
+};
+/** Signs that stand between two things, with a space on both sides. */
+const BETWEEN = /^[∈∉∋⊆⊂⊇⊃⊈⊊∪∩×<>≤≥≠≡≈∼≅∤→↦⇒⇐⇔↔∧∨∘]$/;
+/** Names that stay words. */
+const WORDS = new Set(
+	'gcd lcm max min sup inf log ln exp sin cos tan det dim ker lim deg'.split(' ')
+);
+/** Words in a formula */
+const TEXTS = new Set('text textit textrm textbf mbox'.split(' '));
+/** Environments that are only a place for formulas. */
+export const FORMULAS = new Set(
+	'align equation gather multline alignat math displaymath split aligned gathered'.split(' ')
+);
+const NUMBERS: Record<string, string> = { N: 'ℕ', Z: 'ℤ', Q: 'ℚ', R: 'ℝ', C: 'ℂ' };
+/** Commands about how the page looks, and nothing else. */
+export const LOOKS = new Set(
+	(
+		'quad qquad displaystyle textstyle noindent medskip bigskip smallskip qedhere qed centering left right big Big ' +
+		'bigg Bigg bigl bigr Bigl Bigr limits nolimits middle newpage clearpage hfill par newline square blacksquare Box maketitle'
+	).split(' ')
+);
+/** Commands with an argument that nobody reads on the page. */
+export const UNSEEN = new Set('label vspace hspace index usepackage documentclass'.split(' '));
+
+/** Where the environment that began before `at` ends. */
+export function endOf(source: string, at: number, name: string) {
+	const marks = new RegExp(`\\\\(begin|end)\\{${name}\\*?\\}`, 'g');
+	marks.lastIndex = at;
+	let depth = 1;
+	for (let mark = marks.exec(source); mark; mark = marks.exec(source)) {
+		depth += mark[1] === 'begin' ? 1 : -1;
+		if (depth === 0) return { from: mark.index, to: marks.lastIndex };
+	}
+	return undefined;
+}
+
+/** The inner text and the end of the environment that begins at `at`, if it is one of `names`. */
+export function environmentAt(source: string, at: number, names?: Set<string>) {
+	const [open, name] = /^\\begin\{(\w+)\*?\}/.exec(source.slice(at)) ?? [];
+	if (open === undefined || (names && !names.has(name))) return undefined;
+	const end = endOf(source, at + open.length, name);
+	return end && { inner: source.slice(at + open.length, end.from), to: end.to };
+}
+
+/** How many arguments a command has that can be an argument itself: `x^\frac{1}{2}` */
+const ARGUMENTS: Record<string, number> = {
+	frac: 2,
+	dfrac: 2,
+	tfrac: 2,
+	sqrt: 1,
+	mathbb: 1,
+	mathcal: 1,
+	text: 1
+};
+
+export class Reader {
+	readonly text: string;
+	at = 0;
+	constructor(text: string) {
+		this.text = text;
+	}
+
+	get isDone() {
+		return this.at >= this.text.length;
+	}
+	peek = () => this.text[this.at];
+	skipSpace() {
+		while (/\s/.test(this.peek() ?? '')) this.at++;
+	}
+
+	/** What is in the braces, or the one thing that LaTeX takes if there are none. */
+	argument(): string | undefined {
+		const start = this.at;
+		this.skipSpace();
+		const from = this.at;
+		if (this.peek() === '\\') {
+			const name = this.command();
+			for (let i = 0; i < (ARGUMENTS[name] ?? 0); i++) this.argument();
+			return this.text.slice(from, this.at);
+		}
+		if (!this.isDone && !/[{}$]/.test(this.peek())) {
+			this.at += String.fromCodePoint(this.text.codePointAt(from)!).length;
+			return this.text.slice(from, this.at);
+		}
+		let depth = 0;
+		for (let i = this.at; i < this.text.length && this.peek() === '{'; i++) {
+			if (this.text[i] === '\\') i++;
+			else if (this.text[i] === '{') depth++;
+			else if (this.text[i] === '}' && --depth === 0) {
+				const inner = this.text.slice(this.at + 1, i);
+				this.at = i + 1;
+				return inner;
+			}
+		}
+		this.at = start;
+		return undefined;
+	}
+	/** Go past the arguments that are there, and return where they end. */
+	skipArguments(): number {
+		while (
+			/^[{[]/.test(this.text.slice(this.at)) &&
+			(this.option() ?? this.argument()) !== undefined
+		);
+		return this.at;
+	}
+	/** What is in the square brackets, if there are some. */
+	option(): string | undefined {
+		const [whole, inner] =
+			/^\s*\[((?:[^[\]{}]|\{[^{}]*\})*)\]/.exec(this.text.slice(this.at)) ?? [];
+		if (whole === undefined) return undefined;
+		this.at += whole.length;
+		return inner;
+	}
+	command(): string {
+		const [name] = /^\\(?:[A-Za-z]+\*?|[\s\S]?)/.exec(this.text.slice(this.at))!;
+		this.at += name.length;
+		return name.slice(1);
+	}
+}
+
+/** A piece of a formula */
+interface Piece {
+	text: string;
+	/**
+	 * What it is to its neighbors. A `factor` can have another one next to it, which is a product or an application. A `name`, such as
+	 * `log` or `∑`, is about what comes after it. `tight` signs bind more than a fraction does, or as much.
+	 */
+	kind: 'factor' | 'name' | 'relation' | 'sum' | 'tight' | 'open' | 'close' | 'space' | 'unknown';
+	/** `a/b` or `√a`, which can need parentheses */
+	made?: 'fraction' | 'root';
+	/** It ends with an index or an exponent without parentheses. */
+	end?: '_' | '^';
+}
+
+/** One letter with its index, or one number, needs no parentheses. */
+const isOne = (text: string) => /^(\d+|[\p{L}]['′]*(_(\w|\d+))?)$/u.test(text);
+const grouped = (text: string) => (isOne(text) ? text : `(${text})`);
+const startsWithLetter = (text: string | undefined) => /^[\p{L}\p{N}]/u.test(text ?? '');
+const endsWithLetter = (text: string | undefined) => /[\p{L}\p{N}]$/u.test(text ?? '');
+
+function kindOf(c: string): Piece['kind'] {
+	if (/[\p{L}\p{N}∅∞]/u.test(c)) return 'factor';
+	if (/\s/.test(c)) return 'space';
+	if ('([{⟨⌊⌈'.includes(c)) return 'open';
+	if (')]}⟩⌋⌉'.includes(c)) return 'close';
+	if ('+-−±'.includes(c)) return 'sum';
+	if ('∑∏⋃⋂'.includes(c)) return 'name';
+	if ('∪∩×∘'.includes(c)) return 'tight';
+	return '=,;:.|'.includes(c) || BETWEEN.test(c) ? 'relation' : 'tight';
+}
+
+/** A capital letter in the style of `\mathcal`. Some of these are older than the others and have another place. */
+function scriptLetter(letter: string): string | undefined {
+	const older: Record<string, string> = {
+		B: 'ℬ',
+		E: 'ℰ',
+		F: 'ℱ',
+		H: 'ℋ',
+		I: 'ℐ',
+		L: 'ℒ',
+		M: 'ℳ',
+		R: 'ℛ'
+	};
+	if (!/^[A-Z]$/.test(letter)) return undefined;
+	return older[letter] ?? String.fromCodePoint(0x1d49c + letter.charCodeAt(0) - 65);
+}
+
+/** What a command stands for, or nothing if it is not known. Then the reader can be anywhere after it. */
+function pieceOf(command: string, reader: Reader): Piece | undefined {
+	const next = /^\s*(\\in(?![A-Za-z])|=|\[)?/.exec(reader.text.slice(reader.at))![1];
+	/** The formula in the argument */
+	const part = () => {
+		const inner = reader.argument();
+		return inner === undefined ? undefined : formula(inner).trim();
+	};
+	if (Object.hasOwn(SIGNS, command)) {
+		const sign = SIGNS[command];
+		// The space after a command only ends its name.
+		return { text: BETWEEN.test(sign) ? ` ${sign} ` : sign, kind: kindOf(sign.trim()[0]) };
+	}
+	if (WORDS.has(command)) return { text: command, kind: 'name' };
+	switch (command) {
+		case '|':
+			return { text: '‖', kind: 'relation' };
+		case 'mod':
+		case 'bmod':
+			return { text: ' mod ', kind: 'tight' };
+		case 'wp':
+			return { text: '𝒫', kind: 'factor' };
+		case 'not':
+			if (next === undefined || next === '[') return undefined;
+			reader.argument();
+			return { text: next === '=' ? '≠' : ' ∉ ', kind: 'relation' };
+		case 'frac':
+		case 'dfrac':
+		case 'tfrac': {
+			const [above, below] = [part(), part()];
+			if (above === undefined || below === undefined) return undefined;
+			return { text: `${grouped(above)}/${grouped(below)}`, kind: 'factor', made: 'fraction' };
+		}
+		case 'sqrt': {
+			const inner = next === '[' ? undefined : part();
+			return inner === undefined
+				? undefined
+				: { text: `√${grouped(inner)}`, kind: 'factor', made: 'root' };
+		}
+		case 'pmod': {
+			const inner = part();
+			return inner === undefined ? undefined : { text: ` (mod ${inner})`, kind: 'close' };
+		}
+		case 'mathrm':
+		case 'operatorname': {
+			const inner = reader.argument()?.trim() ?? '';
+			if (!/^[A-Za-z]+$/.test(inner)) return undefined;
+			// "R" in upright letters is another one than R.
+			return inner.length > 1 ? { text: inner, kind: 'name' } : undefined;
+		}
+		case 'mathcal':
+		case 'mathscr':
+		case 'mathbb':
+		case 'mathbf':
+		case 'Bbb': {
+			// A letter in another style is another letter.
+			const inner = reader.argument()?.trim() ?? '';
+			const isScript = command === 'mathcal' || command === 'mathscr';
+			const letter = isScript ? scriptLetter(inner) : NUMBERS[inner];
+			return letter === undefined ? undefined : { text: letter, kind: 'factor' };
+		}
+	}
+	return undefined;
+}
+
+function piecesOf(source: string): Piece[] {
+	const reader = new Reader(source);
+	const pieces: Piece[] = [];
+	const push = (text: string, kind: Piece['kind']) => pieces.push({ text, kind });
+	/** What an exponent, an index or a prime belongs to */
+	const base = () => {
+		while (pieces.at(-1)?.kind === 'space') pieces.pop();
+		if (pieces.length === 0) push('', 'unknown');
+		const piece = pieces.at(-1)!;
+		if (piece.made) piece.text = `(${piece.text})`;
+		piece.made = undefined;
+		return piece;
+	};
+	while (!reader.isDone) {
+		const start = reader.at;
+		const rest = source.slice(start);
+		const c = String.fromCodePoint(source.codePointAt(start)!);
+		const environment = environmentAt(source, start);
+		if (environment) {
+			if (environmentAt(source, start, FORMULAS)) pieces.push(...piecesOf(environment.inner));
+			else push(source.slice(start, environment.to), 'unknown');
+			reader.at = environment.to;
+		} else if (c === '^' || c === '_') {
+			reader.at++;
+			const raw = reader.argument();
+			if (raw === undefined) {
+				push(c, 'unknown');
+				continue;
+			}
+			const inner = formula(raw).trim();
+			const piece = base();
+			const isPlain = /^[\p{L}\p{N}]$|^\d+$/u.test(inner);
+			piece.end = isPlain ? c : undefined;
+			if (c === '^' && /^['′]+$/.test(inner)) piece.text += inner;
+			else if (c === '^' && /^[-−]1$/.test(inner)) piece.text += '⁻¹';
+			else if (isPlain) piece.text += c + inner;
+			else piece.text += c === '^' ? `^(${inner})` : `_{${inner}}`;
+		} else if (c === "'") {
+			reader.at++;
+			base().text += c;
+		} else if (c === '{') {
+			// Braces that only keep something together
+			const inner = reader.argument();
+			if (inner === undefined) reader.at++;
+			if (inner === undefined) push(c, 'unknown');
+			else pieces.push(...piecesOf(inner));
+		} else if (c === '~' || c === '&') {
+			reader.at++;
+			push(' ', 'space');
+		} else if (c !== '\\') {
+			const [text] = /^\d+/.exec(rest) ?? [c];
+			reader.at += text.length;
+			push(text, kindOf(c));
+		} else {
+			const name = reader.command();
+			const command = name.replace(/\*$/, '');
+			if (name === '\\') {
+				const [space] = /^\s*\[-?[\d.]+\s*(ex|em|pt|cm|mm|in)\]/.exec(source.slice(reader.at)) ?? [
+					''
+				];
+				reader.at += space.length;
+				push('\\\\', 'space');
+			} else if (/^[,;:! \n]$/.test(name) || LOOKS.has(command)) {
+				// `\left.` is a bracket that nobody sees.
+				const [dot] = (/^(left|right)$/.test(name) && /^\s*\./.exec(source.slice(reader.at))) || [
+					''
+				];
+				reader.at += dot.length;
+				push(' ', 'space');
+			} else if (/^[{}%&#_$]$/.test(name)) push(name, kindOf(name));
+			else if (TEXTS.has(command)) {
+				const inner = reader.argument();
+				push(inner?.replace(/[$~]/g, ' ') ?? rest.slice(0, name.length + 1), 'name');
+			} else if (UNSEEN.has(command)) {
+				reader.option();
+				reader.argument();
+			} else {
+				const after = reader.at;
+				const piece = pieceOf(command, reader);
+				if (piece) pieces.push(piece);
+				else {
+					reader.at = after;
+					push(source.slice(start, reader.skipArguments()), 'unknown');
+				}
+			}
+		}
+	}
+	return pieces;
+}
+
+/** A formula in LaTeX, with parentheses and spaces where the page can do without. */
+export function formula(source: string): string {
+	const pieces = piecesOf(source);
+	const neighbor = (i: number, step: 1 | -1) => {
+		do i += step;
+		while (pieces[i]?.text === ' ');
+		return i;
+	};
+	const isAny = (i: number, ...kinds: Piece['kind'][]) =>
+		pieces[i] !== undefined && kinds.includes(pieces[i].kind);
+	/** Whether `a/b` is all there is on both sides of it. "x - 1/2" is as on the page, but in "-1/2", the sign belongs to the 1. */
+	const isAlone = (before: number, after: number) => {
+		const isSum = isAny(before, 'sum') && isAny(neighbor(before, -1), 'factor', 'close');
+		return (
+			(pieces[before] === undefined ||
+				isSum ||
+				(isAny(before, 'relation', 'open', 'space') && pieces[before].text !== '|')) &&
+			(pieces[after] === undefined || isAny(after, 'relation', 'sum', 'close', 'space'))
+		);
+	};
+	return pieces
+		.map(({ text, kind, made, end }, i) => {
+			const [before, after] = [neighbor(i, -1), neighbor(i, 1)];
+			if (kind === 'space') {
+				if (text === ' ' || !pieces[before] || !pieces[after]) return ' ';
+				// A new line goes on with a relation, or the one before it ended with a comma. Else these are two formulas.
+				return /[,.;]\s*$/.test(pieces[before].text) || isAny(after, 'relation', 'sum')
+					? ' '
+					: ` ${text} `;
+			}
+			if (made === 'fraction' && !isAlone(before, after)) return `(${text})`;
+			if (made === 'root' && isAny(after, 'factor', 'name', 'open', 'tight', 'unknown'))
+				return `(${text})`;
+			// `a^{2}b` is not `a^2b`, which could be `a^(2b)`. `a_{12}b` is `a_12b`, but `a_1 2` is no `a_12`. With a space, it is up to the author.
+			// A capital letter after a space can be a relation: `x^2 R y^2`.
+			const isNext =
+				kind === 'factor' && isAny(after, 'factor') && startsWithLetter(pieces[after].text);
+			const next = isNext ? pieces[after].text : '';
+			if (end === '^' && isNext && (after === i + 1 || !/^[A-Z]/.test(next))) return `${text} * `;
+			if (end === '_' && after === i + 1 && /^\d/.test(next)) return `${text} * `;
+			// Words do not grow together with what is next to them, and `∑_{i=1}^{n}i` neither.
+			const isWord = isAny(i, 'name', 'unknown') || isAny(i + 1, 'name');
+			return isWord && endsWithLetter(text) && startsWithLetter(pieces[i + 1]?.text)
+				? `${text} `
+				: text;
+		})
+		.join('');
+}

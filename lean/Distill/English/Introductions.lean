@@ -45,12 +45,12 @@ private def nameStrongObject (name : Name) (type? : Option Syntax) : TacticM Boo
   return true
 
 /-- The number of an induction has its type already, and the author can only be right or wrong about it. -/
-private def checkTypeOf (x : Name) (type : Syntax) : TacticM Unit := withMainContext do
+private def checkTypeOf (x : Name) (type : Syntax) (isInduction := true) : TacticM Unit := withMainContext do
   let known ← instantiateMVars (← getLocalDeclFromUserName x).type
   let said ← Term.withoutErrToSorry <| Tactic.elabTerm type none
   unless ← isDefEq known said do 
     let kind (t : Expr) : MessageData := if t.isConstOf ``Nat then "a natural number" else if t.isConstOf ``Int then "an integer" else m!"an element of {t}"
-    throwErrorAt type "'{x}' is {kind known} in this induction, and not {kind said}"
+    throwErrorAt type "'{x}' is {kind known}{if isInduction then " in this induction" else ""}, and not {kind said}"
 
 private def introduceObject (xId : Ident) (type? : Option Syntax) : TacticM Unit := do
   introduce
@@ -67,7 +67,9 @@ where introduce : TacticM Unit := do
     -- "Let n ≥ 2", where `n` is known and the goal assumes that: `n` is no new object.
     if let .forallE _ T _ _ := (← instantiateMVars (← g.getType)).consumeMData then
       if let some d := (← getLCtx).findFromUserName? xId.getId then
-        if (← isProp T) && !(← isProp d.type) then return ()
+        if (← isProp T) && !(← isProp d.type) then
+          if let some type := type? then checkTypeOf xId.getId type (isInduction := false)
+          return ()
     let (g, targetWhnf) ← unfoldEqViaExt g (← whnf (← g.getType))
     if !targetWhnf.isForall then
       -- "Let p be an even prime", when `p` is known: what is said of it has to be known too.
@@ -202,7 +204,25 @@ where
     let lctx ← getLCtx
     return if names.any fun x => lctx.usesUserName x.getId then none else some (names, phrase)
 
-def introduce (items : Array (Intro Syntax)) : TacticM Unit := do
+/-- "Let A be a subset of a set X" introduces `X` first, as in a statement. See `introducedInSlots`. -/
+private def withObjectsInSlots (item : Intro Syntax) : Array (Intro Syntax) × Intro Syntax :=
+  let made (before : Array Syntax) := before.map fun d => Intro.described #[] d
+  match item with
+  | .described names phrase => let (before, phrase) := introducedInSlots phrase; (made before, .described names phrase)
+  | .fact fact =>
+    if !areAboutKinds fact then (#[], item) else
+      let (before, fact) := introducedInSlots fact
+      (made before, .fact fact)
+  | item => (#[], item)
+
+partial def introduce (items : Array (Intro Syntax)) : TacticM Unit := do
+  let parts := items.map withObjectsInSlots
+  if parts.any (!·.1.isEmpty) then
+    -- What an object is can only be read once the ones that it is said with are there.
+    for (before, item) in parts do
+      for new in before do introduce #[new]
+      introduce #[item]
+    return
   skipKnownPart
   discard splitIntoParts
   let isForAll ← withMainContext do

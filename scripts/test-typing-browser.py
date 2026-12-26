@@ -515,6 +515,42 @@ def run_definitions(page):
     assert not re.search(r"^def |@\[", source, re.M), f"not all definitions became English:\n{source}"
 
 
+LATEX = r"""\begin{theorem}[Two subsets]\label{two}
+Let $A$, $B$, and $C$ be sets. Suppose that $C \subseteq A$ and $C \subseteq B$. Then $C \subseteq A \cap B$.
+\end{theorem}
+\begin{proof} % the usual way
+Let $x \in C$.
+Since $C \subseteq A$ and $x \in C$, $x \in A$.
+Since $C \subseteq B$ and $x \in C$, $x \in B$.
+Since $x \in A$ and $x \in B$, $x \in A \cap B$. \qedhere
+\end{proof}"""
+
+
+def paste(page, text: str):
+    page.evaluate(
+        """(text) => {
+            const data = new DataTransfer();
+            data.setData('text/plain', text);
+            const options = { clipboardData: data, bubbles: true, cancelable: true };
+            document.activeElement.dispatchEvent(new ClipboardEvent('paste', options));
+        }""",
+        text,
+    )
+
+
+def run_pasted_latex(page):
+    """A theorem that is copied from a LaTeX file is one here, with its proof."""
+    page.evaluate("(code) => window.__distill.loadSource(code)", EMPTY)
+    page.get_by_role("button", name="Document", exact=True).click()
+    wait_answer(page)
+    put_cursor(page, "document", len(editor_state(page, "document")["lines"]) - 1)
+    paste(page, LATEX)
+    wait_answer(page)
+    text = "\n".join(editor_state(page, "document")["lines"])
+    assert "Suppose that C ⊆ A and C ⊆ B." in text and not re.search(r"[$\\%]", text), text
+    page.wait_for_function("() => window.__distill.getToolbarStatus() === 'Verified'", timeout=15000)
+
+
 def run_tests(only: str):
     failures = []
     with running_servers("typing") as url:
@@ -528,6 +564,7 @@ def run_tests(only: str):
             jobs.append(("indentation", lambda: run_indentation(page)))
             jobs.append(("insert menu", lambda: run_insert_menu(page)))
             jobs.append(("definitions", lambda: run_definitions(page)))
+            jobs.append(("pasted LaTeX", lambda: run_pasted_latex(page)))
             jobs.append(("hover words", lambda: run_hover_words(page)))
             for name, job in jobs:
                 if only not in name:

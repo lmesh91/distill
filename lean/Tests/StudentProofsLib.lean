@@ -1,3 +1,4 @@
+import Distill.Course
 import Tests.CodeViewLib
 
 /-!
@@ -33,7 +34,7 @@ abbrev parts : Nat := 2
 def checkPart (part : Fin parts) : CommandElabM Unit := do
   let source ← IO.FS.readFile "../tests/student/proofs.txt"
   -- What a course has defined before.
-  let definitions := (← IO.FS.readFile "../scripts/survey/corpus/Preliminaries.lean").replace "import Distill\n" ""
+  let definitions := (← IO.FS.readFile "../scripts/survey/corpus/Preliminaries.lean").replace "import Distill.Course\n" ""
   let above ← above (header ++ definitions)
   let mut wrong := #[]
   let mut count := 0

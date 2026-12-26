@@ -10,6 +10,7 @@
 	import type { ViewChange } from '$lib/document/hybridDocument';
 	import { EditorState, Prec } from '@codemirror/state';
 	import { defaultKeymap, indentLess, indentMore } from '@codemirror/commands';
+	import { pastedText } from '$lib/editor/latex';
 	import { leanUnicode } from '$lib/lean/unicode';
 	import { fixProvider, leanDiagnostics, setDiagnostics } from '$lib/lean/diagnostics';
 	import { segmentsOfLine } from '$lib/math/notationRegistry';
@@ -281,6 +282,17 @@
 				EditorState.readOnly.of(readonly),
 				EditorView.editable.of(!readonly),
 				leanUnicode(),
+				EditorView.clipboardInputFilter.of((text, state) => {
+					const { from } = state.selection.main;
+					const doc = state.doc.toString();
+					const isTaken = (title: string) =>
+						doc.split('\n').some((line) => line.replace(/^\s*distill \w+ /, '').trim() === title);
+					return pastedText(
+						text,
+						state.doc.sliceString(state.doc.lineAt(from).from, from),
+						isTaken
+					);
+				}),
 				livePreviewExtension(true),
 				atomHover,
 				leanDiagnostics(),

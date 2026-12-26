@@ -300,7 +300,7 @@ private def mistakes : List (String × String) := [
   ("for every elephant e, e = e",
     "'elephant' is not a kind of object that is known here"),
   ("f is even",
-    "'even' is not a word that is known here"),
+    "'even' is not a word that is known here. Write 'import Distill.Course' instead of 'import Distill' at the top, or define it"),
   ("there exists x such P",
     "write 'such that' here"),
   ("m is greater than",
@@ -308,9 +308,9 @@ private def mistakes : List (String × String) := [
   ("m is less n",
     "'less n' is not a word that is known here. Did you mean 'less than or equal to …' or 'less than …'?"),
   ("m is odd",
-    "'odd' is not a word that is known here"),
+    "'odd' is not a word that is known here. Write 'import Distill.Course' instead of 'import Distill' at the top, or define it"),
   ("n is not a even number",
-    "'even number' is not a kind of object that is known here")]
+    "'even number' is not a kind of object that is known here. Write 'import Distill.Course' instead of 'import Distill' at the top, or define it")]
 
 
 run_cmd withObjects do

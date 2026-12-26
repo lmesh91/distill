@@ -278,7 +278,7 @@ private def withImplicit (binders : Array Binder) (form : String) : CommandElabM
     let (x, type) := nameAndType b
     if follows.contains x.getId then `(bracketedBinder| {$x : $type}) else return b
 
-def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
+def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper <| forAuthor do
   let title := extractTitlePhrase stx[2]
   let titleName ← declNameOfTitle title (preserveSingleCase := true)
   let rawBinders : Array Binder := stx[3].getArgs.map (⟨·⟩)
@@ -512,7 +512,7 @@ def declareSaid (stx : Syntax) (preface : Preface) (fullName : Name) (title : St
 
 /-! ## Operations of a type -/
 
-def elabInstanceSaid (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper do
+def elabInstanceSaid (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper <| forAuthor do
   let binders ← plainBinders stx[3].getArgs (explicitBinders := true)
   let (written, meaning) := (stx[6], stx[8])
   let isElement := written.getArgs[0]?.any fun s => s.isAtom && s.getAtomVal.trimAscii.toString == "the"

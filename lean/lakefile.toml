@@ -1,11 +1,11 @@
 name = "Distill"
 version = "0.1.0"
-defaultTargets = ["distill", "distill-verifier"]
+defaultTargets = ["Distill", "distill", "distill-verifier"]
 testDriver = "test_runner"
 
 [[lean_lib]]
 name = "Distill"
-globs = ["Distill"]
+globs = ["Distill", "Distill.Course"]
 # Run Distill's own code compiled in the language server. Interpreted, it is about 2x slower.
 precompileModules = true
 

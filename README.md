@@ -2,9 +2,28 @@
 
 ![Distill](assets/distill.png)
 
-Distill is a learning software that teaches people how to write proofs in Lean. This is done via interactive exercises that task users with translating an existing proof or solving a proof-based mathematics problem in Lean. Any code written is automatically translated into English to aid in the learning process and give users a better grasp of how Lean's tactics work.
+Distill is for writing proofs in the English of a textbook, with a computer that checks them. A proof can be written in English, in [Lean](https://lean-lang.org), or in both, and Distill makes each side from the other. It is meant for people who learn how to write proofs, and for those who want to read Lean without knowing it.
 
-Note that Distill is currently in the early stages of development. Expect incomplete features and many bugs as we work on building this software!
+```
+distill theorem subset of a union
+  Let A, B and C be sets. Suppose that A ⊆ B.
+  Then A ⊆ B ∪ C.
+proof
+  Let x ∈ A.
+  Since A ⊆ B, x ∈ B.
+  Therefore, x ∈ B ∪ C.
+```
+
+Lean decides what is correct, and not Distill or a language model: "Verified" means that Lean has checked the proof. The English is a controlled one. [These are the sentences that it reads](docs/sentences.md), and for others it says how far it came and what to write instead.
+
+- **Try it** without installing anything: [in a Codespace](docs/try-it.md).
+- **Your first proof**: [one page](docs/first-proof.md) with the common ways to prove something, and what to write instead of what is not read.
+- **Levels** teach proofs step by step, with English and Lean side by side.
+- **From the command line**: [translate and verify files](docs/command-line.md), or use Distill in [a Lean project of your own](docs/new-project.md).
+- **How far to trust it**: [what "Verified" means](docs/what-verified-means.md).
+- **What it cannot do yet**: [known issues](KNOWN_ISSUES.md). It is under development, so expect gaps.
+
+New to the code? Begin with [the constitution](CONSTITUTION.md) and [the architecture](docs/bidirectional/ARCHITECTURE.md). If you know an older version, read [what has changed](docs/merging-to-main.md).
 
 ## Development
 

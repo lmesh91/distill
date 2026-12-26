@@ -229,7 +229,7 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
         let word := mkIdentFrom name (Name.mkSimple name.getId.toString.decapitalize)
         { reason with given? := some (mkNode ``drBy #[mkNullNode, mkAtomFrom name "by ", mkNullNode, mkNullNode #[word]]) }
       | none => reason
-    return .claim #[← slot `claim] facts reason .plain false
+    return .claim #[withObjectsOfClaim (← slot `claim)] facts reason .plain false
   | ``Move.calculate =>
     let chain ← slot `calculation
     -- What the sentence gives is for the links that do not say why they hold.
@@ -249,7 +249,7 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
       return .reduce (mkNode dpProp #[mkNode dpExists #[there, mainPhrase phrase]]) reason facts
     return .reduce (← slot `goal) reason facts
   -- "We derive a contradiction" has no slot for its goal.
-  | ``Move.prove => return .prove ((slot `goal <|> slot `relation).getD (mkIdent ``False)) reason
+  | ``Move.prove => return .prove ((slot `goal <|> slot `relation).getD (mkIdent ``False) |> withObjectsOfClaim) reason
   | ``Move.split => return .split #[] (if (slot `parts).isNone then .directions else .parts) reason
   | ``Move.cases =>
     let count := (slot `count).bind fun n => caseCountOfWord? (n.reprint.getD "").trimAscii.toString

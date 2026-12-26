@@ -107,7 +107,7 @@ private def assertRecordedLeanCompiles (env : Environment) (label : String)
   let assertParseErrorBoundary (label : String) (body : String) : CommandElabM Unit := do
     let (_, msgs) ← liftIO <| elabWithEnv env (engPre ++ "\n" ++ body) s!"{label}_boundary.lean"
     let errs ← liftIO <| msgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
-    if !errs.any (fun e => (e.splitOn "parse error").length > 1 && (e.splitOn "closest supported forms").length > 1) then
+    if !errs.any (fun e => (e.splitOn "cannot be read here").length > 1 && (e.splitOn "Sentences that can be read").length > 1) then
       throwError "[{label}] Expected parse error with suggestions for unsupported construct, got: {errs}"
     IO.println s!"  [PASS] {label} (honest parse-error boundary verified)"
 

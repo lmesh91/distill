@@ -1,3 +1,4 @@
+import Distill.English.Unread
 import Distill.Core.Operations
 import Distill.Core.SomeNumber
 import Distill.Core.Document
@@ -273,6 +274,18 @@ register_option distill.kindsAround : String := { defValue := "", descr := "(int
 def kindsOfNumbersIn (e : Expr) : List Name :=
   (guessedNumbers.map (·.1) ++ [``Rat]).filter fun n => (e.find? (·.isConstOf n)).isSome
 
+/-- "If n < 1, then if n is an integer, then n = 0": Lean has chosen natural numbers for `n` before it comes to what `n` is, and natural numbers are
+integers, too. Then the author has said what it is, and Lean has read something else. -/
+partial def checkKindSaidLater (stx : Syntax) (guessed : Array Name) : TermElabM Bool := do
+  let isGuessed (x : Syntax) := x.isIdent && guessed.contains x.getId.eraseMacroScopes
+  let rec found? (s : Syntax) : Option Syntax :=
+    let objects := if s.isOfKind `Distill.English.ofKindTerm then s.getArgs.extract 2 s.getNumArgs
+      else if s.isOfKind `Distill.English.ifNewTerm then s[0].getArgs else #[]
+    objects.find? isGuessed <|> s.getArgs.findSome? found?
+  let some x := found? stx | return false
+  logErrorAt x m!"something is said about '{x.getId.eraseMacroScopes}' before it is said what it is. Say that first, as in \"Let {x.getId.eraseMacroScopes} be an integer.\""
+  return true
+
 /-- "Then for all k, k ≥ 0" is true for natural numbers, and the author may mean integers. A statement asks about all of its lines
 (`askForNumbers`), and a proof about each of its sentences, whatever they are for: everything that a sentence claims goes through here. `e` is
 what Lean made of `claim`. -/
@@ -289,6 +302,7 @@ def askInProof (claim : Syntax) (type? : Option Expr) (e : Expr) : TermElabM Uni
       return (({} : Unsaid).inside e, type?.isNone && hasSomeNumber (← instantiateMVars (← inferType e)))
     catch _ => pure ({}, false)
     finally saved.restore
+  if ← checkKindSaidLater claim (unsaid.free ++ unsaid.bound.map (·.1)) then return
   let taken (e : Expr) := (guessedNumbers.find? fun (n, _) => (e.find? (·.isConstOf n)).isSome).elim "natural numbers" (·.2)
   let some (x, isExists) := unsaid.bound[0]? | do
     -- "Let m = 3": what comes after it is about this kind of number, too.
@@ -353,14 +367,14 @@ private def placeOf (m : Message) : TermElabM Syntax := do
     saved.restore
     checkOperations
     if let some x := ((← error.toMessageData.toString).dropPrefix? "Unknown identifier `").bind (·.dropSuffix? "`") then
-      throwErrorAt error.getRef "nothing above says what '{x}' is"
+      throwErrorAt error.getRef (← saysNothingOf x.toName error.getRef)
     -- Lean takes a letter that nobody has introduced for something that comes before everything else. So it cannot be in a set from above.
     -- That is what is wrong only if Lean does not know what something is: an unknown word is a mistake of its own.
     let isAboutUnknown := ((← error.toMessageData.toString).splitOn "?m").length > 1
     for d in ← getLCtx do
       if isAboutUnknown && !d.isImplementationDetail && (← instantiateMVars d.type).getAppFn.isMVar then
         if let some place := claim.find? fun | .ident _ _ x _ => x.eraseMacroScopes == d.userName.eraseMacroScopes | _ => false then
-          throwErrorAt place "nothing above says what '{d.userName.eraseMacroScopes}' is"
+          throwErrorAt place (← saysNothingOf d.userName.eraseMacroScopes place)
     -- Something that is no claim makes sense by itself.
     let what? ← observing? <| Term.withoutErrToSorry <| Term.withoutModifyingElabMetaStateWithInfo do
       let e ← Term.elabTerm stx[0] none

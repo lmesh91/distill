@@ -16,7 +16,6 @@ algebra: proof of {G : Type} [Group G] (a b c : G) (h : a * b = a * c) : b = c
 algebra: proof of {G : Type} [Group G] (e : G) (h : ∀ a : G, e * a = a) : e = 1
 algebra: proof of {G : Type} [Group G] (h : ∀ a : G, a * a = 1) : Abelian G
 algebra: statement of {G : Type} [Group G] (H K : Set G) (h : Subgroup H) (k : Subgroup K) : Subgroup (H ∩ K)
-algebra: statement of {G : Type} [Group G] (a b c : G) (h : a * b = a * c) : b = c
 algebra: statement of {G : Type} [Group G] (h : ∀ a : G, a * a = 1) : Abelian G
 analysis: By definition of convergence, there is an N such that -ε < a n - L < ε whenever n ≥ N.
 analysis: S is bounded above by x.
@@ -224,12 +223,9 @@ functions: document with : Function.Injective (fun x : ℤ => 3 * x + 1)
 functions: f is a bijection from α to β.
 functions: statement of (f : α → β) (A B : Set α) : Image f (A ∩ B) ⊆ Image f A ∩ Image f B
 functions: statement of (f : α → β) (A B : Set β) (h : A ⊆ B) : Preimage f A ⊆ Preimage f B
-functions: statement of (f : α → β) (g : β → γ) (h : Function.Injective f) (k : Function.Injective g) : Function.Injective (g ∘ f)
 functions: statement of (f : α → β) (g : β → γ) (h : Function.Surjective f) (k : Function.Surjective g) : Function.Surjective (g ∘ f)
 functions: statement of (f : ℤ → ℤ) (h : ∀ x, f x = 5 - x) : Bijective f
 functions: statement of : Function.Injective (fun x : ℤ => 3 * x + 1)
-iff: document with (A B : Set α) (x : α) : x ∈ A ∩ B ↔ x ∈ B ∩ A
-iff: statement of (A B : Set α) (x : α) : x ∈ A ∩ B ↔ x ∈ B ∩ A
 induction: document with (P : ℕ → Prop) (h0 : P 0) (h1 : P 1) (hs : ∀ n, P n → P (n + 2)) : ∀ n, P n
 induction: document with (a : ℕ → ℕ) (h : a 0 = 0) (hs : ∀ n, a (n + 1) = a n + 2) : ∀ n, a n = 2 * n
 induction: document with (f : ℕ → ℕ) (h0 : f 0 = 0) (h : ∀ n, f (n + 1) = f n + 2) (n : ℕ) : f n = 2 * n
@@ -289,15 +285,11 @@ sets: We prove that each set is contained in the other.
 sets: We use a double containment argument.
 sets: document with (A : Set α) : (∅ : Set α) ⊆ A
 sets: document with (A B : Set α) (h : A ⊆ B) : A ∩ B = A
-sets: document with (A B : Set α) (h : A ⊆ B) : PowerSet A ⊆ PowerSet B
 sets: document with (A B C : Set α) (h : A ⊆ B) : A \ C ⊆ B \ C
-sets: document with (A B C : Set α) (h : A ⊆ C) (k : B ⊆ C) : A ∪ B ⊆ C
 sets: proof of (A : Set α) : (∅ : Set α) ⊆ A
 sets: proof of (A B : Set α) (h : A ⊆ B) : A ∩ B = A
 sets: statement of (A : Set α) : (∅ : Set α) ⊆ A
-sets: statement of (A B : Set α) (h : A ⊆ B) : PowerSet A ⊆ PowerSet B
 sets: statement of (A B C : Set α) (h : A ⊆ B) : A \ C ⊆ B \ C
-sets: statement of (A B C : Set α) (h : A ⊆ C) (k : B ⊆ C) : A ∪ B ⊆ C
 theorem Array.all_flatten'
 theorem Array.anyM_loop_cons
 theorem Array.anyM_loop_iff_exists

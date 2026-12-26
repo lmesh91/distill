@@ -43,19 +43,32 @@ def splitDisjunction (h : Expr) (name : Name) (tree : ConnTree) (place : TacticP
   let pattern := tree.pattern " | " "(" ")" (branches.map (·.2))
   recordMove `cases [("fact", toString name), ("pattern", pattern)] place
 
-/-- If a fact says that `claim` or something else holds, split the goal into these cases. -/
+/-- `x ∈ A ∪ B` as `x ∈ A ∨ x ∈ B`, and with `isDeep` also `A` and `B`, if they are unions. -/
+private partial def asCases (e : Expr) (isDeep : Bool) : MetaM Expr := do
+  let some (p, q) := orOf? (← whnf e) | return e
+  if isDeep then return mkOr (← asCases p isDeep) (← asCases q isDeep) else return mkOr p q
+where orOf? (e : Expr) : Option (Expr × Expr) := match_expr e with | Or p q => some (p, q) | _ => none
+
+/-- If a fact says that `claim` or something else holds, split the goal into these cases. The fact can also be that something is in a union,
+which nobody has to say in other words before "Case 1: x ∈ A". -/
 def openCases (claim : Expr) : TacticM Bool := withMainContext do
-  for d in (← getLCtx).decls.toArray.reverse.filterMap id do
-    if d.isImplementationDetail then continue
-    let tree := ConnTree.ofVisible ``Or (← instantiateMVars d.type)
-    if tree matches .leaf _ then continue
-    if ← tree.leaves.anyM fun leaf => withReducible (isDefEq leaf claim) then
-      let count := tree.leaves.size
-      if let some said := (← getGoalTracking).caseCount? then
-        if said != count then throwError "there are {caseCountWord count} cases, not {caseCountWord said}"
-      modifyGoalTracking fun gt => { gt with caseCount? := none }
-      splitDisjunction d.toExpr d.userName tree .above
-      return true
+  -- After "Case 1: x ∈ B", the other case is that `x` is not in `B`, whatever it is called.
+  let isOpen := (← getGoals).any (← getGoalTracking).caseBranchGoals.contains
+  let facts ← (← getLCtx).decls.toArray.reverse.filterMap id |>.filterM fun d => return !d.isImplementationDetail && (← isProp d.type)
+  for (look, isUnion) in [(pure, false), (asCases (isDeep := false), true), (asCases (isDeep := true), true)] do
+    let trees ← facts.filterMapM fun d => do
+      let tree := ConnTree.ofVisible ``Or (← look (← instantiateMVars d.type))
+      if tree matches .leaf _ then return none
+      return if ← tree.leaves.anyM fun leaf => withReducible (isDefEq leaf claim) then some (d, tree) else none
+    -- If `x` is in several unions with `A`, only the cases after this one say which is meant. So this is not decided here.
+    if isUnion && (isOpen || trees.size > 1) then return false
+    for (d, tree) in trees do
+        let count := tree.leaves.size
+        if let some said := (← getGoalTracking).caseCount? then
+          if said != count then throwError "there are {caseCountWord count} cases, not {caseCountWord said}"
+        modifyGoalTracking fun gt => { gt with caseCount? := none }
+        splitDisjunction d.toExpr d.userName tree .above
+        return true
   return false
 
 /-- What the facts say, one part of "P and Q" at a time, with proofs and the Lean for them. -/

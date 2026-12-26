@@ -1,0 +1,32 @@
+name: A sentence or a proof
+description: Distill does not read something, says something unhelpful, or accepts something wrong.
+title: 'Sentence: '
+body:
+  - type: textarea
+    id: text
+    attributes:
+      label: What did you write?
+      description: The whole theorem with its proof, if you can.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What happened?
+      options:
+        - A sentence is not read
+        - A step that is fine is not accepted
+        - Something wrong is accepted
+        - A message does not help, or something looks wrong
+    validations:
+      required: true
+  - type: textarea
+    id: said
+    attributes:
+      label: What did Distill say, and what did you expect?
+  - type: input
+    id: course
+    attributes:
+      label: Course or book
+      description: Only if it is from one, such as "Reasoning and Proof".

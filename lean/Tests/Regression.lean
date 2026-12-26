@@ -328,7 +328,7 @@ set_option Elab.async false in
   ]
   let (_, indParaMsgs) ← elabAndInspect indParaSrc "round5_ind_para.lean"
   let indParaErrs ← indParaMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
-  if !indParaErrs.any (fun e => hasSub e "parse error" && hasSub e "closest supported forms") then
+  if !indParaErrs.any (fun e => hasSub e "cannot be read here" && hasSub e "Sentences that can be read") then
     throwError s!"FAIL: expected parse error with suggestions for induction paragraph: {indParaErrs}"
 
   let indPara2Src := String.intercalate "\n" [
@@ -414,8 +414,8 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
 "
     "r6_parse_sug.lean"
   let sugStrs ← sugMsgs.toList.mapM (·.toString)
-  if !sugStrs.any (fun s => hasSub s "closest supported forms:") then
-    throwError s!"FAIL: .5 expected grammar-derived 'closest supported forms:', got: {sugStrs}"
+  if !sugStrs.any (fun s => hasSub s "Sentences that can be read:") then
+    throwError s!"FAIL: .5 expected 'Sentences that can be read:', got: {sugStrs}"
 
   -- 6.6 dcSuffices parens, dparenWhich reason, tryElabLocalLemma error propagation
   mustFail "r6_suffices_giving_false"
@@ -464,7 +464,7 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
     let es ← recParseErrs.mapM (·.toString)
     throwError s!"FAIL: .2 expected exactly 1 error (on middle unparseable sentence), got {recParseErrs.length}: {es}"
   let errStr2 ← recParseErrs[0]!.toString
-  if !hasSub errStr2 "parse error" then
+  if !hasSub errStr2 "cannot be read here" then
     throwError s!"FAIL: .2 expected parse error on middle sentence, got: {errStr2}"
   if let some decl := recParseInsp.declarations[0]? then
     if decl.verification.status == .verified then
@@ -1895,7 +1895,7 @@ set_option Elab.async false in
   ]
   let (_, f7aMsgs, _) ← elabAndInspect f7aSrc "ni1_f7a.lean"
   let f7aErrs ← f7aMsgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
-  if !f7aErrs.any (fun e => hasSub e "parse error") then
+  if !f7aErrs.any (fun e => hasSub e "cannot be read here") then
     throwError s!"expected parse error for removed `By reflexivity.`, got: {f7aErrs}"
 
   let f7bSrc := String.intercalate "\n" [
@@ -1994,7 +1994,7 @@ set_option Elab.async false in
   ]
   let (_, f4Msgs, _) ← elabAndInspect f4Src "ni2_f4.lean"
   let f4Errs ← f4Msgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
-  if !f4Errs.any (fun e => hasSub e "parse error" && hasSub e "closest supported forms") then
+  if !f4Errs.any (fun e => hasSub e "cannot be read here" && hasSub e "Sentences that can be read") then
     throwError s!"Rewrite did not give Distill parse error with suggestions: {f4Errs}"
 
   -- `empty_sub` (`exact False.elim hx`) cites the definition of empty set
@@ -2060,17 +2060,17 @@ set_option Elab.async false in
   ]
   let (ni3f2Insp, ni3f2Msgs, _) ← elabAndInspect ni3f2Src "ni3_f2.lean"
   let ni3f2Errs ← ni3f2Msgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
-  if !ni3f2Errs.any (fun e => hasSub e "parse error" && hasSub e "closest supported forms") then
+  if !ni3f2Errs.any (fun e => hasSub e "cannot be read here" && hasSub e "Sentences that can be read") then
     throwError s!"Split into cases did not produce Distill parse error with suggestions: {ni3f2Errs}"
 
   -- Parse-error step preserves author's original line in englishSource? / text (not error string)
   if let some decl := ni3f2Insp.declarations[0]? then
     if let some st := decl.steps[0]? then
       let es := st.englishSource?.getD ""
-      if hasSub es "parse error" || hasSub es "closest supported forms" || !hasSub es "Split into cases" then
+      if hasSub es "cannot be read here" || hasSub es "Sentences that can be read" || !hasSub es "Split into cases" then
         throwError s!"Parse-error step overwrote englishSource? with diagnostic: '{es}'"
       let ui := spanTxt st.text
-      if hasSub ui "parse error" || hasSub ui "closest supported forms" then
+      if hasSub ui "cannot be read here" || hasSub ui "Sentences that can be read" then
         throwError s!"Parse-error step overwrote UI text with diagnostic: '{ui}'"
 
   -- English-authored justification step keeps space before definition atom (`by the definition of ...`)
@@ -2170,7 +2170,7 @@ set_option Elab.async false in
   ]
   let (_, ni4f5Msgs, _) ← elabAndInspect ni4f5Src "ni4_f5.lean"
   let ni4f5Errs ← ni4f5Msgs.toList.filter (·.severity == .error) |>.mapM (·.toString)
-  if !ni4f5Errs.any (fun e => hasSub e "parse error" && hasSub e "closest supported forms") then
+  if !ni4f5Errs.any (fun e => hasSub e "cannot be read here" && hasSub e "Sentences that can be read") then
     throwError s!"Proof by magic. did not give Distill parse error with suggestions: {ni4f5Errs}"
 
   IO.println "Regression checks passed."
@@ -2336,7 +2336,7 @@ set_option Elab.async false in
     "  Let x ∈ A.",
     "  Therefore, x ∈ A."
   ]
-  checkErrHas u1Src "u1.lean" "parse error near 'Foobar baz quux'" "closest supported forms" "Step1 1a"
+  checkErrHas u1Src "u1.lean" "'Foobar baz quux' cannot be read here" "Sentences that can be read" "Step1 1a"
 
   -- 1b. Arbitrary first word WITHOUT sentence period `.`
   let u2Src := String.intercalate "\n" [
@@ -2349,7 +2349,7 @@ set_option Elab.async false in
     "  Let x ∈ A.",
     "  Therefore, x ∈ A."
   ]
-  checkErrHas u2Src "u2.lean" "parse error near 'xyzzy_garbage 123'" "closest supported forms" "Step1 1b"
+  checkErrHas u2Src "u2.lean" "'xyzzy_garbage 123' cannot be read here" "Sentences that can be read" "Step1 1b"
 
   -- 1c. Capitalized single-word with period (`QED.`)
   let u3Src := String.intercalate "\n" [
@@ -2361,7 +2361,7 @@ set_option Elab.async false in
     "  Let x ∈ A.",
     "  QED."
   ]
-  checkErrHas u3Src "u3.lean" "parse error near 'QED'" "closest supported forms" "Step1 1c"
+  checkErrHas u3Src "u3.lean" "'QED' cannot be read here" "Sentences that can be read" "Step1 1c"
 
   -- 1d. Mixed Lean tactics (`intro`, `have`, `exact`) with English sentences still elaborate cleanly
   let u4Src := String.intercalate "\n" [
@@ -2494,7 +2494,7 @@ set_option Elab.async false in
     "theorem s1_f7 (P : Prop) : P := by",
     "  By contradiction, P."
   ]
-  checkErrHas s1f7Src "s1_f7.lean" "parse error near" "closest supported forms" "S1 F7"
+  checkErrHas s1f7Src "s1_f7.lean" "cannot be read here" "Sentences that can be read" "S1 F7"
 
   let s1f8Src := String.intercalate "\n" [
     "open Distill Distill.English",
@@ -2502,7 +2502,7 @@ set_option Elab.async false in
     "  theorem foo.",
     "  exact hp"
   ]
-  checkErrHas s1f8Src "s1_f8.lean" "parse error near" "closest supported forms" "S1 F8"
+  checkErrHas s1f8Src "s1_f8.lean" "cannot be read here" "Sentences that can be read" "S1 F8"
 
   IO.println "Regression checks passed."
 
@@ -2613,7 +2613,7 @@ set_option Elab.async false in
   ]
   let (_, s3f3Msgs) ← elabAndInspect s3f3Src "s3_f3.lean"
   let s3f3Errs ← s3f3Msgs.toList.filter (·.severity == .error) |>.mapM (·.data.toString)
-  if !s3f3Errs.any (fun e => hasSub e "parse error near 'blargle foo bar'" && hasSub e "closest supported forms") then
+  if !s3f3Errs.any (fun e => hasSub e "'blargle foo bar' cannot be read here" && hasSub e "Sentences that can be read") then
     throwError s!"missing Distill parse error: {s3f3Errs}"
   if s3f3Errs.any (fun e => hasSub e "expected command" || hasSub e "unsolved goals") then
     throwError s!"dot-less unparseable line broke following tactic recovery: {s3f3Errs}"
@@ -2642,7 +2642,7 @@ set_option Elab.async false in
   ]
   let (_, s3f5Msgs) ← elabAndInspect s3f5Src "s3_f5.lean"
   let s3f5Errs ← s3f5Msgs.toList.filter (·.severity == .error) |>.mapM (·.data.toString)
-  if !s3f5Errs.any (fun e => hasSub e "parse error near" && hasSub e "closest supported forms") then
+  if !s3f5Errs.any (fun e => hasSub e "cannot be read here" && hasSub e "Sentences that can be read") then
     throwError s!"') nonsense' did not get Distill parse error: {s3f5Errs}"
 
   IO.println "Regression checks passed."
