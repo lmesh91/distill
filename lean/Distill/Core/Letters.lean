@@ -9,6 +9,7 @@ that has to know this asks here: products, the letters that a set or a sentence 
 
 namespace Distill.Core
 
+register_option distill.saidNames : String := { defValue := "", descr := "(internal) the names that a phrase of this statement introduces" }
 register_option distill.given : String := { defValue := "", descr := "(internal) the names of the objects that this statement is about: 'Let n ∈ ℕ'" }
 register_option distill.namedInLean : String := { defValue := "", descr := "(internal) names that a step in Lean introduces somewhere in this proof" }
 register_option distill.knownBefore : Nat := { defValue := 0, descr := "(internal) one more than the number of things that are known where this formula is read" }

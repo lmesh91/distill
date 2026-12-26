@@ -70,6 +70,8 @@ syntax (name := newInSlot) "distill_newInSlot% " term : term
 /-- `[letter, meaning, other]`: a letter that is a claim by itself, beside claims that are no logic. Nobody means the `f` in "f, g : A → B and h : B → C" so. It has
 to be introduced, and is not taken for any proposition. -/
 syntax (name := letterAsClaim) "distill_letterAsClaim% " ident term (term)? : term
+/-- `[x, P]`: `P`, which only makes sense if the author has said before what `x` is. -/
+syntax (name := knownTerm) "distill_knownTerm% " ident term : term
 /-- `[P]`: `P`, where the sentence does not say the type of every object. -/
 syntax (name := untypedTerm) "distill_untypedTerm% " term : term
 /-- `[[message]]`: a reading that makes no sense. -/
@@ -630,10 +632,22 @@ private def isRequest (e : Exception) : Bool :=
   let x := stx[0][2][0]
   throwErrorAt x "'{x.getId}' is introduced in the middle of this. Introduce it in a sentence before, such as \"Let {x.getId} be a set.\""
 
+/-- Whether something has introduced `x`, and not Lean by itself since nobody else has -/
+private def isIntroduced (x : Name) : TermElabM Bool := do
+  let byLean := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
+  let options ← getOptions
+  let some d := (← getLCtx).findFromUserName? x | return false
+  -- In a statement, what nobody has introduced can be there as an implicit argument.
+  if d.binderInfo.isImplicit && distill.onPaper.get options && !distill.inProof.get options then
+    unless ((distill.saidNames.get options).splitOn " ").contains x.eraseMacroScopes.toString do return false
+  return !byLean.contains d.toExpr
+
+@[term_elab Distill.English.knownTerm] def elabKnownTerm : Term.TermElab := fun stx type? => do
+  unless ← isIntroduced stx[0].getId do throwErrorAt stx[0] "nothing above says what '{stx[0].getId}' is"
+  Term.elabTerm stx[1] type?
+
 @[term_elab Distill.English.letterAsClaim] def elabLetterAsClaim : Term.TermElab := fun stx type? => do
   let x := stx[0]
-  -- Lean introduces these itself, since nobody else has.
-  let byLean := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
   let object? := (← getLCtx).findFromUserName? x.getId
   -- "Neither m nor n is even": unless `m` is a proposition, the same is said of it as of `n`.
   if stx.getNumArgs > 2 then
@@ -641,8 +655,7 @@ private def isRequest (e : Exception) : Bool :=
       | some d => pure (← instantiateMVars d.type).isProp
       | none => pure false
     unless isClaim do return ← Term.elabTerm stx[2] type?
-  let isIntroduced := object?.any (!byLean.contains ·.toExpr)
-  unless isIntroduced do throwErrorAt x "nothing above says what '{x.getId}' is"
+  unless ← isIntroduced x.getId do throwErrorAt x "nothing above says what '{x.getId}' is"
   Term.elabTerm stx[1] type?
 
 @[term_elab Distill.English.ifNewTerm] def elabIfNewTerm : Term.TermElab := fun stx type? => do
@@ -1109,7 +1122,9 @@ partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := wit
     let words := p[0].getArgs.toList.map (·.getAtomVal)
     let count := [("two", 2), ("three", 3), ("four", 4), ("five", 5)].findSome? fun (w, n) => if words.contains w then some n else none
     return term (mkNode ``previousTerm #[mkNullNode #[mkAtomFrom p[0] (toString (count.getD 1))]])
-  | ``dpSame => propToTerm p[1] general
+  | ``dpSame =>
+    let P ← propToTerm p[1] general
+    return if p[0].isOfKind dpKnown then term (mkNode ``knownTerm #[p[0][0], P]) else P
   | ``dpAnd | ``dpOr =>
     let items ← (listItems p).mapM fun item => do
       -- "x ∈ A and B": say that `B` is not a statement.
@@ -1227,8 +1242,13 @@ partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term :
       -- "x and y are positive or even" says it of each.
       if isOr && subjects.size > 1 then
         return ← forEach (isOr := false) subjects fun s => said predicate #[s]
-      forEach isOr (adjectives.map term) fun a => do
-        if isNeither then `(¬ $(← sayOne a)) else sayOne a
+      -- "a and b are neither 0 nor 1" says it of each, too. Only "neither disjoint nor equal" is about both together.
+      if isNeither then
+        let env ← getEnv
+        return ← forEach false (adjectives.map term) fun a => do
+          if isAboutAll env a subjects.size then return ← `(¬ $(says a subjects))
+          forEach false subjects fun s => `(¬ $(says a #[s]))
+      forEach isOr (adjectives.map term) fun a => sayOne a
     | _ =>
       -- "x and y are elements of A with x ≠ y" says `x ≠ y` once.
       let condition := predicate[1][5]
@@ -1373,7 +1393,9 @@ injective", the `f` is in a list with something that is no logic, so that alone 
 partial def claimedLetters (p : Syntax) (isListed := false) : Array Name :=
   if p.isOfKind choiceKind then
     -- One of the readings can be wrong about that.
-    let readings := p.getArgs.map (claimedLetters · isListed)
+    -- A reading with a word that nobody knows says nothing about that: "P and Q are true" is about no objects that are "true".
+    let known := p.getArgs.filter fun r => (r.find? (·.isOfKind dcUnknown)).isNone
+    let readings := (if known.isEmpty then p.getArgs else known).map (claimedLetters · isListed)
     (readings[0]?.getD #[]).filter fun x => readings.all (·.contains x)
   else if p.isOfKind dpNeither && !isLogic p then #[p[1], p[3]].flatMap (claimedLetters · true)
   else if p.isOfKind dpTerm then
@@ -1492,6 +1514,19 @@ partial def withoutClaims (p : Syntax) : Array Syntax :=
   else if p.isOfKind dpNot && (mainReading p[1]).isOfKind dpExists then #[forEvery ((mainReading p[1])[1].setArg 5 mkNullNode)]
   else #[nothing]
 
+/-- "There is an integer k with x = k" as "there is a k of some kind with x = k", and the names that this is done to. What is a number of this kind
+then, too, has only been said to be an integer by the claim. -/
+partial def withoutKinds (env : Environment) (p : Syntax) : Array Name × Syntax :=
+  let isNumber (noun : Syntax) := noun.isOfKind dcNoun && (conceptsOf env noun).any fun c => c.sense == .type && !c.value.isLambda
+  if p.isOfKind dnpDescribed && p[1].getArgs.any isNumber && p[3].getNumArgs == 0 && p[2].getNumArgs > 0 then
+    let someKind := mkNullNode #[mkAtom ":", mkCIdent ``SomeNumber]
+    ((namesOf p).map (·.eraseMacroScopes), (p.setArg 1 mkNullNode).setArg 3 someKind)
+  else match p with
+    | .node info kind args =>
+      let parts := args.map (withoutKinds env)
+      (parts.flatMap (·.1), .node info kind (parts.map (·.2)))
+    | _ => (#[], p)
+
 /-- `x` in "x ∈ A": it is one of the things in `A`. -/
 partial def namesOfMembers (stx : Syntax) : Array Name :=
   if stx.isOfKind ``«term_∈_» && stx[0].isIdent then #[stx[0].getId] else stx.getArgs.flatMap namesOfMembers
@@ -1528,7 +1563,8 @@ where
 def namesIntroduced (p : Syntax) : TermElabM (Array Ident) := do
   let p := mainReading p
   let ds := if p.isOfKind dpForEvery then p[1].getArgs.filter (·.isOfKind dnpDescribed)
-    else if p.isOfKind dpExists then p.getArgs.filter (·.isOfKind dnpDescribed) else #[]
+    else if p.isOfKind dpExists then p.getArgs.filter (·.isOfKind dnpDescribed)
+    else if p.isOfKind dpFor then p[2].getArgs.filter (·.isOfKind dnpDescribed) else #[]
   ds.flatMapM fun d => return (← describe d).names
 
 /-- The proposition that one of these facts holds. -/

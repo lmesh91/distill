@@ -244,7 +244,11 @@ structure Unsaid where
   bound : Array (Name × Bool) := #[]
   /-- Sets and functions of such numbers. -/
   about : Array Name := #[]
+  /-- These are numbers of a kind that is said. -/
+  said : Array Name := #[]
   deriving Inhabited
+
+def kindsOfNumbers : List Name := [``Nat, ``Int, ``Rat]
 
 def Unsaid.isEmpty (u : Unsaid) : Bool := u.free.isEmpty && u.bound.isEmpty && u.about.isEmpty
 
@@ -261,6 +265,7 @@ def Unsaid.inside (found : Unsaid) (e : Expr) (isExists := false) : Unsaid := ma
     let found := if isNew && t.isConstOf ``SomeNumber then { found with bound := found.bound.push (x, isExists) }
       else if isNew && !t.isSort && hasSomeNumber t && !(t.find? (·.isAppOf ``OfNat.ofNat)).isSome then
         { found with about := found.about.push x } else found
+    let found := if kindsOfNumbers.any t.isConstOf then { found with said := found.said.push x.eraseMacroScopes } else found
     (found.inside t).inside b
   | .app f a => (found.inside f).inside a (f.isAppOf ``Exists)
   | .mdata _ e | .proj _ _ e => found.inside e

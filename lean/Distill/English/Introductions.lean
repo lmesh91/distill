@@ -45,7 +45,7 @@ private def nameStrongObject (name : Name) (type? : Option Syntax) : TacticM Boo
   return true
 
 /-- The number of an induction has its type already, and the author can only be right or wrong about it. -/
-private def checkTypeOf (x : Name) (type : Syntax) (isInduction := true) : TacticM Unit := withMainContext do
+def checkTypeOf (x : Name) (type : Syntax) (isInduction := true) : TacticM Unit := withMainContext do
   let known ← instantiateMVars (← getLocalDeclFromUserName x).type
   let said ← Term.withoutErrToSorry <| Tactic.elabTerm type none
   unless ← isDefEq known said do 
@@ -134,23 +134,41 @@ where
     | [] => [[x]]
     | y :: ys => (x :: y :: ys) :: (everywhere x ys).map (y :: ·)
 
+/-- A pattern that takes "there is an x such that P and Q" apart and keeps the names in it. -/
+partial def patternOfFact (type : Expr) (used : Array Name) : MetaM (String × Array Name) := do
+  let type := (← instantiateMVars type).consumeMData
+  if type.isAppOfArity ``Exists 2 then
+    let .lam x T body _ := type.appArg!.consumeMData | return ("_", used)
+    return ← withLocalDeclD x T fun v => do
+      let (rest, used) ← patternOfFact (body.instantiate1 v) used
+      return (s!"⟨{x}, {rest}⟩", used)
+  if let some (p, q) := type.and? then
+    let (first, used) ← patternOfFact p used
+    let (second, used) ← patternOfFact q used
+    return (s!"⟨{first}, {second}⟩", used)
+  let h ← mkPropHypName type "h" used
+  return (toString h, used.push h)
+
 partial def introduceFact (propStx : Syntax) : TacticM Unit := do
   -- "Assume P k for some k ≥ 0" names the number in the step of an induction, and `k ≥ 0` has to be true.
   if let some (phrase, facts) := saidOfSome? propStx then
     if let some d ← observing? (withMainContext (introduced #[] phrase)) then
-      if h : d.names.size = 1 then if ← nameInductionObject d.names[0].getId propStx then
-          if let some type := d.type? then checkTypeOf d.names[0].getId type
+      let ofNumber (x : Ident) : TacticM Unit := do
+        if let some type := d.type? then checkTypeOf x.getId type
         for condition in d.conditions do
           let claim ← withMainContext do instantiateMVars (← Tactic.elabTermEnsuringType condition (mkSort Level.zero))
           discard <| withMainContext (proveClaimWithAudit claim #[] .none)
         for fact in facts do introduceFact fact
-        return
+      if let #[x] := d.names then if ← nameInductionObject x.getId propStx then return ← ofNumber x
   introduceNamesOf propStx
   introLeadingAmbientBinders
   let termStx ← distillPropToTerm propStx
   let expected ← elabDistillProp propStx
   let introducedFv? ← assumeOneProp termStx.raw expected
-  if (mainReading propStx).isOfKind dpExists then
+  let said := mainReading propStx
+  -- "Suppose that n = 2 * k for some integer k"
+  let isForSome := said.isOfKind dpFor && hasWord said[1] ["some"]
+  if said.isOfKind dpExists || isForSome then
     let some xId := (← namesIntroduced propStx)[0]? | return
     let gNow ← getMainGoal
     let unpackFVar (fv : FVarId) : TacticM Bool := do
@@ -170,6 +188,19 @@ partial def introduceFact (propStx : Syntax) : TacticM Unit := do
     if !(← match introducedFv? with | some fv => unpackFVar fv | none => pure false) then
       for d in (← gNow.withContext getLCtx).decls.toList.reverse.filterMap id do
         if !d.isImplementationDetail && (← unpackFVar d.fvarId) then break
+  -- "Suppose that b = a * k for some integer k and c = b * j for some integer j", also if the goal says "a divides b and b divides c"
+  else if said.isOfKind dpAnd && (listItems said).any fun item => (saidOfSome? item).isSome || (mainReading item).isOfKind dpExists then withMainContext do
+    let some d ← (← getLCtx).findDeclRevM? fun d => do
+      return if !d.isImplementationDetail && (← isProp d.type) && (← instantiateMVars d.type).consumeMData.isAppOfArity ``And 2 && (← isDefEq d.type expected)
+        then some d else none
+      | return
+    let (pattern, _) ← patternOfFact expected #[]
+    let lean := s!"obtain {pattern} := {d.userName}"
+    let .ok tactic := Parser.runParserCategory (← getEnv) `tactic lean | return
+    let fact ← (← Formula.of expected).asFact (allInWords := true)
+    withEnableInfoTree false <| withoutRecover <| evalTactic tactic
+    recordLeanTactic lean
+    recordImplicitDetail .unpack (say "Here we use that {fact}." [("fact", fact)]) lean
 
 /-- Take phrases such as "an even integer n" apart into objects and facts. -/
 def introductions (items : Array (Intro Syntax)) (isForAll := false) : TermElabM (Array (Intro Syntax)) :=
@@ -240,14 +271,5 @@ partial def introduce (items : Array (Intro Syntax)) : TacticM Unit := do
 /-- "…, and b an odd integer" -/
 @[distill_clause dscObjects] def elabObjects : ClauseElab := fun clause _ => do
   introduce #[.described (listItems clause[0][0]) clause[3]]
-
-@[distill_clause Move.introduce]
-def elabIntroduce : ClauseElab := onMove fun _ move _ => do
-  let .introduce items := move | throwUnsupportedSyntax
-  -- "Case 1. Suppose P."
-  if let (some step, #[.fact fact]) := ((← getGoalTracking).caseOpens?, items) then
-    if step + 1 == (← getGoalTracking).currentStepIdx then
-      return ← elabClause (mkNode ``dcOpenCase #[mkAtom "", fact])
-  introduce items
 
 end Distill.English

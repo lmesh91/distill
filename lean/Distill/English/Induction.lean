@@ -151,9 +151,8 @@ scoped syntax (name := dcByInduction)
   if says "integer" && bases.contains "0" then throwErrorAt object "the induction is on a natural number, and not on every integer"
   pushInfoLeaf (.ofCustomInfo { stx := object, value := .mk ({ object := object.getId } : InductionOn) })
 
-@[distill_clause Move.supposeFor]
-def elabSupposeFor : ClauseElab := onMove fun ref move _ => do
-  let .supposeFor object _ := move | throwUnsupportedSyntax
+/-- "Suppose that the claim holds for k", in the step of an induction -/
+def supposeClaimFor (ref object : Syntax) : TacticM Unit := do
   -- This begins the step, whether or not the base case is finished.
   let isStep (g : MVarId) : TacticM Bool := return (← getGoalTracking).inductionGoals.any fun (g', isStep, _) => g' == g && isStep
   if let g :: others := ← getGoals then
@@ -172,5 +171,35 @@ def elabSupposeFor : ClauseElab := onMove fun ref move _ => do
   let h ← g.withContext (mkFreshHypName "ih")
   replaceMainGoal [(← g.intro h).2]
   recordLeanTactic s!"intro {name} {h}"
+
+/-- "Assume that the statement is true for some k ≥ 0": the same, and what is said of `k` has to be true. -/
+private def supposeClaimForSome? (ref fact : Syntax) : TacticM Bool := do
+  let some (phrase, facts) := saidOfSome? fact | return false
+  let isAboutGoal (fact : Syntax) := (fact.find? fun s => s.isOfKind ``goalWordTerm && s[0].getId == theGoal).isSome
+  unless facts.all isAboutGoal do return false
+  let some d ← observing? (withMainContext (introduced #[] phrase)) | return false
+  let #[x] := d.names | return false
+  supposeClaimFor ref x
+  if let some type := d.type? then checkTypeOf x.getId type
+  for condition in d.conditions do
+    let claim ← withMainContext do instantiateMVars (← Tactic.elabTermEnsuringType condition (mkSort Level.zero))
+    try discard <| withMainContext (proveClaimWithAudit claim #[] .none)
+    catch _ => throwErrorAt fact "the step is about every {x.getId}, so nothing else can be supposed of {x.getId} than the claim"
+  return true
+
+@[distill_clause Move.introduce]
+def elabIntroduce : ClauseElab := onMove fun ref move _ => do
+  let .introduce items := move | throwUnsupportedSyntax
+  if let #[.fact fact] := items then if ← supposeClaimForSome? ref fact then return
+  -- "Case 1. Suppose P."
+  if let (some step, #[.fact fact]) := ((← getGoalTracking).caseOpens?, items) then
+    if step + 1 == (← getGoalTracking).currentStepIdx then
+      return ← elabClause (mkNode ``dcOpenCase #[mkAtom "", fact])
+  introduce items
+
+@[distill_clause Move.supposeFor]
+def elabSupposeFor : ClauseElab := onMove fun ref move _ => do
+  let .supposeFor object _ := move | throwUnsupportedSyntax
+  supposeClaimFor ref object
 
 end Distill.English

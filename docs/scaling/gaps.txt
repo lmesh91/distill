@@ -199,7 +199,6 @@ direct: Every even integer has an even square.
 direct: Hence a < c by transitivity.
 direct: Let k be an integer such that n = 2 * k.
 direct: The sum of any two odd integers is even.
-direct: We have a < b < c, so a < c.
 direct: a * a is odd, and the same holds for b.
 direct: a ∤ b.
 direct: document with (a b : ℤ) (h : Odd a) (k : Odd b) : Even (a + b)

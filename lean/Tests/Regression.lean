@@ -2359,9 +2359,9 @@ set_option Elab.async false in
     "  Then A ⊆ A.",
     "proof",
     "  Let x ∈ A.",
-    "  QED."
+    "  Voilà."
   ]
-  checkErrHas u3Src "u3.lean" "'QED' cannot be read here" "Sentences that can be read" "Step1 1c"
+  checkErrHas u3Src "u3.lean" "'Voilà' cannot be read here" "Sentences that can be read" "Step1 1c"
 
   -- 1d. Mixed Lean tactics (`intro`, `have`, `exact`) with English sentences still elaborate cleanly
   let u4Src := String.intercalate "\n" [

@@ -538,6 +538,10 @@ private def isRemarkLine (input : String) (pos endPos : String.Pos.Raw) : Bool :
   let p5 : String.Pos.Raw := ⟨min (pos.byteIdx + 5) endPos.byteIdx⟩
   String.Pos.Raw.extract input pos p7 == "Remark:" || String.Pos.Raw.extract input pos p5 == "Note:"
 
+/-- Whether all of this is a mark that a proof is complete, which says nothing: "∎", "□", "QED". What is still open is said anyway. -/
+private def isClosingMark (input : String) (pos endPos : String.Pos.Raw) : Bool :=
+  ["∎", "□", "■", "◻", "QED", "QED.", "Q.E.D.", "Q.E.D", "q.e.d."].contains (stripTrailingLineComment (String.Pos.Raw.extract input pos endPos))
+
 /-- Frame a single logical proof unit starting at `unitStart` (already past whitespace/comments),
 returning `unitEnd` (byte offset right after the unit's last non-newline character). -/
 private def frameOneUnit (c : ParserContext) (unitStart : String.Pos.Raw) (inlineMode : Bool) :
@@ -647,10 +651,14 @@ private def tryParseEnglishSentences (c : ParserContext) (s : ParserState)
   let input := c.inputString
   let mut cur := skipWsAndComments input unitStart unitEnd
   if cur ≥ unitEnd then return none
+  if isClosingMark input cur unitEnd then return none
   let firstDot := findSentenceDotPos input cur unitEnd
   if firstDot ≥ unitEnd || firstDot ≤ cur then return none
   let mut out : Array Syntax := #[]
   while cur < unitEnd do
+    if isClosingMark input cur unitEnd then
+      let atom := Syntax.atom (.original "".toRawSubstring cur (Substring.Raw.mk input unitEnd unitEnd) unitEnd) (String.Pos.Raw.extract input cur unitEnd)
+      return some (out.push (Syntax.node .none ``dtRemark #[atom]))
     let dotPos := findSentenceDotPos input cur unitEnd
     if dotPos ≥ unitEnd || dotPos ≤ cur then
       -- Trailing non-period fragment after a valid sentence
@@ -736,7 +744,7 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
     let nextCur := skipWsAndComments input unitEnd endPos
     let trailing := Substring.Raw.mk input unitEnd nextCur
     -- 1. Explicit `Remark:` / `Note:` line
-    if isRemarkLine input cur unitEnd then
+    if isRemarkLine input cur unitEnd || isClosingMark input cur unitEnd then
       let raw := String.Pos.Raw.extract input cur unitEnd
       let atom := Syntax.atom (.original "".toRawSubstring cur trailing unitEnd) raw
       tacs := tacs.push (Syntax.node .none ``dtRemark #[atom])
