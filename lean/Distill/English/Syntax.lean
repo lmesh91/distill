@@ -27,6 +27,9 @@ open Distill.Core (englishWord englishTitleWord englishDefTitleWord englishDefin
 
 /-! ## 1. Syntax Categories -/
 
+/-- Formulas that mean on paper something else than in Lean. The reader of sentences makes them from Lean's, in a formula. Nobody can write them, so
+they have a category of their own, and they are printed as the author wrote them. -/
+declare_syntax_cat distill_on_paper
 declare_syntax_cat distill_title_word (behavior := both)
 declare_syntax_cat distill_phrase_word (behavior := both)
 declare_syntax_cat distill_var_list
@@ -158,15 +161,17 @@ scoped syntax:70 (name := powerTimes) term:76 "^" num noWs notFollowedBy(num) te
 /-- "a | b" with the sign that is on a keyboard, with the precedence of `a ∣ b`. The reader of sentences makes that from it, and in Lean the bar
 is for other things. -/
 scoped syntax:50 (name := dividesBar) term:51 atomic(barDividesParser " | " notFollowedBy("|") term:51) : term
+/-- `A × B` in a sentence, which holds its sides more tightly than `∩` and `⊆` do. See `tokensOnPaper` in the grammar. -/
+scoped syntax:72 (name := timesOnPaper) term:73 " ¤ " term:72 : term
 macro_rules
   | `(numeralTimes| $n:num$x:term) => `($n * $x)
 /-- `(ak)j` is a product, and `(k + 1)j^2` is `(k + 1) * j^2`. -/
 scoped syntax:70 (name := parenTimes) "(" term ")" noWs ident ("^" term:75)? : term
 /-- `ak^2` and `a(k + 1)^2`, where the exponent belongs to the last factor. The reader of sentences makes these from
 `x ^ n`. -/
-syntax (name := paperPower) "distill_paperPower% " term:max term:max : term
+syntax:75 (name := paperPower) term:75 "^" term:75 : distill_on_paper
 /-- `A × B`, for sets or for types -/
-syntax (name := paperProduct) "distill_paperProduct% " term:max term:max : term
+syntax:35 (name := paperProduct) term:36 " × " term:35 : distill_on_paper
 
 /-- A formula up to one of these words: `7` in "7 to both sides". -/
 private partial def formulaUpToFn (words : List String) : ParserFn := fun c s =>
@@ -934,9 +939,11 @@ scoped syntax (name := dsDefineRelation)
 /-- "Let ε > 0 be a natural number." -/
 scoped syntax (name := dsLetWithKind) (priority := low)
   "Let " objectsParser &"be " (&"a " <|> &"an ")? descriptionParser distillPeriod : distill_stmt_line
-/-- "Let f : ℤ → ℤ and g : ℤ → ℤ be functions." -/
+/-- ", y ∈ B" in "Let x ∈ A, y ∈ B and …" -/
+syntax anotherObject := atomic(((", " (&"and ")?) <|> &"and ") notFollowedBy(&"let " <|> &"suppose " <|> &"assume ")) objectsParser
+/-- "Let f : ℤ → ℤ and g : ℤ → ℤ be functions." With "a" or "an", what comes after "be" is only about the last one. -/
 scoped syntax (name := dsLetEach) (priority := low)
-  "Let " objectsParser ((", " (" and ")?) <|> " and ") objectsParser (((", " (" and ")?) <|> " and ") objectsParser)* &"be " (&"a " <|> &"an ")? descriptionParser
+  "Let " objectsParser anotherObject+ &"be " (&"a " <|> &"an ")? descriptionParser
   distillPeriod : distill_stmt_line
 /-- "Let x ∈ A." -/
 scoped syntax (name := dsLet) "Let " objectsParser distillPeriod : distill_stmt_line

@@ -406,6 +406,7 @@ private partial def onPaper (stx : Syntax) : Syntax := match stx with
       | some r => .synthetic r.start r.stop (canonical := true)
       | none => .none) "∣"
     .node info `«term_∣_» #[onPaper a, sign, onPaper b]
+  | .node info `Distill.English.timesOnPaper #[a, .atom sign _, b] => .node info `Distill.English.paperProduct #[onPaper a, .atom sign "×", onPaper b]
   | .node info kind args =>
     let args := args.map onPaper
     if kind != choiceKind then .node info kind args else
@@ -422,6 +423,13 @@ private partial def hasBarInBraces (stx : Syntax) : Bool := match stx with
     (args[0]?.any (·.isToken "{") && args.any fun a => isBar a || (a.isOfKind nullKind && a.getArgs.any isBar)) || args.any hasBarInBraces
   | _ => false
 
+/-- In a sentence, `×` is the sign of `timesOnPaper` in `Syntax.lean`, with the precedence that it has on paper: for Lean it is about types, and
+`A × C ⊆ B × C` would be `A × (C ⊆ B) × C`. If the author has a notation with `×`, that one counts. The sign that stands for it is as long as `×`,
+since Lean goes on reading behind it. -/
+private def tokensOnPaper (c : ParserContextCore) : TokenTable :=
+  let known := ((getParserCategory? c.env `term).bind (·.tables.trailingTable.get? (.mkSimple "×"))).getD []
+  if known.length == 1 then c.tokens.insert "×" "¤" else c.tokens
+
 /-- Read what Lean's parser `parse` reads, if it is not empty and ends at `stop`. -/
 private def parseLean (parse : ParserFn) (p stop : String.Pos.Raw) (mustReach : Bool) :
     ReadM (Option Reading) := do
@@ -431,7 +439,7 @@ private def parseLean (parse : ParserFn) (p stop : String.Pos.Raw) (mustReach : 
   let read (noBar : Bool) : Option Reading :=
     let s := runWithin parser state (fun c s =>
       let s := adaptUncacheableContextFn (fun c =>
-        { c with options := (c.options.setBool `distill.inSentence true).setBool `distill.noBar noBar }) parse c s
+        { c with tokens := tokensOnPaper c, options := (c.options.setBool `distill.inSentence true).setBool `distill.noBar noBar }) parse c s
       if s.hasError then s else whitespace c s) p stop fits.down
     if s.hasError || !s.recoveredErrors.isEmpty || s.stxStack.size != 1 || s.pos ≤ p || (mustReach && s.pos < stop) then none
     else if hasBarInBraces s.stxStack.back then none
@@ -441,17 +449,6 @@ private def parseLean (parse : ParserFn) (p stop : String.Pos.Raw) (mustReach : 
   return match read true, read false with
     | some own, some divides => some (if own.stop ≥ divides.stop then own else divides)
     | own?, divides? => own? <|> divides?
-
-/-- `×` is about types for Lean, where `A × C ⊆ B × C` is `A × (C ⊆ B) × C`. On paper it is about sets too, and what stands beside `⊆`, `=` and `∈` are
-products. `b` has been read like this already. -/
-private def productsOf (a sign b : Syntax) : Syntax :=
-  let isRelation (s : Syntax) := s.getNumArgs == 3 && s[1].isAtom &&
-    ["⊆", "⊂", "=", "≠", "∈", "∉", "⊇"].contains s[1].getAtomVal.trimAscii.toString
-  let times (a b : Syntax) : Syntax := .node (.fromRef (mkNullNode #[a, b])) `Distill.English.paperProduct
-    #[.atom (sign.getHeadInfo) "distill_paperProduct% ", a, b]
-  -- The left side of a relation in `b` is a part of the product, and the right side of one in `a`.
-  if isRelation a then if isRelation b then times a b else a.setArg 2 (times a[2] b)
-  else if isRelation b then b.setArg 0 (times a b[0]) else times a b
 
 /-- In `ak^2`, the exponent belongs to `k`. Lean reads it as belonging to all of `ak`, and only when the names are known
 is it clear whether that is one name. -/
@@ -464,9 +461,8 @@ private partial def withPowers (stx : Syntax) : Syntax := match stx with
     match kind, args with
     | `«term_^_», #[base, sign, exponent] =>
       if (base.isIdent && isLong base.getId) || base.isOfKind `Distill.English.fnAppNoSpace then
-        .node info `Distill.English.paperPower #[.atom (sign.getHeadInfo) "distill_paperPower% ", base, exponent]
+        .node info `Distill.English.paperPower #[base, sign, exponent]
       else .node info kind args
-    | `«term_×_», #[a, sign, b] => productsOf a sign b
     | _, _ => .node info kind args
   | _ => stx
 
