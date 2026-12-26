@@ -378,8 +378,14 @@ export function reconcileInspection(
 	const blocksBetween = (from: number, to: number): DocBlock[] => {
 		const lines = slice(from, to);
 		// With a line for each piece, it is known in which view each of them was typed.
-		const typedIn = lines.length === to - from ? lines.map((_, i) => languageAt(from + i)) : [];
-		const found = parseTopLevelBlocks(lines, false, typedIn);
+		const typedIn =
+			lines.length === to - from
+				? lines.map((_, i) => {
+						const { origin, language } = source[from + i]?.line ?? {};
+						return origin === 'signs' ? undefined : (origin ?? language);
+					})
+				: [];
+		const found = parseTopLevelBlocks(lines, { typedIn });
 		if (found[0] && pieces.joined[from]) found[0].joined = pieces.joined[from];
 		return found;
 	};

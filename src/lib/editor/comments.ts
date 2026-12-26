@@ -103,7 +103,7 @@ function decorate(
 				from,
 				to,
 				`cm-distill-prose-${m.look}`,
-				m.href ? { title: m.href, 'data-href': m.href } : undefined
+				m.href ? { title: `${m.href}\nCtrl+click opens it`, 'data-href': m.href } : undefined
 			);
 		else if (m.kind === 'sign') {
 			if (isNear(comment.from + m.near[0], comment.from + m.near[1]))
@@ -139,8 +139,11 @@ function isInFormula(comments: ShownComment[], { doc }: EditorState, pos: number
 		.split(/\n\s*\n/)
 		.at(-1)!;
 	let open = '';
-	for (const [sign] of paragraph.matchAll(/\\.|`[^`\n]*`|\$\$?/g))
-		if (sign[0] === '$') open = open === '' ? sign : '';
+	for (const [sign] of paragraph.matchAll(
+		/\\.|`[^`\n]*`|\$\$?(?:\d+(?:[.,]\d+)*(?=[\s.,;:!?]|$))?/g
+	))
+		// "$5" is a price.
+		if (sign[0] === '$' && (open !== '' || !/\d/.test(sign))) open = open === '' ? sign : '';
 	return open !== '';
 }
 

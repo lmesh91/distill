@@ -1,7 +1,7 @@
 /**
  * Inserts a theorem, lemma, definition or example for authors who do not write code.
  *
- * On an empty line outside of a proof, a button and Tab open a menu. Typing one of the words
+ * On an empty line outside of a proof, a button, Tab and `/` open a menu. Typing one of the words
  * (`theorem`) offers that template alone. A template has placeholders such as `<title>`, and Tab
  * goes from one to the next.
  */
@@ -34,11 +34,17 @@ interface MenuState {
 
 const setMenu = StateEffect.define<Partial<MenuState>>();
 
+const isSlash = (state: EditorState) =>
+	state.selection.main.empty && state.doc.lineAt(state.selection.main.head).text === '/';
+
 const menuField = StateField.define<MenuState>({
 	create: () => ({ focused: false, open: false, index: 0 }),
 	update(value, tr) {
 		let next = value;
 		if (value.open && (tr.docChanged || tr.selection)) next = { ...next, open: false };
+		// `/` on an empty line opens the menu.
+		if (tr.docChanged && tr.isUserEvent('input') && isSlash(tr.state))
+			next = { ...next, open: true, index: 0 };
 		for (const e of tr.effects) if (e.is(setMenu)) next = { ...next, ...e.value };
 		return next;
 	}
@@ -52,12 +58,13 @@ export function insertionAt(
 	const line = state.doc.lineAt(head);
 	if (state.readOnly || !empty || head !== line.to) return null;
 	const { from, to } = line;
+	const role = state.field(previewMetaField, false)?.lineRoles?.get(line.number - 1);
+	const isOutside = !role || role.kind === 'preamble' || role.kind === 'prose';
+	if (line.text === '/' && isOutside) return { from, to, templates: TEMPLATES, typed: false };
 	if (line.text) {
 		const typed = TEMPLATES.find((t) => t.words.includes(line.text.trimStart().toLowerCase()));
 		return typed ? { from, to, templates: [typed], typed: true } : null;
 	}
-	const role = state.field(previewMetaField, false)?.lineRoles?.get(line.number - 1);
-	const isOutside = !role || role.kind === 'preamble' || role.kind === 'prose';
 	return isOutside ? { from, to, templates: TEMPLATES, typed: false } : null;
 }
 

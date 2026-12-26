@@ -1,3 +1,4 @@
+import { withoutComments } from '../document/comments.ts';
 /**
  * What the author has written, kept in the browser until it is saved to a file.
  *
@@ -241,11 +242,14 @@ export function keepDraft(
 
 const isLetter = (c: string) => /[\p{L}\p{N}]/u.test(c);
 
-/** What to call a document: the first theorem, or else its first words. */
+/** How the text of a blank document begins. It is no name for what somebody makes of it. */
+export const BLANK_HINT = 'Type `/` on an empty line';
+
+/** What to call a document: the first theorem, or else its first heading, or its first words. */
 export function titleOf(source: string): string {
-	const lines = source.split('\n').map((l) => l.trim());
-	for (const line of lines) {
-		const named = /^(?:distill\s+)?(?:theorem|lemma|def|structure|inductive)\s+(.+)$/.exec(
+	const lines = source.split('\n');
+	for (const line of withoutComments(lines)) {
+		const named = /^\s*(?:distill\s+)?(?:theorem|lemma|def|structure|inductive)\s+(.+?)\s*$/.exec(
 			line
 		)?.[1];
 		if (named)
@@ -257,11 +261,14 @@ export function titleOf(source: string): string {
 	// Text between proofs is a comment for Lean, and can be a heading.
 	const prose = lines.map((l) =>
 		l
-			.replace(/^\/-[!-]?\s*/, '')
-			.replace(/^#+\s*/, '')
+			.trim()
+			.replace(/^(?:\/-[!-]?|--)\s*/, '')
 			.replace(/\s*-\/$/, '')
 	);
-	const words = prose.find((l) => l && isLetter(l[0]) && !/^(?:import|open)\b/.test(l));
+	const isName = (l: string) =>
+		l !== '' && isLetter(l[0]) && !/^(?:import|open)\b/.test(l) && !l.startsWith(BLANK_HINT);
+	const headings = prose.flatMap((l) => (/^#+\s/.test(l) ? [l.replace(/^#+\s*/, '')] : []));
+	const words = headings.find(isName) ?? prose.find(isName);
 	return words?.slice(0, 60) ?? 'Untitled';
 }
 

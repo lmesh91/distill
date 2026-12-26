@@ -556,6 +556,7 @@
 	});
 
 	function load({ id, source, isOwn }: Opening) {
+		isGuideAsked = false;
 		clearTimeout(deferredInspectTimer);
 		if (isOwn) own[id] = true;
 		showFileMenu = false;

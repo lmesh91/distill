@@ -206,9 +206,23 @@ function checkEdit(doc: BlockDocument, view: StepLanguage, r: Random, seed: stri
 	const after = serializeBlocks(next).split('\n');
 	// The source of the lines that were touched. For new lines, it is what is between their neighbours.
 	const { fromLine, toLineExclusive } = change;
-	const touched = Array.from({ length: toLineExclusive - fromLine }, (_, i) =>
-		sourceOf(doc, proj, fromLine + i)
-	);
+	/** Without any of its text, a comment is gone, with its signs. */
+	const isGone = (o: ProjectedView['owners'][number]) =>
+		o.kind === 'prose' &&
+		proj.owners.every(
+			(p, i) => p.blockId !== o.blockId || (i >= fromLine && i < toLineExclusive)
+		) &&
+		change.replacementLines.every((l) => l.trim() === '');
+	const touched = Array.from({ length: toLineExclusive - fromLine }, (_, i) => {
+		const owner = proj.owners[fromLine + i];
+		if (!isGone(owner)) return sourceOf(doc, proj, fromLine + i);
+		const ofBlock = proj.owners.flatMap((p, k) => (p.blockId === owner.blockId ? [k] : []));
+		const [first, last] = [ofBlock[0], ofBlock[ofBlock.length - 1]];
+		return [
+			first > 0 ? sourceOf(doc, proj, first - 1)[1] : 0,
+			last + 1 < proj.owners.length ? sourceOf(doc, proj, last + 1)[0] : before.length
+		] as [number, number];
+	});
 	const above = fromLine > 0 ? sourceOf(doc, proj, fromLine - 1) : [0, 0];
 	const here = sourceOf(doc, proj, fromLine);
 	const start =

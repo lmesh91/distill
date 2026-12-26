@@ -125,13 +125,21 @@ export interface PreludeBlock {
 	rawLines: string[];
 	joined?: Joined;
 	/** The view that each line was typed in, for lines that Lean has not placed in a proof yet. */
-	typedIn?: (StepLanguage | undefined)[];
+	typedIn?: (LineOrigin | undefined)[];
 }
+
+/**
+ * The view that a line was typed in. `words` are text that somebody is typing in Document view right now: until they go somewhere else, `theo` can
+ * become `theorem`. Any other comment stays one, whatever is written in it. `signs` are a comment that somebody writes as Lean has it, and until Lean
+ * answers it is shown as it is typed.
+ */
+export type LineOrigin = StepLanguage | 'words' | 'signs';
 
 export interface ProseBlock {
 	id: string;
 	kind: 'prose';
 	lines: string[];
+	/** How it is written. Without that, these are `words`. */
 	rawLeanLines?: string[];
 	joined?: Joined;
 }
@@ -202,7 +210,7 @@ export interface ViewLineOwner {
 	/** The bullet that a section puts over the indentation of its first step. */
 	bullet?: string;
 	/** The view that a line outside of a proof was typed in. */
-	typedIn?: StepLanguage;
+	typedIn?: LineOrigin;
 	/** The line is the source as it is written. */
 	isRaw?: boolean;
 	/** What else is on this line: pieces of the source that go on in it. */
@@ -242,7 +250,7 @@ export type BlockOp =
 			op: 'replace_prelude';
 			blockId: string;
 			rawLines: string[];
-			typedIn?: (StepLanguage | undefined)[];
+			typedIn?: (LineOrigin | undefined)[];
 	  }
 	/** Only the title. The statement stays as the author wrote it. */
 	| { op: 'rename_decl'; blockId: string; title: string; rawHeaderLines: string[] }
@@ -281,7 +289,7 @@ export type BlockOp =
 	| {
 			op: 'replace_unstructured';
 			rawLines: string[];
-			typedIn?: (StepLanguage | undefined)[];
+			typedIn?: (LineOrigin | undefined)[];
 	  };
 
 export interface BlockHistory {

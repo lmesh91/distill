@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { marksOf, type Mark } from './markdown.ts';
+import { marksOf, nextLine, type Mark } from './markdown.ts';
 
 /** What the marks say about a text: `look:words`, `sign:…`, `formula:…` */
 const said = (text: string): string[] =>
@@ -95,4 +95,20 @@ test('any text can be read, and every mark is in it', () => {
 				assert.ok(!text.slice(m.from, m.to).includes('\n'), JSON.stringify({ text, m }));
 		}
 	}
+});
+
+test('Enter goes on with a list or a table', () => {
+	const enter = (text: string) => {
+		const lines = text.split('\n');
+		const last = lines[lines.length - 1];
+		const { insert, replacesLine } = nextLine(lines, last.length);
+		return (replacesLine ? text.slice(0, text.length - last.length) : text) + insert;
+	};
+	assert.equal(enter('- a'), '- a\n- ');
+	assert.equal(enter('- a\n- '), '- a\n\n');
+	assert.equal(enter('  9. [x] a'), '  9. [x] a\n  10. [ ] ');
+	assert.equal(enter('| a | b |'), '| a | b |\n| ');
+	assert.equal(enter('```\n- x'), '```\n- x\n');
+	assert.equal(enter('```\n- x\n```'), '```\n- x\n```\n');
+	assert.equal(enter('text'), 'text\n');
 });

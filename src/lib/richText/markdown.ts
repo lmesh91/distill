@@ -3,7 +3,7 @@
  * in an editor: the text itself stays, so that it can be edited in place.
  */
 import { GFM, parser as commonMark, type MarkdownConfig } from '@lezer/markdown';
-import { closesFormula, opensFormula } from '../document/comments.ts';
+import { closesFormula, linesInsideBlocks, opensFormula } from '../document/comments.ts';
 
 /** What stands at `[from, to)` of a text. `near` is where the cursor has to be to show it as it is written. */
 export type Mark =
@@ -244,4 +244,27 @@ function readMarks(text: string): Mark[] {
 		}
 	});
 	return marks;
+}
+
+/**
+ * What Enter puts at `column` of the last of these lines. A list goes on with its next item, and a table with its next row. If there is nothing in the
+ * last one, an empty line takes its place, since Markdown takes text right under an item for a part of it.
+ */
+export function nextLine(
+	lines: string[],
+	column: number
+): { insert: string; replacesLine?: boolean } {
+	const line = lines[lines.length - 1];
+	const [indent] = /^\s*/.exec(line)!;
+	// Whether what comes below is in a block of code
+	if (linesInsideBlocks([...lines, '']).at(-1)) return { insert: `\n${indent}` };
+	const isAtEnd = column === line.length;
+	if (/^\|.*\|$/.test(line) && isAtEnd)
+		return /^[|\s]*$/.test(line) ? { insert: '\n', replacesLine: true } : { insert: '\n| ' };
+	const item = /^(\s*)([-*+]|\d+[.)])( +)(\[[ xX]\] )?/.exec(line);
+	if (!item || column < item[0].length) return { insert: `\n${indent}` };
+	if (isAtEnd && item[0].length === line.length) return { insert: '\n', replacesLine: true };
+	const number = /\d+/.exec(item[2]);
+	const sign = number ? item[2].replace(number[0], String(Number(number[0]) + 1)) : item[2];
+	return { insert: `\n${item[1]}${sign}${item[3]}${item[4] ? '[ ] ' : ''}` };
 }

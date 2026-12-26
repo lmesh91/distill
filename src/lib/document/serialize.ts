@@ -1,6 +1,6 @@
 import {
 	commentAt,
-	isPlainText,
+	endOfOpenComment,
 	linesInsideBlocks,
 	textOfComment,
 	writeComment
@@ -14,6 +14,7 @@ import {
 	type BlockDocument,
 	type DeclBlock,
 	type DocBlock,
+	type LineOrigin,
 	type ProseBlock,
 	type StepLanguage,
 	type StepNode
@@ -166,13 +167,10 @@ export function frameEnglish(lines: string[]): (EnglishLine | null)[] {
 	});
 }
 
-/** Whether a line starts a command or goes on with one. `words` are what Lean says that a command can start with. */
-function isCommandLine(line: string, words: ReadonlySet<string>): boolean {
-	const t = line.trim();
-	const isRowOfTable = t.length > 1 && t.endsWith('|');
-	if (!t || t.startsWith('@[') || (t.startsWith('|') && !isRowOfTable)) return true;
-	if (leadingWhitespace(line) !== '') return true;
-	const word = firstWord(t);
+/** Whether a line starts a command. `words` are what Lean says that a command can start with. */
+function startsCommand(line: string, words: ReadonlySet<string>): boolean {
+	if (line.startsWith('@[')) return true;
+	const word = firstWord(line);
 	return LEAN_TOP_LEVEL_WORDS.has(word) || (/^[\p{L}#]/u.test(word) && words.has(word));
 }
 
@@ -180,25 +178,54 @@ function isCommandLine(line: string, words: ReadonlySet<string>): boolean {
 const startsComment = (line: string): boolean =>
 	/^\s*\/-/.test(line) || (line.startsWith('--') && !/^-{3,}\s*$/.test(line));
 
+/** Commands that are over at the end of their line */
+const ONE_LINERS = new Set('import open namespace section end set_option universe'.split(' '));
+
+interface Cutting {
+	/** Which lines can be new words: `true` for all of them */
+	isNewWords?: boolean | boolean[];
+	typedIn?: (LineOrigin | undefined)[];
+	/** See `BlockDocument.commandWords`. */
+	commandWords?: readonly string[];
+	/** What is above */
+	under?: Above;
+}
+
+/** Text can start under other text, and where code has ended. Under `code`, a line can go on with it. */
+type Above = 'text' | 'end' | 'code';
+
 /**
  * Partition a Lean/Distill source file into top-level `DocBlock`s (theorems, prose, preamble, code).
  * `typedIn` says which view each line was typed in.
  *
- * Comments are prose, and so are words that are new in Document view: `isNewWords` says which lines can be that. Nothing else is. What an
- * author wrote in a file can be a command that Distill does not know, and as prose it would be gone.
+ * Comments are prose, and so are words that are new in Document view. Nothing else is. What an author wrote in a file can be a command that Distill
+ * does not know, and as prose it would be gone. And a line can go on with the code above it, so words can only start where that has ended: under an
+ * empty line, a comment, a proof in English, or a command such as `open`.
  */
-export function parseTopLevelBlocks(
+export const parseTopLevelBlocks = (lines: string[], cutting: Cutting = {}): DocBlock[] =>
+	cutIntoBlocks(lines, cutting).blocks;
+
+/** What the end of these blocks is for a line below them */
+export function endOf(blocks: DocBlock[]): Above {
+	const last = blocks.at(-1);
+	if (!last) return 'end';
+	if (last.kind === 'prose') return 'text';
+	if (last.kind === 'prelude') return cutIntoBlocks(last.rawLines, {}).end;
+	if (linesOfBlock(last).at(-1)?.text.trim() === '') return 'end';
+	const isInEnglish = last.kind === 'declaration' && last.headerLanguage === 'english';
+	return isInEnglish && last.rawHeaderLines.some((l) => l.trim() === 'proof') ? 'end' : 'code';
+}
+
+function cutIntoBlocks(
 	lines: string[],
-	isNewWords: boolean | boolean[] = false,
-	typedIn: (StepLanguage | undefined)[] = [],
-	commandWords: readonly string[] = []
-): DocBlock[] {
+	{ isNewWords = false, typedIn = [], commandWords = [], under = 'end' }: Cutting
+): { blocks: DocBlock[]; end: Above } {
 	const blocks: DocBlock[] = [];
 	let preludeBuf: string[] = [];
 	// The lines before `i` that are not in a block yet are the ones in `preludeBuf`.
 	const flushPrelude = () => {
 		if (preludeBuf.length === 0) return;
-		const views = typedIn.slice(i - preludeBuf.length, i);
+		const views = origins.slice(i - preludeBuf.length, i);
 		blocks.push({
 			id: makeBlockId('pre'),
 			kind: 'prelude',
@@ -213,79 +240,77 @@ export function parseTopLevelBlocks(
 	};
 
 	const words = new Set(commandWords);
+	const origins = [...typedIn];
+	/** Whether somebody types here, and has not pasted something */
+	const isTyping = Array.isArray(isNewWords)
+		? isNewWords.filter(Boolean).length === 1
+		: isNewWords && lines.length === 1;
 	const canBeWords = (ln: number): boolean =>
 		isNewWords === true ? true : Boolean(isNewWords && isNewWords[ln]);
 	// What is in a block of code of new words is no code of this file.
 	const newLines = isNewWords ? lines.map((l, ln) => (canBeWords(ln) ? l : '')) : [];
 	const inBlock = linesInsideBlocks(newLines).map((is, ln) => is && canBeWords(ln));
-	const declRanges = isNewWords
-		? frameFallbackDecls(lines.map((l, ln) => (inBlock[ln] ? '' : l)))
-		: [];
-	const isInFallbackDecl = (ln: number): boolean =>
-		declRanges.some((r) => ln >= r.startLine && ln <= r.endLine);
+	const english = frameEnglish(lines);
+	/** Whether text can start on line `ln`, if the code above it is what is on the line before. */
+	const isOver = (ln: number): boolean =>
+		lines[ln].trim() === '' ||
+		ONE_LINERS.has(firstWord(lines[ln])) ||
+		['step', 'proof'].includes(english[ln]?.part ?? '');
 	const areWords = (ln: number): boolean =>
 		canBeWords(ln) &&
-		!isInFallbackDecl(ln) &&
+		lines[ln].trim() !== '' &&
 		!startsComment(lines[ln]) &&
-		!isCommandLine(lines[ln], words);
+		!startsCommand(lines[ln], words);
 	/** Whether a line goes on with the words above it. */
-	const goesOn = (ln: number): boolean =>
-		inBlock[ln] ||
-		areWords(ln) ||
-		(canBeWords(ln) && lines[ln].trim() !== '' && /^\s/.test(lines[ln]));
+	const goesOn = (ln: number): boolean => inBlock[ln] || areWords(ln);
+	let above = under;
 	let i = 0;
 	while (i < lines.length) {
-		if (areWords(i)) {
+		// Under text, a line that is moved in goes on with it. Anywhere else, it is a part of some code.
+		const canStart = above === 'text' || (above === 'end' && leadingWhitespace(lines[i]) === '');
+		// One more line of a comment that somebody writes as Lean has it
+		const isBegun =
+			lines[i] === '-' && origins[i - 1] === 'signs' && lines[i - 1]?.startsWith('--');
+		if (canStart && areWords(i) && !isBegun) {
 			let end = i + 1;
 			while (end < lines.length && goesOn(end)) end++;
 			pushProse({ lines: lines.slice(i, end) });
+			above = 'text';
 			i = end;
 			continue;
 		}
-		const comment = isInFallbackDecl(i) ? null : commentAt(lines, i);
-		const raw = comment && lines.slice(i, comment.end);
-		// Nothing would be shown of a comment without words.
-		const text = raw && textOfComment(raw);
-		if (text) {
-			pushProse({ lines: text, rawLeanLines: raw });
-			i = comment.end;
+		if (startsComment(lines[i])) {
+			const comment = commentAt(lines, i);
+			// Text that somebody is typing is no part of the comment above it, and neither is a comment that somebody writes there.
+			const stateOf = (ln: number) =>
+				origins[ln] === 'signs' || (isTyping && canBeWords(ln)) ? 'signs' : origins[ln] === 'words';
+			const isTyped = stateOf(i) === true;
+			let end = comment?.end ?? endOfOpenComment(lines, i);
+			if (comment?.form === 'line')
+				end = lines.findIndex((_, k) => k > i && (k === end || stateOf(k) !== stateOf(i)));
+			if (end < 0) end = lines.length;
+			const raw = lines.slice(i, end);
+			// Nothing would be shown of a comment without words.
+			const text = comment && textOfComment(raw);
+			for (let k = i; isTyping && k < end; k++) if (canBeWords(k)) origins[k] = 'signs';
+			const isWrittenByHand = origins.slice(i, end).includes('signs');
+			if (text && !isWrittenByHand) {
+				pushProse(isTyped ? { lines: text } : { lines: text, rawLeanLines: raw });
+				above = 'text';
+			} else {
+				preludeBuf.push(...raw);
+				above = comment ? 'end' : 'code';
+			}
+			i = end;
 			continue;
 		}
-		if (/^\s*\/-/.test(lines[i]) && !comment) {
-			// Nothing in it is a command, or a comment of its own.
-			do preludeBuf.push(lines[i]);
-			while (!lines[i++].includes('-/') && i < lines.length);
-			continue;
-		}
+		above = isOver(i) ? 'end' : 'code';
 		preludeBuf.push(lines[i]);
 		i++;
 	}
 
 	flushPrelude();
-	return joinNewWords(blocks);
-}
-
-/** New plain text right under a comment of `-- …` goes on with it. What is written there stays as it is. */
-export function joinNewWords(blocks: DocBlock[]): DocBlock[] {
-	const out: DocBlock[] = [];
-	for (const block of blocks) {
-		const above = out.at(-1);
-		const goesOn =
-			above?.kind === 'prose' &&
-			block.kind === 'prose' &&
-			!block.rawLeanLines &&
-			!block.joined &&
-			sourceOfProse(above)[0].startsWith('--') &&
-			isPlainText(block.lines);
-		if (goesOn)
-			out[out.length - 1] = {
-				...above,
-				lines: [...above.lines, ...block.lines],
-				rawLeanLines: [...sourceOfProse(above), ...sourceOfProse(block)]
-			};
-		else out.push(block);
-	}
-	return out;
+	return { blocks, end: above };
 }
 
 /** Return `true` if `open Distill.English` is already active in the file's top-level lines. */
@@ -362,6 +387,8 @@ export interface SourceLine {
 	offset: number;
 	/** The document adds this line. No block has it. */
 	isAdded?: boolean;
+	/** See `LineOrigin`. */
+	origin?: LineOrigin;
 	/** It goes on in the line above, if that still ends as it did. */
 	joined?: Joined;
 }
@@ -372,18 +399,23 @@ export function linesOfBlock(block: DocBlock): SourceLine[] {
 	return lines;
 }
 
+const languageOf = (origin?: LineOrigin): StepLanguage | undefined =>
+	origin === 'words' || origin === 'signs' ? 'english' : origin;
+
 function ownLinesOf(block: DocBlock): SourceLine[] {
 	if (block.kind === 'prelude')
 		return block.rawLines.map((text, offset) => ({
 			text,
-			language: block.typedIn?.[offset],
+			language: languageOf(block.typedIn?.[offset]),
+			origin: block.typedIn?.[offset],
 			offset
 		}));
 	if (block.kind === 'remark') return block.rawLines.map((text, offset) => ({ text, offset }));
 	if (block.kind === 'prose')
 		return sourceOfProse(block).map((text, offset) => ({
 			text,
-			offset
+			offset,
+			...(!block.rawLeanLines && { origin: 'words' as const })
 		}));
 	const out: SourceLine[] = [
 		...(block.preface ?? []).map((text) => ({ text, language: block.headerLanguage, offset: 0 })),

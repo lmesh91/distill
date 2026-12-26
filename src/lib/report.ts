@@ -1,3 +1,4 @@
+import { withoutComments } from './document/comments.ts';
 // A report about a sentence or a proof, for the form at `.github/ISSUE_TEMPLATE/sentence.yml`. Nothing is sent from here: the person sees the text,
 // can change it, and opens the form with it.
 
@@ -34,7 +35,7 @@ const isAttribute = (line: string) => /^@\[[^\]]*\]\s*$/.test(line);
 /** The commands of a document, as the lines from `start` to before `end`, without the comments between them. */
 function commandsOf(lines: string[]): { start: number; end: number }[] {
 	const found: { start: number; end: number }[] = [];
-	lines.forEach((line, i) => {
+	withoutComments(lines).forEach((line, i) => {
 		if (!COMMAND.test(line)) return;
 		const last = found.at(-1);
 		// An attribute belongs to what comes after it.

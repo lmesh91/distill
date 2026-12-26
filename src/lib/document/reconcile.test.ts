@@ -269,7 +269,7 @@ test('a heading pasted between two theorems in Document view becomes text', () =
 			oldLineCount: view.lines.length
 		});
 		const after = serializeBlocks(applyBlockOp(doc, op!));
-		assert.match(after, /^\/-! # Heading -\/$/m);
+		assert.match(after, /^\/- # Heading -\/$/m);
 		assert.match(after, /^def c := 1$/m);
 		assert.ok(after.startsWith(src.slice(0, 4).join('\n')));
 		assert.ok(after.endsWith(src.slice(5).join('\n')));

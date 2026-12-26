@@ -8,7 +8,8 @@
 	} from '@codemirror/view';
 	import { changeTo, viewChangeOf } from '$lib/editor/viewText';
 	import type { ViewChange } from '$lib/document/hybridDocument';
-	import { EditorState, Prec } from '@codemirror/state';
+	import { EditorState, Prec, type Line } from '@codemirror/state';
+	import { nextLine } from '$lib/richText/markdown';
 	import { defaultKeymap, indentLess, indentMore } from '@codemirror/commands';
 	import { pastedText } from '$lib/editor/latex';
 	import { leanUnicode } from '$lib/lean/unicode';
@@ -119,29 +120,23 @@
 		return indentLess(edView);
 	}
 
-	/** Enter in a comment: a list goes on with its next item, and ends if there is nothing in the last one. */
-	function enterInText(
-		edView: EditorView,
-		line: { from: number; to: number; text: string }
-	): boolean {
-		const { head } = edView.state.selection.main;
-		const item = /^(\s*)([-*+]|\d+[.)])( +)(\[[ xX]\] )?/.exec(line.text);
-		const [indent = ''] = /^\s*/.exec(line.text) ?? [];
-		if (item && head === line.to && item[0].length === line.text.length) {
-			// Right under an item, Markdown takes text for a part of it, so an empty line ends the list.
-			edView.dispatch({
-				changes: { from: line.from, to: line.to, insert: '\n' },
-				selection: { anchor: line.from + 1 }
-			});
-			return true;
-		}
-		const number = item && /\d+/.exec(item[2]);
-		const sign = number ? item[2].replace(number[0], String(Number(number[0]) + 1)) : item?.[2];
-		const isInItem = item && head >= line.from + item[0].length;
-		const start = isInItem ? `${item[1]}${sign}${item[3]}${item[4] ? '[ ] ' : ''}` : indent;
+	/** Enter in a comment: a list or a table goes on with its next item, and ends if there is nothing in the last one. */
+	function enterInText(edView: EditorView, line: Line, blockId: string): boolean {
+		const { doc, selection } = edView.state;
+		const { head } = selection.main;
+		const { lineRoles } = edView.state.field(previewMetaField);
+		let top = line.number;
+		const isHere = (n: number) => {
+			const role = lineRoles?.get(n - 1);
+			return role?.kind === 'prose' && role.blockId === blockId;
+		};
+		while (top > 1 && isHere(top - 1)) top--;
+		const above = doc.sliceString(doc.line(top).from, line.to).split('\n');
+		const { insert, replacesLine } = nextLine(above, head - line.from);
+		const from = replacesLine ? line.from : head;
 		edView.dispatch({
-			changes: { from: head, insert: `\n${start}` },
-			selection: { anchor: head + 1 + start.length },
+			changes: { from, to: head, insert },
+			selection: { anchor: from + insert.length },
 			scrollIntoView: true
 		});
 		return true;
@@ -154,7 +149,7 @@
 		const line = edView.state.doc.lineAt(sel.from);
 		const text = line.text;
 		const role = edView.state.field(previewMetaField).lineRoles?.get(line.number - 1);
-		if (role?.kind === 'prose') return enterInText(edView, line);
+		if (role?.kind === 'prose') return enterInText(edView, line, role.blockId);
 		const currentIndent = text.match(/^(\s*)/)?.[1] ?? '';
 		let nextIndent = currentIndent;
 		const beforeCursor = text.slice(0, sel.from - line.from).trimEnd();
