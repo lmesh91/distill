@@ -945,6 +945,21 @@ test('a file that does not import Distill is shown, too', async (t) => {
 	await close();
 });
 
+test('a wrong import is said, and is not taken for a document that never ends', async (t) => {
+	const path = join(folder, 'import.lean');
+	await writeFile(path, 'import Distill.Nothing\n\ntheorem one : 1 = 1 := rfl\n');
+	const { page, close } = await start(t, 'import', {}, [path]);
+	await badge(page, '✕ 1 error');
+	await until('it is over', async () => (await stateOf(page)).isSettled, 20_000);
+	await page.locator('.english-editor .cm-content').click();
+	await page.keyboard.press('ControlOrMeta+a');
+	await page.keyboard.type('import Distill');
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('theorem one : 1 = 1 := rfl');
+	await badge(page, '✓ Verified');
+	await close();
+});
+
 test('who types without a pause loses no more than the last second', async (t) => {
 	const { app, page } = await start(t, 'steady');
 	await write(page, ['-- begin']);
