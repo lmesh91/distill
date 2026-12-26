@@ -175,7 +175,7 @@ private def obtain : AskingElab := fun ref move prefixReason steps => do
       for said in claims do
         let isKnown (x : Ident) := lctx.usesUserName x.getId || known.contains x.getId
         let names := if said.isOfKind dpObjects then namesInRelation said[0] |>.map (⟨·⟩) else
-          match said[0] with | `($x:ident ∈ $_) => #[x] | _ => #[]
+          match said[0] with | `($x:ident ∈ $_) => #[x] | `($pair ∈ $_) => (namesOfPair? pair).getD #[] | _ => #[]
         -- "Let n ∈ ℤ and n > 0": the second part is about what the first one introduces.
         if names.isEmpty && known.isEmpty || names.any (lctx.usesUserName ·.getId) then begins := none
         let isFact := names.isEmpty || said.isOfKind dpObjects || names.any isKnown

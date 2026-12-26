@@ -15,6 +15,8 @@ open Lean Meta Elab Tactic Distill.Core
 
 /-- What is still to be shown, for the author. -/
 def formatRemainingGoals (prefixMsg : String) (remGoals : List MVarId) : MetaM MessageData := do
+  if let [g] := remGoals then if ← g.withContext do return (← whnfR (← instantiateMVars (← g.getType))).isConstOf ``False then
+    return m!"{prefixMsg}: a contradiction is still to be found."
   let parts ← remGoals.mapM fun rem => rem.withContext do inWords (← rem.getType)
   match parts with
   | [remStr] => return m!"{prefixMsg}: it is left to show that {remStr}."

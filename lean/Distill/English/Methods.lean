@@ -236,7 +236,8 @@ def MethodRun.print (run : MethodRun) (rename : List (Name × Name) := []) : Met
       if text.contains '\n' || !text.contains ';' then
         let lines := ((text.drop 1).toString.dropEnd 1).toString.splitOn "\n"
         return "\n".intercalate (lines.map fun l => (if l.startsWith " " then (l.drop 1).toString else l))
-  let text ← PrettyPrinter.ppCategory `tactic tactic
+  -- Lean cannot print every tactic that it can read: not `by a; b` inside of a term.
+  let some text ← observing? (PrettyPrinter.ppCategory `tactic tactic) | return ((tactic.reprint).getD "").trimAscii.toString
   return " ".intercalate <| (text.pretty 1000).splitOn "\n" |>.map (·.trimAscii.toString)
 
 end Distill.English

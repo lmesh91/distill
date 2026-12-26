@@ -331,10 +331,47 @@ private def closers (goal : Expr) : MetaM (List String) := do
       let some P ← negated? (← instantiateMVars d.type) | continue
       if (← instantiateMVars d.type).isForall then continue
       for lean in ← generalFacts P do refuting := s!"(refine {d.userName} ?_; {lean})" :: refuting
+      -- "0 is not a value of f", where every number is one: what both mean only shows once they are compared.
+      if refuting.length < 6 then for h in ← getLCtx do
+        if h.isImplementationDetail || !(← isProp h.type) then continue
+        let general ← whnf (← instantiateMVars h.type)
+        if general.isForall && general.getForallBody.isAppOf ``Exists && !(general.bindingDomain!.isProp) then
+          refuting := refuting ++ [s!"exact {d.userName} ({h.userName} _)"]
   let products ← if isOrder then products goal else pure []
-  return ["assumption", "rfl", "omega"] ++ (← substitutions goal) ++ (← sameUpToArithmetic goal) ++ (if goal.isConstOf ``False then ["contradiction"] else []) ++ refuting ++ (if isEquation then ["grobner"] else []) ++ general ++
+  return ["assumption", "rfl", "omega"] ++ (← withPowers goal) ++ (← substitutions goal) ++ (← sameUpToArithmetic goal) ++ (if goal.isConstOf ``False then ["contradiction"] else []) ++ refuting ++ (if isEquation then ["grobner"] else []) ++ general ++
     (if isOrder then ["grind"] ++ products else []) ++ equations
 where
+  /-- From `5 ^ k - 1 = 4 * m` to `5 ^ k = 4 * m + 1`: such a power is positive, which arithmetic does not know. -/
+  withPowers (goal : Expr) : MetaM (List String) := do
+    let mut facts : Array String := #[]
+    let isNumber (e : Expr) := e.nat?.any (· > 0) || e.int?.any (· > 0)
+    let mut types := #[]
+    for d in ← getLCtx do
+      if !d.isImplementationDetail && (← isProp d.type) then types := types.push (← instantiateMVars d.type)
+    for type in types.push goal do
+      for e in subterms type do
+        let (``HPow.hPow, #[base, _, _, _, b, n]) := e.getAppFnArgs | continue
+        unless isNumber b && n.hasFVar && !e.hasLooseBVars do continue
+        let some lemma_ := if base.isConstOf ``Nat then some "Nat.pow_pos" else if base.isConstOf ``Int then some "Int.pow_pos" else none | continue
+        -- Of `5 ^ (k + 1)`, arithmetic only knows what it knows of `5 ^ k`.
+        let n := match n.getAppFnArgs with | (``HAdd.hAdd, #[_, _, _, _, m, c]) => if c.nat?.isSome then m else n | _ => n
+        let fact := s!"have := {lemma_} (n := {← ppExprClean n}) (show 0 < ({← ppExprClean b} : {← ppExprClean base}) by decide)"
+        unless facts.contains fact || facts.size > 3 do facts := facts.push fact
+    return if facts.isEmpty then [] else [s!"({"; ".intercalate facts.toList}; omega)"]
+  subterms (e : Expr) : Array Expr := Id.run do
+    let mut found := #[]
+    let mut left := #[e]
+    repeat
+      let some e := left.back? | break
+      left := left.pop
+      if found.size > 200 then break
+      found := found.push e
+      match e with
+      | .app f a => left := left ++ #[f, a]
+      | .mdata _ e | .proj _ _ e => left := left.push e
+      | .lam _ t b _ | .forallE _ t b _ => left := left ++ #[t, b]
+      | _ => pure ()
+    return found
   /-- From `a < b` and `0 < a` to `a * a < a * b`: two inequalities can be multiplied if both say what is positive. -/
   products (goal : Expr) : MetaM (List String) := do
     let isProduct (e : Expr) := (e.isAppOfArity ``HMul.hMul 6 && (e.getArg! 4).hasFVar && (e.getArg! 5).hasFVar) ||
@@ -788,7 +825,7 @@ where search (g : MVarId) (taken : Array Name) : TacticM (Option Script) := do
       restoreState before
       let (g', unfolded) ← dsimpGoalWithRegistryTracked g
       let unfold : Script := if unfolded.isEmpty then #[] else #[.tactic s!"simp only [{", ".intercalate (unfolded.toList.map toString)}] at *" given]
-      let remainders := s!"simp only [{``exists_eq_mul}, {``exists_eq_mul_add}]"
+      let remainders := s!"simp only [exists_or, {``exists_eq_mul}, {``exists_eq_mul_add}]"
       if let some (some (g', line)) ← rewriteAll? g' remainders then
         if let some last ← closeWith? g' ["omega"] then found? := some (named ++ unfold ++ #[line, last])
     if found?.isSome then setGoals goals else restoreState saved

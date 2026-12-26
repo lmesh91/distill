@@ -442,6 +442,17 @@ private def parseLean (parse : ParserFn) (p stop : String.Pos.Raw) (mustReach : 
     | some own, some divides => some (if own.stop ≥ divides.stop then own else divides)
     | own?, divides? => own? <|> divides?
 
+/-- `×` is about types for Lean, where `A × C ⊆ B × C` is `A × (C ⊆ B) × C`. On paper it is about sets too, and what stands beside `⊆`, `=` and `∈` are
+products. `b` has been read like this already. -/
+private def productsOf (a sign b : Syntax) : Syntax :=
+  let isRelation (s : Syntax) := s.getNumArgs == 3 && s[1].isAtom &&
+    ["⊆", "⊂", "=", "≠", "∈", "∉", "⊇"].contains s[1].getAtomVal.trimAscii.toString
+  let times (a b : Syntax) : Syntax := .node (.fromRef (mkNullNode #[a, b])) `Distill.English.paperProduct
+    #[.atom (sign.getHeadInfo) "distill_paperProduct% ", a, b]
+  -- The left side of a relation in `b` is a part of the product, and the right side of one in `a`.
+  if isRelation a then if isRelation b then times a b else a.setArg 2 (times a[2] b)
+  else if isRelation b then b.setArg 0 (times a b[0]) else times a b
+
 /-- In `ak^2`, the exponent belongs to `k`. Lean reads it as belonging to all of `ak`, and only when the names are known
 is it clear whether that is one name. -/
 private partial def withPowers (stx : Syntax) : Syntax := match stx with
@@ -455,6 +466,7 @@ private partial def withPowers (stx : Syntax) : Syntax := match stx with
       if (base.isIdent && isLong base.getId) || base.isOfKind `Distill.English.fnAppNoSpace then
         .node info `Distill.English.paperPower #[.atom (sign.getHeadInfo) "distill_paperPower% ", base, exponent]
       else .node info kind args
+    | `«term_×_», #[a, sign, b] => productsOf a sign b
     | _, _ => .node info kind args
   | _ => stx
 
