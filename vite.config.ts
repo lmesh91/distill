@@ -14,6 +14,8 @@ export default defineConfig({
 		}
 	},
 	preview: {
+		// The one address under which `scripts/try/start.sh` is reached from outside.
+		allowedHosts: process.env.DISTILL_HOST ? [process.env.DISTILL_HOST] : [],
 		proxy: {
 			'/lean': relay
 		}

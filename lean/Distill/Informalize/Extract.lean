@@ -24,6 +24,9 @@ namespace Distill.Informalize
 
 open Lean Meta Elab Distill.Core
 
+/-- What Code view has in the place of a step that has no Lean -/
+def unsaidStep : String := "-- Distill cannot say this step in Lean: "
+
 /-- A single atomic proof step extracted from a command's `InfoTree`. -/
 structure ExtractedStep where
   idx : Nat
@@ -89,8 +92,9 @@ structure ExtractedDecl where
   bodySpan? : Option RpcSpan := none
   stepStarts : Array SourcePlace := #[]
   comments : Array SourcePlace := #[]
-  /-- The comments inside of the header, as they are written. If English takes its place, they go above it. -/
-  headerComments : Array String := #[]
+  /-- The comments inside of the header, as they are written, with the field or rule that they stand at. If English takes the place of the header,
+  they go above the line of that, or above everything. -/
+  headerComments : Array (Option String × String) := #[]
   headerOrigin : StepSourceMode := .lean
   isTermProof : Bool := false
   endsUnfinished : Bool := false
@@ -770,7 +774,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 if (text.splitOn "sorry").length > 1 then pure (recTactics, none) else
                   let shown? ← shownLean? ctx ti.mctxBefore ti.mctxAfter ti.goalsBefore goalsAfter text
                   -- Nothing is left out in silence.
-                  let some shown := shown? | pure (#[s!"-- Distill cannot say this step in Lean: {" ".intercalate ((raw.split Char.isWhitespace).toStringList.filter (!·.isEmpty))}"], none)
+                  let some shown := shown? | pure (#[s!"{unsaidStep}{" ".intercalate ((raw.split Char.isWhitespace).toStringList.filter (!·.isEmpty))}"], none)
                   pure (if shown.text == text then recTactics else #[shown.text], shown.keepingAll?.map (shown.usedUp, ·))
               let cur ← outRef.get
               outRef.set (cur.push {
@@ -1115,9 +1119,22 @@ where
     | c :: rest, depth, seen => block rest depth (c :: seen)
     | [], _, seen => (seen, [])
 
-/-- The comments between the first word of the declaration in `span` and the end of its `header`. -/
-private def commentsOfHeader (tree : InfoTree) (fm : FileMap) (span header : RpcSpan) : Array String :=
+/-- Where the fields of a structure or the rules of an inductive type start, with their names. -/
+private def startsOfMembers (stx : Syntax) : Array (String.Pos.Raw × String) := Id.run do
+  let kinds := [``Parser.Command.structSimpleBinder, ``Parser.Command.structExplicitBinder, ``Parser.Command.structImplicitBinder,
+    ``Parser.Command.structInstBinder, ``Parser.Command.ctor]
+  let mut out := #[]
+  for part in stx.topDown do
+    if !kinds.contains part.getKind then continue
+    if let (some start, some name) := (part.getPos?, part.find? (·.isIdent)) then
+      out := out.push (start, toString name.getId.eraseMacroScopes)
+  return out
+
+/-- The comments between the first word of the declaration in `span` and the end of its `header`. One that ends a line is about that line, and
+one in a line of its own is about what comes next. -/
+private def commentsOfHeader (tree : InfoTree) (fm : FileMap) (span header : RpcSpan) : Array (Option String × String) :=
   (declarationAt tree fm span).flatMap fun stx => Id.run do
+    let members := startsOfMembers stx
     let mut found := #[]
     let stop? := stx.getTailPos?
     for part in stx.topDown do
@@ -1127,7 +1144,14 @@ private def commentsOfHeader (tree : InfoTree) (fm : FileMap) (span header : Rpc
       if place.line > header.endLine || (place.line == header.endLine && place.character > header.endChar) then continue
       -- What comes after the header is not in it, and the page keeps it.
       if some stop == stop? || (place.line == header.endLine && place.character == header.endChar) then continue
-      found := found ++ (commentsIn trailing.toString).toArray
+      let line := (trailing.toString.toList.takeWhile (· != '\n')).length
+      let onLine := (commentsIn (String.ofList (trailing.toString.toList.take line))).length
+      for (comment, i) in (commentsIn trailing.toString).toArray.zipIdx do
+        let isHere := i < onLine
+        let before := (members.filter (·.1 < stop)).back?
+        let after := members.find? (stop ≤ ·.1)
+        let member? := if isHere then before else after <|> before
+        found := found.push (member?.map (·.2), comment)
     return found
 
 /-- Whether the command is in English and Lean could not read all of it. -/
@@ -1234,6 +1258,9 @@ private def linesOfWords (tree : InfoTree) (fm : FileMap) (words : Array String)
       return (word, (editorPosition fm (← token.getPos? (canonicalOnly := true))).line - first)
   found.getD #[]
 
+private partial def cannotBeSaid (step : ExtractedStep) : Bool :=
+  step.recordedLeanTactics.any (·.startsWith unsaidStep) || step.children.any cannotBeSaid || step.parts.any cannotBeSaid || step.nested.any cannotBeSaid
+
 /-- Extract all declarations (`theorem`, `lemma`, `example`, `def`, `structure`, `inductive`)
 and their atomic proof steps from one command `InfoTree`. -/
 def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
@@ -1244,7 +1271,8 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
   let fm := ctx.fileMap
   let steps := withLaterNames (withTermProofs tree fm (← extractAtomicSteps tree fm))
   let outerOpenGoals := treeHasOpenByGoals tree
-  let outerCitationWarn := (← doubtIn? tree).isSome
+  -- A step that the page cannot say in Lean may not be what Lean has checked, so the whole is not verified.
+  let outerCitationWarn := (← doubtIn? tree).isSome || steps.any cannotBeSaid
   let declNames := findCommandDeclNames tree env
   let provenHere := steps.filterMap (·.ctx.parentDecl?)
   let distillMetas := collectDistillDeclMetas tree

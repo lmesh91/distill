@@ -109,6 +109,14 @@ run_cmd do
   let (errors, what?) ← outcome (lower "{m : Int | m < 1}") `Lower
   unless errors.isEmpty do throwError "{what?}\n{errors}"
 
+-- Also if nothing in it has a name.
+run_cmd do
+  let object (value : String) := s!"distill def thing\n  Let n be an integer.\n  We define the thing of n to be {value}.\n"
+  for (value, isSaid) in [("{1, 2}", false), ("100", false), ("-3", false), ("{{1}, {2, 3}}", false), ("{(1 : ℤ), 2}", true), ("{n, 1}", true), ("n + 1", true),
+      ("{{n}, {1, 2}}", true)] do
+    let (errors, _) ← outcome (object value) `thing
+    unless (errors.any fun e => (e.splitOn "Nothing says what kind of numbers these are").length > 1) != isSaid do throwError "{value}: {errors}"
+
 -- The name of what a rule makes. "Nothing is a tree" makes nothing.
 run_cmd do
   let tree (rule : String) := s!"distill def tree\n  The trees are defined inductively by the following rules:\n  - {rule} is a tree.\n  - If l and r are trees, then node(l, r) is a tree.\n"

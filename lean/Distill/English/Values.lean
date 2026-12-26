@@ -144,7 +144,10 @@ where
       let type? ← type?.mapM fun T => Term.elabType T
       Term.elabTermEnsuringType (valued ⟨value⟩) type?
     let v := (← instantiateMVars v).consumeMData
-    let type ← inferType v
+    let type ← instantiateMVars (← inferType v)
+    -- "Let B = ∅": a line below would say what its elements are, and nobody could check this line by itself.
+    if v.hasExprMVar || type.hasExprMVar then
+      throwErrorAt value "nothing here says what kind of object '{name}' is. Say it in this sentence, as in '(∅ : Set ℤ)'"
     let h ← mkFreshHypName s!"h{name}"
     let statement ← withLocalDeclD name type fun x => do
       mkAppM ``Exists #[← mkLambdaFVars #[x] (← mkEq x v)]
@@ -152,6 +155,10 @@ where
     let (fvar, g) ← (← (← getMainGoal).assert h statement pf).intro1P
     let goals ← g.cases fvar #[{ explicit := true, varNames := [name, h] }]
     replaceMainGoal (goals.toList.map (·.mvarId))
-    recordLeanTactic s!"obtain ⟨{name}, {h}⟩ : {← ppExprOneLine statement} := ⟨_, rfl⟩"
+    -- What `(∅ : Set ℤ)` is made of cannot be seen in `∃ B, B = ∅`.
+    let shown ← ppExprOneLine statement
+    let shown ← if v.hasFVar || (shown.splitOn s!"({name} : ").length > 1 then pure shown else
+      pure s!"∃ ({name} : {← ppExprOneLine type}), {name} = {← ppExprOneLine v}"
+    recordLeanTactic s!"obtain ⟨{name}, {h}⟩ : {shown} := ⟨_, rfl⟩"
 
 end Distill.English

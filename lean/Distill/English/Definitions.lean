@@ -332,8 +332,10 @@ def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onP
       let isClaim ← runTermElabM fun _ => forallTelescope info.type fun _ t => return t.isProp
       let claim ← if isClaim then pure value else match defined.type? with
         | some type => `(($value : $type) = ($value : $type))
-        | none => `(($value : _) = $value)
-      runTermElabM fun _ => askForNumbers (mkNullNode (stx[4].getArgs ++ subject ++ #[body])) binders claim (info.value?.getD info.type)
+        -- "The small set is {1, 2}": nothing in it has a name, and what is defined is still a set of some numbers.
+        | none => `(∀ $(mkIdent definedName):ident, $(mkIdent definedName) = $value)
+      runTermElabM fun _ => askForNumbers (mkNullNode (stx[4].getArgs ++ subject ++ #[body])) binders claim
+        (let said := info.value?.getD info.type; if isClaim || defined.type?.isSome then said else .forallE definedName info.type.getForallBody said .default)
   if let some (wordClass?, form) := defined.form? then
     withRef body <| liftTermElabM (registerConceptOf wordClass? form fullName)
   -- "even" is already its name, so `Even` is not needed as another one.

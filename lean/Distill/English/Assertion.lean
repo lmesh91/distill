@@ -1,5 +1,6 @@
 import Distill.Core.Operations
 import Distill.Core.SomeNumber
+import Distill.Core.Document
 
 /-!
 # What a sentence claims has to be a claim
@@ -189,7 +190,18 @@ private def withNumbers (stx : Syntax) (type? : Option Expr) (always : Bool) : T
     -- If Lean cannot read it at all, it says why. Otherwise Lean may choose well, but nobody can tell.
     | if ← isReadable then ask literals[0]! (← (sets ++ own).mapM fun K => return toString (← ppExpr K)) else return (stx, #[])
   let mut types : Array (Syntax.Range × Term) := #[]
+  let isAround (n : Name) : TermElabM Bool := do
+    (← getLCtx).decls.toArray.filterMap id |>.anyM fun d => return !d.isImplementationDetail && ((← instantiateMVars d.type).find? (·.isConstOf n)).isSome
   for { place, candidates } in undecided do
+    -- A kind of numbers that the author has defined somewhere is meant if this is about it. "1 + 1 = 0" by itself can be, too.
+    if let #[K] := candidates.filter (·.hasIt) then if let some kind := K.outside?.bind (·.constName?) then
+      let others ← [``Nat, ``Int, ``Rat].anyM isAround
+      if !(← isAround kind) then
+        if others then continue
+        -- It can be about these numbers, and the author has to know that it is.
+        pushInfoLeaf (.ofCustomInfo { stx := place, value := Dynamic.mk CitationWarning.mk })
+        logWarningAt place m!"Nothing says which numbers these are, so this is about {K.name}. For natural numbers, write '({(place.reprint.getD "").trimAscii} : ℕ)'"
+      else if others then ask place #[K.name, "ℕ"]
     match candidates.filter (·.hasIt) with
     | #[K] =>
       let some r := place.getRange? | ask place #[K.name]
@@ -220,6 +232,84 @@ where isReadable : TermElabM Bool := do
     return !(← Core.getMessageLog).hasErrors
   catch _ => return false
   finally saved.restore
+
+/-! ## Numbers that nobody has named -/
+
+/-- Objects of a statement that are natural numbers only because Lean had to take something. -/
+structure Unsaid where
+  /-- They are used without being introduced. -/
+  free : Array Name := #[]
+  /-- "for every n, …" and "there is an n …" -/
+  bound : Array (Name × Bool) := #[]
+  /-- Sets and functions of such numbers. -/
+  about : Array Name := #[]
+  deriving Inhabited
+
+def Unsaid.isEmpty (u : Unsaid) : Bool := u.free.isEmpty && u.bound.isEmpty && u.about.isEmpty
+
+/-- Whether something in `type` is a number of a kind that Lean could have chosen, or is about them. -/
+def hasGuessable (type : Expr) : Bool :=
+  (type.find? fun | .forallE _ t _ _ | .lam _ t _ _ => mentionsGuessed t | _ => false).isSome
+
+def hasSomeNumber (e : Expr) : Bool := (e.find? (·.isConstOf ``SomeNumber)).isSome
+
+/-- With the objects that `e` introduces, where `SomeNumber` stands for each choice that Lean made -/
+def Unsaid.inside (found : Unsaid) (e : Expr) (isExists := false) : Unsaid := match e with
+  | .forallE x t b _ | .lam x t b _ =>
+    let isNew := !x.hasMacroScopes && !found.bound.any (·.1 == x)
+    let found := if isNew && t.isConstOf ``SomeNumber then { found with bound := found.bound.push (x, isExists) }
+      else if isNew && !t.isSort && hasSomeNumber t && !(t.find? (·.isAppOf ``OfNat.ofNat)).isSome then
+        { found with about := found.about.push x } else found
+    (found.inside t).inside b
+  | .app f a => (found.inside f).inside a (f.isAppOf ``Exists)
+  | .mdata _ e | .proj _ _ e => found.inside e
+  | _ => found
+
+/-- The steps of a proof -/
+register_option distill.inProof : Bool := { defValue := false, descr := "(internal) this is a sentence of a proof" }
+
+register_option distill.kindsAround : String := { defValue := "", descr := "(internal) the kinds of numbers that the goal of this sentence is about" }
+
+def kindsOfNumbersIn (e : Expr) : List Name :=
+  (guessedNumbers.map (·.1) ++ [``Rat]).filter fun n => (e.find? (·.isConstOf n)).isSome
+
+/-- "Then for all k, k ≥ 0" is true for natural numbers, and the author may mean integers. A statement asks about all of its lines
+(`askForNumbers`), and a proof about each of its sentences, whatever they are for: everything that a sentence claims goes through here. `e` is
+what Lean made of `claim`. -/
+def askInProof (claim : Syntax) (type? : Option Expr) (e : Expr) : TermElabM Unit := do
+  unless distill.inProof.get (← getOptions) do return
+  -- Where Lean has not chosen yet, it may still do so.
+  let e ← instantiateMVars e
+  unless type?.isNone || hasGuessable e || (e.find? fun | .forallE _ (.mvar _) _ _ | .lam _ (.mvar _) _ _ => true | _ => false).isSome do return
+  let saved ← saveState
+  let (unsaid, isGuessed) : Unsaid × Bool ← try withEnableInfoTree false <| withSomeNumber <| Term.withoutErrToSorry do
+      let e ← Term.elabTermEnsuringType claim type?
+      Term.synthesizeSyntheticMVarsNoPostponing
+      let e ← instantiateMVars e
+      return (({} : Unsaid).inside e, type?.isNone && hasSomeNumber (← instantiateMVars (← inferType e)))
+    catch _ => pure ({}, false)
+    finally saved.restore
+  let taken (e : Expr) := (guessedNumbers.find? fun (n, _) => (e.find? (·.isConstOf n)).isSome).elim "natural numbers" (·.2)
+  let some (x, isExists) := unsaid.bound[0]? | do
+    -- "Let m = 3": what comes after it is about this kind of number, too.
+    -- Among natural numbers, a 3 is one of them.
+    let type ← instantiateMVars (← inferType e)
+    let own := (← ownNumbers).toList.filterMap (·.constName?)
+    let kindsIn (e : Expr) : List Name := kindsOfNumbersIn e ++ own.filter fun n => (e.find? (·.isConstOf n)).isSome
+    let around ← (← getLCtx).decls.toList.filterMapM fun d? => d?.filter (!·.isImplementationDetail) |>.mapM fun d => return kindsIn (← instantiateMVars d.type)
+    -- What is to be shown is around, too.
+    let goal := (distill.kindsAround.get (← getOptions)).splitOn " " |>.filter (!·.isEmpty) |>.map String.toName
+    let around := (around.flatten ++ goal).eraseDups
+    let kinds := if type.isMVar then [``Nat] else kindsIn type
+    if isGuessed && (around.isEmpty || around != kinds) then
+      pushInfoLeaf (.ofCustomInfo { stx := claim, value := Dynamic.mk CitationWarning.mk })
+      logWarningAt claim m!"Nothing says what kind of number this is, so Lean takes {taken type}. Say it, as in '(3 : ℕ)' or '(3 : ℤ)'"
+    return
+  let taken := (guessedNumbers.find? fun (n, _) => (e.find? fun e =>
+    e.isBinding && e.bindingName!.eraseMacroScopes == x && (e.bindingDomain!.find? (·.isConstOf n)).isSome).isSome).elim "natural numbers" (·.2)
+  let place := (claim.find? fun | .ident _ _ y _ => y.eraseMacroScopes == x | _ => false).getD claim
+  pushInfoLeaf (.ofCustomInfo { stx := place, value := Dynamic.mk CitationWarning.mk })
+  logWarningAt place m!"Nothing says what kind of number {x} is, so Lean takes {taken}. Say it, as in \"{if isExists then "there is an integer" else "for every integer"} {x}\""
 
 /-- Whether Lean is still looking for an operation on a set that has none. -/
 private def looksForOperation : TermElabM Bool := do
@@ -265,8 +355,10 @@ private def placeOf (m : Message) : TermElabM Syntax := do
     if let some x := ((← error.toMessageData.toString).dropPrefix? "Unknown identifier `").bind (·.dropSuffix? "`") then
       throwErrorAt error.getRef "nothing above says what '{x}' is"
     -- Lean takes a letter that nobody has introduced for something that comes before everything else. So it cannot be in a set from above.
+    -- That is what is wrong only if Lean does not know what something is: an unknown word is a mistake of its own.
+    let isAboutUnknown := ((← error.toMessageData.toString).splitOn "?m").length > 1
     for d in ← getLCtx do
-      if !d.isImplementationDetail && (← instantiateMVars d.type).getAppFn.isMVar then
+      if isAboutUnknown && !d.isImplementationDetail && (← instantiateMVars d.type).getAppFn.isMVar then
         if let some place := claim.find? fun | .ident _ _ x _ => x.eraseMacroScopes == d.userName.eraseMacroScopes | _ => false then
           throwErrorAt place "nothing above says what '{d.userName.eraseMacroScopes}' is"
     -- Something that is no claim makes sense by itself.
@@ -279,6 +371,7 @@ private def placeOf (m : Message) : TermElabM Syntax := do
       return if type.isSort then "a set or a kind of object" else "an object"
     let some what := what? | throw error
     throwErrorAt stx "this is {what}, and a sentence has to say something about it here"
+  askInProof claim (some (mkSort .zero)) e
   if let some r := stx.getRange? then
     let place := Syntax.atom (.synthetic r.start r.stop (canonical := true)) ""
     pushInfoLeaf (.ofCustomInfo { stx := place, value := Dynamic.mk ({ claim := e, lctx := ← getLCtx } : ClaimRead) })
@@ -289,7 +382,10 @@ syntax (name := valueTerm) "distill_valueTerm% " term : term
 
 /-- In "Let x = 1 + 1", there is no claim, and the question which numbers these are is the same. -/
 @[term_elab valueTerm] def elabValue : Term.TermElab := fun stx type? => do
-  Term.elabTerm (← withNumbers stx[0] type? false).1 type?
+  let (value, _) ← withNumbers stx[0] type? false
+  let e ← Term.elabTerm value type?
+  askInProof value type? e
+  return e
 
 /-- `v`, as a value that a sentence gives -/
 def valued (v : Term) : Term := ⟨mkNode ``valueTerm #[v]⟩

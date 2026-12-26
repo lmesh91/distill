@@ -24,7 +24,7 @@ def onlySaysType (claim : Syntax) : TacticM Bool := withMainContext do
   unless d.conditions.isEmpty do return false
   for subject in listItems p[0] do
     if subject.isOfKind dsThe then return false
-    discard <| Term.withoutErrToSorry <| Tactic.elabTermEnsuringType subject (← Term.withoutErrToSorry <| Tactic.elabTerm type none)
+    discard <| Term.withoutErrToSorry <| Tactic.elabTermEnsuringType (saysKind type ⟨subject⟩) (mkSort .zero)
   return true
 
 /-- A claim, with the facts and the reason that the sentence gives for it. -/
@@ -248,7 +248,7 @@ def elabDone : ClauseElab := fun c _ => do
       try evalTactic (← `(tactic| rfl)); recordLeanTactic "rfl"
       catch _ =>
         restoreState saved
-        throwErrorAt c "it is left to show that {← getMainTarget}, and nothing above says so"
+        withMainContext do throwErrorAt c "it is left to show that {← getMainTarget}, and nothing above says so"
 
 @[distill_clause Move.omit]
 def elabOmit : ClauseElab := fun c _ => do

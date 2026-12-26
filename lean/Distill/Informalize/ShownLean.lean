@@ -61,7 +61,8 @@ private def leftBy? (goals : List MVarId) (text : String) : MetaM (Option (List 
   -- Lean adds definitions of its own for a proof, and nothing of this stays.
   setEnv (← getEnv).unlockAsync
   try
-    let left ← Term.TermElabM.run' <| Term.withoutErrToSorry <| Tactic.run first do
+    -- This is Lean, and what is only said on paper means nothing in it.
+    let left ← withOptions (·.setBool `distill.onPaper false) <| Term.TermElabM.run' <| Term.withoutErrToSorry <| Tactic.run first do
       Tactic.setGoals goals
       Tactic.withoutRecover (Tactic.evalTactic stx[1])
       Tactic.pruneSolvedGoals

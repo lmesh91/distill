@@ -62,19 +62,25 @@ def unexpectedDifferencesIn (tree : InfoTree) : IO (Array (Syntax × Unexpected)
       | none => acc
     | _ => acc).toArray
   let mayRound (e : Expr) : Bool := (e.find? fun e => e.isAppOf ``HSub.hSub || e.isAppOf ``HDiv.hDiv).isSome
+  -- What was read on trial can have parts that were given up, and nobody knows what those are.
+  let isKnown (ctx : ContextInfo) (lctx : LocalContext) (e : Expr) : Bool :=
+    let known (e : Expr) := !(e.hasMVar && (e.find? fun | .mvar m => !ctx.mctx.decls.contains m | _ => false).isSome)
+    known e && lctx.decls.toArray.all fun d? => d?.all fun d => known (instantiateMVarsCore ctx.mctx d.type).1
   let terms := terms.map fun (ctx, ti, r) => (ctx, { ti with expr := (instantiateMVarsCore ctx.mctx ti.expr).1 }, r)
+  let terms := terms.filter fun (ctx, ti, _) => isKnown ctx ti.lctx ti.expr
   let round := terms.filter fun (_, ti, _) => mayRound ti.expr
   let claims := (tree.collectNodesBottomUp fun ctx info _ acc => match info with
     | .ofCustomInfo { stx, value } => match value.get? English.ClaimRead, stx.getRange? (canonicalOnly := true) with
       | some c, some r => if ranges.any (isIn r) then (ctx, c.lctx, (instantiateMVarsCore ctx.mctx c.claim).1, stx, r) :: acc else acc
       | _, _ => acc
-    | _ => acc).toArray
+    | _ => acc).toArray.filter fun (ctx, lctx, e, _) => isKnown ctx lctx e
   -- What is in no claim, such as a value that gets a name
   let others := round.filterMap fun (ctx, ti, r) => if claims.any fun (_, _, _, _, s) => isIn r s then none else some (ctx, ti.lctx, ti.expr, ti.stx, r)
   let mut found := #[]
   for (ctx, lctx, e, stx, r) in claims.filter (fun (_, _, e, _, _) => mayRound e) ++ others do
     -- Only with everything that the sentence says around it
     if (if claims.any (fun (_, _, _, _, s) => r == s) then claims else others).any fun (_, _, _, _, s) => isIn r s && r != s then continue
+    let (lctx, e) := withKnownUniverses ctx.mctx lctx e
     let here ← try ctx.runMetaM lctx (withCurrHeartbeats (unexpectedIn e)) catch _ => pure #[]
     for u in here do
       -- The smallest piece of text that says it
@@ -82,7 +88,8 @@ def unexpectedDifferencesIn (tree : InfoTree) : IO (Array (Syntax × Unexpected)
       let mut isWritten := false
       for (ctx, ti, s) in round do
         unless isIn s r && ti.expr.getAppNumArgs == 6 do continue
-        let text ← try ctx.runMetaM ti.lctx (return (← Meta.ppExpr ti.expr).pretty 1000) catch _ => pure ""
+        let (lctx, e) := withKnownUniverses ctx.mctx ti.lctx ti.expr
+        let text ← try ctx.runMetaM lctx (return (← Meta.ppExpr e).pretty 1000) catch _ => pure ""
         unless text == u.whole do continue
         if (ti.stx.find? (·.isOfKind ``Parser.Term.typeAscription)).isSome then isWritten := true
         if place?.all fun (_, t) => s.stop.byteIdx - s.start.byteIdx < t.stop.byteIdx - t.start.byteIdx then place? := some (ti.stx, s)

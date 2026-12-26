@@ -111,7 +111,10 @@ private def Existence.claim (e : Existence) : TacticM Expr := withMainContext do
   let conjunction ← e.facts.pop.foldrM (init := e.facts.back?.getD (← `(True))) fun fact rest =>
     `($fact ∧ $rest)
   let type ← e.type?.getDM `(_)
-  elabFact (← e.objects.foldrM (init := conjunction) fun x body => `(∃ $x:ident : $type, $body))
+  let said ← e.objects.foldrM (init := conjunction) fun x body => `(∃ $x:ident : $type, $body)
+  let claim ← elabFact said
+  askInProof said (some (mkSort .zero)) claim
+  return claim
 
 /-- What a sentence without a source can be about: the known facts, the last one first. -/
 private def knownFacts : TacticM (Array LocalDecl) := do
@@ -161,12 +164,37 @@ private def obtain : AskingElab := fun ref move prefixReason steps => do
       if ← withMainContext do return (← whnf (← getMainTarget)).isForall then return ← introduce #[.fact claim]
   let e ← Existence.of objects facts
   let (sources, reason, followUps) ← readReason sources said prefixReason
-  if let (true, #[], #[claim]) := (← withMainContext do return (← whnf (← getMainTarget)).isForall, objects, facts) then
-    -- "Suppose P, and let a ∈ A"
-    if !isDescription claim && sources.isEmpty && steps.isEmpty then
-      if let `($x:ident ∈ $_) := (mainReading claim)[0] then
-        if !(← withMainContext getLCtx).usesUserName x.getId then
-          return ← introduce #[.member (mainReading claim)[0]]
+  -- "Suppose P, and let a ∈ A", and "Let x ∈ A and y ∈ B"
+  if objects.isEmpty && sources.isEmpty && steps.isEmpty && !facts.any isDescription then
+    if ← withMainContext do return (← whnf (← getMainTarget)).isForall then
+      let claims := facts.flatMap fun fact => let said := mainReading fact; if said.isOfKind dpAnd then listItems said else #[said]
+      let lctx ← withMainContext getLCtx
+      -- "Let x ∈ A and x ∈ B" begins with an `x`, and then supposes something about it.
+      let mut known : Array Name := #[]
+      let mut begins : Option (Array (Intro Syntax)) := some #[]
+      for said in claims do
+        let isKnown (x : Ident) := lctx.usesUserName x.getId || known.contains x.getId
+        let names := if said.isOfKind dpObjects then namesInRelation said[0] |>.map (⟨·⟩) else
+          match said[0] with | `($x:ident ∈ $_) => #[x] | _ => #[]
+        -- "Let n ∈ ℤ and n > 0": the second part is about what the first one introduces.
+        if names.isEmpty && known.isEmpty || names.any (lctx.usesUserName ·.getId) then begins := none
+        let isFact := names.isEmpty || said.isOfKind dpObjects || names.any isKnown
+        begins := begins.map (·.push (if isFact then .fact said else .member said[0]))
+        known := known ++ names.map (·.getId)
+      let isThere ← withMainContext do
+        (← knownFacts).anyM fun d => return (← unpacking? d.type e.names e.facts).isSome
+      if let some items := begins then
+        -- "For all x, y ∈ A" has both objects first, and then what is said of them. If the goal begins with something else, this is no "Let" for it.
+        let before ← saveState
+        try return ← introduce items catch error =>
+          let members := items.filterMap fun | .member fact => some fact | _ => none
+          restoreState before
+          if members.size ≥ 2 then
+            let objects : Array (Intro Syntax) := members.map (.object ·[0] none)
+            let facts : Array (Intro Syntax) := items.map fun | .member fact => .fact (mkNode dpTerm #[fact, mkNullNode]) | item => item
+            try return ← introduce (objects ++ facts) catch _ => restoreState before
+          -- What is known says that there are such objects.
+          unless isThere do throw error
   -- "Choose an element x of A" also begins a proof about every element of `A`.
   let isUniversal ← withMainContext do return (← whnf (← getMainTarget)).isForall
   if isUniversal && facts.size == 1 && (!objects.isEmpty || isDescription facts[0]!) && sources.isEmpty && steps.isEmpty then

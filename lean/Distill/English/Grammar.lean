@@ -1,4 +1,5 @@
 import Distill.Core.Concepts
+import Distill.Core.Letters
 
 /-!
 # The grammar of propositions
@@ -389,32 +390,50 @@ def runWithin (c : ParserContext) (s : ParserState) (parse : ParserFn) (start st
   parse (c.setEndPos stop (Nat.le_trans h c.endPos_valid))
     { s with pos := start, stxStack := .empty, errorMsg := none, recoveredErrors := #[], cache := initCacheForInput c.inputString }
 
+/-- What a formula in a sentence cannot be, and what its signs stand for: "a | b", which `Syntax.lean` gives the precedence of `a ∣ b`, is that
+from here on, and `{n}` is a set and no structure. -/
+private partial def onPaper (stx : Syntax) : Syntax := match stx with
+  | .node info `Distill.English.dividesBar args =>
+    let (a, bar, b) := (args[0]!, args[1]!, args.back!)
+    let sign : Syntax := .atom (match bar.getRange? with
+      | some r => .synthetic r.start r.stop (canonical := true)
+      | none => .none) "∣"
+    .node info `«term_∣_» #[onPaper a, sign, onPaper b]
+  | .node info kind args =>
+    let args := args.map onPaper
+    if kind != choiceKind then .node info kind args else
+    match args.filter (!·.isOfKind ``Lean.Parser.Term.structInst) with
+    | #[] => .node info kind args
+    | #[only] => only
+    | others => .node info kind others
+  | _ => stx
+
+/-- `{2n | n}` is a set that nobody can read, and not the set with "2n divides n" in it. -/
+private partial def hasBarInBraces (stx : Syntax) : Bool := match stx with
+  | .node _ _ args =>
+    let isBar (s : Syntax) := s.isOfKind `Distill.English.dividesBar
+    (args[0]?.any (·.isToken "{") && args.any fun a => isBar a || (a.isOfKind nullKind && a.getArgs.any isBar)) || args.any hasBarInBraces
+  | _ => false
+
 /-- Read what Lean's parser `parse` reads, if it is not empty and ends at `stop`. -/
 private def parseLean (parse : ParserFn) (p stop : String.Pos.Raw) (mustReach : Bool) :
     ReadM (Option Reading) := do
   let { parser, state, .. } ← read
   let some fits := (if h : stop ≤ parser.endPos then some (PLift.up h) else none) | return none
-  let s := runWithin parser state (fun c s =>
-    let s := parse c s
-    if s.hasError then s else whitespace c s) p stop fits.down
-  if s.hasError || !s.recoveredErrors.isEmpty || s.stxStack.size != 1 || s.pos ≤ p then return none
-  if mustReach && s.pos < stop then return none
-  return some { stx := s.stxStack.back, stop := s.pos }
-
-/-- "a | b" with the sign that is on a keyboard. Lean uses it for other things, such as in `{x | x > 0}`, so only a whole
-formula can be followed by it. -/
-private def withDivides (r : Reading) (stop : String.Pos.Raw) : ReadM Reading := do
-  let input := (← read).parser.inputString
-  let next := r.stop.next input
-  if !(r.stop < stop) || r.stop.get input != '|' || next.get input == '|' then return r
-  let some right ← parseLean (categoryParser `term 51).fn (← skipSpace next) stop (mustReach := false) | return r
-  let sign : Syntax := .atom (.synthetic r.stop next (canonical := true)) "∣"
-  let divides (left : Syntax) := mkNode `«term_∣_» #[left, sign, right.stx]
-  -- "¬ a | b" denies all of it.
-  let stx := match r.stx with
-    | .node info `«term¬_» #[no, left] => .node info `«term¬_» #[no, divides left]
-    | left => divides left
-  return { right with stx }
+  -- What stands in braces is read as a sentence inside of one, and in a file of Lean it is Lean's.
+  let read (noBar : Bool) : Option Reading :=
+    let s := runWithin parser state (fun c s =>
+      let s := adaptUncacheableContextFn (fun c =>
+        { c with options := (c.options.setBool `distill.inSentence true).setBool `distill.noBar noBar }) parse c s
+      if s.hasError then s else whitespace c s) p stop fits.down
+    if s.hasError || !s.recoveredErrors.isEmpty || s.stxStack.size != 1 || s.pos ≤ p || (mustReach && s.pos < stop) then none
+    else if hasBarInBraces s.stxStack.back then none
+    else some { stx := onPaper s.stxStack.back, stop := s.pos }
+  -- A notation of the author with bars, such as `|a|`, comes before the bar that says "divides".
+  if !(p.extract parser.inputString stop).contains '|' then return read true
+  return match read true, read false with
+    | some own, some divides => some (if own.stop ≥ divides.stop then own else divides)
+    | own?, divides? => own? <|> divides?
 
 /-- In `ak^2`, the exponent belongs to `k`. Lean reads it as belonging to all of `ak`, and only when the names are known
 is it clear whether that is one name. -/
@@ -422,7 +441,7 @@ private partial def withPowers (stx : Syntax) : Syntax := match stx with
   | .node info kind args =>
     let args := args.map withPowers
     let isLong (x : Name) : Bool := match x with
-      | .str .anonymous s => s.length ≥ 2 && s.toList.all Char.isAlpha
+      | .str .anonymous s => (lettersOf s).any (·.size ≥ 2)
       | _ => false
     match kind, args with
     | `«term_^_», #[base, sign, exponent] =>
@@ -449,7 +468,6 @@ private def formulas (p : String.Pos.Raw) : ReadM (Array Reading) := do
       for (stop, isEnd) in ← formulaEnds p do
         if stop ≤ p then continue
         if let some r ← parseLean (categoryParser `term 0).fn p stop (mustReach := false) then
-          let r ← withDivides r stop
           if !isEnd && r.stop < stop then continue
           -- It is unusual for a formula to go past a word that can follow it.
           unless found.any (·.stop == r.stop) do
@@ -470,9 +488,7 @@ private def name? (p : String.Pos.Raw) : ReadM (Option Reading) := do
   return some r
 
 /-- `x`, `k₁` or `x'`: a name that cannot be a word with a mistake in it. -/
-private def looksLikeVariable (stx : Syntax) : Bool :=
-  let name := stx.getId.toString
-  !name.isEmpty && (name.toList.drop 1).all fun c => !c.isAlpha
+private def looksLikeVariable (stx : Syntax) : Bool := isOneLetter stx.getId.toString
 
 /-- "x", "x and y" or "x, y, and z", ending as late as possible, with the names before that. -/
 private partial def names (p : String.Pos.Raw) : ReadM (Array Reading) := do
@@ -1258,12 +1274,16 @@ private partial def relationChain (first : Reading) : ReadM (Option Reading) := 
   let stop := (← read).limit
   let rec go (parts : Array Syntax) (last : Reading) : ReadM (Option Reading) := do
     let done := if parts.size == 1 then none else some { last with stx := mkNode dpAnd parts }
-    let .node _ _ #[_, .atom .., right] := last.stx | return done
+    -- In "2 | n ∧ n > 0", the `∧` does not relate `n` to anything.
+    let relates (kind : SyntaxNodeKind) := ![`«term_∧_», `«term_∨_», `«term_↔_», `Lean.Parser.Term.arrow].contains kind
+    let .node _ kind #[_, .atom .., right] := last.stx | return done
+    unless relates kind do return done
     let some start := right.getPos? | return done
     if last.stop ≥ stop || !(← wordAt last.stop).isEmpty then return done
     let some (formulaEnd, _) := (← formulaEnds start).find? (·.2) | return done
     let some next ← parseLean (categoryParser `term 0).fn start formulaEnd (mustReach := false) | return done
-    let .node _ _ #[left, .atom .., _] := next.stx | return done
+    let .node _ kind #[left, .atom .., _] := next.stx | return done
+    unless relates kind do return done
     unless next.stop > last.stop && left.structEq right do return done
     go (parts ++ #[noWords, mkNode dpTerm #[next.stx, noWords]]) next
   go #[mkNode dpTerm #[first.stx, noWords]] first
@@ -1512,7 +1532,18 @@ where
       let parts := parts.push d.stx
       let here := { d with stx := mkNullNode parts }
       let comma? ← sign? d.stop ","
-      let some and_ ← words? (comma?.elim d.stop (·.stop)) ["and"] | return #[here]
+      let some and_ ← words? (comma?.elim d.stop (·.stop)) ["and"] | do
+        -- "for all x ∈ A, y ∈ B and z ∈ C, P": what comes after the comma introduces another object if there is a claim after that, too.
+        let some comma := comma? | return #[here]
+        -- In "since for all X ∈ F, y ∈ X, we have y ∈ B", the comma after the fact ends it.
+        if (← read).areFacts then return #[here]
+        let isMember (d : Syntax) := d[1].getNumArgs == 0 && d[5].getNumArgs == 0 && (d[3].find? (·.isToken "∈")).isSome
+        unless isMember d.stx do return #[here]
+        let known := parts.flatMap fun part => if part.isOfKind dnpDescribed then namesOf part else #[]
+        let more := (← objects comma.stop (parts.push comma.stx) isGiven).filter fun m =>
+          let next := m.stx[parts.size + 1]
+          isMember next && !(namesOf next).any known.contains
+        return (more.map fun m => { m with cost := m.cost + d.cost + 1 }).push here
       let article? ← if isGiven then oneOf? and_.stop [["a"], ["an"], ["some"]] else pure none
       let quantifier? := (← quantifier? and_.stop) <|> article?
       let separator := joined (comma?.toArray.map (·.stx) ++ #[and_.stx] ++ quantifier?.toArray.map (·.stx))
@@ -1686,6 +1717,40 @@ def propositionParser : Parser where
   fn := readWith "a proposition" dpProp proposition
   info := { firstTokens := .unknown }
 
+/-- What a set in braces says of its elements, up to the brace: "n is even and n > 0" in `{n ∈ ℤ | n is even and n > 0}` -/
+def inBracesParser : Parser where
+  fn := fun c s => if c.options.getBool `distill.inSentence then inSentence c s else s.mkError "a formula"
+  info := { firstTokens := .unknown }
+where inSentence := readWith "what the elements have in common" dpProp fun p => do
+  let input := (← read).parser.inputString
+  return (← proposition p).filter fun r => r.stop.get input == '}'
+
+/-- The letter that a set introduces. `nk` is a product, as in `{nk | k ∈ ℤ}`. -/
+def letterParser : Parser where
+  fn := fun c s =>
+    let start := s.stackSize
+    let s := identFn c s
+    -- `_y` is a letter that nothing is said about.
+    let isLetter (x : Syntax) := looksLikeVariable x || looksLikeVariable (mkIdent (.mkSimple (x.getId.toString.dropWhile (· == '_')).toString))
+    if s.hasError || s.stackSize == start || isLetter s.stxStack.back then s else s.mkUnexpectedErrorAt "a letter is expected here" s.pos
+  info := ident.info
+
+/-- Nothing, inside of a sentence. In a file of Lean, this fails: what comes after it is notation for sentences. -/
+def inSentenceParser : Parser where
+  fn := fun c s => if c.options.getBool `distill.inSentence then s else s.mkError "a formula"
+  info := epsilonInfo
+
+/-- Nothing, where a bar says "divides": in a sentence, but not in `{x ∈ A` before the bar of the set. -/
+def barDividesParser : Parser where
+  fn := fun c s =>
+    if c.options.getBool `distill.inSentence && !c.options.getBool `distill.noBar then s else s.mkError "a formula"
+  info := epsilonInfo
+
+/-- The first part of a set in braces. The bar after it is the one of the set. -/
+def beforeBarParser : Parser where
+  fn := adaptUncacheableContextFn (fun c => { c with options := c.options.setBool `distill.noBar true }) (categoryParser `term 0).fn
+  info := (categoryParser `term 0).info
+
 /-- Facts that something follows from, after "since". -/
 def factsParser : Parser where
   fn := readWith "a proposition" dpProp proposition (areFacts := true)
@@ -1804,12 +1869,12 @@ def calculationParser : Parser where
   info := { firstTokens := .unknown }
 
 open PrettyPrinter in
-@[combinator_parenthesizer propositionParser, combinator_parenthesizer factsParser, combinator_parenthesizer descriptionParser,
+@[combinator_parenthesizer propositionParser, combinator_parenthesizer factsParser, combinator_parenthesizer inBracesParser, combinator_parenthesizer inSentenceParser, combinator_parenthesizer letterParser, combinator_parenthesizer barDividesParser, combinator_parenthesizer beforeBarParser, combinator_parenthesizer descriptionParser,
   combinator_parenthesizer objectsParser, combinator_parenthesizer formulaParser, combinator_parenthesizer definedFormulaParser, combinator_parenthesizer predicateParser, combinator_parenthesizer variablesParser, combinator_parenthesizer nounParser,
   combinator_parenthesizer calculationParser]
 def propositionParser.parenthesizer : Parenthesizer := Parenthesizer.visitToken
 open PrettyPrinter in
-@[combinator_formatter propositionParser, combinator_formatter factsParser, combinator_formatter descriptionParser,
+@[combinator_formatter propositionParser, combinator_formatter factsParser, combinator_formatter inBracesParser, combinator_formatter inSentenceParser, combinator_formatter letterParser, combinator_formatter barDividesParser, combinator_formatter beforeBarParser, combinator_formatter descriptionParser,
   combinator_formatter objectsParser, combinator_formatter formulaParser, combinator_formatter definedFormulaParser, combinator_formatter predicateParser, combinator_formatter variablesParser, combinator_formatter nounParser,
   combinator_formatter calculationParser]
 def propositionParser.formatter : Formatter := Formatter.visitAtom Name.anonymous

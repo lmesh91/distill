@@ -32,7 +32,7 @@ private def meaning? (stx : Syntax) : TermElabM (Option Expr) := do
   try
     let e ← withoutErrToSorry <| withSynthesize <| elabTerm stx none
     let e ← instantiateMVars e
-    return if e.hasExprMVar || (← inferType e).hasSorry then none else some e
+    return if e.hasExprMVar || e.hasSorry || (← inferType e).hasSorry then none else some e
   catch _ => return none
   finally saved.restore
 

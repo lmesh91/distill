@@ -404,3 +404,614 @@ proof
 proof
   Let y ∈ {x}.
   Then y ∈ A since {x} ∈ A.
+
+=== ok set_named_in_theorem
+  Let A be a set of integers.
+  Let S = {x ∈ A | x > 0}.
+  Then S ⊆ A.
+proof
+  Let x ∈ S.
+  Then x ∈ A and x > 0 by the definition of S.
+  Hence x ∈ A.
+
+=== ok member_of_named_set
+  Let S = {n ∈ ℤ | n > 0}.
+  Then 1 ∈ S.
+proof
+  Since 1 > 0, 1 ∈ S.
+
+=== bad member_of_named_set_too_small
+  Let S = {n ∈ ℤ | n > 5}.
+  Then 1 ∈ S.
+proof
+  Then 1 ∈ S by the definition of S.
+
+=== open not_in_named_set
+  Let S = {n ∈ ℤ | n > 5}.
+  Then 1 ∉ S.
+proof
+  Suppose 1 ∈ S.
+  Then 1 > 5.
+  This is a contradiction.
+
+=== ok one_named_set_in_another
+  Let A be a set of integers, let S = {x ∈ A | x > 0}, and let T = {x ∈ A | x > 1}.
+  Then T ⊆ S.
+proof
+  Let x ∈ T.
+  By the definition of T, x ∈ A and x > 1.
+  Hence x ∈ S by the definition of S.
+
+=== bad named_sets_wrong_way
+  Let A be a set of integers, let S = {x ∈ A | x > 0}, and let T = {x ∈ A | x > 1}.
+  Then S ⊆ T.
+proof
+  Let x ∈ S.
+  By the definition of S, x ∈ A and x > 0.
+  Hence x ∈ T by the definition of T.
+
+=== bad definition_of_what_has_none
+  Let A be a set of integers.
+  Let S be a subset of A.
+  Then S ⊆ A.
+proof
+  Let x ∈ S.
+  Then x ∈ A by the definition of S.
+
+=== ok multiples_with_bars
+  Then {n ∈ ℤ | 4 | n} ⊆ {n ∈ ℤ | 2 | n}.
+proof
+  Let x ∈ {n ∈ ℤ | 4 | n}.
+  Then 4 | x.
+  Hence 2 | x.
+
+=== bad multiples_with_bars_wrong_way
+  Then {n ∈ ℤ | 2 | n} ⊆ {n ∈ ℤ | 4 | n}.
+proof
+  Let x ∈ {n ∈ ℤ | 2 | n}.
+  Then 2 | x.
+  Hence 4 | x.
+
+=== ok let_two_members
+  Let A and B be sets. Let x ∈ A and y ∈ B.
+  Then x ∈ A ∪ B.
+proof
+  Since x ∈ A, x ∈ A ∪ B.
+
+=== ok let_x_and_suppose_something_of_it
+  Let A and B be sets. Let x ∈ A and x ∈ B.
+  Then x ∈ A ∩ B.
+proof
+  Since x ∈ A and x ∈ B, x ∈ A ∩ B.
+
+=== ok let_n_and_bound
+  Let n ∈ ℤ and n > 3.
+  Then n > 2.
+proof
+  Since n > 3, n > 2.
+
+=== bad let_the_same_twice
+  Let A and B be sets. Let x ∈ A and let x ∈ B.
+  Then x ∈ A ∪ B.
+proof
+  Since x ∈ A, x ∈ A ∪ B.
+
+=== ok let_two_values
+  Let n be an integer. Let A = {n, 1} and B = {2, n}.
+  Then n ∈ A ∩ B.
+proof
+  We have n ∈ A and n ∈ B.
+  Hence n ∈ A ∩ B.
+
+=== ok let_two_members_in_proof
+  Let A and B be sets of integers with A ⊆ B.
+  Then for all x ∈ A and y ∈ B, x ∈ B and y ∈ B.
+proof
+  Let x ∈ A and y ∈ B.
+  Since x ∈ A, x ∈ B.
+
+=== bad quotient_is_no_integer
+  For all a, b ∈ ℤ with b ≠ 0, a/b ∈ ℤ.
+proof
+  Let a, b ∈ ℤ.
+  Suppose b ≠ 0.
+  Therefore, a/b ∈ ℤ.
+
+=== bad half_is_an_integer
+  Let x be an integer.
+  Then x/2 is an integer.
+proof
+  Then x/2 ∈ ℤ.
+
+=== bad difference_is_natural
+  Let n ∈ ℕ. Then n - 5 ∈ ℕ.
+proof
+  Then n - 5 ∈ ℕ.
+
+=== bad half_as_a_step
+  Let n be an integer. Then n = n.
+proof
+  We have (n + 1)/2 + 1 ∈ ℤ.
+  Hence n = n.
+
+=== ok sums_are_integers
+  Let a, b ∈ ℤ. Then a * b - 2 * a ∈ ℤ.
+proof
+  Then a * b - 2 * a ∈ ℤ.
+
+=== bad letter_of_the_set_inside
+  Let B be a set of integers. Let x be an integer.
+  Let S = {x ∈ B ∪ {x} | x > 5}.
+  Then 7 ∈ S.
+proof
+  Then 7 ∈ S by the definition of S.
+
+=== bad letter_of_the_set_inside_words
+  Let B be a set of integers. Let x be an integer.
+  Let S = {x ∈ B ∪ {x} | x is a multiple of 7}.
+  Then 7 ∈ S.
+proof
+  Then 7 ∈ S by the definition of S.
+
+=== bad definition_of_something_else
+  Let A be a set of integers, let S = {x ∈ A | x > 0}, and let n be an integer with n = 3.
+  Then S ⊆ A.
+proof
+  Let x ∈ S.
+  Then x ∈ A by the definition of n.
+
+=== ok definition_by_every_value
+  Let f be a function from ℤ to ℤ such that for all integers x, f(x) = x + 1.
+  Then f(2) = 3.
+proof
+  Then f(2) = 3 by the definition of f.
+
+=== ok definition_by_its_elements
+  Let S be a set of integers such that for all integers x, x ∈ S if and only if x > 0.
+  Then 2 ∈ S.
+proof
+  Then 2 ∈ S by the definition of S.
+
+=== ok one_name_in_another
+  Let n be an integer. Let A = {n, 1} and let B = {x ∈ A | x = n}.
+  Then n ∈ B.
+proof
+  Then n ∈ B by the definition of B.
+
+=== bad set_of_numbers_as_object
+  Suppose ℕ = ℤ.
+  Then ℕ = ℤ.
+proof
+  Then ℕ = ℤ.
+
+=== ok words_in_a_set
+  Let S = {n ∈ ℤ | n is a multiple of 6 and n > 0} and T = {n ∈ ℤ | n is a multiple of 3}.
+  Then S ⊆ T.
+proof
+  Let x ∈ S.
+  Then x is a multiple of 6 by the definition of S.
+  Hence x is a multiple of 3.
+  Hence x ∈ T.
+
+=== bad words_in_a_set_wrong_way
+  Let S = {n ∈ ℤ | n is a multiple of 6 or n > 0} and T = {n ∈ ℤ | n is a multiple of 3}.
+  Then S ⊆ T.
+proof
+  Let x ∈ S.
+  Hence x ∈ T.
+
+=== bad unknown_word_in_a_set
+  Let S = {n ∈ ℤ | n is a blorp multiple of 3}.
+  Then S ⊆ S.
+proof
+  Then S ⊆ S.
+
+=== ok let_member_and_fact_in_proof
+  Let A and B be sets.
+  Then for all x ∈ A, if x ∈ B, then x ∈ A ∩ B.
+proof
+  Let x ∈ A and x ∈ B.
+  Hence x ∈ A ∩ B.
+
+=== ok bar_and_more
+  Let n ∈ ℤ. Suppose 2 | n ∧ n > 0.
+  Then n > 0.
+proof
+  Then n > 0.
+
+=== bad bar_and_or
+  Let n ∈ ℤ. Suppose 2 | n ∧ n > 0 ∨ n = 1.
+  Then 2 | n.
+proof
+  Then 2 | n.
+
+=== bad half_is_an_integer_by_the_way
+  Let n ∈ ℤ. Then n = n.
+proof
+  Then (n+1)/2 is an integer.
+  Hence n = n.
+
+=== bad half_as_a_reason
+  Let n ∈ ℤ. Then n = n.
+proof
+  Since n/2 is an integer, n = n.
+
+=== bad difference_as_a_reason
+  Let n ∈ ℕ. Then n = n.
+proof
+  Then n - 5 is a natural number.
+  Hence n = n.
+
+=== bad predecessor_is_natural
+  Let n ∈ ℕ. Then n.pred ∈ ℕ.
+proof
+  Then n.pred ∈ ℕ.
+
+=== bad half_is_positive
+  Let n be an integer with n > 0.
+  Then n/2 is a positive integer.
+proof
+  This is clear.
+
+=== bad unknown_kind_in_a_step
+  Let n ∈ ℤ. Then n = n.
+proof
+  Then for all k, k ≥ 0.
+  Hence n = n.
+
+=== bad unknown_kind_in_a_set
+  Let n ∈ ℤ. Then n = n.
+proof
+  Let S = {k | k > 1}. Then 2 ∈ S.
+  Hence n = n.
+
+=== ok kind_that_follows
+  Let n ∈ ℤ. Then n = n.
+proof
+  Let S = {k | k > n}. Then for all k, if k > n, then k ∈ S.
+  Hence n = n.
+
+=== bad let_of_another_kind
+  Then for all natural numbers n and m, n + m = m + n.
+proof
+  Let n ∈ ℤ and m ∈ ℤ.
+  Then n + m = m + n.
+
+=== ok let_both_one_after_the_other
+  Let A be a set. Then for all x, y ∈ A, x ∈ A ∪ {y}.
+proof
+  Let x ∈ A and y ∈ A.
+  Since x ∈ A, x ∈ A ∪ {y}.
+
+=== ok let_and_bound_in_proof
+  Then for all n ∈ ℤ, if n > 0, then n ≥ 1.
+proof
+  Let n ∈ ℤ and n > 0.
+  Hence n ≥ 1.
+
+=== ok definition_among_other_facts
+  Let A, B, S be sets with S = A ∩ B and A ⊆ B. Then S ⊆ A.
+proof
+  Let x ∈ S.
+  Then x ∈ A by the definition of S.
+
+=== ok two_definitions
+  Let S = {n ∈ ℤ | n > 3} and T = {n ∈ ℤ | n > 1}. Then S ⊆ T.
+proof
+  Then S ⊆ T by the definition of S and T.
+
+=== ok bar_below_exists
+  Let n ∈ ℤ. Suppose ∃ k ∈ ℤ, n = k ∧ 2 | n.
+  Then 2 | n.
+proof
+  Then 2 | n.
+
+=== bad fact_with_other_words
+  Let n ∈ ℤ and an even n > 3.
+  Then n > 2.
+proof
+  Then n > 2.
+
+=== bad some_new_and_some_old
+  Let n ∈ ℤ and n, k > 3.
+  Then n > 2.
+proof
+  Then n > 2.
+
+=== ok multiples_as_values
+  Let E = {2k | k ∈ ℤ} and D = {4k | k ∈ ℤ}.
+  Then D ⊆ E.
+proof
+  Let x ∈ D.
+  Then there is an integer k with x = 4k by the definition of D.
+  Hence x = 2(2k).
+  Hence x ∈ E by the definition of E.
+
+=== bad multiples_as_values_wrong_way
+  Let E = {2k | k ∈ ℤ} and D = {4k | k ∈ ℤ}.
+  Then E ⊆ D.
+proof
+  Let x ∈ E.
+  Then x ∈ D.
+
+=== ok sums_of_elements
+  Let A and B be sets of integers. Suppose 1 ∈ A and 2 ∈ B. Let S = {a + b | a ∈ A, b ∈ B}.
+  Then 3 ∈ S.
+proof
+  Then 3 ∈ S by the definition of S.
+
+=== bad values_with_the_letter_of_the_set
+  Let B be a set of integers. Let x be an integer.
+  Let S = {x + 1 | x ∈ B ∪ {x}}.
+  Then 7 ∈ S.
+proof
+  Then 7 ∈ S by the definition of S.
+
+=== bad value_without_the_letter
+  Let A = {5 | k ∈ ℤ}.
+  Then 5 ∈ A.
+proof
+  Then 5 ∈ A.
+
+=== ok several_members_with_commas
+  Let A, B and C be sets of integers with A ⊆ B.
+  Then for all x ∈ A, y ∈ B and z ∈ C, x ∈ B.
+proof
+  Let x ∈ A. Let y ∈ B. Let z ∈ C.
+  Since x ∈ A, x ∈ B.
+
+=== bad several_members_and_too_much
+  Let A and B be sets of integers with A ⊆ B.
+  Then for all x ∈ A, x ∈ B, y ∈ B.
+proof
+  Let x ∈ A.
+  Since x ∈ A, x ∈ B.
+
+=== bad bar_after_implies
+  Let n ∈ ℤ. Suppose n > 5 → 2 | n ∧ n > 0.
+  Then n > 0.
+proof
+  Then n > 0.
+
+=== bad bar_after_or
+  Let n ∈ ℤ. Suppose n = 0 ∨ 2 | n ∧ n > 1.
+  Then n ≠ 0.
+proof
+  Then n ≠ 0.
+
+=== bad bar_after_iff
+  Let n ∈ ℤ. Suppose n = 1 ↔ 2 | n ∧ 3 | n.
+  Then 3 | n.
+proof
+  Then 3 | n.
+
+=== bad bar_in_a_set_after_or
+  Let S = {n ∈ ℤ | n = -1 ∨ 2 | n ∧ n > 0}. Let n ∈ S.
+  Then n > 0.
+proof
+  Then n > 0 by the definition of S.
+
+=== ok bar_after_exists
+  Let n ∈ ℤ. Suppose ∃ k ∈ ℤ, k | n ∧ k > 1 ∧ k < 3.
+  Then 2 | n.
+proof
+  Then there is an integer k with k | n and k > 1 and k < 3.
+  Hence k = 2.
+  Hence 2 | n.
+
+=== ok bar_or_more
+  Let n ∈ ℤ. Suppose 2 | n ∧ n > 0 ∨ n = 1.
+  Then n > 0.
+proof
+  Then n > 0.
+
+=== ok natural_number_is_an_integer
+  Let n ∈ ℕ and m ∈ ℤ. Then n ∈ ℤ and n * m ∈ ℤ.
+proof
+  Then n ∈ ℤ and n * m ∈ ℤ.
+
+=== ok half_of_something_even
+  Let n ∈ ℤ. Suppose 2 | n. Then n = n.
+proof
+  Then n/2 is an integer.
+  Hence n = n.
+
+=== ok one_less_than_something_positive
+  Let n ∈ ℕ with n > 0. Then n = n.
+proof
+  Then n - 1 is a natural number.
+  Hence n = n.
+
+=== ok let_what_is_known_to_exist
+  Let A, B be sets. Suppose there is an x ∈ A with x ∈ B.
+  Then for all x ∈ A, if x ∈ B, then x ∈ A ∪ B.
+proof
+  Let x ∈ A and x ∈ B.
+  Then x ∈ A ∪ B.
+
+=== bad number_of_no_kind_in_a_proof
+  Let n ∈ ℤ. Then n = n.
+proof
+  Let m = 3. Then for all k, m + k ≥ m.
+  Hence n = n.
+
+=== bad set_of_numbers_of_no_kind_in_a_proof
+  Let n ∈ ℤ. Then n = n.
+proof
+  Let S = {1, 2, 3}. Then for all x, if x ∉ S and x < 4, then x = 0.
+  Hence n = n.
+
+=== bad existence_of_no_kind
+  Let n ∈ ℤ. Then n = n.
+proof
+  Choose k such that k > 5:
+    Take k = 6. Then 6 > 5.
+  Hence n = n.
+
+=== ok definition_among_facts_the_other_way
+  Let A, B, S be sets with A ⊆ B and S = A. Then S ⊆ B.
+proof
+  Let x ∈ S.
+  Then x ∈ A by the definition of S.
+  Hence x ∈ B.
+
+=== bad product_is_no_letter_of_a_set
+  Let n, m ∈ ℤ. Then m ∈ {nk | k ∈ ℤ}.
+proof
+  Then m ∈ {nk | k ∈ ℤ}.
+
+=== ok products_as_values
+  Let n ∈ ℤ. Let S = {nk | k ∈ ℤ}. Then 2n ∈ S.
+proof
+  We have 2n = n * 2.
+  Hence 2n ∈ S by the definition of S.
+
+=== bad word_as_a_letter
+  Let n, m, k ∈ ℤ with k > 0. Then m ∈ {nk | k > 0}.
+proof
+  Then m ∈ {nk | k > 0}.
+
+=== bad set_that_says_nothing
+  Let m ∈ ℤ. Then m ∈ {x ∈ ℤ | 1 = 1}.
+proof
+  Then m ∈ {x ∈ ℤ | 1 = 1}.
+
+=== bad letter_of_a_set_twice
+  Let A and B be sets of integers. Suppose 1 ∈ A and 2 ∈ B and 2 ∉ A. Then 1 = 1.
+proof
+  Then 2 ∈ {x | x ∈ A, x ∈ B}.
+  Hence 1 = 1.
+
+=== bad value_twice
+  Let A and B be sets of integers with 1 ∈ A and 2 ∈ B. Then 1 = 1.
+proof
+  Let S = {2a | a ∈ A, a ∈ B}. Then 4 ∈ S.
+  Hence 1 = 1.
+
+=== ok member_of_every_set
+  Let F be a set of sets of integers. Let B ∈ F and y ∈ ℤ. Suppose y ∈ X for all X ∈ F. Then y ∈ B.
+proof
+  Since for all X ∈ F, y ∈ X, we have y ∈ B.
+
+=== ok member_of_every_set_so
+  Let F be a set of sets of integers. Let B ∈ F and y ∈ ℤ. Suppose y ∈ X for all X ∈ F. Then y ∈ B.
+proof
+  Since B ∈ F and for all X ∈ F, y ∈ X, we have y ∈ B.
+
+=== ok element_that_is_a_set
+  Let A be a set of sets of integers. Then for all X ∈ A, X ⊆ X.
+proof
+  Let X ∈ A.
+  Then X ⊆ X.
+
+=== ok set_without_one_element
+  Let A be a set of integers. Let n ∈ ℤ. Then {x ∈ A | x ∉ {n}} ⊆ A.
+proof
+  Let x ∈ {x ∈ A | x ∉ {n}}.
+  Then x ∈ A.
+
+=== bad nothing_says_of_what_the_empty_set_is
+  Let A be a set of integers. Then A ⊆ A.
+proof
+  Let B = ∅. Then B ⊆ A.
+  Hence A ⊆ A.
+
+=== ok number_among_natural_numbers
+  Let n ∈ ℕ. Then n = n.
+proof
+  Let k = 3. Then n + k = k + n.
+  Hence n = n.
+
+=== bad bar_in_a_set_of_one
+  Let n ∈ ℤ. Then 1 = 1.
+proof
+  Then {2n | n} = {2n | n}.
+  Hence 1 = 1.
+
+=== ok index_and_factor
+  Let a_n, k ∈ ℤ. Suppose k = 2.
+  Then a_nk = 2a_n.
+proof
+  Since k = 2, a_nk = 2a_n.
+
+=== ok indices_and_factors
+  Let a_1, a_2, x, y ∈ ℤ. Suppose x = 1 and y = 2.
+  Then a_1x + a_2y = a_1 + 2a_2.
+proof
+  Since x = 1 and y = 2, a_1x + a_2y = a_1 + 2a_2.
+
+=== ok index_power
+  Let a_n, k ∈ ℤ. Suppose a_n = 3 and k = 2.
+  Then a_nk^2 = 12.
+proof
+  Since a_n = 3 and k = 2, a_nk^2 = 12.
+
+=== ok multiples_of_a_letter_with_an_index
+  Let a_n ∈ ℤ. Let S = {a_nk | k ∈ ℤ}.
+  Then 2a_n ∈ S.
+proof
+  We have 2a_n = a_n * 2.
+  Hence 2a_n ∈ S by the definition of S.
+
+=== ok letter_of_a_set_with_an_index
+  Let A be a set of integers.
+  Then {a_n ∈ A | a_n > 0} ⊆ A.
+proof
+  Let a_n ∈ {a_n ∈ A | a_n > 0}.
+  Then a_n ∈ A.
+
+=== ok sums_of_letters_with_indices
+  Let A and B be sets of integers. Let S = {a_1 + b_1 | a_1 ∈ A, b_1 ∈ B}. Suppose 1 ∈ A and 2 ∈ B.
+  Then 3 ∈ S.
+proof
+  Then 3 ∈ S by the definition of S.
+
+=== bad product_with_an_index_is_no_letter
+  Let n, m, a_n, k ∈ ℤ with k > 0. Then m ∈ {a_nk | k > 0}.
+proof
+  Then m ∈ {a_nk | k > 0}.
+
+=== bad index_is_no_factor
+  Let n, a_n ∈ ℤ. Let S = {a_n | n ∈ ℤ}.
+  Then a_n ∈ S.
+proof
+  Then a_n ∈ S by the definition of S.
+
+=== ok name_of_its_own
+  Let a_n, k, a_nk ∈ ℤ. Suppose a_nk = 3.
+  Then a_nk = 3.
+proof
+  Then a_nk = 3.
+
+=== ok empty_set_of_integers
+  Let A be a set of integers. Then A ⊆ A.
+proof
+  Let B = (∅ : Set ℤ). Then B ⊆ A.
+  Hence A ⊆ A.
+
+=== bad number_among_others_in_the_goal
+  Let n ∈ ℕ. Then for all x ∈ ℤ, x + n = n + x.
+proof
+  Let k = 1. Then for all m, m + k ≥ 1.
+  Let x ∈ ℤ. Then x + n = n + x.
+
+=== bad existence_of_what_is_not_there
+  Let n, m ∈ ℤ. Then there is an integer k with n = k and k > m.
+proof
+  Then there is an integer k with n = k and k > m.
+
+=== ok element_of_an_element
+  Let F be a set of sets of integers. Then for all X ∈ F, X ⊆ X.
+proof
+  Let x ∈ X.
+  Then x ∈ X.
+
+=== bad letter_that_is_only_in_a_name
+  Let xy ∈ ℤ. Then 3 ∈ {x ∈ ℤ | xy = xy}.
+proof
+  Then 3 ∈ {x ∈ ℤ | xy = xy}.
+
+=== bad letter_that_is_bound_again
+  Let A be a set of integers. Then 3 ∈ {n ∈ ℤ | A = {n | n ∈ A}}.
+proof
+  Then 3 ∈ {n ∈ ℤ | A = {n | n ∈ A}}.

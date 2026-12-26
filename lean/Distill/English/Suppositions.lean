@@ -13,7 +13,7 @@ namespace Distill.English
 open Lean Meta Elab Tactic Distill.Core
 
 def introMemCore (xId : Ident) (setTerm : TSyntax `term) : TacticM Unit := do
-  introLeadingBindersAndArrows
+  introLeadingBindersAndArrows setTerm
   withMainContext do
     let g ← getMainGoal
     let target ← g.getType

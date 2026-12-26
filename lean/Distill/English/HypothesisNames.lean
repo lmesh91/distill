@@ -12,7 +12,9 @@ open Lean Meta Elab Tactic Distill.Core
 
 def mkFreshHypName (base : String := "h") (avoid : Array Name := #[]) : MetaM Name := do
   let lctx ← getLCtx
-  let isTaken (nm : Name) : Bool := lctx.usesUserName nm || avoid.contains nm
+  -- `have h1 : …` that comes later would hide what we call `h1`, and then nobody can mention it any more.
+  let named := (distill.namedInLean.get (← getOptions)).splitOn " "
+  let isTaken (nm : Name) : Bool := lctx.usesUserName nm || avoid.contains nm || named.contains nm.toString
   if base != "h" && !isTaken (Name.mkSimple base) then return Name.mkSimple base
   let isTakenAt (i : Nat) : Bool := isTaken (Name.mkSimple s!"{base}{i}")
   -- A long proof has `h1`, `h2`, ... up to its length, so search for where the numbers stop.

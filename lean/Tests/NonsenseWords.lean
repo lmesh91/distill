@@ -19,9 +19,10 @@ private def nonsense := "blorp"
 /-- The words of a line, with what is between them -/
 private def piecesOf (line : String) : List String :=
   line.toList.foldl (init := ([] : List String)) (fun found c =>
-    let isWord := c.isAlpha
+    -- `a_nk` has letters and an index, and is no word.
+    let isWord := c.isAlpha || c == '_'
     match found with
-    | last :: rest => if isWord && last.back.isAlpha then last.push c :: rest else String.singleton c :: found
+    | last :: rest => if isWord && (last.back.isAlpha || last.back == '_') then last.push c :: rest else String.singleton c :: found
     | [] => [String.singleton c]) |>.reverse
 
 /-- `lines` with nonsense in the place of one word each time, or before it, and which word it was. Every place counts by itself, but a word is only
@@ -29,7 +30,7 @@ taken once in each line. -/
 private def variants (lines : List String) : List (String × List String) :=
   lines.zipIdx.flatMap fun (line, i) =>
     let pieces := piecesOf line
-    let places := pieces.zipIdx.filter fun (w, j) => w.back.isAlpha && w.length > 1 && !(pieces.take j).contains w
+    let places := pieces.zipIdx.filter fun (w, j) => w.back.isAlpha && w.length > 1 && !w.contains '_' && !(pieces.take j).contains w
     places.flatMap fun (w, j) => [(s!"'{w}' in \"{line.trimAscii}\"", lines.set i (String.join (pieces.set j nonsense))),
       (s!"a word before '{w}' in \"{line.trimAscii}\"", lines.set i (String.join (pieces.set j s!"{nonsense} {w}")))]
 

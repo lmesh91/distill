@@ -154,7 +154,7 @@ Lean's library is most of the size: the `.deb` has 590 MB, and 2.7 GB when it is
 
 ### Opening a package without a certificate
 
-There is no Apple Developer ID and no certificate for Windows, so both systems warn whoever opens the app. **Nobody has tried this on a Mac or on Windows yet.** These are the steps to give to a tester.
+There is no Apple Developer ID and no certificate for Windows, so both systems warn whoever opens the app. The tests of the packed app pass on Linux, macOS and Windows, on the machines of GitHub. **No person has installed it on a Mac or on Windows yet**, and the tests do not see what the systems ask at the first start. These are the steps to give to a tester.
 
 **macOS** (Apple says the same in [Open apps safely on your Mac](https://support.apple.com/102445)):
 

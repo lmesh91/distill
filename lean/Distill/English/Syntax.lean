@@ -167,6 +167,23 @@ says which. -/
 scoped syntax:max (name := juxtaposed) "(" term ")" noWs "(" term,+ ")" : term
 /-- `2k` and `2(k + 1)` are products, and `2k^2` is `2 * k^2`. -/
 scoped syntax:70 (name := numeralTimes) num noWs notFollowedBy(num) term:71 : term
+/-- The letter with `_` in `a_{n + 1}`, in a sentence. In Lean, that is a name, and the brace after it is a set. -/
+def beforeIndexParser : Lean.Parser.Parser where
+  fn := fun c s =>
+    let start := s.stackSize
+    let s := identFn c s
+    if s.hasError || s.stackSize == start then s else
+      if c.options.getBool `distill.inSentence && s.pos.get c.inputString == '{' && ((s.pos.prev c.inputString).get c.inputString == '_') then s else s.mkUnexpectedErrorAt "a letter with an index is expected here" s.pos
+  info := ident.info
+@[combinator_formatter beforeIndexParser] def beforeIndexParser.formatter := ident.formatter
+@[combinator_parenthesizer beforeIndexParser] def beforeIndexParser.parenthesizer := ident.parenthesizer
+scoped syntax:max (name := valueAt) beforeIndexParser "{" term "}" : term
+
+/-- `n^2k` and `a_n^2b_n`, to ask what is meant. -/
+scoped syntax:70 (name := powerTimes) term:76 "^" num noWs notFollowedBy(num) term:71 : term
+/-- "a | b" with the sign that is on a keyboard, with the precedence of `a ∣ b`. The reader of sentences makes that from it, and in Lean the bar
+is for other things. -/
+scoped syntax:50 (name := dividesBar) term:51 atomic(barDividesParser " | " notFollowedBy("|") term:51) : term
 macro_rules
   | `(numeralTimes| $n:num$x:term) => `($n * $x)
 /-- `(ak)j` is a product, and `(k + 1)j^2` is `(k + 1) * j^2`. -/
@@ -1028,9 +1045,11 @@ scoped syntax (name := lpObjects) (priority := low) objectsParser : distill_let_
 declare_syntax_cat distill_let_more (behavior := both)
 scoped syntax (name := lmLet) &"let " distill_let_part : distill_let_more
 scoped syntax (name := lmSuppose) (&"suppose " <|> &"assume ") (&"that ")? distill_assumptions : distill_let_more
+/-- "Let n ∈ ℕ and z ∈ ℤ.": the second "let" can be left out. After "Suppose", "and z ∈ ℤ" is a fact, and not here. -/
+syntax lmObjects := distill_let_part
 /-- "Let A = {1, 2, 3}.", "Let X be a set and let U, V ⊆ X.", "Let n be an integer, and suppose that n is odd." -/
 scoped syntax (name := dsLetSeveral) (priority := low)
-  "Let " distill_let_part (((", " (&"and ")?) <|> &"and ") distill_let_more)* distillPeriod : distill_stmt_line
+  "Let " distill_let_part (((", " (&"and ")?) <|> &"and ") (distill_let_more <|> lmObjects))* distillPeriod : distill_stmt_line
 /-- "Suppose that n is odd, and let m = 2 * n." -/
 scoped syntax (name := dsSupposeSeveral) (priority := low)
   ("Suppose " <|> "Assume ") (&"that ")? distill_assumptions (((", " (&"and ")?) <|> &"and ") distill_let_more)+ distillPeriod : distill_stmt_line

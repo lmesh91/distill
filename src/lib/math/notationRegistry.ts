@@ -226,12 +226,16 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 		}
 	);
 
-	return out
-		.replace(/\s+/g, ' ')
-		.replace(/(\\mathrm\{[^{}]+\}) (?=\\mathrm\{|[A-Za-z])/g, '$1\\,')
-		.replaceAll('\\{ ', '\\{')
-		.replaceAll(' \\}', '\\}')
-		.trim();
+	return (
+		out
+			.replace(/\s+/g, ' ')
+			// The bar in a set, and the one that says "divides"
+			.replace(/ \| /g, ' \\mid ')
+			.replace(/(\\mathrm\{[^{}]+\}) (?=\\mathrm\{|[A-Za-z])/g, '$1\\,')
+			.replaceAll('\\{ ', '\\{')
+			.replaceAll(' \\}', '\\}')
+			.trim()
+	);
 }
 
 /**
@@ -258,6 +262,22 @@ export function latexToUnicode(src: string, entries: NotationEntry[] = activeNot
 		.replace(/\\\}/g, '}')
 		.replace(/\s+/g, ' ')
 		.trim();
+}
+
+/**
+ * What stands between the parts of a formula that Lean has read, as in `{n ∈ ℤ | n is even and n > 0}`. Words of two letters or more
+ * are English there, and so is "a" before one. Any other letter can be a variable that Lean has not read yet, and names with a dot or a
+ * digit are not words.
+ */
+function betweenParts(text: string): string {
+	const word = String.raw`(?<![\w.'\\])(?:a(?=\s+[A-Za-z]{2})|[A-Za-z]{2,}(?![\w.'(]))`;
+	return text
+		.split(new RegExp(String.raw`(\s*${word}(?:\s+${word})*\s*)`))
+		.map((piece, i) =>
+			i % 2 === 1 ? `\\text{${piece.replace(/\s+/g, ' ')}}` : unicodeToLatex(piece)
+		)
+		.filter(Boolean)
+		.join(' ');
 }
 
 /** English words that join formulas, and so are never part of one. */
@@ -530,10 +550,10 @@ export function getMathSpansForLine(
 		const out: string[] = [];
 		let at = f.from;
 		for (const sp of parts) {
-			out.push(unicodeToLatex(lineText.slice(at, sp.startCol)), sp.latex);
+			out.push(betweenParts(lineText.slice(at, sp.startCol)), sp.latex);
 			at = sp.endCol;
 		}
-		out.push(unicodeToLatex(lineText.slice(at, f.to)));
+		out.push(betweenParts(lineText.slice(at, f.to)));
 		return out.filter(Boolean).join(' ');
 	};
 

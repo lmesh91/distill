@@ -171,6 +171,11 @@ private partial def simplerLines (known : Array Name) (line : Syntax) : CommandE
     for more in line[line.getNumArgs - 2].getArgs do
       let said := more[1]
       lines := lines ++ (← if said.isOfKind ``lmLet then letPart said[1] else
+        if said.isOfKind ``lmObjects then
+          match factAbout? (known ++ (lines.flatMap objectsOfLine).map (·.getId)) said[0] with
+          | some fact => pure #[(mkNode ``dsSuppose #[mkAtom "Suppose ", mkNullNode, ← fact, mkAtom "."]).raw]
+          | none => letPart said[0]
+        else
         pure #[(mkNode ``dsSuppose #[mkAtom "Suppose ", said[1], said[2], mkAtom "."]).raw])
     return ← lines.flatMapM (simplerLines known)
   if line.isOfKind ``dsThenBelow then return #[(mkNode ``dsThen #[line[0], line[2], line[3]]).raw]
@@ -196,6 +201,17 @@ private partial def simplerLines (known : Array Name) (line : Syntax) : CommandE
   return #[(mkNode ``dsLet #[mkAtom "Let ", object, mkAtom "."]).raw,
     (mkNode ``dsSuppose #[mkAtom "Suppose ", mkNullNode, values, mkAtom "."]).raw]
 where
+  /-- "Let n ∈ ℤ and n > 0" introduces one object, and the second part is a fact about it. -/
+  factAbout? (known : Array Name) (part : Syntax) : Option (CommandElabM Term) := do
+    if part.isOfKind ``lpValue then
+      guard (known.contains part[0].getId)
+      return `($(⟨part[0]⟩):ident = $(⟨part[2]⟩))
+    guard (part.isOfKind ``lpObjects)
+    let d ← part.find? (·.isOfKind dnpDescribed)
+    guard (d[0].getNumArgs + d[1].getNumArgs + d[2].getNumArgs + d[4].getNumArgs == 0 && d[3].getNumArgs == 1)
+    let names := namesInRelation d
+    guard (!names.isEmpty && names.all (known.contains ·.getId))
+    return pure ⟨d[3][0]⟩
   letPart (part : Syntax) : CommandElabM (Array Syntax) := do
     if part.isOfKind ``lpBe then
       discard <| simplerLines known part
@@ -256,8 +272,18 @@ types cannot say anything else, so whatever an author writes that does not fit i
 private structure SettingLine where
   line : Syntax
 
+private partial def describedIn (stx : Syntax) : Array Syntax :=
+  (if stx.isOfKind dnpDescribed then #[stx] else #[]) ++ stx.getArgs.flatMap describedIn
+
 /-- Sort lines into what is given and what is concluded. -/
 private def formOfLines (lines : Array Syntax) : CommandElabM (Array SettingLine × Option Syntax) := do
+  -- `ℝ` is in no file without a library. Without this, the author hears that nobody knows what `x` is in "x ∈ ℝ".
+  let introduced := lines.flatMap fun line => (if line.isOfKind ``dsLetBe then extractVarList line[1] else #[]) ++
+    (describedIn line).flatMap fun d => (namesOf d).map mkIdent
+  let ofFile ← runTermElabM fun _ => return (← getLCtx).decls.toArray.filterMap (·.map (·.userName))
+  for line in lines do for x in line.topDown do if x.isIdent && [`ℝ, `ℂ].contains x.getId then
+    if !introduced.any (·.getId == x.getId) && !ofFile.contains x.getId && (← resolveGlobalName x.getId).isEmpty then
+      throwErrorAt x (noSuchNumbers x.getId)
   let mut setting : Array SettingLine := #[]
   let mut conclusion? : Option Syntax := none
   -- With the line that the author wrote.
@@ -292,9 +318,8 @@ private def formOfLines (lines : Array Syntax) : CommandElabM (Array SettingLine
     else setting := setting.push { line := inWords }
   return (setting, conclusion?)
 
-/-- Whether `x` can be the name of an object that is just there, such as `x`, `x₁` or `A'`. Everything longer may be a word. -/
-def isLetter (x : Name) : Bool :=
-  (x.toString.toList.drop 1).all fun c => c.isDigit || isSubScriptAlnum c || c == '\'' || c == '_'
+/-- Whether `x` can be the name of an object that is just there, such as `x`, `x₁` or `a_n`. Everything longer may be a word. -/
+def isLetter (x : Name) : Bool := isOneLetter x.toString
 
 /-- Whether another line names something that this one does. "Suppose that ¬Q implies ¬P. Then P implies Q" is
 about the same `P` and `Q`, and by itself "if n is even, then n + 1 is odd" is about every `n`. -/
@@ -390,9 +415,8 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
         let before := earlier
         let kind? ← if let #[fact] := extractFactList line[2] then
             let fact := mainReading fact
-            if fact.isOfKind ``«term_∈_» then
+            if !fact.isOfKind ``«term_∈_» && (saysWhatKind? fact).isNone then pure none else
               runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders before fun _ => saysWhatKindHere? fact
-            else pure (saysWhatKind? fact)
           else pure none
         match kind? with
         | some (names, phrase) =>
@@ -602,6 +626,20 @@ private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
       -- The theorem goes on without this sentence making sense, so that its proof stays where it is.
       logErrorAt place message
       return claim
+    -- The first line without a meaning is the one with the mistake. What comes after it would be said to be wrong because of it.
+    if n < binders.size then
+      modify ({ · with messages := {} })
+      try
+        runTermElabM fun _ => Term.withoutErrToSorry <| Term.withAutoBoundImplicit <| Term.elabBinders (binders.extract 0 (n + 1)) fun _ =>
+          Term.synthesizeSyntheticMVars
+      catch e => logException e
+      let mistakes := (← get).messages.toList.filter (·.severity == .error)
+      modify ({ · with messages := now })
+      if let some mistake := mistakes[0]? then
+        -- What Lean calls `?m` is no help.
+        if ((← mistake.data.toString).splitOn "?m").length > 1 then break
+        modify ({ · with messages := messages.add mistake })
+        return claim
   -- If only the claim makes no sense, the proof below it is still the proof of this theorem.
   let isOnlyTheClaim ← try discard <| typeOfBinders binders (← `(True)); pure true catch _ => pure false
   modify ({ · with messages := now })
@@ -665,9 +703,46 @@ def mkRpcSpan? (fm : FileMap) (startStx endStx : Syntax) : Option RpcSpan := do
     endChar := ep.column
   }
 
+/-- The names that are introduced, and those that were mentioned -/
+private partial def namesInSteps (stx : Syntax) (found : Array Name × Array Name) : Array Name × Array Name := Id.run do
+  let (names, mentioned) := found
+  if stx.isIdent then return (names, mentioned.push stx.getId.eraseMacroScopes.getRoot)
+  let kind := stx.getKind
+  let isStep := (`Lean.Parser.Tactic).isPrefixOf kind && ![``Lean.Parser.Tactic.tacticSeq, ``Lean.Parser.Tactic.tacticSeq1Indented, ``Lean.Parser.Tactic.tacticSeqBracketed].contains kind
+  if !isStep then
+    let parts := if kind == choiceKind then stx.getArgs.extract 0 1 else stx.getArgs
+    return parts.foldl (init := found) fun found part => namesInSteps part found
+  let mut new := #[]
+  let mut all := #[]
+  for part in stx.topDown (firstChoiceOnly := true) do
+    if part.isIdent then all := all.push part.getId.eraseMacroScopes.getRoot
+    if [``Lean.Parser.Term.letId, ``Lean.Parser.Tactic.intro, ``Lean.Parser.Tactic.rcasesPat.one].contains part.getKind then
+      for x in part.topDown do if x.isIdent then new := new.push x.getId.eraseMacroScopes
+  let isOurs (x : Name) := mentioned.contains x || (all.filter (· == x)).size > (new.filter (· == x)).size
+  return (names ++ new.filter (!isOurs ·), mentioned ++ all)
+
+/-- What steps in Lean introduce: `have h1`, `intro h1`, `obtain ⟨h1, h2⟩`. If something mentions the name before, or in the same step as in
+`have h1 := h1.1`, it is one that we have given, and stays ours. -/
+private def namesInLean (stx : Syntax) : Array Name := (namesInSteps stx (#[], #[])).1
+
 /-- Read a statement as on paper: `ak` is a product if `a` and `k` are numbers. -/
-def onPaper (act : CommandElabM α) : CommandElabM α :=
-  withScope (fun sc => { sc with opts := distill.onPaper.set sc.opts true }) act
+def onPaper (act : CommandElabM α) : CommandElabM α := do
+  let given := " ".intercalate ((namesGiven (← getRef)).toList.map toString)
+  let named := " ".intercalate ((namesInLean (← getRef)).toList.map toString)
+  withScope (fun sc => { sc with opts := distill.namedInLean.set (distill.given.set (distill.onPaper.set sc.opts true) given) named }) act
+where
+  /-- The names after "Let", and not those in "for all n" -/
+  namesGiven (stx : Syntax) : Array Name := Id.run do
+    let mut names := #[]
+    for line in stx.topDown (firstChoiceOnly := true) do
+      if line.isOfKind ``dsLet then names := names ++ namesOf (mainPhrase line[1])
+      else if line.isOfKind ``lpObjects then names := names ++ namesOf (mainPhrase line[0])
+      else if line.isOfKind ``lpBe then names := names ++ (extractVarList line[0]).map (·.getId)
+      else if line.isOfKind ``dsLetBe then
+        names := names ++ (extractVarList line[1] ++ line[5].getArgs.flatMap fun next => next.getArgs.flatMap extractVarList).map (·.getId)
+      else if line.isOfKind ``dsLetWithKind || line.isOfKind ``dsLetEach then
+        names := names ++ (line.getArgs.filter fun part => (mainPhrase part).isOfKind dnpDescribed).flatMap (namesOf <| mainPhrase ·)
+    return names
 
 /-! ## What an English declaration has of Lean -/
 
@@ -934,26 +1009,10 @@ private def elabEnglishProofDecl (declTag : Name) (cmd body : Syntax) : CommandE
 /-- The tag of the warning that a statement does not say which numbers it is about. -/
 def unsaidNumbersTag : Name := `distill.unsaidNumbers
 
-/-- Objects of a statement that are natural numbers only because Lean had to take something. -/
-private structure Unsaid where
-  /-- They are used without being introduced. -/
-  free : Array Name := #[]
-  /-- "for every n, …" and "there is an n …" -/
-  bound : Array (Name × Bool) := #[]
-  /-- Sets and functions of such numbers. -/
-  about : Array Name := #[]
-  deriving Inhabited
-
-private def Unsaid.isEmpty (u : Unsaid) : Bool := u.free.isEmpty && u.bound.isEmpty && u.about.isEmpty
-
 /-- What a theorem is about, and the types of that. -/
 private def objectsOf : Expr → List (Name × Expr)
   | .forallE x t b _ => (x, t) :: objectsOf b
   | _ => []
-
-/-- Whether something in `type` is a number of a kind that Lean could have chosen, or is about them. -/
-private def hasGuessable (type : Expr) : Bool :=
-  (type.find? fun | .forallE _ t _ _ | .lam _ t _ _ => mentionsGuessed t | _ => false).isSome
 
 /-- The names that have no type. A sentence can have several readings, and a name that has a type in one of them has
 been given one. -/
@@ -994,32 +1053,21 @@ private partial def unsaidNumbers (binders : Array (TSyntax `Lean.Parser.Term.br
       for d in ← getLCtx do
         if d.isImplementationDetail then continue
         let type ← instantiateMVars d.type
-        if ← isProof d.toExpr then found := inside found type
+        if ← isProof d.toExpr then found := found.inside type
         else if type.isConstOf ``SomeNumber then found := { found with free := found.free.push d.userName }
-        else if hasSome type then found := { found with about := found.about.push d.userName }
-      return inside found (← instantiateMVars claim)
+        else if hasSomeNumber type then found := { found with about := found.about.push d.userName }
+      return found.inside (← instantiateMVars claim)
   finally
     Core.setMessageLog messages
-where
-  hasSome (e : Expr) : Bool := (e.find? (·.isConstOf ``SomeNumber)).isSome
-  /-- The objects that a proposition introduces. -/
-  inside (found : Unsaid) (e : Expr) (isExists := false) : Unsaid := match e with
-    | .forallE x t b _ | .lam x t b _ =>
-      let isNew := !x.hasMacroScopes && !found.bound.any (·.1 == x)
-      let found := if isNew && t.isConstOf ``SomeNumber then { found with bound := found.bound.push (x, isExists) }
-        else if isNew && !t.isSort && hasSome t && !(t.find? (·.isAppOf ``OfNat.ofNat)).isSome then
-          { found with about := found.about.push x } else found
-      inside (inside found t) b
-    | .app f a => inside (inside found f) a (f.isAppOf ``Exists)
-    | .mdata _ e | .proj _ _ e => inside found e
-    | _ => found
+/-- In the claim, this is what a definition defines. -/
+def definedName : Name := `«what is defined»
 
 /-- "If a + b > 10, then a > 5 or b > 5" does not say which numbers it is about. Lean takes natural numbers, and
 the author has to know that, because it can be another theorem than the one that was meant. -/
 def askForNumbers (statement : Syntax) (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder))
     (claim : Term) (type : Expr) : TermElabM Unit := do
   let some first := statement.getArgs[0]? | return
-  -- A name that nobody has introduced can stand for anything, and so can `ℤ` in a file that does not know it.
+  -- A name that nobody has introduced can stand for anything. `elabUsualNumbers` gives `ℤ` its meaning, and this is for the case that something gets by it.
   let isSymbol (x : Name) := ["ℕ", "ℤ", "ℚ", "ℝ", "ℂ"].contains x.toString
   if let some x := objectsOf type |>.find? fun (x, _) => isSymbol x then
     logWarningAt first m!"'{x.1}' has no meaning in this file, so this is about anything of that name. Say which \
@@ -1041,6 +1089,10 @@ def askForNumbers (statement : Syntax) (binders : Array (TSyntax `Lean.Parser.Te
   let taken := (guessedNumbers.find? fun (n, _) => (type.find? fun e =>
     e.isBinding && asked.contains e.bindingName!.eraseMacroScopes && (e.bindingDomain!.find? (·.isConstOf n)).isSome).isSome).elim
       "natural numbers" (·.2)
+  let unsaid : Unsaid := { unsaid with bound := unsaid.bound.filter (·.1 != definedName), about := unsaid.about.filter (· != definedName) }
+  if unsaid.isEmpty then
+    logWarningAt first <| .tagged unsaidNumbersTag m!"Nothing says what kind of numbers these are, so Lean takes {taken}. Say it for one of them, as in '(2 : ℕ)' or '(2 : ℤ)'"
+    return
   let names := unsaid.free ++ unsaid.bound.map (·.1)
   if names.isEmpty then
     logWarningAt first <| .tagged unsaidNumbersTag m!"Nothing says what kind of numbers {list unsaid.about} \
@@ -1087,10 +1139,23 @@ private def checkNames (statement : Syntax) (type : Expr) : CommandElabM Unit :=
 
 /-- The same for the symbols -/
 def checkSymbols (statement : Syntax) (type : Expr) : CommandElabM Unit := do
-  if isAboutTypes type && (tokensOf statement).any (["set", "sets"].contains ·) then
-    logErrorAt ((statement.getArgs.reverse.find? (·.getPos?.isSome)).getD statement) "for sets that functions go from or to, it cannot be said yet whether they are the same set"
+  if isAboutTypes type && (tokensOf statement).any (["set", "sets", "ℕ", "ℤ", "ℚ"].contains ·) then
+    logErrorAt ((statement.getArgs.reverse.find? (·.getPos?.isSome)).getD statement) (if (tokensOf statement).any ["set", "sets"].contains
+      then m!"for sets that functions go from or to, it cannot be said yet whether they are the same set"
+      else "these are all numbers of a kind, and it cannot be said yet whether they are the same as something else")
   if let some message ← liftTermElabM (twoMeanings? type) then
     logErrorAt (statement.getArgs.back?.getD statement) message
+
+/-- "There is a set B such that for all sets C, C ⊆ B" is true here, since all of these are sets of elements of one type. In set theory there is no such
+`B`, so a reader should know. If the author says what they are sets of, it is no question. -/
+def noteOneKindOfSets (statement : Syntax) (type : Expr) : CommandElabM Unit := do
+  let isOpen (t : Expr) : Bool := t.isAppOfArity `Distill.Set 1 && t.appArg!.isBVar
+  let isSaid := (type.find? fun
+    | .app (.app (.const ``Exists _) t) says => isOpen t && (says.find? fun | .forallE _ t _ _ => isOpen t | _ => false).isSome
+    | _ => false).isSome
+  if isSaid then
+    logInfoAt (statement.getArgs.back?.getD statement) "In one theorem, all sets of anything are sets of the same kind of elements. So this is not about all sets \
+      that there are."
 
 /-- The messages so far, each once. A sentence is read several times, and says what is wrong with it each time. -/
 def saidOnce : CommandElabM MessageLog := do
@@ -1157,6 +1222,7 @@ private def elabDistillTheoremLike
   if let some info := (← getEnv).find? fullName then
     checkNames stx[3] info.type
     checkSymbols stx[3] info.type
+    noteOneKindOfSets stx[3] info.type
     runTermElabM fun _ => askForNumbers stx[3] binders concl info.type
   if (← getEnv).contains fullName then liftCoreM (registerName fullName title (some kind))
 

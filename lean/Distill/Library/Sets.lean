@@ -9,7 +9,7 @@ Membership is defined by a predicate that takes an element of type `α` and
 returns a proposition indicating whether the element belongs to the set, i.e.
 a proposition that `x ∈ A`.
 -/
-@[distill_name set, distill_name set builder notation]
+@[distill_name set]
 structure Set (α : Type u) where
   mem : α → Prop
 
@@ -24,12 +24,27 @@ distill latex Set "\\mathcal{P}(#1)"
 
 -- Set builder notation, {x | p x}
 -- Only where `Distill` is open: other libraries have a notation of their own that looks the same.
-scoped syntax "{" ident " | " term "}" : term
-scoped syntax "{" ident " : " term " | " term "}" : term
+scoped syntax (name := setBuilder) "{" ident " | " term "}" : term
+scoped syntax (name := setBuilderOf) "{" ident " : " term " | " term "}" : term
 
 macro_rules
   | `({ $x:ident | $p }) => `(Set.mk fun $x:ident => $p)
   | `({ $x:ident : $t | $p }) => `(Set.mk fun ($x:ident : $t) => $p)
+
+/-- `{x ∈ A | p}` is `{x | x ∈ A ∧ p}`, and `{n ∈ ℤ | p}` is about all integers. -/
+scoped syntax (name := setFrom) "{" ident " ∈ " term " | " term "}" : term
+
+open Lean Elab Term in
+@[term_elab setFrom] def elabSetFrom : TermElab := fun stx type? => do
+  let `({ $x:ident ∈ $A | $p }) := stx | throwUnsupportedSyntax
+  -- The `x` in `{x ∈ A | p}` is one that `A` does not know: if `A` mentions an `x`, that is another one.
+  let A ← elabTerm A none
+  let set ← exprToSyntax A
+  if (← Meta.whnf (← Meta.inferType A)).isSort then elabTerm (← `(Set.mk fun ($x:ident : $set) => $p)) type?
+  else elabTerm (← `(Set.mk fun $x:ident => $x ∈ $set ∧ $p)) type?
+
+-- `y ∈ {x | p x}` says `p y`.
+attribute [distill_name set builder notation, distill_unfold Membership.mem] Set.mk
 
 -- Show `Set.mk fun x => p x` as `{x | p x}` in goals
 @[app_unexpander Set.mk]

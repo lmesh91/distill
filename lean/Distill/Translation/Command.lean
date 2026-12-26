@@ -116,12 +116,7 @@ private def isPlainProseOrIdent (raw : String) : Bool :=
 /-- True when `raw` is a single-letter math variable optionally followed by subscript digits,
 underscores, or primes (e.g. `x`, `x₁`, `x'`, `a_0`). -/
 private def isShortMathVar (raw : String) : Bool :=
-  if raw.contains '.' || raw.contains '-' then false
-  else if raw.length == 1 then true
-  else
-    match raw.toList with
-    | c :: r => c.isAlpha && r.all (fun ch => ch.isDigit || ch == '_' || ch == '\'')
-    | [] => false
+  raw != "." && raw != "-" && raw.length == 1 || isOneLetter raw
 
 /-- Extract maximal non-overlapping elaborated term/prop math spans from an `InfoTree`, rendering
 each expression to LaTeX directly from Lean's elaborated `Expr` and the active notation registry.

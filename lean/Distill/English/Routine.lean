@@ -219,7 +219,8 @@ private def solved? (x : Expr) (equation : Expr) : MetaM (Option Expr) := do
   let some product := r.find? fun s => s.isAppOfArity ``HMul.hMul 6 && (s.appArg! == x || s.appFn!.appArg! == x)
     | do
       -- `l = k + 2`
-      let isSum := r.isAppOfArity ``HAdd.hAdd 6 && (r.appArg! == x) != (r.appFn!.appArg! == x)
+      unless r.isAppOfArity ``HAdd.hAdd 6 do return none
+      let isSum := (r.appArg! == x) != (r.appFn!.appArg! == x)
       let other := if r.appArg! == x then r.appFn!.appArg! else r.appArg!
       if isSum && !other.containsFVar x.fvarId! then return some (← mkAppM ``HSub.hSub #[l, other])
       return none
@@ -611,6 +612,23 @@ private partial def closeInCases? (g : MVarId) (taken : Array Name) (fuel : Nat)
     restoreState saved
   return none
 
+/-- "Let S = {x ∈ A | x > 0}" gives the set a name, and `x ∈ S` says what `x ∈ {x ∈ A | x > 0}` does. Put what has a name in
+place of the name, everywhere. Numbers are left to arithmetic. -/
+private def withoutNames (g : MVarId) : TacticM (MVarId × Script) := do
+  let mut g := g
+  let mut script : Script := #[]
+  let isName (d : LocalDecl) : MetaM Bool := do
+    if d.isImplementationDetail || !(← isProp d.type) then return false
+    let some (T, a, b) := (← instantiateMVars d.type).consumeMData.eq? | return false
+    return ![``Nat, ``Int, ``Rat].any T.isConstOf && a.isFVar && !b.isFVar && !b.containsFVar a.fvarId!
+  -- What is left has other facts each time: "Let A = {1, 2} and B = {x ∈ A | x > 1}".
+  repeat
+    let some d ← g.withContext do ((← getLCtx).decls.toArray.filterMap id).findM? (isName ·) | break
+    let some [g'] ← run? g s!"subst {d.userName}" | break
+    g := g'
+    script := script.push (.tactic s!"subst {d.userName}" #[d.userName])
+  return (g, script)
+
 /-- Close `g` by a routine step, and return the Lean for it. Definitions are unfolded only if it cannot
 be done without. Where this is called, the facts in context are those that the Lean can be used with. -/
 partial def routine? (g : MVarId) : TacticM (Option Script) := do
@@ -731,6 +749,18 @@ where search (g : MVarId) (taken : Array Name) : TacticM (Option Script) := do
       restoreState before
       found? ← concreteSets g withUnfolding
       found? := found?.map (named ++ ·)
+    if found?.isNone then
+      restoreState before
+      -- "S = A ∩ B and A ⊆ B" says what `S` is, too.
+      let (g', parts) ← takeApart g given
+      let (g', substituted) ← withoutNames g'
+      unless substituted.isEmpty do
+        let start ← saveState
+        let substituted := parts ++ substituted
+        found? ← close g' (named ++ substituted)
+        if found?.isNone then
+          restoreState start
+          found? ← withUnfolding g' (named ++ substituted)
     if found?.isNone then
       -- "P, and Q": each of them can be a routine step.
       restoreState before
