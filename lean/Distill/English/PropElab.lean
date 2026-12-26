@@ -357,7 +357,7 @@ where
     throwErrorAt stx[0] "{unknownWords (← getEnv) stx[0] (isNoun := true)}"
   if stx.getNumArgs == 1 then return ← elabConcept stx[0] #[]
   let written ← Term.elabType stx[1]
-  unless ← isCalled stx[0] written do throwErrorAt stx[1] "{written} is not the type of '{wordsOf stx[0]}'"
+  unless ← isCalled stx[0] written do throwErrorAt stx[1] "'{stx[1]}' and '{wordsOf stx[0]}' are different kinds of objects, and this sentence says that one object is both"
   return written
 
 /-- `(g ∘ f)(a)` applies a function, and `(k + 1)(k + 2)` is a product. -/
@@ -545,16 +545,29 @@ private def factorsOfApp? (stx : Syntax) : TermElabM (Option (Array Term)) := do
     if isFunction then return none
   return some <| (factors.map (⟨·.raw⟩)).push (← `(($arg)))
 
-/-- `A × B` is the set of pairs if `A` and `B` are sets, and the type of pairs if they are types: see `asOnPaper` in the grammar. -/
+/-- `A × B` is the set of pairs if `A` and `B` are sets, and the type of pairs if they are types: see `tokensOnPaper` in the grammar. -/
 @[term_elab Distill.English.paperProduct] def elabPaperProduct : Term.TermElab := fun stx type? => do
-  let (a, b) : Term × Term := (⟨stx[1]⟩, ⟨stx[2]⟩)
+  let (a, b) : Term × Term := (⟨stx[0]⟩, ⟨stx[2]⟩)
+  -- `∅` and `{1, 2}` do not say of what they are sets.
+  let isWritten (s : Term) : Bool := s.raw.isToken "∅" || s.raw[0].isToken "∅" || (s.raw[0].isToken "{" && (s.raw.find? (·.isToken "//")).isNone)
+  let noNumbers := m!"'×' is for sets here. Write '{a} * {b}' for the product of two numbers"
   let isSet (s : Term) : TermElabM Bool := do
+    if isWritten s then return true
+    if s.raw.isNatLit?.isSome then throwErrorAt stx noNumbers
     let type ← whnfR (← instantiateMVars (← inferType (← Term.elabTerm s none)))
+    if (← withReducibleAndInstances <| whnf type).isAppOf ``Int || type.isAppOf ``Nat then
+      throwErrorAt stx noNumbers
     return type.isAppOfArity `Distill.Set 1
   let words := #["Cartesian", "product", "of"]
   let key := nextSlot (nextWord (nextSlot (words.foldl nextWord WordClass.operation.key)) "and")
   if !(conceptsSaid (← getEnv) key).isEmpty then
-    if ← Term.withoutModifyingElabMetaStateWithInfo (isSet a) then
+    if ← Term.withoutModifyingElabMetaStateWithInfo (do return (← isSet a) && (← isSet b)) then
+      -- `∅` has no elements that could say of what kind they are, so in `A × ∅` it is a set of the same kind.
+      let isEmpty (s : Term) : Bool := s.raw.isToken "∅" || s.raw[0].isToken "∅"
+      let likeOther (s other : Term) : TermElabM Term := do
+        if !isEmpty s || isWritten other then return s
+        `(($s : $(← Term.exprToSyntax (← inferType (← Term.elabTerm other none)))))
+      let (a, b) := (← likeOther a b, ← likeOther b a)
       let operation := mkNode dcOperation #[mkAtom "Cartesian", mkAtom "product", mkAtom "of", mkNode dcSlot #[a], mkAtom "and", mkNode dcSlot #[b]]
       return ← Term.elabTerm (mkNode ``conceptTerm #[mkNullNode #[mkAtom "the"], operation, mkNullNode]) type?
   Term.elabTerm (← `(Prod $a $b)) type?
@@ -604,7 +617,7 @@ private def imageOf? (stx : Syntax) : TermElabM (Option Syntax) := do
 
 /-- `ak^2` is `a * k^2`. -/
 @[term_elab Distill.English.paperPower] def elabPaperPower : Term.TermElab := fun stx type? => do
-  let (base, exponent) := ((⟨stx[1]⟩ : Term), (⟨stx[2]⟩ : Term))
+  let (base, exponent) := ((⟨stx[0]⟩ : Term), (⟨stx[2]⟩ : Term))
   let factors? ← if base.raw.isIdent then (·.map (·.map fun x => (⟨x.raw⟩ : Term))) <$> factorsOf? ⟨base.raw⟩
     else factorsOfApp? base
   let some factors := factors? | Term.elabTerm (← `($base ^ $exponent)) type?
@@ -616,7 +629,7 @@ private def imageOf? (stx : Syntax) : TermElabM (Option Syntax) := do
   -- `x^2(y + 1)` and `x^2f(x)` can only be products.
   let isClear := rest.isOfKind ``Lean.Parser.Term.paren || rest.isOfKind `Distill.English.fnAppNoSpace
   if isClear && base.isNatLit?.isNone then
-    return ← Term.elabTerm (← product #[← `(distill_paperPower% $(⟨base⟩) $(⟨exponent⟩)), ⟨rest⟩]) type?
+    return ← Term.elabTerm (← product #[⟨mkNode ``paperPower #[base, stx[1], exponent]⟩, ⟨rest⟩]) type?
   throwErrorAt stx "this could be '{base}^({exponent}{rest})' or '{base}^{exponent} * {rest}'. Say which"
 
 /-- `a_{n + 1}` is `a(n + 1)` for a sequence, and `ka_{n + 1}` is `k` times that. -/
@@ -1063,7 +1076,11 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
   let adjectives := (stx[0].getArgs ++ stx[4].getArgs).filter fun a =>
     a.isOfKind dcAdjective || a.isOfKind dcUnknown
   let mut conditions := #[]
-  let mut type? := if isTyped then relation?.map term else none
+  -- `n ∈ ℤ` and `B ⊆ ℤ` say what kind of object this is, and the noun has to fit that: "Let B ⊆ ℤ be a nonempty set".
+  let ofRelation? ← match relation? with
+    | some r => if isTyped then pure (some (term r)) else pure ((← typeOfMember? r) <|> (← typeOfSubset? r))
+    | none => pure none
+  let mut type? := ofRelation?
   let mut structure? := none
   let mut isOpenType := false
   if let some noun := noun? then
@@ -1087,7 +1104,7 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
           pure ((isAutoBoundImplicitLocalException? e).any (!around.contains ·.toString) && !ofOneKind)
     if isType then
       type? := some (term (mkNode ``conceptType (#[noun] ++ (type?.map (·.raw)).toArray)))
-      isOpenType := concepts.any (·.isOpen)
+      isOpenType := ofRelation?.isNone && concepts.any (·.isOpen)
     else if concepts.any (·.sense == .ofType) then structure? := some noun
     else conditions := names.map (says noun #[·])
   for a in adjectives do
@@ -1098,8 +1115,7 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
     if isAboutAll env a names.size then
       conditions := conditions.push (says a names)
     else conditions := conditions ++ names.map (says a #[·])
-  if let some r := relation? then if !isTyped then
-    if let some t := (← typeOfMember? r) <|> (← typeOfSubset? r) then type? := type? <|> some t else conditions := conditions ++ related
+  if ofRelation?.isNone then conditions := conditions ++ related
   let own := conditions.size
   if stx[5].getNumArgs > 0 then
     let isPredicate := [dvAdjectives, dvNoun, dvHas, dvVerb, dvSatisfies].any stx[5][1].isOfKind
@@ -1374,10 +1390,27 @@ def mainPhrase (phrase : Syntax) : Syntax :=
   let phrase := if phrase.isOfKind `Distill.English.dnpDescription then phrase[0] else phrase
   if phrase.isOfKind choiceKind then phrase[0][0] else phrase
 
-/-- "ε > 0" and "natural number", from "Let ε > 0 be a natural number", as one phrase: "a natural number ε > 0". -/
+/-- "ε > 0" and "natural number", from "Let ε > 0 be a natural number", as one phrase: "a natural number ε > 0". See `withKind` for several objects. -/
 def phraseWithKind (objects kind : Syntax) : Syntax :=
   let objects := mainPhrase objects
   ((mainPhrase kind).setArg 2 objects[2]).setArg 3 objects[3]
+
+/-- "Let `objects` be `article` `kind`": one phrase for each of the objects. Each can say something of its own object already, as "m ∈ ℤ" does.
+- "Let m ∈ ℤ and n be an even integer" says of `n` alone that it is even. Without "an integer", nothing would say what `n` is.
+- "Let m ∈ ℤ and n ∈ ℤ be even" and "Let f : A → B and g : B → C be functions" are about all of them. -/
+def withKind [Monad m] [MonadError m] (objects : Array Syntax) (article kind : Syntax) : m (Array Syntax) := do
+  for object in objects do
+    let phrase := mainPhrase object
+    if phrase[0].getNumArgs + phrase[1].getNumArgs + phrase[4].getNumArgs + phrase[5].getNumArgs > 0 then
+      throwErrorAt object "Say what '{object}' is in a sentence of its own"
+  let saysMore (object : Syntax) : Bool := (mainPhrase object)[3].getNumArgs > 0
+  let isAboutLast := article.getNumArgs > 0
+  if let some silent := objects.pop.find? (!saysMore ·) then if isAboutLast then
+    throwErrorAt silent "This does not say what '{silent}' is. Say it for each object, as in 'Let x ∈ ℤ and let y be …'"
+  if isAboutLast then return objects.pop.push (phraseWithKind objects.back! kind)
+  if objects.any saysMore && !objects.all saysMore then
+    throwErrorAt kind "Only some of these objects say what they are, so this could be about all or about one. Say it for each, as in 'Let x ∈ ℤ and let y be …'"
+  return objects.map (phraseWithKind · kind)
 
 /-- Whether this is a noun phrase, and not a proposition. -/
 def isDescription (phrase : Syntax) : Bool := (mainPhrase phrase).isOfKind dnpDescribed

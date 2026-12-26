@@ -184,12 +184,9 @@ private partial def partsOfLine (known : Array Name) (line : Syntax) : CommandEl
     for next in line[5].getArgs do
       if let some i := next.getArgs.findIdx? fun s => !(extractVarList s).isEmpty then
         checkCount (mkNullNode (next.getArgs.extract (i + 1) (next.getNumArgs - 1))) (extractVarList next[i]).size
-  if line.isOfKind ``dsLetWithKind then
-    return #[(mkNode ``dsLet #[mkAtom "Let ", phraseWithKind line[1] line[4], mkAtom "."]).raw]
+  if line.isOfKind ``dsLetWithKind then return ← letEach #[line[1]] line[3] line[4]
   if line.isOfKind ``dsLetEach then
-    let phrase := line[line.getNumArgs - 2]
-    return (#[line[1], line[3]] ++ line[4].getArgs.map (·[1])).map fun object =>
-      (mkNode ``dsLet #[mkAtom "Let ", phraseWithKind object phrase, mkAtom "."]).raw
+    return ← letEach (#[line[1]] ++ line[2].getArgs.map (·.getArgs.back!)) line[4] line[5]
   if line.isOfKind ``dsRelation then return ← relationLines known line
   if line.isOfKind ``dsDefineRelation then
     let parts := line.getArgs
@@ -215,11 +212,13 @@ where
     let names := namesInRelation d
     guard (!names.isEmpty && names.all (known.contains ·.getId))
     return pure ⟨d[3][0]⟩
+  letEach (objects : Array Syntax) (article kind : Syntax) : CommandElabM (Array Syntax) :=
+    return (← withKind objects article kind).map fun object => (mkNode ``dsLet #[mkAtom "Let ", object, mkAtom "."]).raw
   letPart (part : Syntax) : CommandElabM (Array Syntax) := do
     if part.isOfKind ``lpBe then
       discard <| partsOfLine known part
       return #[(mkNode ``dsLetBe #[mkAtom "Let ", part[0], part[1], part[2], part[3], mkNullNode, mkAtom "."]).raw]
-    if part.isOfKind ``lpWithKind then return #[(mkNode ``dsLet #[mkAtom "Let ", phraseWithKind part[0] part[3], mkAtom "."]).raw]
+    if part.isOfKind ``lpWithKind then return ← letEach #[part[0]] part[2] part[3]
     if part.isOfKind ``lpObjects then return #[(mkNode ``dsLet #[mkAtom "Let ", part[0], mkAtom "."]).raw]
     unless part.isOfKind ``lpValue do throwErrorAt part "expected something like 'x be an integer', 'x ∈ A' or 'x = 2'"
     -- "Let A = {1, 2, 3}": `A` is any object that is equal to that. What kind of object it is follows from that.

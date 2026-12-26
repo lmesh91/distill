@@ -1,4 +1,4 @@
-import Distill.Course
+import Tests.HowMany
 
 /-!
 Homework of a first course on proofs, with sentences as students write them: sets and products of sets, functions and images, relations, inductions
@@ -8,6 +8,7 @@ and numbers. Every sentence has to be read as it is, and every proof has to be a
 namespace Distill.Tests.OrdinaryHomework
 
 open Distill Distill.Set Distill.English
+open HowMany (understood)
 
 distill theorem homework 0
   Let A, B and C be sets. If A ⊆ B and B ⊆ C, then A ⊆ C.
@@ -162,5 +163,46 @@ theorem one_of_two (P Q : Prop) (h : P) : Q ∨ P := by
 #guard_msgs in
 theorem no_use (P Q : Prop) (h : P) : Q ∨ P := by
   We show that 1 = 1.
+
+-- "Let … and … be …": what each object is. With "an integer", only the last one is meant.
+-- `×` binds as on paper: more tightly than `∩`, `⊆` and "and".
+run_cmd do
+  for (said, wanted) in [
+      ("Let m ∈ ℤ and n be an even integer. Then m is even.", "∀ (m n : Int), Even n → Even m"),
+      ("Let m ∈ ℤ, n be an even integer. Then m is even.", "∀ (m n : Int), Even n → Even m"),
+      ("Let m ∈ ℤ and let n be an even integer. Then m is even.", "∀ (m n : Int), Even n → Even m"),
+      ("Let f : ℤ → ℤ and g be a surjective function from ℤ to ℤ. Then f is surjective.",
+        "∀ (f g : Int → Int), Function.Surjective g → Function.Surjective f"),
+      ("Let f : ℤ → ℤ and g : ℤ → ℤ be a surjective function. Then f is surjective.",
+        "∀ (f g : Int → Int), Function.Surjective g → Function.Surjective f"),
+      ("Let f : ℤ → ℤ and let x and y be integers. Then f(x) = f(y).", "∀ (f : Int → Int) (x y : Int), f x = f y"),
+      ("Let m ∈ ℤ and n ∈ ℤ be even integers. Then m is even.", "∀ (m : Int), Even m → ∀ (n : Int), Even n → Even m"),
+      ("Let f : ℤ → ℤ and g : ℤ → ℤ be functions. Then f = g.", "∀ (f g : Int → Int), f = g"),
+      ("Let f : ℤ → ℤ and g be surjective. Then f is surjective.",
+        "error: Only some of these objects say what they are, so this could be about all or about one. Say it for each, as in 'Let x ∈ ℤ and let y be …'"),
+      ("Let B ⊆ ℤ be a nonempty set. Then B ≠ ∅.", "∀ (B : Set Int), (∃ x, x ∈ B) → B ≠ ∅"),
+      ("Let A ⊆ ℤ and let B ⊆ ℤ be a nonempty set. Then A is nonempty.", "∀ (A B : Set Int), (∃ x, x ∈ B) → ∃ x, x ∈ A"),
+      ("Let n ∈ ℕ be an integer. Then n > 0.",
+        "error: 'ℕ' and 'integer' are different kinds of objects, and this sentence says that one object is both"),
+      ("Let A, B and C be sets. Then A × B ∪ A × C = A × (B ∪ C).",
+        "∀ {α : Type u_1} {A B C : Set α}, Product A B ∪ Product A C = Product A (B ∪ C)"),
+      ("Let A, B and C be sets. If A × B ⊆ B × C ⊆ C × C, then A ⊆ C.",
+        "∀ {α : Type u_1} {A B C : Set α}, Product A B ⊆ Product B C ∧ Product B C ⊆ Product C C → A ⊆ C"),
+      ("Let A and B be sets. If A × B = B × A ∧ A ≠ ∅, then A = B.",
+        "∀ {α : Type u_1} {A B : Set α}, Product A B = Product B A ∧ A ≠ ∅ → A = B"),
+      ("Let A and B be sets. Then ¬ A × B = ∅.", "∀ {α : Type u_1} {A B : Set α}, ¬Product A B = ∅"),
+      ("Let A be a set of integers. Then A × ∅ = ∅.", "∀ (A : Set Int), Product A ∅ = ∅"),
+      ("Let A be a set. Then ∅ × A = ∅.", "∀ {α : Type u_1} {A : Set α}, Product ∅ A = ∅"),
+      ("Then {1, 2} × {3} = {(1, 3), (2, 3)}.", "Product {1, 2} {3} = {(1, 3), (2, 3)}"),
+      ("Let n be an integer. If n = 2 × k for some integer k, then n is even.",
+        "error: '×' is for sets here. Write '2 * k' for the product of two numbers"),
+      ("Let A and B be sets. Then 𝒫(A × B) = 𝒫(A) × 𝒫(B).",
+        "error: '𝒫(A × B)' is a set of sets of elements of α × α and '𝒫(A) × 𝒫(B)' is a set of elements of Set α × Set α, so '𝒫(A × B) = 𝒫(A) × 𝒫(B)' does not make sense")
+    ] do
+    let found ← understood said
+    unless found == wanted do Lean.logError m!"“{said}” is\n{found}\nand not\n{wanted}"
+
+-- An author's own notation with `×` counts, and in Lean `×` is Lean's.
+example : Int × Int := (1, 2)
 
 end Distill.Tests.OrdinaryHomework

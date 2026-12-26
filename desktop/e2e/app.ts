@@ -364,11 +364,14 @@ test('if nobody can tell whether there is a sandbox, nothing runs without a ques
 	await mkdir(bin, { recursive: true });
 	await writeFile(join(bin, 'bwrap'), '#!/bin/sh\nexec sleep 300\n', { mode: 0o755 });
 	const { app, page, close } = await start(t, 'slow', { PATH: `${bin}:${process.env.PATH}` });
-	await protectionOf(page, 'Programs in documents may be able to reach your files');
-	await notice(page, 'It could not find out');
+	// It tries for 20 seconds, and once more for 90.
+	const title = 'Programs in documents may be able to reach your files';
+	await page.locator(`.protection button[title="${title}"]`).waitFor({ timeout: 180_000 });
+	await notice(page, 'This computer took too long to say');
+	await page.getByRole('button', { name: 'Try again' }).waitFor();
 	await badge(page, 'Not checked');
 	await answer(app, '', 1);
-	await page.getByRole('button', { name: 'Check it…' }).click();
+	await page.getByRole('button', { name: 'Check it anyway…' }).click();
 	await badge(page, '✓ Verified');
 	await close();
 });
