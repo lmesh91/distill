@@ -545,8 +545,52 @@ private def factorsOfApp? (stx : Syntax) : TermElabM (Option (Array Term)) := do
     if isFunction then return none
   return some <| (factors.map (⟨·.raw⟩)).push (← `(($arg)))
 
+/-- `A × B` is the set of pairs if `A` and `B` are sets, and the type of pairs if they are types: see `asOnPaper` in the grammar. -/
+@[term_elab Distill.English.paperProduct] def elabPaperProduct : Term.TermElab := fun stx type? => do
+  let (a, b) : Term × Term := (⟨stx[1]⟩, ⟨stx[2]⟩)
+  let isSet (s : Term) : TermElabM Bool := do
+    let type ← whnfR (← instantiateMVars (← inferType (← Term.elabTerm s none)))
+    return type.isAppOfArity `Distill.Set 1
+  let words := #["Cartesian", "product", "of"]
+  let key := nextSlot (nextWord (nextSlot (words.foldl nextWord WordClass.operation.key)) "and")
+  if !(conceptsSaid (← getEnv) key).isEmpty then
+    if ← Term.withoutModifyingElabMetaStateWithInfo (isSet a) then
+      let operation := mkNode dcOperation #[mkAtom "Cartesian", mkAtom "product", mkAtom "of", mkNode dcSlot #[a], mkAtom "and", mkNode dcSlot #[b]]
+      return ← Term.elabTerm (mkNode ``conceptTerm #[mkNullNode #[mkAtom "the"], operation, mkNullNode]) type?
+  Term.elabTerm (← `(Prod $a $b)) type?
+
+/-- "f(X)", where `X` is a set of what `f` can be applied to: the image of `X` under `f`, if there are words for that. -/
+private def imageOf? (stx : Syntax) : TermElabM (Option Syntax) := do
+  let #[arg] := stx[2].getSepArgs | return none
+  let f := stx[0]
+  let lctx ← getLCtx
+  let elementsOf? (type : Expr) : MetaM (Option Expr) := do
+    let type := (← instantiateMVars type).consumeMData
+    return if type.isAppOfArity `Distill.Set 1 then some type.appArg! else none
+  -- Most arguments are no sets, and are not read twice for this.
+  let mut isOfSets := false
+  for part in arg.topDown do
+    if part.isToken "∅" || part.isToken "{" then isOfSets := true
+    else if let some d := if part.isIdent then lctx.findFromUserName? part.getId.eraseMacroScopes else none then
+      if (← elementsOf? d.type).isSome then isOfSets := true
+  unless isOfSets do return none
+  let words := #["image", "of"]
+  let key := nextSlot (nextWord (nextSlot (words.foldl nextWord WordClass.operation.key)) "under")
+  if (conceptsSaid (← getEnv) key).isEmpty then return none
+  let isImage ← Term.withoutModifyingElabMetaStateWithInfo do
+    try
+      let .forallE _ from_ to _ ← whnf (← instantiateMVars (← inferType (← Term.elabTerm f none))) | return false
+      if to.hasLooseBVars then return false
+      let some elements ← elementsOf? (← inferType (← Term.withoutErrToSorry <| Term.elabTerm arg none)) | return false
+      isDefEq from_ elements
+    catch _ => return false
+  unless isImage do return none
+  let operation := mkNode dcOperation #[mkAtom "image", mkAtom "of", mkNode dcSlot #[arg], mkAtom "under", mkNode dcSlot #[f]]
+  return some (mkNode ``conceptTerm #[mkNullNode #[mkAtom "the"], operation, mkNullNode])
+
 /-- `P(x)` applies `P`, and `a(k + 1)` is a product if `a` is a number. -/
 @[term_elab Distill.English.fnAppNoSpace] def elabFnAppNoSpace : Term.TermElab := fun stx type? => do
+  if let some image ← imageOf? stx then return ← Term.elabTerm image type?
   if let some factors ← factorsOfApp? stx then return ← Term.elabTerm (← product factors) type?
   let f : Ident := ⟨stx[0]⟩
   checkIndex f
@@ -1338,6 +1382,11 @@ def phraseWithKind (objects kind : Syntax) : Syntax :=
 /-- Whether this is a noun phrase, and not a proposition. -/
 def isDescription (phrase : Syntax) : Bool := (mainPhrase phrase).isOfKind dnpDescribed
 
+/-- `x` and `y` in "Let (x, y) ∈ A × B" -/
+def namesOfPair? (stx : Syntax) : Option (Array Ident) := match stx with
+  | `(($x:ident, $y:ident)) => some #[x, y]
+  | _ => none
+
 /-- The objects of a phrase that only names one, as in `Let x.`, `Let x : T.` and `Let x ∈ A.` -/
 def plainIntro? (phrase : Syntax) : Option (Intro Syntax) := do
   let phrase := mainPhrase phrase
@@ -1347,7 +1396,7 @@ def plainIntro? (phrase : Syntax) : Option (Intro Syntax) := do
   | #[x], #[] => return .object x none
   | #[x], #[_, type] => return .object x (some type)
   | #[], #[fact] => do
-    guard <| fact.isOfKind ``«term_∈_» && fact[0].isIdent
+    guard <| fact.isOfKind ``«term_∈_» && (fact[0].isIdent || (namesOfPair? fact[0]).isSome)
     return .member fact
   | _, _ => none
 

@@ -95,6 +95,7 @@ which is which, so the names are the ones that make its first assumption the sam
 private def introduceNamesOf (propStx : Syntax) : TacticM Unit := withMainContext do
   let names ← unknownNames propStx
   if names.isEmpty || names.size > 4 then return
+  if ← introduceWithFacts names then return
   -- "Assume that 3 divides 4 ^ k - 1" names the number in the step of an induction.
   if h : names.size = 1 then if ← nameInductionObject names[0] propStx then return
   let g ← getMainGoal
@@ -127,6 +128,38 @@ private def introduceNamesOf (propStx : Syntax) : TacticM Unit := withMainContex
       restoreState saved
     catch _ => restoreState saved
 where
+  /-- "Suppose f and g are injective", if the goal is about all injective `f` and all injective `g`, in this order: it introduces both with what is said of
+  each, by the names that they have there. What is supposed has to be just that. -/
+  introduceWithFacts (names : Array Name) : TacticM Bool := do
+    let isFact ← forallTelescopeReducing (← (← getMainGoal).getType) fun xs _ => xs.mapM fun x => do
+      return (← x.fvarId!.getUserName, ← isProp (← inferType x))
+    let some first := isFact.findIdx? (·.2) | return false
+    let some last := isFact.findIdx? fun (x, isFact) => !isFact && x == names.back! | return false
+    let objects := (isFact.extract 0 (last + 1)).filter (!·.2) |>.map (·.1)
+    unless first < last && objects == names && (isFact[last + 1]?).any (·.2) do return false
+    let saved ← saveState
+    try
+      let mut g ← getMainGoal
+      let mut written := #[]
+      let mut facts := #[]
+      for (x, isFact) in isFact.extract 0 (last + 2) do
+        let name ← if isFact then g.withContext (mkFreshHypName s!"h{written.back?.getD x}") else pure x
+        let (h, g') ← g.intro name
+        g := g'
+        written := written.push name
+        if isFact then facts := facts.push h
+      let isSame ← g.withContext do
+        let said ← Term.withoutErrToSorry <| Term.withSynthesize do Term.elabType (← distillPropToTerm propStx (autoGeneralize := false))
+        let parts := (ConnTree.ofVisible ``And (← instantiateMVars said)).leaves
+        if parts.size != facts.size then return false
+        (parts.zip facts).allM fun (part, h) => do isDefEq part (← h.getType)
+      if isSame then
+        replaceMainGoal [g]
+        recordLeanTactic s!"intro {" ".intercalate (written.toList.map toString)}"
+        return true
+    catch _ => pure ()
+    restoreState saved
+    return false
   permutations : List Name → List (List Name)
     | [] => [[]]
     | x :: xs => (permutations xs).flatMap (everywhere x)
@@ -263,6 +296,16 @@ partial def introduce (items : Array (Intro Syntax)) : TacticM Unit := do
     match item with
     | .object x type? => introduceObject ⟨x⟩ type?
     | .member fact =>
+      -- "Let (x, y) ∈ A × B" introduces an element, and says what its parts are called.
+      if let some names := namesOfPair? fact[0] then
+        let pair ← withMainContext (mkFreshHypName "p")
+        introMemCore (mkIdentFrom fact[0] pair) ⟨fact[2]⟩
+        let lean := s!"obtain ⟨{", ".intercalate (names.toList.map (toString ·.getId))}⟩ := {pair}"
+        let .ok tactic := Parser.runParserCategory (← getEnv) `tactic lean | throwUnsupportedSyntax
+        withEnableInfoTree false <| withoutRecover <| evalTactic tactic
+        recordLeanTactic lean
+        withMainContext do for x in names do discard <| Term.elabTerm x none
+        continue
       let `($x:ident ∈ $set) := fact | throwUnsupportedSyntax
       introMemCore x set
     | .fact fact => introduceFact fact

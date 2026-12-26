@@ -1,5 +1,6 @@
 import { builtinModules } from 'node:module';
 import { defineConfig } from 'vite';
+import { distillVersion } from '../../src/lib/version.ts';
 
 /**
  * The program around the page, or with `--mode preload` its preload script. They are built apart, since a sandboxed
@@ -7,6 +8,7 @@ import { defineConfig } from 'vite';
  */
 export default defineConfig(({ mode }) => ({
 	publicDir: false,
+	define: { __DISTILL_VERSION__: JSON.stringify(distillVersion('desktop')) },
 	build: {
 		ssr: true,
 		outDir: 'dist/shell',

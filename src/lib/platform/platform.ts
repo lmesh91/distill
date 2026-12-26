@@ -94,6 +94,8 @@ export interface Desk {
 	open(): Promise<Opening | undefined>;
 	/** A file that was dropped on the window. */
 	openDropped?(file: File): Promise<Opening | undefined>;
+	/** The file that the system has asked the app to open, if any. */
+	openGiven?(): Promise<Opening | undefined>;
 	/** What is in the file of a document, whatever the author has made of it. */
 	openFileOf?(id: string): Promise<Opening | undefined>;
 	/** Writes the document to its file, or to another one that the author chooses. */
@@ -137,7 +139,8 @@ export interface Guard {
 }
 
 /** What someone can ask for outside the page, such as in the menu of a window. */
-export type Command = 'new' | 'open' | 'save' | 'save-as' | 'export' | 'undo' | 'redo' | 'restart';
+export type Command =
+	'new' | 'open' | 'save' | 'save-as' | 'export' | 'undo' | 'redo' | 'restart' | 'report' | 'given';
 
 /** What the editor needs from where it runs. A site and an app on the desktop are different here, and only here. */
 export interface Platform {

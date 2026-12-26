@@ -16,6 +16,7 @@
 		".svelte-kit/*.d.ts",
 		".svelte-kit/types/**/$types.d.ts",
 		"app/**/*.ts",
-		"app/**/*.svelte"
+		"app/**/*.svelte",
+		"../src/lib/*.d.ts"
 	]
 }

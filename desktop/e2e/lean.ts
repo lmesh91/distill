@@ -60,7 +60,7 @@ test('Lean checks a document of Distill on this system', { timeout: 200_000 }, a
 
 test('Lean checks a document of Distill in the sandbox', { timeout: 400_000 }, async (t) => {
 	const start = performance.now();
-	const confinement = await findConfinement(install, { timeout: 120_000 });
+	const confinement = await findConfinement(install, { timeouts: [120_000] });
 	t.diagnostic(`Finding out took ${Math.round(performance.now() - start)} ms`);
 	if (typeof confinement === 'string') {
 		assert.ok(!process.env.CI, `There is no sandbox that works: ${confinement}`);

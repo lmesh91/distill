@@ -179,7 +179,7 @@ scoped wording Move.wlog
 scoped wording Move.induct
   "We ~ (proceed|argue|prove (this|it|the claim)) by [(mathematical|{strong})] induction [on {about}]"
 scoped wording Move.induct "We ~ (use [{strong}] induction|induct) [on {about}]"
-scoped wording Move.induct "(The proof is by|By) [(mathematical|{strong})] induction [on {about}]"
+scoped wording Move.induct "(The proof is by|Proof by|By) [(mathematical|{strong})] induction [on {about}]"
 scoped wording Move.inductionCase "[The] (Base case|{inductive}) [{closes}]"
 scoped wording (priority := high) Move.supposeFor
   "(Suppose|Assume) [that] the (claim|statement|result|formula) (holds|is true) for [some] {object}"

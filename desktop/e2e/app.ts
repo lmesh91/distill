@@ -767,6 +767,92 @@ test('a file that is dropped on the window is opened, as from the menu', async (
 	await close();
 });
 
+test('a file that the system gives to the app is opened, when it starts and in the window that is there', async (t) => {
+	const [first, second] = ['given-first.lean', 'given-second.lean'].map((name) =>
+		join(folder, name)
+	);
+	await writeFile(first, '-- the first\n');
+	await writeFile(second, '-- the second\n');
+	const { app, page, close } = await start(t, 'given', {}, [first]);
+	await until('it is open', async () => (await sourceOf(page)) !== '');
+	assert.equal(await sourceOf(page), '-- the first\n');
+	assert.match(await page.title(), /given-first\.lean/);
+
+	// Somebody opens another one while Distill is there. That starts the program again, which hands it over and ends.
+	const again = process.env.DISTILL_APP ?? join(desktop, 'node_modules/electron/dist/electron');
+	if (process.platform === 'linux') {
+		const { status } = spawnSync(
+			again,
+			[
+				...(process.env.DISTILL_APP ? [] : [desktop]),
+				...(process.getuid?.() === 0 ? ['--no-sandbox'] : []),
+				'given-second.lean'
+			],
+			{ cwd: folder, env: { ...process.env, DISTILL_DATA: join(folder, 'given') }, timeout: 30_000 }
+		);
+		assert.equal(status, 0);
+	} else
+		// macOS says it in this way. Elsewhere the event has the same effect.
+		await app.evaluate(({ app }, path) => {
+			app.emit('open-file', { preventDefault() {} }, path);
+		}, second);
+	await until('it is open', async () => (await sourceOf(page)) === '-- the second\n', 10_000);
+	assert.match(await page.title(), /given-second\.lean/);
+	assert.equal(app.windows().length, 1);
+	await close();
+});
+
+test('a problem can be reported, and the window opens nothing else in the browser', async (t) => {
+	const { app, page, close } = await start(t, 'report');
+	await settle(page);
+	await app.evaluate(({ shell, clipboard, dialog }) => {
+		const seen = { opened: [] as string[], copied: '' };
+		Object.assign(globalThis, { seen });
+		shell.openExternal = async (url: string) => void seen.opened.push(url);
+		clipboard.writeText = async (text) => void (seen.copied = text);
+		dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+	});
+	const seen = () =>
+		app.evaluate(
+			() => (globalThis as unknown as { seen: { opened: string[]; copied: string } }).seen
+		);
+
+	await choose(app, 'Report a problem…');
+	await page.getByRole('dialog').waitFor();
+	await picture(page, 'report');
+	await page.getByRole('dialog').getByRole('button', { name: 'Copy' }).click();
+	await page.getByRole('button', { name: 'Copied' }).waitFor({ timeout: 5000 });
+	const text = await app.evaluate(({ clipboard }) => clipboard.readText());
+	assert.match(text, /desktop [0-9a-f]+$/);
+	const read = page.evaluate(() => navigator.clipboard.readText());
+	await assert.rejects(read, 'The page must not read what was copied elsewhere');
+	await page
+		.getByRole('dialog')
+		.getByRole('link', { name: /GitHub/ })
+		.first()
+		.click();
+	await until('the form is open', async () => (await seen()).opened.length === 1, 5000);
+	await page.evaluate(() => {
+		for (const url of [
+			'https://example.com/',
+			'https://github.com/lmesh91/distill/issues/new.evil?x',
+			'https://github.com/lmesh91/distill/issues/new/../../../../other?'
+		])
+			window.open(url);
+	});
+	const { opened } = await seen();
+	assert.equal(opened.length, 1, `Opened ${opened.join(' and ')}`);
+	assert.match(opened[0], /^https:\/\/github\.com\/lmesh91\/distill\/issues\/new\?.*desktop/);
+
+	await choose(app, 'About this Distill');
+	await until('it is copied', async () => (await seen()).copied !== '', 5000);
+	assert.match(
+		(await seen()).copied,
+		/^Distill \d.*\(desktop [0-9a-f]+\)\n.*GB of memory\nSandbox for Lean: /
+	);
+	await close();
+});
+
 test('everything in the File menu can be reached in a small window', async (t) => {
 	const { app, page, close } = await start(t, 'small');
 	await write(page, proof);

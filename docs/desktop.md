@@ -1,5 +1,7 @@
 # The desktop app
 
+This is about how the app is made. [Installing it](install.md) is for whoever uses it.
+
 The sandbox in a window of its own, with Lean on the same computer. It needs no account, no server and no network, and somebody without Lean can use it. It is the same page as `/app/lean` on the site, and the same Lean package.
 
 ## What is shared, and what is not
@@ -78,6 +80,7 @@ A component sees this as a `Desk` (`src/lib/platform/platform.ts`). The site has
 - **A full disk** is noticed, the older version stays until the new one is there, and the app goes on trying. Deleting drafts makes room at once.
 - **Saving** puts a new file in the place of the old one, so there is the old text or the new one if the disk is full or the computer stops (`desktop/shell/write.ts`). Where that is not possible, the app says so and asks. It is noted before what will be written, so what a crash leaves is cleared away at the next start, or kept if it is the only copy. Byte order marks and line ends that the author did not touch stay as they were. Extended attributes and access lists do not.
 - **A draft that is damaged** is not deleted. The app says so, and shows where it is.
+- **Opening from the system,** such as "Open with" or a file after the command, reaches the window that is there (`given` in `desktop/shell/main.ts`). The app offers itself for `.lean` on macOS and Linux, and leaves the program that is set for it.
 
 The page never sees a path. It only has a name for each document.
 
@@ -100,9 +103,13 @@ Two things in the app are called a sandbox elsewhere, and they have nothing to d
 
 - **Lean runs in a sandbox where there is one.** It can read itself, write to empty folders that are deleted afterwards, and has no network. Linux has this with [Bubblewrap](https://github.com/containers/bubblewrap), macOS has `sandbox-exec`, and for Windows Distill brings [its own](#the-sandbox-for-windows). When it starts, the app has Lean try to read and to write a file outside, and only relies on a sandbox in which both fail. `desktop.yaml` tests this on all three.
 - **Without one, the app only shows what is not the author's own.** It can be read and edited, but Lean does not get it, so there is no translation and no result. Linux without Bubblewrap is such a case. "Check it…" asks whether the person trusts the author. If they agree, nothing holds the document back.
-- **If the app cannot find out in time,** it only shows any document at all until the person agrees.
+- **If the app cannot find out in time,** it only shows any document at all until the person agrees or has it try again. It tries for 20 seconds, and then once more for 90, since the first start after installing can be slow.
 
 The decision is made in one place, `desktop/shell/gate.ts`, where text goes to Lean.
+
+### What a report has
+
+Help → About this Distill shows and copies the version, the system, whether there is a sandbox, and the last errors from `log.txt` in the app's folder (`desktop/shell/details.ts`). None of it is text of a document, but an error can name a file, with `~` for the person's folder. Nothing is sent. The window can open one address in the browser, the form for a new issue of Distill, and no other.
 
 ### Whose text it is
 
@@ -127,11 +134,13 @@ This goes by words and does not understand the text, so it errs towards asking. 
 
 Lean gets half of the computer's memory for the editor's documents, but at least 2 GB and at most 8 GB, and five minutes for one version of a document. After that the app ends it, says why, and leaves the document as it is. "Check it again" goes on, usually after an edit. After ten seconds the author can also stop it by hand. `desktop/shell/limits.ts` has the numbers.
 
-On Linux and macOS the app looks at the memory of Lean's processes twice a second, so a document can go over the limit for a moment. On every system Lean has a limit of its own as well, which it checks only while it interprets or elaborates. On Windows the sandbox limits all of them together. The computer's processors are not limited.
+On Linux and macOS the app looks at the memory of Lean's processes twice a second, and every three seconds while nothing is checked, so a document can go over the limit for a moment. On every system Lean has a limit of its own as well, which it checks only while it interprets or elaborates. On Windows the sandbox limits all of them together. The computer's processors are not limited.
 
 ### What the sandbox around Lean leaves open
 
 On Linux, Lean can read the system's libraries (`/usr/lib` and the like), and `/proc/self/mountinfo` tells it in which folder Distill is installed. It cannot see the app's environment, open files or other processes. Its two folders are in memory and hold 64 MB each.
+
+On macOS, Lean can also ask for the size and the dates of a file whose path it knows (`file-read-metadata`), and has what Apple's `system.sb` allows every program, such as the version of the system. It cannot read what is in the files, or list a folder.
 
 ### The sandbox for Windows
 
@@ -182,7 +191,7 @@ Why the Mac build is still signed: on Apple silicon [every program needs a signa
 
 ### What a tester has to try
 
-The workflows have not run yet, and these things need a person in any case:
+The packages are made and tested by GitHub's machines. These things need a person:
 
 - **Ubuntu 24.04 and later, from the installed `.deb`:** does the app start, and does the shield say "Programs in documents cannot reach your files"? Ubuntu restricts what Bubblewrap needs. The workflow starts the app with that restriction, and its pictures show the shield, but does not insist on it. If the shield says that they can, the app still works, and only shows what is not the author's own.
 - **macOS:** the steps above, the shield, checking a proof, and saving a file.

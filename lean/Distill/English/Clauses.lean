@@ -40,8 +40,7 @@ def claimWithReason (facts : Array Syntax) (claim : Syntax) (reason : SaidReason
   elabForwardStep (facts ++ extraFacts) claim reason (allowPostClose := true)
   followUps.forM elabClause
 
-@[distill_clause Move.reduce]
-def elabReduce : ClauseElab := onMove fun ref move prefixReason => do
+private def reduceTo (ref : Syntax) (move : Move Syntax SaidReason) (prefixReason : ResolvedReason) : TacticM Unit := do
   let .reduce goalStx reason facts := move | throwUnsupportedSyntax
   let (effReason, extraFacts, followUps) ← inspectParens reason.notes prefixReason
   withMainContext do
@@ -102,6 +101,9 @@ def elabReduce : ClauseElab := onMove fun ref move prefixReason => do
       else replaceMainGoal [goalId]
   followUps.forM elabClause
 
+@[distill_clause Move.reduce]
+def elabReduce : ClauseElab := onMove reduceTo
+
 /-- If the goal is `A = B` or `P ↔ Q`, and `claim` is one of the two things that this means, or both of
 them, split it and go to that part. Returns whether that is so. -/
 private def proveOneSide (claim : Expr) : TacticM Bool := do
@@ -154,8 +156,8 @@ private def endsWithCase : TacticM Bool := withMainContext do
 
 /-- Name the goal, moving to it if it is not the first. -/
 @[distill_clause Move.prove]
-def elabProve : ClauseElab := onMove fun c move _ => do
-  let .prove goalStx _ := move | throwUnsupportedSyntax
+def elabProve : ClauseElab := onMove fun c move prefixReason => do
+  let .prove goalStx reason := move | throwUnsupportedSyntax
   withMainContext do
     let pTy ← elabDistillProp goalStx
     let goals ← getGoals
@@ -183,6 +185,21 @@ def elabProve : ClauseElab := onMove fun c move _ => do
     -- "R is symmetric" is a law of "R is an equivalence relation", which Lean writes out.
     if !matched then
       matched ← goToPartWhere fun g => g.withContext do isDefEq (← g.getType) pTy
+    -- "We show that 0 is not in the image of f", where `f` is not surjective for that reason
+    if !matched && goals.length == 1 && !pTy.hasSorry then
+      let saved ← saveState
+      let messages ← Core.getMessageLog
+      Core.resetMessageLog
+      let goal := goals[0]!
+      let isEnough ← try
+          reduceTo c (.reduce goalStx reason) prefixReason
+          -- What is shown has to be of use for the goal.
+          let pf := (← instantiateMVars (mkMVar goal)).headBeta
+          pure ((← Core.getMessageLog).toList.isEmpty && (← getGoals).any fun g => (pf.find? (· == .mvar g)).isSome)
+        catch _ => pure false
+      unless isEnough do undo saved
+      Core.setMessageLog messages
+      matched := isEnough
     if !matched then
       let pStr ← goals[0]!.withContext (ppExprOneLine pTy)
       if goals.length == 1 then

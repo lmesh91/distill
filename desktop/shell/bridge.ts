@@ -24,6 +24,7 @@ export const CHANNELS = {
 	open: 'file:open',
 	openFileOf: 'file:open-again',
 	dropped: 'file:dropped',
+	openGiven: 'file:given',
 	save: 'file:save',
 	export: 'file:export',
 	/** A page has begun, and hears what it is asked from here on. */
@@ -106,6 +107,8 @@ export interface Bridge {
 		openFileOf: Ask<[id: string], Opening | Problem | undefined>;
 		/** The page has a file only if a person has dropped it there, and never learns where it is. */
 		openDropped: Ask<[file: File], Opening | Problem | undefined>;
+		/** The file that the system has asked the app to open, if any. */
+		openGiven: Ask<[], Opening | Problem | undefined>;
 		save: Ask<
 			[id: string, source: string, isElsewhere: boolean],
 			{ name: string } | Problem | undefined

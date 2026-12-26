@@ -21,8 +21,10 @@ const reasons = {
 export interface SessionOptions {
 	install: LeanInstall;
 	documents: ReturnType<typeof createDocuments>;
-	/** Whether this document may run, although nothing holds it back. */
-	askToRun: (protection: 'none' | 'unknown') => Promise<boolean>;
+	/** Whether this document may run, although nothing holds it back. `isOwn`: the author has written it here. */
+	askToRun: (protection: 'none' | 'unknown', isOwn: boolean) => Promise<boolean>;
+	/** Hears whether there is a sandbox. */
+	onprotection?: (protection: 'checking' | 'sandbox' | 'none' | 'unknown') => void;
 	/** How Lean is found and started. Tests have one of their own. */
 	lean?: {
 		isComplete: typeof isComplete;
@@ -54,6 +56,7 @@ export function startSession(
 		install,
 		documents,
 		askToRun,
+		onprotection,
 		lean = { isComplete, findConfinement: confinementFor, start: startLean }
 	}: SessionOptions
 ) {
@@ -111,7 +114,8 @@ export function startSession(
 		isAsking = true;
 		try {
 			const document = gate.document();
-			if (document === undefined || !(await askToRun(protection))) return;
+			const isOwn = documents.originOf(document) === 'own';
+			if (document === undefined || !(await askToRun(protection, isOwn))) return;
 			isAccepted = true;
 			void documents.trust(document);
 			gate.review();
@@ -171,6 +175,7 @@ export function startSession(
 		const found = await lean.findConfinement(install);
 		if (isOver) return;
 		protection = typeof found === 'string' ? found : 'sandbox';
+		onprotection?.(protection);
 		let output = '';
 		const started = await lean.start(
 			install,

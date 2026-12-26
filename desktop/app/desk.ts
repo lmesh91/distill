@@ -130,6 +130,7 @@ export function createAppDesk(bridge: Pick<Bridge, 'desk' | 'onClosing'>): Desk 
 
 		open: () => ask(desk.open),
 		openDropped: (file) => ask((page) => desk.openDropped(page, file)),
+		openGiven: () => ask(desk.openGiven),
 		openFileOf: (id) => ask((page) => desk.openFileOf(page, id)),
 		async save(id, source, isElsewhere) {
 			await ask((page) => desk.save(page, id, source, isElsewhere));

@@ -1,6 +1,7 @@
 import {
 	app,
 	BrowserWindow,
+	clipboard,
 	dialog,
 	ipcMain,
 	Menu,
@@ -11,13 +12,17 @@ import {
 	type IpcMainInvokeEvent,
 	type MenuItemConstructorOptions
 } from 'electron';
-import { unwatchFile, watchFile } from 'node:fs';
+import { accessSync, constants, mkdirSync, unwatchFile, watchFile } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
+import { release, totalmem } from 'node:os';
 import { join } from 'node:path';
 import type { Command, DeskNotice } from '../../src/lib/platform/platform.ts';
+import { NEW_ISSUE } from '../../src/lib/report.ts';
 import { answerWith, pageNow, text } from './answer.ts';
+import { fileFrom } from './arguments.ts';
 import { CHANNELS } from './bridge.ts';
 import { mayClose } from './closing.ts';
+import { createLog, detailsOf } from './details.ts';
 import { createDocuments, type Questions } from './documents.ts';
 import { createDrafts } from './drafts.ts';
 import type { LeanInstall } from './lean.ts';
@@ -26,6 +31,13 @@ import { startSession, type Session } from './session.ts';
 
 // Tests keep their data apart from that of the person who runs them.
 if (process.env.DISTILL_DATA) app.setPath('userData', process.env.DISTILL_DATA);
+
+const log = createLog(join(app.getPath('userData'), 'log.txt'));
+const complain = console.error;
+console.error = (...values: unknown[]) => {
+	complain(...values);
+	log.add(values);
+};
 
 const root = app.getAppPath();
 const parts = app.isPackaged ? join(process.resourcesPath, 'lean') : join(root, 'dist/lean');
@@ -46,6 +58,7 @@ function isPage({ senderFrame }: IpcMainEvent | IpcMainInvokeEvent): boolean {
 
 /** There is one page, and it has one Lean. */
 let lean: Session | undefined;
+let protection = 'not known yet';
 
 ipcMain.on(CHANNELS.connect, (event) => {
 	const [port] = event.ports;
@@ -54,20 +67,41 @@ ipcMain.on(CHANNELS.connect, (event) => {
 	lean = startSession(port, {
 		install,
 		documents,
-		askToRun: (protection) =>
-			warn(
-				'Do you trust the author of this document?',
-				`A file with proofs can also contain programs. They run as soon as Distill checks it, and they can read, change and delete everything that you can on this computer. ${
-					protection === 'unknown'
-						? 'Distill could not find out whether it can prevent that here.'
-						: 'Distill cannot prevent that here.'
-				} You can read the document without checking it.`,
-				'Check it'
-			)
+		onprotection: (now) => (protection = now),
+		askToRun: (protection, isOwn) =>
+			isOwn
+				? warn(
+						'Do you want Distill to check this document?',
+						'You have written it here, so that is safe unless you copied programs into it from somewhere else. Distill only asks because it could not find out whether it can keep programs away from your files.',
+						'Check it'
+					)
+				: warn(
+						'Do you trust the author of this document?',
+						`A file with proofs can also contain programs. They run as soon as Distill checks it, and they can read, change and delete everything that you can on this computer. ${
+							protection === 'unknown'
+								? 'Distill could not find out whether it can prevent that here.'
+								: 'Distill cannot prevent that here.'
+						} You can read the document without checking it.`,
+						'Check it'
+					)
 	});
 });
 
 // ── Files ──
+
+/** The file that the system has asked the app to open, as for "Open with". The page asks for it when it begins, and when it hears `given`. */
+let given = fileFrom(process.argv, process.cwd());
+function openGiven(path: string | undefined) {
+	if (path === undefined) return;
+	given = path;
+	if (window && !isClosing) window.webContents.send(CHANNELS.command, 'given' satisfies Command);
+}
+// macOS says it like this, also before the app is ready.
+app.on('open-file', (event, path) => {
+	event.preventDefault();
+	openGiven(path);
+	if (app.isReady() && hasBegun && !window) openWindow();
+});
 
 const filters = [
 	{ name: 'Lean', extensions: ['lean', 'txt'] },
@@ -162,6 +196,11 @@ answer(CHANNELS.dropped, async (path) =>
 		? { problem: 'This could not be opened. Choose “Open…” in the File menu.' }
 		: documents.openAt(text(path))
 );
+answer(CHANNELS.openGiven, async () => {
+	const path = given;
+	given = undefined;
+	return path === undefined ? undefined : documents.openAt(path);
+});
 answer(CHANNELS.openFileOf, (id) => documents.openFileOf(text(id)));
 answer(CHANNELS.save, (id, source, isElsewhere) =>
 	documents.save(text(id), text(source), isElsewhere === true)
@@ -249,6 +288,46 @@ const menu: MenuItemConstructorOptions[] = [
 	}
 ];
 
+const details = () =>
+	detailsOf(
+		{
+			version: app.getVersion(),
+			build: __DISTILL_VERSION__,
+			platform: process.platform,
+			release: process.platform === 'darwin' ? process.getSystemVersion() : release(),
+			arch: process.arch,
+			memory: totalmem(),
+			protection
+		},
+		log.tail(10)
+	);
+
+async function showAbout() {
+	const { response } = await dialog.showMessageBox(window!, {
+		type: 'info',
+		message: `Distill ${app.getVersion()}`,
+		detail: details(),
+		buttons: ['Close', 'Copy'],
+		defaultId: 0,
+		cancelId: 0
+	});
+	if (response === 1) await clipboard.writeText(details());
+}
+
+menu.push({
+	label: 'Help',
+	role: 'help',
+	submenu: [
+		command('Report a problem…', 'report'),
+		{
+			label: 'Show my drafts',
+			click: () => void shell.openPath(join(app.getPath('userData'), 'drafts'))
+		},
+		{ type: 'separator' },
+		{ label: 'About this Distill', click: () => void showAbout() }
+	]
+});
+
 // ── The window ──
 
 protocol.registerSchemesAsPrivileged([
@@ -260,7 +339,11 @@ app.on('web-contents-created', (_event, contents) => {
 	contents.on('will-navigate', (event) => event.preventDefault());
 	contents.on('will-frame-navigate', (event) => event.preventDefault());
 	contents.on('will-attach-webview', (event) => event.preventDefault());
-	contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+	contents.setWindowOpenHandler(({ url }) => {
+		// The form for a report opens in the browser. Nothing else does, whatever is in a document.
+		if (url.startsWith(`${NEW_ISSUE}?`)) void shell.openExternal(url);
+		return { action: 'deny' };
+	});
 });
 
 let isQuitting = false;
@@ -446,11 +529,34 @@ function openWindow() {
 	void window.loadURL(`${ORIGIN}/`);
 }
 
-// Two windows would write to the same drafts and the same open document.
-if (!app.requestSingleInstanceLock()) {
+/** Why the folder with the drafts cannot be used. Without this, the app would end and say nothing. */
+function noPlace(): string | undefined {
+	const folder = app.getPath('userData');
+	try {
+		mkdirSync(folder, { recursive: true });
+		accessSync(folder, constants.W_OK);
+		return undefined;
+	} catch {
+		return folder;
+	}
+}
+
+let hasBegun = false;
+const lockedOut = noPlace();
+if (lockedOut !== undefined) {
+	void app.whenReady().then(() => {
+		dialog.showErrorBox(
+			'Distill cannot keep your work',
+			`Distill keeps drafts in ${lockedOut}, and may not write there. Make room on the disk, or allow it, and start Distill again.`
+		);
+		app.quit();
+	});
+} else if (!app.requestSingleInstanceLock()) {
+	// Two windows would write to the same drafts and the same open document.
 	app.quit();
 } else {
-	app.on('second-instance', () => {
+	app.on('second-instance', (_event, values, folder) => {
+		openGiven(fileFrom(values, folder));
 		if (!window) return openWindow();
 		if (window.isMinimized()) window.restore();
 		window.focus();
@@ -464,8 +570,12 @@ if (!app.requestSingleInstanceLock()) {
 	app.on('will-quit', () => lean?.close());
 	void app.whenReady().then(async () => {
 		const page = session.defaultSession;
-		page.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
-		page.setPermissionCheckHandler(() => false);
+		// The page may copy when somebody clicks on "Copy". It may not read what was copied elsewhere, or anything else.
+		const isAllowed = (permission: string) => permission === 'clipboard-sanitized-write';
+		page.setPermissionRequestHandler((_contents, permission, answer) =>
+			answer(isAllowed(permission))
+		);
+		page.setPermissionCheckHandler((_contents, permission) => isAllowed(permission));
 		// Its dictionaries would be downloaded, and nothing here may need the network.
 		page.setSpellCheckerLanguages([]);
 		page.setSpellCheckerEnabled(false);
@@ -473,8 +583,18 @@ if (!app.requestSingleInstanceLock()) {
 		Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
 		// What an earlier run could not delete, such as after a crash. There is only one app at a time.
 		await rm(install.work, { recursive: true, force: true }).catch(console.error);
-		await mkdir(install.work, { recursive: true });
-		damaged = await documents.load();
+		// If this fails, Lean does not start and says so. The author's text is there anyway.
+		await mkdir(install.work, { recursive: true }).catch(console.error);
+		damaged = await documents.load().catch((error) => {
+			console.error(error);
+			return [];
+		});
+		if (given !== undefined) {
+			// So that the document from the last time does not go to Lean first. If this does not work, the page tries again and says why not.
+			const opened = await documents.openAt(given).catch(() => undefined);
+			if (opened && !('problem' in opened)) given = undefined;
+		}
+		hasBegun = true;
 		openWindow();
 		app.on('activate', () => {
 			if (!window) openWindow();

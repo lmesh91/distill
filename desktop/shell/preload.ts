@@ -42,6 +42,7 @@ const bridge: Bridge = {
 		openFileOf: (page, id) => ipcRenderer.invoke(CHANNELS.openFileOf, page, id),
 		openDropped: (page, file) =>
 			ipcRenderer.invoke(CHANNELS.dropped, page, webUtils.getPathForFile(file)),
+		openGiven: (page) => ipcRenderer.invoke(CHANNELS.openGiven, page),
 		save: (page, ...document) => ipcRenderer.invoke(CHANNELS.save, page, ...document),
 		export: (page, name, text) => ipcRenderer.invoke(CHANNELS.export, page, name, text)
 	},

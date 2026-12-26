@@ -36,8 +36,13 @@ distill phrase "{a} and {b} are congruent modulo {n}" (n a b : Int) := Congruent
 
 /-- The set of all subsets of `A` -/
 @[distill_name power set] def PowerSet (A : Set α) : Set (Set α) := { X | X ⊆ A }
+@[inherit_doc] scoped notation:max "𝒫" A:max => PowerSet A
+/-- The pairs of an element of `A` and an element of `B` -/
+@[distill_name Cartesian product] def Product (A : Set α) (B : Set β) : Set (α × β) := { p | p.1 ∈ A ∧ p.2 ∈ B }
 /-- What `f` gives for the elements of `A` -/
 @[distill_name image] def Image (f : α → β) (A : Set α) : Set β := { y | ∃ x, x ∈ A ∧ f x = y }
+/-- All values of `f` -/
+@[distill_name range] def Range (f : α → β) : Set β := { y | ∃ x, f x = y }
 /-- What `f` takes into `B` -/
 @[distill_name preimage] def Preimage (f : α → β) (B : Set β) : Set α := { x | f x ∈ B }
 /-- `f` is injective and surjective. -/
@@ -46,7 +51,11 @@ distill phrase "{a} and {b} are congruent modulo {n}" (n a b : Int) := Congruent
 @[distill_name disjoint] def Disjoint (A B : Set α) : Prop := A ∩ B = ∅
 
 distill operation PowerSet "power set of {A}"
+distill operation "Cartesian product of {A} and {B}" (A : Set α) (B : Set β) := Product A B
+distill operation "product of {A} and {B}" (A : Set α) (B : Set β) := Product A B
 distill operation "image of {A}[ under {f}]" (f : α → β) (A : Set α) := Image f A
+distill operation Range "range of {f}"
+distill operation "image of {f}" (f : α → β) := Range f
 distill operation "preimage of {B}[ under {f}]" (f : α → β) (B : Set β) := Preimage f B
 distill phrase "{A} and {B} are disjoint" (A B : Set α) := Disjoint A B
 distill adjective "disjoint from {B}" (A B : Set α) := Disjoint A B

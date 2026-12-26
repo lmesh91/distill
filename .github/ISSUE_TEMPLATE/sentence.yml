@@ -30,3 +30,8 @@ body:
     attributes:
       label: Course or book
       description: Only if it is from one, such as "Reasoning and Proof".
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Distill fills this in.

@@ -257,7 +257,7 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 
 - `We (proceed|argue|prove (this|it|the claim)) by [(mathematical|{strong})] induction [on {about}]`
 - `We (use [{strong}] induction|induct) [on {about}]`
-- `(The proof is by|By) [(mathematical|{strong})] induction [on {about}]`
+- `(The proof is by|Proof by|By) [(mathematical|{strong})] induction [on {about}]`
 - `[The] (Base case|{inductive}) [{closes}]`
 - `(Suppose|Assume) [that] the (claim|statement|result|formula) (holds|is true) for [some] {object}`
 

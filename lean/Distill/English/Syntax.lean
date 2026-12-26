@@ -165,6 +165,8 @@ scoped syntax:70 (name := parenTimes) "(" term ")" noWs ident ("^" term:75)? : t
 /-- `ak^2` and `a(k + 1)^2`, where the exponent belongs to the last factor. The reader of sentences makes these from
 `x ^ n`. -/
 syntax (name := paperPower) "distill_paperPower% " term:max term:max : term
+/-- `A × B`, for sets or for types -/
+syntax (name := paperProduct) "distill_paperProduct% " term:max term:max : term
 
 /-- A formula up to one of these words: `7` in "7 to both sides". -/
 private partial def formulaUpToFn (words : List String) : ParserFn := fun c s =>
@@ -922,6 +924,13 @@ scoped syntax (name := dsRelation)
     ident ppSpace ident ppSpace ident
     (atomic("if " "and " &"only " "if ") <|> &"iff " <|> " ↔ " <|> &"when " <|> (&"exactly " &"when ") <|> "if ")
     distill_prop distillPeriod : distill_stmt_line
+/-- "Define a relation R on ℤ by x R y if and only if 3 ∣ x - y." -/
+scoped syntax (name := dsDefineRelation)
+  atomic("Define " (&"the " <|> &"a ")? &"relation " ident (&"on " <|> &"over ")) term:max
+    (", "? ("by " (&"saying " &"that ")? <|> &"where " <|> (&"so " &"that ") <|> (&"such " &"that ")))
+    ident ppSpace ident ppSpace ident
+    (atomic("if " "and " &"only " "if ") <|> &"iff " <|> " ↔ " <|> &"when " <|> (&"exactly " &"when ") <|> "if ")
+    distill_prop distillPeriod : distill_stmt_line
 /-- "Let ε > 0 be a natural number." -/
 scoped syntax (name := dsLetWithKind) (priority := low)
   "Let " objectsParser &"be " (&"a " <|> &"an ")? descriptionParser distillPeriod : distill_stmt_line
@@ -945,6 +954,8 @@ declare_syntax_cat distill_let_part (behavior := both)
 scoped syntax (name := lpValue) atomic(ident " = ") formulaParser : distill_let_part
 /-- "A and B be sets" -/
 scoped syntax (name := lpBe) atomic(distill_var_list &" be ") (&"a " <|> &"an " <|> &"two " <|> &"three " <|> &"four ")? descriptionParser : distill_let_part
+/-- "f : A → B be a function" -/
+scoped syntax (name := lpWithKind) (priority := low) atomic(objectsParser &"be ") (&"a " <|> &"an ")? descriptionParser : distill_let_part
 /-- "x ∈ A" -/
 scoped syntax (name := lpObjects) (priority := low) objectsParser : distill_let_part
 /-- What can come after "Let …, and" -/
@@ -954,7 +965,7 @@ scoped syntax (name := lmSuppose) (&"suppose " <|> &"assume ") (&"that ")? disti
 /-- "Let n ∈ ℕ and z ∈ ℤ.": the second "let" can be left out. After "Suppose", "and z ∈ ℤ" is a fact, and not here. -/
 syntax lmObjects := distill_let_part
 /-- "Let A = {1, 2, 3}.", "Let X be a set and let U, V ⊆ X.", "Let n be an integer, and suppose that n is odd." -/
-scoped syntax (name := dsLetSeveral) (priority := low)
+scoped syntax (name := dsLetSeveral) (priority := 50)
   "Let " distill_let_part (((", " (&"and ")?) <|> &"and ") (distill_let_more <|> lmObjects))* distillPeriod : distill_stmt_line
 /-- "Suppose that n is odd, and let m = 2 * n." -/
 scoped syntax (name := dsSupposeSeveral) (priority := low)

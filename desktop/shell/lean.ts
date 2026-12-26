@@ -228,7 +228,8 @@ export async function findConfinement(
 	{
 		confinement = CONFINEMENTS[process.platform],
 		prepare = PREPARATIONS[process.platform],
-		timeout = 20_000
+		// The first start after installing can be slow, above all if a virus scanner reads every part of Lean.
+		timeouts = [20_000, 90_000]
 	} = {}
 ): Promise<Confinement | 'none' | 'unknown'> {
 	if (!confinement) return 'none';
@@ -238,7 +239,10 @@ export async function findConfinement(
 		await writeFile(secret, '');
 		for (const again of prepare ? [false, true] : [false]) {
 			await prepare?.(install, again);
-			const said = await whatLeanSays(install, confinement, attempt(secret, escaped), timeout);
+			let said: Awaited<ReturnType<typeof whatLeanSays>> = 'slow';
+			for (const timeout of timeouts)
+				if (said === 'slow')
+					said = await whatLeanSays(install, confinement, attempt(secret, escaped), timeout);
 			if (said === 'slow') return 'unknown';
 			const isRefused = said?.length === 1 && said[0] === 'read false, wrote false';
 			if (isRefused && !existsSync(escaped)) return confinement;

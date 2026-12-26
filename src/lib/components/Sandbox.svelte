@@ -4,6 +4,8 @@
 	import EnglishEditor from '$lib/components/EnglishEditor.svelte';
 	import LeanResults from '$lib/components/LeanResults.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
+	import ReportDialog from '$lib/components/ReportDialog.svelte';
+	import SandboxGuide from '$lib/components/SandboxGuide.svelte';
 	import StillToShow from '$lib/components/StillToShow.svelte';
 	import ResizeHandle from '$lib/components/ResizeHandle.svelte';
 	import { computeDocumentStatus, uncheckedNotes } from '$lib/document/status';
@@ -34,6 +36,7 @@
 	import { createLeanViewCheck } from '$lib/editor/leanViewCheck';
 	import { createGoalTracker } from '$lib/editor/goalTracker';
 	import { createPause } from '$lib/editor/pause';
+	import { reportAbout, type Report } from '$lib/report';
 	import { createShownTexts } from '$lib/editor/viewText';
 	import { outlinesOf } from '$lib/editor/outline';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
@@ -168,6 +171,7 @@ open Distill Distill.English
 	let viewMode = $state<'document' | 'split' | 'code'>('document');
 	let showContext = $state(false);
 	let showGuide = $state(false);
+	let report = $state.raw<Report | null>(null);
 	let syncScroll = $state(true);
 
 	// Single source of truth: explicit editor state machine
@@ -677,6 +681,20 @@ open Distill Distill.English
 		recentDrafts = await desk.list();
 	}
 
+	/** What does not work can be told to the people who make Distill. */
+	function openReport() {
+		showFileMenu = false;
+		report = reportAbout(hybridSource, leanDiagnostics, cursorPos.line);
+	}
+
+	/** An example of the guide, after what is there already */
+	function addExample(example: string) {
+		showGuide = false;
+		// The same document, so this can be undone.
+		dispatch({ type: 'sourceLoaded', source: `${hybridSource.trimEnd()}\n\n${example}\n` });
+		syncToLean(editor.lastSentSource);
+	}
+
 	function openGuideExamples() {
 		begin(SAMPLES['syntax-guide-examples'].code);
 		showGuide = false;
@@ -714,6 +732,7 @@ open Distill Distill.English
 			await desk.save(editor.openId, hybridSource, isElsewhere);
 		});
 	const saveFile = () => save(false);
+	const openGiven = () => showOpening(() => desk.openGiven?.());
 	const saveElsewhere = () => save(true);
 
 	/** Files that are dropped or pasted. Otherwise their text would go into the document unseen. */
@@ -748,6 +767,8 @@ open Distill Distill.English
 		text: string;
 		isProblem?: boolean;
 		action?: { label: string; run: () => void };
+		/** Something else that the author can do, after that. */
+		other?: { label: string; run: () => void };
 		close?: () => void;
 	}
 
@@ -848,13 +869,18 @@ open Distill Distill.English
 		if (!isHeld) return undefined;
 		return {
 			text: isUncertain
-				? 'Distill only shows this document, and does not check it. It could not find out whether it can keep programs in the document away from your files.'
+				? 'Distill does not check this document yet. This computer took too long to say whether programs in a document can be kept away from your files.'
 				: `Distill only shows this document, and does not check it. ${
 						isHeldForPaste
 							? 'Text that was pasted into it can run programs'
 							: 'It came from a file, and can run programs'
 					}, and Distill cannot keep those away from your files on this computer.`,
-			action: { label: 'Check it…', run: () => platform.guard?.allow() }
+			...(isUncertain
+				? {
+						action: { label: 'Try again', run: startLeanAgain },
+						other: { label: 'Check it anyway…', run: () => platform.guard?.allow() }
+					}
+				: { action: { label: 'Check it…', run: () => platform.guard?.allow() } })
 		};
 	});
 
@@ -899,9 +925,15 @@ open Distill Distill.English
 		export: exportLean,
 		undo: handleUndo,
 		redo: handleRedo,
-		restart: startLeanAgain
+		restart: startLeanAgain,
+		report: openReport,
+		given: openGiven
 	};
-	onMount(() => platform.onCommand?.((command) => commands[command]()));
+	onMount(() => {
+		// The system may have asked for a file before the page could hear it.
+		if (desk.openGiven) void openGiven();
+		return platform.onCommand?.((command) => commands[command]());
+	});
 	/** Move the menu to the left, and let it scroll, as far as the window is too small for it. */
 	function keepInWindow(menu: HTMLElement) {
 		const place = () => {
@@ -1175,6 +1207,11 @@ open Distill Distill.English
 								It is saved with the document</small
 							>
 						</button>
+						<button type="button" onclick={openReport}>
+							Report a problem…<small
+								>A sentence that is not read, or a step that is not accepted</small
+							>
+						</button>
 						{#if recentDrafts.length > 0}
 							<h3>Drafts {desk.keeper.where}, until you delete them</h3>
 							<div class="drafts">
@@ -1286,7 +1323,7 @@ open Distill Distill.English
 				class="tool-btn"
 				class:active={showGuide}
 				onclick={() => (showGuide = !showGuide)}
-				title="English proof syntax guide"
+				title="How to write a proof"
 			>
 				? Guide
 			</button>
@@ -1313,6 +1350,11 @@ open Distill Distill.English
 						>{shown.action.label}</button
 					>
 				{/if}
+				{#if shown.other}
+					<button type="button" class="tool-btn" onclick={shown.other.run}
+						>{shown.other.label}</button
+					>
+				{/if}
 				{#if shown.close}
 					<button
 						type="button"
@@ -1326,78 +1368,15 @@ open Distill Distill.English
 	{/each}
 
 	{#if showGuide}
-		<div class="guide-popover" role="dialog" aria-label="English proof syntax guide">
-			<div class="guide-header">
-				<div class="guide-title-row">
-					<strong>English Proof Syntax Guide</strong>
-					<button type="button" class="guide-examples-btn" onclick={openGuideExamples}>
-						Open live examples document →
-					</button>
-				</div>
-				<button
-					type="button"
-					class="guide-close"
-					onclick={() => (showGuide = false)}
-					aria-label="Close guide">×</button
-				>
-			</div>
-			<div class="guide-grid">
-				<div>
-					<h4>Supported Lean → English</h4>
-					Explains<code>intro</code>, <code>exact</code>, <code>apply</code>, <code>have</code>,
-					<code>ext</code>, and term-mode equivalents (<code>fun</code>, <code>let</code>, proof
-					terms).<br />
-					All other tactics/terms (<code>omega</code>, <code>by_cases</code>, <code>match</code>,
-					<code>decide</code>, <code>simp</code>, <code>cases</code>, <code>induction</code>,
-					<code>rw</code>, …) render honestly as opaque steps showing the goal before and after.
-				</div>
-				<div>
-					<h4>Supported English → Lean</h4>
-					Introductions:<code>Let x.</code> · <code>Let x ∈ A.</code> ·
-					<code>Suppose that P.</code><br />
-					Extensionality: <code>We show both inclusions.</code> ·
-					<code>We apply extensionality.</code>
-					· <code>By extensionality, A = B.</code><br />
-					Unsupported constructs (case splits, witnesses, induction, rewriting, contradiction, standalone
-					reflexivity) give a parse error with suggestions.
-				</div>
-				<div>
-					<h4>Claims, citations &amp; applying results</h4>
-					<code>Since P, Q by the definition of ...</code> ·
-					<code>Therefore Q by &lt;theorem&gt;.</code><br />
-					<code>It suffices to show that P.</code> ·
-					<code>Applying this inclusion to (A, B) gives ...</code><br />
-					Citations: any theorem that a step uses, by its name in English or in Lean. Hover it to see
-					what it says.
-				</div>
-				<div>
-					<h4>Intermediate claims &amp; local lemmas</h4>
-					<code>We have that P.</code> · <code>Then P.</code> ·
-					<code>Observe that P : &lt;step1&gt;; &lt;step2&gt;.</code><br />
-					Inclusion headers: <code>First, we show that A ⊆ B.</code> ·
-					<code>Next, we show that B ⊆ A.</code>
-					· <code>Conversely,</code>
-				</div>
-				<div>
-					<h4>Adverbs, link words &amp; prose</h4>
-					Adverbs:<code>Clearly,</code> <code>Immediately,</code> … · Links: <code>so</code>,
-					<code>hence</code>, <code>thus</code>, <code>whence</code>, <code>which means</code><br />
-					Parentheticals: <code>(by the definition of ...)</code>, <code>(giving ...)</code><br />
-					Prose between decls: <code># Heading</code>, <code>$x+y$</code> · Inside proof:
-					<code>Remark: ...</code>
-				</div>
-				<div>
-					<h4>Declarations &amp; Unicode shortcuts</h4>
-					<code>distill theorem &lt;title&gt;</code> ·
-					<code>distill def ... notation "⋅" with precedence 70 in LaTeX "#1 \\cdot #2"</code><br />
-					<span class="guide-tip"
-						>Shortcuts: <code>\in</code> ∈, <code>\sub</code> ⊆, <code>\cap</code> ∩,
-						<code>\cup</code>
-						∪, <code>\empty</code> ∅, <code>\not</code> ¬, <code>\exists</code> ∃</span
-					>
-				</div>
-			</div>
-		</div>
+		<SandboxGuide
+			onopenexamples={openGuideExamples}
+			onuse={addExample}
+			onclose={() => (showGuide = false)}
+		/>
+	{/if}
+
+	{#if report}
+		<ReportDialog {report} onclose={() => (report = null)} />
 	{/if}
 
 	<div class="workspace-shell" bind:clientWidth={workspaceWidth}>
@@ -2041,88 +2020,5 @@ open Distill Distill.English
 		letter-spacing: 0.06em;
 		text-transform: uppercase;
 		opacity: 0.7;
-	}
-	.guide-popover {
-		position: relative;
-		z-index: 20;
-		background: var(--color-surface);
-		border-bottom: 1px solid var(--color-border-subtle);
-		padding: 12px 20px 14px;
-		box-shadow: 0 6px 18px rgba(0, 0, 0, 0.06);
-		font-size: var(--text-xs);
-	}
-
-	.guide-header {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		margin-bottom: 8px;
-	}
-
-	.guide-title-row {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-	}
-
-	:global([data-theme='dark']) .guide-examples-btn {
-		color: #93c5fd;
-		border-color: #60a5fa;
-		background: rgba(96, 165, 250, 0.14);
-	}
-	.guide-examples-btn {
-		border: 1px solid var(--color-accent, #1d4ed8);
-		background: transparent;
-		color: var(--color-accent, #1d4ed8);
-		border-radius: 5px;
-		padding: 3px 9px;
-		font-size: 0.72rem;
-		font-weight: 600;
-		cursor: pointer;
-	}
-
-	.guide-examples-btn:hover {
-		background: var(--color-accent, #1d4ed8);
-		color: #fff;
-	}
-
-	.guide-close {
-		border: none;
-		background: transparent;
-		font-size: 1.1rem;
-		cursor: pointer;
-		color: var(--color-text-muted);
-		padding: 0 4px;
-	}
-
-	.guide-grid {
-		display: grid;
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-		gap: 12px 20px;
-	}
-	@media (max-width: 900px) {
-		.guide-grid {
-			grid-template-columns: repeat(2, minmax(0, 1fr));
-		}
-	}
-
-	.guide-grid h4 {
-		margin: 0 0 4px;
-		font-size: 0.7rem;
-		text-transform: uppercase;
-		letter-spacing: 0.04em;
-		color: var(--color-text-subtle);
-	}
-
-	.guide-grid code {
-		font-family: var(--font-mono);
-		font-size: 0.74rem;
-		color: var(--color-text);
-	}
-
-	.guide-tip {
-		display: inline-block;
-		margin-top: 4px;
-		color: var(--color-text-muted);
 	}
 </style>

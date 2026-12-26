@@ -1,10 +1,12 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
+import { distillVersion } from '../src/lib/version.ts';
 
 const out = 'dist/page';
 
 /** The page of the app: the components of the site, with routes of its own and no server. */
 export default defineConfig({
+	define: { __DISTILL_VERSION__: JSON.stringify(distillVersion('desktop')) },
 	plugins: [
 		sveltekit({
 			compilerOptions: {

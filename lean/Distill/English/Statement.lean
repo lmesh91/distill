@@ -191,6 +191,10 @@ private partial def partsOfLine (known : Array Name) (line : Syntax) : CommandEl
     return (#[line[1], line[3]] ++ line[4].getArgs.map (·[1])).map fun object =>
       (mkNode ``dsLet #[mkAtom "Let ", phraseWithKind object phrase, mkAtom "."]).raw
   if line.isOfKind ``dsRelation then return ← relationLines known line
+  if line.isOfKind ``dsDefineRelation then
+    let parts := line.getArgs
+    let same := #[parts[0]!, parts[3]!, mkNullNode, mkNullNode, parts[2]!, parts[4]!] ++ parts.extract 5 parts.size
+    return ← relationLines known (mkNode ``dsRelation same)
   if !line.isOfKind ``dsFunction then return #[line]
   -- "Let f : ℤ → ℤ be given by f(n) = 2 * n" says what kind of object `f` is, and what its values are.
   let f ← readFunctionPhrase line[0] known.contains
@@ -215,6 +219,7 @@ where
     if part.isOfKind ``lpBe then
       discard <| partsOfLine known part
       return #[(mkNode ``dsLetBe #[mkAtom "Let ", part[0], part[1], part[2], part[3], mkNullNode, mkAtom "."]).raw]
+    if part.isOfKind ``lpWithKind then return #[(mkNode ``dsLet #[mkAtom "Let ", phraseWithKind part[0] part[3], mkAtom "."]).raw]
     if part.isOfKind ``lpObjects then return #[(mkNode ``dsLet #[mkAtom "Let ", part[0], mkAtom "."]).raw]
     unless part.isOfKind ``lpValue do throwErrorAt part "expected something like 'x be an integer', 'x ∈ A' or 'x = 2'"
     -- "Let A = {1, 2, 3}": `A` is any object that is equal to that. What kind of object it is follows from that.
