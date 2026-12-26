@@ -63,6 +63,11 @@ def cases : List (String × String) := [
   ("  Let A be a set. It is not the case that for every element x of a set B, x ∈ A.", "'B' is introduced in the middle of this"),
   ("  Prove or disprove: 1 = 1.", "does not ask"),
   ("  For every element x of A we have x ∈ A.", "nothing above says what kind of objects they are"),
+  -- A letter alone is no claim beside others that say something.
+  ("  If x, y ≤ 2 and z = 1, then z = 1.", "nothing above says what 'x' is"),
+  ("  If A, B ⊆ C and D ⊆ C, then D ⊆ C.", "nothing above says what 'A' is"),
+  ("  Let P be a proposition. If P and for every subset A of a set X, A ⊆ X, then P.", "'X' is introduced in the middle of this"),
+  ("  Let P be a proposition. Then P or for every subset A of a set X, A ⊆ X.", "'X' is introduced in the middle of this"),
   ("  For example, 1 = 1.", "'example' is not a kind of object"),
   ("  For n, n = n.", "'n' is not a kind of object"),
   -- Nobody knows what some of this is about.
@@ -93,6 +98,23 @@ run_cmd
 run_cmd
   let errors ← errorsOf "  For all sets A and X, A ∩ X ⊆ X." "  Let X be a set.\n  Let x ∈ A ∩ X.\n  Then x ∈ X."
   unless errors[0]? == some "nothing above says what 'A' is" do throwError "{errors}"
+
+-- A definition speaks to its author in the same way.
+run_cmd
+  let log ← (do
+    let saved ← get
+    let source := "distill def full\n  Let f be a function from A to B.\n  We say that f is full if f : A → B is injective and g : A → B is injective.\n"
+    let context := Parser.mkInputContext source "<test>"
+    let scope := (← get).scopes.head!
+    let (command, _, _) := Parser.parseCommand context
+      { env := ← getEnv, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls } {} {}
+    modify ({ · with messages := {} })
+    withReader ({ · with fileMap := context.fileMap, fileName := "<test>", snap? := none }) <| elabCommand command
+    let log := (← get).messages
+    set saved
+    return log : CommandElabM MessageLog)
+  let said := "\n".intercalate (← log.toList.mapM (·.data.toString))
+  if !log.hasErrors || ofLean.any (fun words => (said.splitOn words).length > 1) then throwError "{said}"
 
 /-! ## A function with its sets, in the middle of a sentence -/
 
@@ -190,6 +212,20 @@ proof
   Let x ∈ A ∩ B. Then x ∈ A.
 
 example : ∀ A B : Set α, A ∩ B ⊆ A := all_at_the_end
+
+distill theorem several functions
+  If f, g : A → B and h : B → C are injective, then f is injective.
+proof
+  Suppose that f, g : A → B and h : B → C are injective. Then f is injective.
+
+example : ∀ (f g : A → B), Function.Injective f ∧ Function.Injective g → ∀ h : B → C, Function.Injective h → Function.Injective f := several_functions
+
+distill theorem all letters
+  If P, Q and R, then R.
+proof
+  Suppose P, Q and R. Then R.
+
+example : ∀ P Q R : Prop, P ∧ Q ∧ R → R := all_letters
 
 -- `α` is the author's here, so `x` and `y` are elements of something else.
 distill theorem authors letter

@@ -34,6 +34,14 @@ proof
     So a - b = 5k and b - c = 5m for some integers k and m.
     Then a - c = 5(k + m). So a R c.
 
+-- The same without lines for each part
+distill theorem equality is an equivalence relation
+  Let R be the relation on ℤ defined by a R b if and only if a = b. Then R is an equivalence relation.
+proof
+  First, we show that R is reflexive. Let a ∈ ℤ. Then a = a. So a R a.
+  Next, we show that R is symmetric. Let a, b ∈ ℤ. Suppose that a R b. Then a = b. So b = a. So b R a.
+  Finally, we show that R is transitive. Let a, b, c ∈ ℤ. Suppose that a R b and b R c. Then a = b and b = c. So a = c. So a R c.
+
 distill theorem laws of an equivalence relation
   Suppose that R is reflexive, symmetric and transitive. Then R is an equivalence relation.
 proof

@@ -1185,3 +1185,22 @@ proof
 proof
   Let x ∈ A ∩ B. Since x ∈ A ∩ B, x ∈ A and x ∈ B.
   Since x ∈ A, x ∈ A ∪ C.
+
+=== ok cases_with_two_unions
+  Suppose that x ∈ A ∪ B and x ∈ B ∪ C. Then x ∈ A ∪ B.
+proof
+  Case 1: x ∈ B. Then x ∈ A ∪ B.
+  Case 2: x ∈ A. Then x ∈ A ∪ B.
+
+=== ok cases_of_a_union_of_a_union
+  Let A, B, and C be sets. Then (A ∪ B) ∪ C ⊆ C ∪ (A ∪ B).
+proof
+  Let x ∈ (A ∪ B) ∪ C.
+  Case 1: x ∈ A ∪ B. Then x ∈ C ∪ (A ∪ B).
+  Case 2: x ∈ C. Then x ∈ C ∪ (A ∪ B).
+
+=== ok a_claim_with_a_new_set
+  For every subset A of a set X, A ⊆ X.
+proof
+  We show that for every subset A of a set X, A ⊆ X.
+  Let A be a subset of a set X. Then A ⊆ X.

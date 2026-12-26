@@ -67,6 +67,9 @@ syntax (name := newObjectTerm) "distill_newObjectTerm% " term : term
 syntax (name := ifNewTerm) "distill_ifNewTerm% " term : term
 /-- `[described]`: see `introducedInSlots`. -/
 syntax (name := newInSlot) "distill_newInSlot% " term : term
+/-- `[letter, meaning]`: a letter that is a claim by itself, beside claims that say something. Nobody means the `f` in "f, g : A → B and h : B → C" so. It has
+to be introduced, and is not taken for any proposition. -/
+syntax (name := letterAsClaim) "distill_letterAsClaim% " ident term : term
 /-- `[P]`: `P`, where the sentence does not say the type of every object. -/
 syntax (name := untypedTerm) "distill_untypedTerm% " term : term
 /-- `[[message]]`: a reading that makes no sense. -/
@@ -627,6 +630,14 @@ private def isRequest (e : Exception) : Bool :=
   let x := stx[0][2][0]
   throwErrorAt x "'{x.getId}' is introduced in the middle of this. Introduce it in a sentence before, such as \"Let {x.getId} be a set.\""
 
+@[term_elab Distill.English.letterAsClaim] def elabLetterAsClaim : Term.TermElab := fun stx type? => do
+  let x := stx[0]
+  -- Lean introduces these itself, since nobody else has.
+  let byLean := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
+  let isIntroduced := ((← getLCtx).findFromUserName? x.getId).any (!byLean.contains ·.toExpr)
+  unless isIntroduced do throwErrorAt x "nothing above says what '{x.getId}' is"
+  Term.elabTerm stx[1] type?
+
 @[term_elab Distill.English.ifNewTerm] def elabIfNewTerm : Term.TermElab := fun stx type? => do
   let isNew ← stx[0].getArgs.allM fun x => return !(← getLCtx).usesUserName x.getId
   Term.elabTerm (if isNew then stx[1] else stx[2]) type?
@@ -720,7 +731,8 @@ private partial def untypedObject? (e : Expr) : Option Name :=
       throwErrorAt stx "This can mean {MessageData.joinSep (es.map toMessageData).toList " or "}. \
         Say which one is meant"
     if let some e := found? then return e
-    first? := first? <|> errors[0]?
+    -- A reading that only asks for a letter to be introduced makes sense so far. Lean introduces it, and reads all of this again.
+    first? := first? <|> errors.find? (isAutoBoundImplicitLocalException? · |>.isSome) <|> errors[0]?
   if let some p := problems[0]? then
     unless first?.any isRequest do throwErrorAt p[0] p[0][0].getAtomVal
   throw (first?.getD (.error stx "This sentence has no meaning in Lean"))
@@ -1038,15 +1050,8 @@ partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term :=
 partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := withRef p do
   let args := p.getArgs
   let sub (i : Nat) (general := general) : TermElabM Term := propToTerm p[i] general
-  -- "f, g : A → B and h : B → C" is no list of three claims. A letter alone is one only if somebody has said so, or if all of them are such letters.
-  let checkItems (p : Syntax) : TermElabM Unit := do
-    let letter? (item : Syntax) : Option Syntax := if item.isOfKind dpTerm && item[0].isIdent then some item[0] else none
-    if (listItems p).all (letter? · |>.isSome) then return
-    for item in listItems p do if let some x := letter? item then
-      if !(← getLCtx).usesUserName x.getId && (← resolveGlobalName x.getId).isEmpty then
-        throwErrorAt x "nothing above says what '{x.getId}' is"
+  let isLetter (item : Syntax) := item.isOfKind dpTerm && item[0].isIdent && isOneLetter item[0].getId.toString
   let implication (a b : Nat) : TermElabM Term := do
-    if p[a].isOfKind dpAnd || p[a].isOfKind dpOr then checkItems p[a]
     -- "If f : A → B is injective and g : B → C is injective, then …": each part can say what kind of object something is, for all that comes
     -- after it, so this is "if …, then if …, then …".
     if (saysWhatKind? p[a]).isSome then
@@ -1085,10 +1090,12 @@ partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := wit
     return term (mkNode ``previousTerm #[mkNullNode #[mkAtomFrom p[0] (toString (count.getD 1))]])
   | ``dpSame => propToTerm p[1] general
   | ``dpAnd | ``dpOr =>
-    checkItems p
-    let items ← (listItems p).mapM fun item =>
+    let items ← (listItems p).mapM fun item => do
       -- "x ∈ A and B": say that `B` is not a statement.
-      if item.isOfKind dpTerm then meaning item[0] (hasWords := true) else propToTerm item general
+      if item.isOfKind dpTerm then
+        let P ← meaning item[0] (hasWords := true)
+        return if isLetter item && !(listItems p).all isLetter then term (mkNode ``letterAsClaim #[item[0], P]) else P
+      else propToTerm item general
     -- "x = 2 * a and a ∈ ℤ" says one thing about `x`, and what `a` is.
     let isKind (t : Term) := t.raw.isOfKind ``ofKindTerm && t.raw[0].isIdent && t.raw[0].getId.eraseMacroScopes == `True
     let (kinds, facts) := if p.isOfKind dpAnd then items.partition isKind else (#[], items)

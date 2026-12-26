@@ -788,6 +788,17 @@ private partial def namesInSteps (stx : Syntax) (found : Array Name × Array Nam
 `have h1 := h1.1`, it is one that we have given, and stays ours. -/
 private def namesInLean (stx : Syntax) : Array Name := (namesInSteps stx (#[], #[])).1
 
+/-- Run what reads English, so that what Lean says about it is in words for its author. A body in Lean is for somebody who knows Lean. -/
+def forAuthor (act : CommandElabM Unit) : CommandElabM Unit := do
+  if (← getRef).getArgs.any fun s => (s.getArgs.push s).any (· matches .atom _ ":=" | .atom _ " := ") then return ← act
+  let before := (← get).messages
+  modify ({ · with messages := {} })
+  let error? ← try act; pure none catch e => pure (some e)
+  if let some e := error? then logException e
+  let said ← messagesForAuthor (← get).messages
+  modify ({ · with messages := before ++ said })
+  if error?.isSome then throwAbortCommand
+
 /-- Read a statement as on paper: `ak` is a product if `a` and `k` are numbers. -/
 def onPaper (act : CommandElabM α) : CommandElabM α := do
   let given := " ".intercalate ((namesGiven (← getRef)).toList.map toString)
