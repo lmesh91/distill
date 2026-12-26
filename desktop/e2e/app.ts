@@ -1228,12 +1228,18 @@ test('a text that the program did not take is kept until it does, whatever docum
 test('the window closes also if it is asked to before the page has begun', async (t) => {
 	const { app, page } = await start(t, 'at-once');
 	await reload(app, page);
-	const loading = page.waitForEvent('framenavigated');
-	await app.evaluate(({ dialog, BrowserWindow }) => {
+	await app.evaluate(({ dialog, ipcMain, BrowserWindow }) => {
 		dialog.showMessageBox = () => new Promise(() => {});
-		BrowserWindow.getAllWindows()[0].webContents.reload();
+		const { webContents } = BrowserWindow.getAllWindows()[0];
+		// What is asked while the page before goes is lost with it. That takes a moment, and here it is always this one.
+		const send = webContents.send.bind(webContents);
+		let hasBegun = false;
+		ipcMain.once('window:begun', () => (hasBegun = true));
+		webContents.send = (channel, ...values) => {
+			if (channel !== 'window:closing' || hasBegun) send(channel, ...values);
+		};
+		webContents.reload();
 	});
-	await loading;
 	assert.equal(await closeWindow(app, 15_000), true);
 });
 
