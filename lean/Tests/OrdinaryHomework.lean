@@ -193,6 +193,9 @@ run_cmd do
         "∀ (A B : Set Int), (∃ x, x ∈ B) → B ⊆ A → ∃ x, x ∈ A"),
       ("Let A be a set and let B ⊆ A be a nonempty set. Then A is nonempty.",
         "∀ {α : Type u_1} {A B : Set α}, (∃ x, x ∈ B) → B ⊆ A → ∃ x, x ∈ A"),
+      ("Let A be a set of integers. For every set B ⊆ A, B ∩ A = B.", "∀ (A B : Set Int), B ⊆ A → B ∩ A = B"),
+      ("Let A be a set of integers. For all sets B, C ⊆ A, B ∩ C ⊆ A.", "∀ (A B C : Set Int), B ⊆ A → C ⊆ A → B ∩ C ⊆ A"),
+      ("For all sets A and B ⊆ A, A ∩ B = B.", "∀ {α : Type u_1} (A B : Set α), B ⊆ A → A ∩ B = B"),
       -- "Q if P" says the same as "if P, then Q".
       ("A ⊆ B if A is a subset of a set B.", "∀ {α : Type u_1} (B A : Set α), A ⊆ B → A ⊆ B"),
       ("x ∈ B whenever x ∈ A and A is a subset of a set B.", "∀ {α : Type u_1} (B A : Set α), A ⊆ B → ∀ (x : α), x ∈ A → x ∈ B"),

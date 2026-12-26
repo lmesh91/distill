@@ -1727,7 +1727,8 @@ def isAboutEveryOpenType (env : Environment) (p : Syntax) (inside : Bool := fals
   let isOpen (s : Syntax) := s.isOfKind dcNoun && (conceptsOf env s).any fun c => c.sense == .type && c.isOpen
   -- "If A is a subset of a set X, then …" is about every set, too.
   let introduced (s : Syntax) : Array Syntax := match Claim.of s with
-    | .forEvery objects _ => objects
+    -- "For every set B ⊆ A" is about sets of the same things as `A`.
+    | .forEvery objects _ => objects.filter fun d => !(ObjectPhrase.of d).relation?.any (·.isOfKind ``«term_⊆_»)
     | .thereIs _ objects _ => if inside then objects else #[]
     | .implies condition _ =>
       let conditions := if condition.isOfKind dpAnd then listItems condition else #[condition]
