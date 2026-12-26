@@ -17,6 +17,7 @@ proof
 Lean decides what is correct, and not Distill or a language model: "Verified" means that Lean has checked the proof. The English is a controlled one. [These are the sentences that it reads](docs/sentences.md), and for others it says how far it came and what to write instead.
 
 - **Try it** without installing anything: [in a Codespace](docs/try-it.md).
+- **Your first proof**: [one page](docs/first-proof.md) with the common ways to prove something, and what to write instead of what is not read.
 - **Levels** teach proofs step by step, with English and Lean side by side.
 - **From the command line**: [translate and verify files](docs/command-line.md), or use Distill in [a Lean project of your own](docs/new-project.md).
 - **What it cannot do yet**: [known issues](KNOWN_ISSUES.md). It is under development, so expect gaps.
