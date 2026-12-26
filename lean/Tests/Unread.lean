@@ -89,7 +89,8 @@ def cases : List (String × String) := [
   ("  If for all x and y, x = y, then z = w.", "does not say what kind of objects these are"),
   ("  Let A be a subset of a finite set X. Then A ⊆ X.", "'subset of a finite set' is not a kind of object"),
   ("  Let A be a subset of a set A. Then A ⊆ A.", "it is not clear what kind of objects it is about"),
-  ("  A ⊆ B if A is a subset of a set B.", "nothing says what kind of object 'A' is"),
+  ("  A ⊆ B if A is a subset of B.", "nothing above says what 'B' is"),
+  ("  A ⊆ B if f is injective.", "this does not say what kind of object 'f' is"),
   ("  Let f : A → B be a function. If f : B → A is injective, then f = f.", "it is not clear what kind of objects it is about"),
   ("  If there is a set A such that f : A → A is injective, then f = f.", "it is not clear what kind of objects it is about"),
   ("  Let n be an integer. Then n = f(n).", "nothing above says what 'f' is")]

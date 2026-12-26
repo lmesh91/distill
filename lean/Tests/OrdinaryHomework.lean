@@ -189,6 +189,9 @@ run_cmd do
         "error: this does not fit together: one object cannot be a set of natural numbers and be called 'set of integers'"),
       ("Let m and n ∈ ℤ be an even integer. Then m is even.",
         "error: This is about one object, and 'm and n ∈ ℤ' has 2. Say it for all of them, as in 'be integers', or for each"),
+      -- "Q if P" says the same as "if P, then Q".
+      ("A ⊆ B if A is a subset of a set B.", "∀ {α : Type u_1} (B A : Set α), A ⊆ B → A ⊆ B"),
+      ("x ∈ B whenever x ∈ A and A is a subset of a set B.", "∀ {α : Type u_1} (B A : Set α), A ⊆ B → ∀ (x : α), x ∈ A → x ∈ B"),
       ("Then 2 × 3 = 6.", "error: '×' is for sets here. Write '2 * 3' for the product of two numbers"),
       ("Let A and B be sets. Then A × B = A × zork.", "error: nothing above says what 'zork' is"),
       ("Let A, B and C be sets. Then A × B ∪ A × C = A × (B ∪ C).",
