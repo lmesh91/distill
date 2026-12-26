@@ -72,6 +72,11 @@ test('a report has all of a theorem, and only that', () => {
 			'distill theorem t\n  Then 1 = 1.\nproof\n  -- first\n  This is clear.\n\n-- Bob\ndef x := 1',
 			0,
 			'distill theorem t\n  Then 1 = 1.\nproof\n  -- first\n  This is clear.'
+		],
+		[
+			'distill theorem t\nThen 1 = 1.\nproof\n-- a remark\nClearly.\n/- Bob,\nhomework 3 -/\n\ndef x := 1',
+			4,
+			'distill theorem t\nThen 1 = 1.\nproof\n-- a remark\nClearly.'
 		]
 	];
 	for (const [source, line, wanted] of cases) assert.equal(declarationAt(source, line), wanted);
