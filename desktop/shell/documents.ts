@@ -38,6 +38,8 @@ export interface Questions {
 export interface DocumentsOptions {
 	drafts: Drafts;
 	disk?: Disk;
+	/** The disk for the files of the author, if that is another one. See `files.ts`. */
+	files?: Disk;
 	/** The page hears what is known of the open document. */
 	onstate?: (state: DeskState) => void;
 	/** Calls `run` whenever something may have written to the file. Gives a function that ends this. */
@@ -57,6 +59,8 @@ interface Known {
 	origin: Origin;
 	/** The file that it is in, and what was in there when this document was last the same. */
 	path?: string;
+	/** Where that leads to, since a file can have two names */
+	real?: string;
 	content?: string;
 	/** The author saved it there, and did not only read it. */
 	isMine?: boolean;
@@ -139,10 +143,10 @@ function problemOf(name: string, error: unknown): Problem {
 export function createDocuments(
 	memory: string,
 	ask: Questions,
-	{ drafts, disk: allDisk = realDisk, onstate, watch, patience = 3000 }: DocumentsOptions
+	{ drafts, disk: own = realDisk, files = own, onstate, watch, patience = 3000 }: DocumentsOptions
 ) {
 	/** For the files of the author. What Distill writes for itself is in its own folder, which answers. */
-	const disk = patient(allDisk, patience);
+	const disk = patient(files, patience);
 	let documents = new Map<string, Known>();
 	/** What was in files whose programs could run anyway, so asking again would protect nothing. */
 	let trusted = new Map<string, true>();
@@ -166,7 +170,7 @@ export function createDocuments(
 	/** There was a record, and nobody knows what is in it. */
 	let hasForgotten = false;
 
-	const ready = readOwn(allDisk, memory)
+	const ready = readOwn(own, memory)
 		.then((data) => {
 			const known = JSON.parse(data.toString('utf8'));
 			if ((known.format ?? 1) > FORMAT) throw new Error('This record is from a newer Distill');
@@ -199,7 +203,7 @@ export function createDocuments(
 	async function remember() {
 		clearTimeout(timer);
 		const write = async () =>
-			disk.write(
+			own.write(
 				memory,
 				JSON.stringify({
 					format: FORMAT,
@@ -211,9 +215,9 @@ export function createDocuments(
 			);
 		const wasBehind = isBehind;
 		try {
-			await disk.makeFolder(dirname(memory));
+			await own.makeFolder(dirname(memory));
 			if (isUnread) {
-				await disk.move(memory, `${memory}.${Date.now()}.unread`);
+				await own.move(memory, `${memory}.${Date.now()}.unread`);
 				isUnread = false;
 			}
 			await write().catch(async (error) => {
@@ -221,7 +225,7 @@ export function createDocuments(
 				// The next save would go to the wrong file without a question. Without a record it asks. This needs no room,
 				// and may make enough of it.
 				if (isUnread) throw error;
-				await disk.remove(memory);
+				await own.remove(memory);
 				await write();
 			});
 			isBehind = false;
@@ -284,7 +288,7 @@ export function createDocuments(
 				isEdited: digest(writtenAs(text)) !== document.file?.content
 			},
 			isFileMissing(document) && { kind: 'missing' },
-			isFileUnreachable(document) && { kind: 'unreachable' },
+			isFileUnreachable(document) && { kind: 'unreachable', isKept: isSafe(document) },
 			isBehind && document.file !== undefined && { kind: 'record' },
 			other &&
 				typeof text.now === 'object' &&
@@ -386,15 +390,27 @@ export function createDocuments(
 		const known = documents.get(id);
 		if (!known?.next) return known;
 		const { next } = known;
-		const contentOf = (path: string) => disk.read(path).then(digest, () => undefined);
-		const found = await contentOf(next.path);
+		const contentOf = (path: string) =>
+			disk.read(path).then(digest, (error) => {
+				if (isMissing(error)) return undefined;
+				throw error;
+			});
+		let found: string | undefined;
+		let copied: string | undefined;
+		try {
+			found = await contentOf(next.path);
+			if (next.copy !== undefined && found !== next.content) copied = await contentOf(next.copy);
+		} catch {
+			// Nobody knows whether it was written, so everything stays as it is until somebody can look.
+			return known;
+		}
 		const isWritten = found === next.content;
 		if (next.copy !== undefined) {
 			const text = drafts.all().find((draft) => draft.id === id);
 			// The copy can be the only place where the whole new text is.
 			const isNeeded =
 				!isWritten &&
-				(await contentOf(next.copy)) === next.content &&
+				copied === next.content &&
 				!(text && digest(writtenAs(text)) === next.content);
 			if (!isNeeded) await disk.remove(next.copy).catch(console.error);
 		}
@@ -417,7 +433,7 @@ export function createDocuments(
 		const { content, source, form } = found as Read;
 		// If it is gone once more, that is news again.
 		for (const kind of ['missing', 'unreachable'] as const)
-			text.closed.delete(nameOfNotice({ kind }, undefined));
+			text.closed.delete(JSON.stringify([kind, '', '']));
 		const isKnown = content === known.content;
 		if (isKnown) text.wasSame = true;
 		else if (source !== text.text) return;
@@ -460,8 +476,9 @@ export function createDocuments(
 		const same: string[] = [];
 		const real = await disk.real(path);
 		for (const [id, known] of [...documents]) {
-			const place = (await settle(id))?.path ?? known.path;
-			if (place !== undefined && (place === path || (await disk.real(place)) === real))
+			const now = known.next ? await settle(id) : known;
+			// Only what is known is compared. To ask for each of them would take long if they are on a drive that hangs.
+			if (now?.path !== undefined && (now.path === path || (now.real ?? now.path) === real))
 				same.unshift(id);
 		}
 		if (!isWanted()) return undefined;
@@ -495,6 +512,7 @@ export function createDocuments(
 			{
 				origin: trusted.has(content) && origin === 'file' ? 'allowed' : origin,
 				path: documents.get(id)?.path ?? path,
+				real,
 				content,
 				isMine: documents.get(id)?.isMine
 			},
@@ -529,7 +547,8 @@ export function createDocuments(
 	): Promise<Outcome> {
 		const name = basename(path);
 		const content = digest(text);
-		const copy = copyFor(await disk.real(path));
+		const real = await disk.real(path);
+		const copy = copyFor(real);
 		try {
 			const found = await disk.read(path).then(digest, (error) => {
 				if (isMissing(error)) return undefined;
@@ -553,7 +572,7 @@ export function createDocuments(
 			const { source } = readText(text);
 			if (id !== undefined) {
 				const { origin = 'file' } = documents.get(id) ?? {};
-				put(documents, id, { origin, path, content, isMine: true }, isInUse);
+				put(documents, id, { origin, path, real, content, isMine: true }, isInUse);
 			}
 			for (const [other, { path: place }] of documents)
 				if (place === path && texts.has(other))

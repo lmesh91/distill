@@ -39,7 +39,7 @@ export type DeskNotice =
 	| { kind: 'changed'; isKnown: boolean; isEdited: boolean }
 	| { kind: 'missing' }
 	/** Its file cannot be read now, such as on a drive that does not answer. */
-	| { kind: 'unreachable' }
+	| { kind: 'unreachable'; isKept: boolean }
 	/** It cannot be written down which file the document is in, so the next start may not know. */
 	| { kind: 'record' }
 	/** There is a draft that is not the same as this file. */

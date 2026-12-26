@@ -99,6 +99,7 @@ class World {
 				this.byOthers.delete(path);
 				await step();
 			},
+			stamp: async (path) => this.files.get(path) ?? '',
 			move: async (from, to) => {
 				await step();
 				this.files.set(to, this.files.get(from)!);

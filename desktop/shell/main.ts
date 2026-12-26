@@ -8,11 +8,12 @@ import {
 	protocol,
 	session,
 	shell,
+	utilityProcess,
 	type IpcMainEvent,
 	type IpcMainInvokeEvent,
 	type MenuItemConstructorOptions
 } from 'electron';
-import { accessSync, constants, mkdirSync, unwatchFile, watchFile } from 'node:fs';
+import { accessSync, constants, mkdirSync } from 'node:fs';
 import { mkdir, rm } from 'node:fs/promises';
 import { release, totalmem } from 'node:os';
 import { join } from 'node:path';
@@ -25,6 +26,7 @@ import { mayClose } from './closing.ts';
 import { createLog, detailsOf } from './details.ts';
 import { createDocuments, type Questions } from './documents.ts';
 import { createDrafts } from './drafts.ts';
+import { createFarDisk } from './files.ts';
 import type { LeanInstall } from './lean.ts';
 import { ORIGIN, SCHEME, servePage } from './page.ts';
 import { startSession, type Session } from './session.ts';
@@ -94,7 +96,12 @@ let given = fileFrom(process.argv, process.cwd());
 function openGiven(path: string | undefined) {
 	if (path === undefined) return;
 	given = path;
-	if (window && !isClosing) window.webContents.send(CHANNELS.command, 'given' satisfies Command);
+	sayGiven();
+}
+/** Not while the window closes. If it stays open, it hears of it then. */
+function sayGiven() {
+	if (given !== undefined && window && !isClosing)
+		toPage(CHANNELS.command, 'given' satisfies Command);
 }
 // macOS says it like this, also before the app is ready.
 app.on('open-file', (event, path) => {
@@ -170,14 +177,40 @@ const questions: Questions = {
 	mayReplace: (name, isKnown) => asking(() => askAboutFiles.mayReplace(name, isKnown)),
 	mayRisk: (name) => asking(() => askAboutFiles.mayRisk(name))
 };
+const files = createFarDisk(() => {
+	const helper = utilityProcess.fork(join(root, 'dist/shell/helper.cjs'), [], {
+		serviceName: 'Distill files'
+	});
+	return {
+		send: (call) => helper.postMessage(call),
+		listen(hear, ended) {
+			helper.on('message', hear);
+			helper.on('exit', ended);
+		},
+		kill: () => void helper.kill()
+	};
+});
 const documents = createDocuments(join(app.getPath('userData'), 'documents.json'), questions, {
 	drafts,
 	onstate: (state) => toPage(CHANNELS.state, state),
+	files,
 	watch(path, run) {
-		// This also sees a file that is replaced as a whole, and one on another computer.
-		const listener = () => run();
-		watchFile(path, { interval: 1000 }, listener);
-		return () => unwatchFile(path, listener);
+		// This also sees a file that is replaced as a whole, and one on another computer. The next question waits for the last answer.
+		let timer: NodeJS.Timeout | undefined;
+		let isOver = false;
+		let last: string | undefined;
+		const look = async () => {
+			const now = await files.stamp(path).catch(() => last);
+			if (isOver) return;
+			if (last !== undefined && now !== last) run();
+			last = now;
+			timer = setTimeout(look, 1000);
+		};
+		void look();
+		return () => {
+			isOver = true;
+			clearTimeout(timer);
+		};
 	}
 });
 
@@ -302,6 +335,19 @@ const details = () =>
 		log.tail(10)
 	);
 
+async function showDrafts() {
+	const folder = join(app.getPath('userData'), 'drafts');
+	// There is none before the first draft.
+	await mkdir(folder, { recursive: true }).catch(console.error);
+	const problem = await shell.openPath(folder);
+	if (problem)
+		await dialog.showMessageBox(window!, {
+			type: 'info',
+			message: 'Your drafts are here:',
+			detail: folder
+		});
+}
+
 async function showAbout() {
 	const { response } = await dialog.showMessageBox(window!, {
 		type: 'info',
@@ -319,10 +365,7 @@ menu.push({
 	role: 'help',
 	submenu: [
 		command('Report a problem…', 'report'),
-		{
-			label: 'Show my drafts',
-			click: () => void shell.openPath(join(app.getPath('userData'), 'drafts'))
-		},
+		{ label: 'Show my drafts', click: () => void showDrafts() },
 		{ type: 'separator' },
 		{ label: 'About this Distill', click: () => void showAbout() }
 	]
@@ -477,6 +520,7 @@ async function closeWindow() {
 		isCrashKnown = false;
 		if (window?.webContents.isCrashed()) window.webContents.reload();
 		else window?.webContents.send(CHANNELS.stay);
+		sayGiven();
 		return void (isQuitting = false);
 	}
 	window?.destroy();
@@ -557,6 +601,8 @@ if (lockedOut !== undefined) {
 } else {
 	app.on('second-instance', (_event, values, folder) => {
 		openGiven(fileFrom(values, folder));
+		// While the first one is still starting, it opens its window itself.
+		if (!hasBegun) return;
 		if (!window) return openWindow();
 		if (window.isMinimized()) window.restore();
 		window.focus();
@@ -567,7 +613,10 @@ if (lockedOut !== undefined) {
 	app.on('before-quit', () => {
 		isQuitting = true;
 	});
-	app.on('will-quit', () => lean?.close());
+	app.on('will-quit', () => {
+		lean?.close();
+		files.end();
+	});
 	void app.whenReady().then(async () => {
 		const page = session.defaultSession;
 		// The page may copy when somebody clicks on "Copy". It may not read what was copied elsewhere, or anything else.
@@ -591,8 +640,10 @@ if (lockedOut !== undefined) {
 		});
 		if (given !== undefined) {
 			// So that the document from the last time does not go to Lean first. If this does not work, the page tries again and says why not.
-			const opened = await documents.openAt(given).catch(() => undefined);
-			if (opened && !('problem' in opened)) given = undefined;
+			const path = given;
+			const opened = await documents.openAt(path).catch(() => undefined);
+			// Another one can have come meanwhile.
+			if (opened && !('problem' in opened) && given === path) given = undefined;
 		}
 		hasBegun = true;
 		openWindow();

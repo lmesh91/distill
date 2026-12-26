@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { FileDetails } from '../../src/lib/editor/drafts.ts';
 import type { DraftProblem } from '../../src/lib/platform/platform.ts';
-import { isFull, readOwn, realDisk, type Disk } from './disk.ts';
+import { isFull, readOwn, realDisk, tryAgain, type Disk } from './disk.ts';
 import { isCopy } from './write.ts';
 
 const isSame = (a: Draft | undefined, b: Draft) =>
@@ -20,6 +20,8 @@ export interface Draft {
 
 const largest = 20_000_000;
 const most = 50_000;
+/** How long a draft may take to be written before the author hears of it */
+const slow = 5000;
 
 /**
  * The format of a draft. A change that an older Distill must not overlook makes this larger. What is only new can be left out by an older one,
@@ -56,14 +58,16 @@ export function createDrafts(folder: string, onchange: () => void, disk: Disk = 
 
 	/** Files that could not be read. Whatever is in them, nothing may be written over it. */
 	const unread = new Set<string>();
+	/** Where new drafts go. Another folder if this one cannot be looked into: then nobody knows what would be written over. */
+	let home = folder;
 	/** Where each draft is, if that is not the usual place. */
 	const places = new Map<string, string>();
 	const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 	function placeOf(id: string): string {
 		const known = places.get(id);
 		if (known !== undefined) return known;
-		let place = join(folder, `${hash(id)}.json`);
-		for (let i = 2; unread.has(place); i++) place = join(folder, `${hash(id)}-${i}.json`);
+		let place = join(home, `${hash(id)}.json`);
+		for (let i = 2; unread.has(place); i++) place = join(home, `${hash(id)}-${i}.json`);
 		return place;
 	}
 
@@ -85,7 +89,7 @@ export function createDrafts(folder: string, onchange: () => void, disk: Disk = 
 		// A page that has gone wrong could fill the disk.
 		if (draft.text.length > largest || kept.size > most)
 			throw Object.assign(new Error('Too much'), { code: 'EDQUOT' });
-		await disk.makeFolder(folder);
+		await disk.makeFolder(home);
 		await disk.write(placeOf(draft.id), JSON.stringify({ format: FORMAT, ...draft }));
 	}
 
@@ -97,8 +101,13 @@ export function createDrafts(folder: string, onchange: () => void, disk: Disk = 
 			if (await removeAll()) failed.clear();
 			const next = [...wanted.values()].find((draft) => draft && failed.get(draft.id) !== draft);
 			if (!next) break;
+			// If the disk hangs, nothing is known to have failed, but the author has to know that this is not written yet.
+			const timer = setTimeout(() => {
+				problem = 'unavailable';
+				onchange();
+			}, slow).unref();
 			try {
-				await write(next);
+				await write(next).finally(() => clearTimeout(timer));
 				kept.set(next.id, next);
 				// Something newer can have come in the meantime.
 				if (wanted.get(next.id) === next) wanted.delete(next.id);
@@ -142,12 +151,28 @@ export function createDrafts(folder: string, onchange: () => void, disk: Disk = 
 		}
 	}
 
+	/** Everything in the folder, and in those that took its place at some time. */
+	async function allPlaces(): Promise<string[]> {
+		const all: string[] = [];
+		const beside = await tryAgain(() => disk.list(dirname(folder))).catch(() => []);
+		const isOther = (name: string) => name.startsWith(`${basename(folder)}-`) && /-\d+$/.test(name);
+		const others = beside.filter(isOther).map((name) => join(dirname(folder), name));
+		for (const each of [folder, ...others])
+			try {
+				all.push(...(await tryAgain(() => disk.list(each))).map((name) => join(each, name)));
+			} catch (error) {
+				console.error(error);
+				unread.add(each);
+			}
+		if (unread.has(folder)) home = `${folder}-${Date.now()}`;
+		return all;
+	}
+
 	return {
 		/** Read what is there from the last time. The answer is where those are that cannot be read. */
 		async load(): Promise<string[]> {
-			const damaged: string[] = [];
-			for (const name of await disk.list(folder)) {
-				const place = join(folder, name);
+			for (const place of await allPlaces()) {
+				const name = basename(place);
 				if (isCopy(name)) await disk.remove(place).catch(console.error);
 				if (!name.endsWith('.json')) continue;
 				try {

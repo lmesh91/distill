@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, open, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -220,4 +221,55 @@ test('a document that is in use keeps its file, however many there are', async (
 	app.documents.paste('d9', undefined, '', '#eval IO.println 1');
 	assert.equal(app.documents.stateOf(id)?.fileName, 'a.lean');
 	await app.end();
+});
+
+test('if nobody can look into the folder of the drafts, nothing in there is written over', async () => {
+	const { folder, file } = await edited();
+	const isDrafts = (path: string) => path === join(folder, 'drafts');
+	const locked: Disk = {
+		...realDisk,
+		list: async (path) => {
+			if (isDrafts(path)) throw error('EACCES');
+			return realDisk.list(path);
+		}
+	};
+	const app = await start(folder, file, locked);
+	assert.equal(app.unread.length, 1);
+	const opening = app.documents.opening();
+	assert.ok(opening);
+	app.write(opening.id, 'something new\n');
+	await app.end();
+	const later = await start(folder, file);
+	const texts = later.drafts.all().map(({ text }) => text);
+	assert.ok(texts.includes(work), 'The old draft is gone');
+	assert.ok(texts.includes('something new\n'), 'The new draft is not found');
+	assert.deepEqual(later.unread, []);
+	await later.end();
+});
+
+test('the only whole copy of a text stays while nobody can read it', async () => {
+	const { folder, file } = await edited();
+	const copy = join(folder, `.distill-${randomUUID()}.new`);
+	const whole = 'the whole new text\n';
+	await writeFile(copy, whole);
+	await writeFile(file, 'the whole');
+	const memory = join(folder, 'documents.json');
+	const record = JSON.parse(await readFile(memory, 'utf8'));
+	const content = createHash('sha256').update(whole).digest('hex');
+	record.documents[0][1].next = { path: file, content, copy };
+	await writeFile(memory, JSON.stringify(record));
+
+	for (const broken of [copy, file]) {
+		const app = await start(folder, file, {
+			...realDisk,
+			read: async (path) => {
+				if (path === broken) throw error('EIO');
+				return realDisk.read(path);
+			}
+		});
+		await app.end();
+		assert.equal(await readFile(copy, 'utf8'), whole);
+		const now = JSON.parse(await readFile(memory, 'utf8'));
+		assert.equal(now.documents[0][1].next?.copy, copy);
+	}
 });

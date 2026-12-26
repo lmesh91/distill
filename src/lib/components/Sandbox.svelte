@@ -811,7 +811,9 @@ open Distill Distill.English
 				};
 			case 'unreachable':
 				return {
-					text: `${fileName} cannot be read now. Your text is kept as a draft.`,
+					text: notice.isKept
+						? `${fileName} cannot be read now. Your text is kept as a draft.`
+						: `${fileName} cannot be read now, and your last changes are in no draft yet.`,
 					action: { label: 'Save as…', run: saveElsewhere },
 					close
 				};
