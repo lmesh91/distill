@@ -133,10 +133,6 @@ def distillPeriod.parenthesizer : PrettyPrinter.Parenthesizer :=
 def distillPeriod.formatter : PrettyPrinter.Formatter :=
   PrettyPrinter.Formatter.visitAtom Name.anonymous
 
-/-- Set while a statement in English is read. In the header of a Lean theorem, a name that is not known stands for
-any object, and has to go on doing so. -/
-register_option distill.onPaper : Bool := { defValue := false, descr := "(internal) `ak` can be a product" }
-
 /-- Textbook function-application notation `P(x)` (no space before `(`) inside `Distill.English`. -/
 scoped syntax:max (name := fnAppNoSpace) ident noWs "(" term,* ")" : term
 /-- `(g ∘ f)(a)` is `g ∘ f` applied to `a`, and `(k + 1)(k + 2)` is a product. The type of the first part

@@ -750,6 +750,8 @@ structure DocumentInspection where
   wordSpans : Array WordSpan := #[]
   /-- Hover explanations shared by `wordSpans` and the `symbols` of every math span. -/
   symbolAtoms : Array AtomInfo := #[]
+  /-- What a command can start with at the end of this file, also the author's own ones. Other words between the declarations are no code. -/
+  commandWords : Array String := #[]
   /-- Without it, nothing is known about what is not in `declarations`, so nothing is verified. -/
   accounting : Accounting := {}
   /-- Whether the document is done: the badge says "Verified" if so, and the survey counts it then. -/

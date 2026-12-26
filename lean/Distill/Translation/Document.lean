@@ -383,9 +383,19 @@ def assembleInspection (commands : Array (CommandTranslation × Nat)) (env? : Op
     wordSpans := translations.flatMap (·.wordSpans)
     symbolAtoms }
 
+/-- What a command can start with, such as `theorem`, `@[` and what `syntax "assert " term : command` adds -/
+def commandWordsOf (env : Environment) : Array String :=
+  match (Parser.parserExtension.getState env).categories.find? `command with
+  | some category => category.tables.leadingTable.foldl (init := #[]) fun words word _ =>
+      -- `ident` and the like are kinds of tokens.
+      let word := word.toString (escape := false)
+      if (Parser.getTokenTable env).find? word |>.isSome then words.push word else words
+  | none => #[]
+
 def TranslatedDocument.inspection (document : TranslatedDocument) : DocumentInspection :=
   let whole := assembleInspection (document.commands.map fun c => (c.translation, c.line))
     (document.commands.back?.map (·.state.env)) (document.commands.flatMap (·.notations))
-  { whole with accounting := document.accounting : DocumentInspection }.withVerdict
+  let commandWords := (document.commands.back?.map fun c => commandWordsOf c.state.env).getD #[]
+  { whole with accounting := document.accounting, commandWords : DocumentInspection }.withVerdict
 
 end Distill

@@ -147,7 +147,7 @@ def readsAs (source : String) (e : Expr) (type? : Option Expr := some (mkSort .z
   let (lctx, e) := withKnownUniverses mctx (← getLCtx) e
   let type? := type?.map fun type => (withKnownUniverses mctx {} type).2
   -- All of this was there before the text.
-  withLCtx lctx (← getLocalInstances) <| withOptions (distill.knownBefore.set · (lctx.numIndices + 1)) do
+  withLCtx lctx (← getLocalInstances) <| around ({ · with knownBefore := lctx.numIndices + 1 }) do
   let .ok stx := Parser.runParserCategory (← getEnv) `term source | return false
   -- If it takes Lean too long to say, it has not said so.
   withinLimit false (heartbeats := 2000) do

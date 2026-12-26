@@ -358,7 +358,7 @@ private partial def elabSentenceWithSteps (sentence : Syntax) (steps : Array Syn
   let known ← match ← getGoals with
     | [] => pure 1
     | g :: _ => pure ((← g.getDecl).lctx.numIndices + 1)
-  withOptions (fun options => distill.knownBefore.set (distill.kindsAround.set (distill.inProof.set options true) (" ".intercalate (kinds.map toString))) known) do
+  around (fun a => { a with isInProof := true, kindsInGoal := kinds.toArray, knownBefore := known }) do
   beginSentence
   if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then
     return ← elabSentenceWithSteps stx[0] stx[1].getArgs

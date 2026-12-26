@@ -418,11 +418,9 @@ def checkIndex (x : Syntax) : TermElabM Unit := do
   let some (base, index) := indexOf?.splitIndex? word | return
   let lctx ← getLCtx
   let some d := lctx.findFromUserName? (.mkSimple word) | return
-  let options ← getOptions
-  let known := distill.knownBefore.get options
-  let given := (distill.given.get options).splitOn " "
+  let { knownBefore := known, given, .. } ← getAround
   -- In a proof, it is known what was there before the sentence. In a statement, what comes after "Let" is.
-  let isGiven (n : LocalDecl) := if known > 0 then n.index + 1 < known else given.contains n.userName.toString
+  let isGiven (n : LocalDecl) := if known > 0 then n.index + 1 < known else given.contains n.userName
   if !isGiven d then if let some a := lctx.findFromUserName? (.mkSimple base) then
     if a.index < d.index && (← isFunctionHere a) then
       throwErrorAt x "'{word}' is the value of '{base}' at '{index}', so it cannot stand for something new here. Use another letter"
@@ -476,8 +474,8 @@ private def product (factors : Array Term) : TermElabM Term := do
 
 /-- `ak` is a product if `a` and `k` are numbers and nothing is called `ak`, and `a_n` is `a(n)` for a sequence. -/
 @[term_elab ident] def elabProductOfLetters : Term.TermElab := fun stx type? => do
-  if (← read).autoBoundImplicitContext.isSome && !distill.onPaper.get (← getOptions) then throwUnsupportedSyntax
-  if distill.onPaper.get (← getOptions) then
+  if (← read).autoBoundImplicitContext.isSome && !(← getAround).isOnPaper then throwUnsupportedSyntax
+  if (← getAround).isOnPaper then
     checkIndex stx
     if let some value ← valueOfSequence? ⟨stx⟩ then return ← Term.elabTerm value type?
   let some factors ← factorsOf? ⟨stx⟩ | throwUnsupportedSyntax
@@ -491,7 +489,7 @@ def noSuchNumbers (x : Name) : MessageData := m!"'{x}' has no meaning in this fi
 /-- `ℤ` is the integers, unless the file says something else. For Lean alone, it is a letter that nobody has introduced, and could stand for any type.
 `ℝ` and `ℂ` need a library. -/
 @[term_elab ident] def elabUsualNumbers : Term.TermElab := fun stx _ => do
-  unless distill.onPaper.get (← getOptions) do throwUnsupportedSyntax
+  unless (← getAround).isOnPaper do throwUnsupportedSyntax
   let x := stx.getId.eraseMacroScopes
   unless usualNumbers.any (·.1 == x) || x == `ℝ || x == `ℂ do throwUnsupportedSyntax
   if (← Term.resolveId? stx (withInfo := false)).isSome then throwUnsupportedSyntax
@@ -503,7 +501,7 @@ def noSuchNumbers (x : Name) : MessageData := m!"'{x}' has no meaning in this fi
 
 /-- `x R y` is `R x y`, if `R` is a relation that has been introduced and `x` is one of the things that it relates. -/
 @[term_elab Lean.Parser.Term.app] def elabInfixRelation : Term.TermElab := fun stx type? => do
-  if stx[0].isIdent && distill.onPaper.get (← getOptions) then checkIndex stx[0]
+  if stx[0].isIdent && (← getAround).isOnPaper then checkIndex stx[0]
   let #[relation, right] := stx[1].getArgs | throwUnsupportedSyntax
   unless stx[0].isIdent && relation.isIdent do throwUnsupportedSyntax
   let lctx ← getLCtx
@@ -703,11 +701,11 @@ private def isRequest (e : Exception) : Bool :=
 /-- Whether something has introduced `x`, and not Lean by itself since nobody else has -/
 private def isIntroduced (x : Name) : TermElabM Bool := do
   let byLean := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
-  let options ← getOptions
+  let around ← getAround
   let some d := (← getLCtx).findFromUserName? x | return false
   -- In a statement, what nobody has introduced can be there as an implicit argument.
-  if d.binderInfo.isImplicit && distill.onPaper.get options && !distill.inProof.get options then
-    unless ((distill.saidNames.get options).splitOn " ").contains x.eraseMacroScopes.toString do return false
+  if d.binderInfo.isImplicit && around.isOnPaper && !around.isInProof then
+    unless around.introduced.contains x.eraseMacroScopes do return false
   return !byLean.contains d.toExpr
 
 @[term_elab Distill.English.knownTerm] def elabKnownTerm : Term.TermElab := fun stx type? => do
@@ -1054,10 +1052,7 @@ private def untyped (p : Syntax) (body : Term) : Term :=
   if isRanked p || (p.isOfKind dpProp && isRanked p[0]) || (p.find? isUntyped).isNone then body
   else term (mkNode ``untypedTerm #[body])
 
-/-- The sets that a sentence introduces around the part that is read: `B` in "for every set B and every element x of B". Lean does not know them yet. -/
-register_option distill.setsAround : String := { defValue := "", descr := "(internal) sets that the sentence introduces" }
-
-/-- Read a part of `p` with the sets that `p` introduces. -/
+/-- Read a part of `p` with the sets that `p` introduces: `B` in "for every set B and every element x of B". Lean does not know them yet. -/
 private def withSetsOf (p : Syntax) (read : TermElabM α) : TermElabM α := do
   let env ← getEnv
   let isSet (noun : Syntax) := (conceptsOf env noun).any fun c =>
@@ -1065,7 +1060,7 @@ private def withSetsOf (p : Syntax) (read : TermElabM α) : TermElabM α := do
   let phrases := (p.getArgs ++ p.getArgs.flatMap (·.getArgs)).filter (·.isOfKind dnpDescribed)
   let names := phrases.flatMap fun d => if d[1].getArgs.any isSet then namesOf d else #[]
   if names.isEmpty then read else
-    withOptions (fun o => distill.setsAround.set o (" ".intercalate (distill.setsAround.get o :: names.toList.map toString))) read
+    around (fun a => { a with sets := a.sets ++ names }) read
 
 mutual
 
@@ -1124,8 +1119,8 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
                 let d ← x.fvarId!.getDecl
                 return if d.binderInfo.isExplicit then some d.type else none
               return types.size == 2 && types[0]! == types[1]!
-          let around := (distill.setsAround.get (← getOptions)).splitOn " "
-          pure ((isAutoBoundImplicitLocalException? e).any (!around.contains ·.toString) && !ofOneKind)
+          let { sets, .. } ← getAround
+          pure ((isAutoBoundImplicitLocalException? e).any (!sets.contains ·) && !ofOneKind)
     if isType then
       let isOpen := ofRelation?.isNone && concepts.any (·.isOpen)
       if isOpen then type? := ofSet?
@@ -1477,8 +1472,6 @@ def mainReading (p : Syntax) : Syntax := Id.run do
   let p := if p.isOfKind dpProp then p[0] else p
   return if p.isOfKind choiceKind then p[0][0] else p
 
-register_option distill.claimedLetters : String := { defValue := "", descr := "(internal) letters that the statement uses as propositions" }
-
 /-- Whether this is a statement of logic: `P`, "not P", "P and if Q, then P", `P → Q`. -/
 private partial def isLogic (p : Syntax) : Bool :=
   if p.isOfKind dpTerm then isFormula p[0]
@@ -1546,8 +1539,7 @@ where distillFormulaToTerm (p : Syntax) (autoGeneralize : Bool) : TermElabM Term
   let p := if p.isOfKind ``dpProposition then p[0] else p
   if !(isRanked p || isGrammarNode p) then return ← meaning p
   -- "Suppose P. Then P or 1 = 2.": other sentences of the statement can say that `P` is a proposition.
-  let claimed := ((distill.claimedLetters.get (← getOptions)).splitOn " ").toArray.map Name.mkSimple
-  return untyped p (← nameObjects (← propToTerm (markLetters (claimedLetters p ++ claimed) p) autoGeneralize))
+  return untyped p (← nameObjects (← propToTerm (markLetters (claimedLetters p ++ (← getAround).propositions) p) autoGeneralize))
 
 /-- A proposition in English inside of a formula: "n is even and n > 0" in `{n ∈ ℤ | n is even and n > 0}` -/
 syntax (name := englishTerm) "distill_english% " inBracesParser : term

@@ -62,7 +62,7 @@ private def leftBy? (goals : List MVarId) (text : String) : MetaM (Option (List 
   setEnv (← getEnv).unlockAsync
   try
     -- This is Lean, and what is only said on paper means nothing in it.
-    let left ← withOptions (·.setBool `distill.onPaper false) <| Term.TermElabM.run' <| Term.withoutErrToSorry <| Tactic.run first do
+    let left ← around ({ · with isOnPaper := false }) <| Term.TermElabM.run' <| Term.withoutErrToSorry <| Tactic.run first do
       Tactic.setGoals goals
       Tactic.withoutRecover (Tactic.evalTactic stx[1])
       Tactic.pruneSolvedGoals

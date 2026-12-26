@@ -1,4 +1,5 @@
 import Distill.English.Unread
+import Distill.Core.Around
 import Distill.Core.Operations
 import Distill.Core.SomeNumber
 import Distill.Core.Document
@@ -271,11 +272,6 @@ def Unsaid.inside (found : Unsaid) (e : Expr) (isExists := false) : Unsaid := ma
   | .mdata _ e | .proj _ _ e => found.inside e
   | _ => found
 
-/-- The steps of a proof -/
-register_option distill.inProof : Bool := { defValue := false, descr := "(internal) this is a sentence of a proof" }
-
-register_option distill.kindsAround : String := { defValue := "", descr := "(internal) the kinds of numbers that the goal of this sentence is about" }
-
 def kindsOfNumbersIn (e : Expr) : List Name :=
   (guessedNumbers.map (·.1) ++ [``Rat]).filter fun n => (e.find? (·.isConstOf n)).isSome
 
@@ -295,7 +291,7 @@ partial def checkKindSaidLater (stx : Syntax) (guessed : Array Name) : TermElabM
 (`askForNumbers`), and a proof about each of its sentences, whatever they are for: everything that a sentence claims goes through here. `e` is
 what Lean made of `claim`. -/
 def askInProof (claim : Syntax) (type? : Option Expr) (e : Expr) : TermElabM Unit := do
-  unless distill.inProof.get (← getOptions) do return
+  unless (← getAround).isInProof do return
   -- Where Lean has not chosen yet, it may still do so.
   let e ← instantiateMVars e
   unless type?.isNone || hasGuessable e || (e.find? fun | .forallE _ (.mvar _) _ _ | .lam _ (.mvar _) _ _ => true | _ => false).isSome do return
@@ -317,8 +313,7 @@ def askInProof (claim : Syntax) (type? : Option Expr) (e : Expr) : TermElabM Uni
     let kindsIn (e : Expr) : List Name := kindsOfNumbersIn e ++ own.filter fun n => (e.find? (·.isConstOf n)).isSome
     let around ← (← getLCtx).decls.toList.filterMapM fun d? => d?.filter (!·.isImplementationDetail) |>.mapM fun d => return kindsIn (← instantiateMVars d.type)
     -- What is to be shown is around, too.
-    let goal := (distill.kindsAround.get (← getOptions)).splitOn " " |>.filter (!·.isEmpty) |>.map String.toName
-    let around := (around.flatten ++ goal).eraseDups
+    let around := (around.flatten ++ (← getAround).kindsInGoal.toList).eraseDups
     let kinds := if type.isMVar then [``Nat] else kindsIn type
     if isGuessed && (around.isEmpty || around != kinds) then
       pushInfoLeaf (.ofCustomInfo { stx := claim, value := Dynamic.mk CitationWarning.mk })

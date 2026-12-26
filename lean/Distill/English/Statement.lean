@@ -829,13 +829,16 @@ def forAuthor (act : CommandElabM Unit) : CommandElabM Unit := do
 
 /-- Read a statement as on paper: `ak` is a product if `a` and `k` are numbers. -/
 def onPaper (act : CommandElabM α) : CommandElabM α := do
-  let given := " ".intercalate ((namesGiven (← getRef)).toList.map toString)
-  let named := " ".intercalate ((namesInLean (← getRef)).toList.map toString)
-  let claimed := " ".intercalate ((claimedLetters (statementOf (← getRef))).toList.eraseDups.map toString)
-  let introduced := inPhrases (statementOf (← getRef)) ++ namesGiven (← getRef)
-  let introduced := " ".intercalate (introduced.toList.eraseDups.map toString)
-  let options (o : Options) : Options := distill.saidNames.set (distill.namedInLean.set (distill.given.set (distill.onPaper.set o true) given) named) introduced
-  withScope (fun sc => { sc with opts := distill.claimedLetters.set (options sc.opts) claimed }) act
+  let ref ← getRef
+  let statement := statementOf ref
+  let given := namesGiven ref
+  let known : Around := {
+    isOnPaper := true
+    given
+    introduced := (inPhrases statement ++ given).toList.eraseDups.toArray
+    propositions := (claimedLetters statement).toList.eraseDups.toArray
+    namedInLean := namesInLean ref }
+  withScope (fun sc => { sc with opts := Around.set sc.opts fun _ => known }) act
 where
   /-- Without the proof, which can suppose something else. -/
   statementOf (stx : Syntax) : Syntax := match stx.getArgs.findIdx? (· matches .atom _ "proof" | .atom _ "proof ") with
