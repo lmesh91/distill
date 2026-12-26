@@ -1159,6 +1159,7 @@ private partial def unsaidNumbers (binders : Array (TSyntax `Lean.Parser.Term.br
         let type ← instantiateMVars d.type
         if ← isProof d.toExpr then found := found.inside type
         else if type.isConstOf ``SomeNumber then found := { found with free := found.free.push d.userName }
+        else if kindsOfNumbers.any type.isConstOf then found := { found with said := found.said.push d.userName.eraseMacroScopes }
         else if hasSomeNumber type then found := { found with about := found.about.push d.userName }
       return found.inside (← instantiateMVars claim)
   finally
@@ -1173,14 +1174,26 @@ private def askForNumbersOfClaim (statement : Syntax) (binders : Array (TSyntax 
   -- What is wrong with the statement has been said.
   let messages ← Core.getMessageLog
   if messages.hasErrors then return
+  let read (claim : Syntax) : TermElabM Unsaid := do
+    try
+      let term ← Term.withoutModifyingElabMetaStateWithInfo <| Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => distillPropToTerm claim
+      unsaidNumbers binders term
+    catch _ => return {}
+    finally Core.setMessageLog messages
   let mut asked : Array Name := #[]
+  let mut said : Array Name := #[]
   for given in withoutClaims claim do
-    let unsaid ← try
-        let given ← Term.withoutModifyingElabMetaStateWithInfo <| Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => distillPropToTerm given
-        unsaidNumbers binders given
-      catch _ => pure {}
-      finally Core.setMessageLog messages
+    let unsaid ← read given
     asked := asked ++ unsaid.free ++ unsaid.bound.map (·.1)
+    said := said ++ unsaid.said
+  -- "For every x there is an integer k with x = k": nothing is supposed of `x`.
+  -- Only names that the author wrote are asked about: "a unique integer x" also makes one of Distill's own.
+  let isWritten (x : Name) := (claim.find? fun | .ident _ _ y _ => y.eraseMacroScopes == x | _ => false).isSome
+  let (others, open_) := withoutKinds (← getEnv) claim
+  if !others.isEmpty then
+    let unsaid ← read open_
+    asked := asked ++ (unsaid.free ++ unsaid.bound.map (·.1)).filter fun x =>
+      !(others ++ said).contains x.eraseMacroScopes && isWritten x.eraseMacroScopes
   let some x := asked[0]? | return
   let some t := (type.find? fun e => e.isBinding && e.bindingName!.eraseMacroScopes == x.eraseMacroScopes).map (·.bindingDomain!) | return
   let kind := ([(``Int, "an integer"), (``Nat, "a natural number"), (``Rat, "a rational number")].lookup (t.constName?.getD .anonymous)).getD "a number of this kind"

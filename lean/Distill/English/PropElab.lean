@@ -1492,6 +1492,19 @@ partial def withoutClaims (p : Syntax) : Array Syntax :=
   else if p.isOfKind dpNot && (mainReading p[1]).isOfKind dpExists then #[forEvery ((mainReading p[1])[1].setArg 5 mkNullNode)]
   else #[nothing]
 
+/-- "There is an integer k with x = k" as "there is a k of some kind with x = k", and the names that this is done to. What is a number of this kind
+then, too, has only been said to be an integer by the claim. -/
+partial def withoutKinds (env : Environment) (p : Syntax) : Array Name × Syntax :=
+  let isNumber (noun : Syntax) := noun.isOfKind dcNoun && (conceptsOf env noun).any fun c => c.sense == .type && !c.value.isLambda
+  if p.isOfKind dnpDescribed && p[1].getArgs.any isNumber && p[3].getNumArgs == 0 && p[2].getNumArgs > 0 then
+    let someKind := mkNullNode #[mkAtom ":", mkCIdent ``SomeNumber]
+    ((namesOf p).map (·.eraseMacroScopes), (p.setArg 1 mkNullNode).setArg 3 someKind)
+  else match p with
+    | .node info kind args =>
+      let parts := args.map (withoutKinds env)
+      (parts.flatMap (·.1), .node info kind (parts.map (·.2)))
+    | _ => (#[], p)
+
 /-- `x` in "x ∈ A": it is one of the things in `A`. -/
 partial def namesOfMembers (stx : Syntax) : Array Name :=
   if stx.isOfKind ``«term_∈_» && stx[0].isIdent then #[stx[0].getId] else stx.getArgs.flatMap namesOfMembers
