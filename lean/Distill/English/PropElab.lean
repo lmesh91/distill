@@ -928,6 +928,19 @@ private def untyped (p : Syntax) (body : Term) : Term :=
   if isRanked p || (p.isOfKind dpProp && isRanked p[0]) || (p.find? isUntyped).isNone then body
   else term (mkNode ``untypedTerm #[body])
 
+/-- The sets that a sentence introduces around the part that is read: `B` in "for every set B and every element x of B". Lean does not know them yet. -/
+register_option distill.setsAround : String := { defValue := "", descr := "(internal) sets that the sentence introduces" }
+
+/-- Read a part of `p` with the sets that `p` introduces. -/
+private def withSetsOf (p : Syntax) (read : TermElabM α) : TermElabM α := do
+  let env ← getEnv
+  let isSet (noun : Syntax) := (conceptsOf env noun).any fun c =>
+    c.sense == .type && c.value.getLambdaBody.getAppFn.constName?.any (·.getString! == "Set")
+  let phrases := (p.getArgs ++ p.getArgs.flatMap (·.getArgs)).filter (·.isOfKind dnpDescribed)
+  let names := phrases.flatMap fun d => if d[1].getArgs.any isSet then namesOf d else #[]
+  if names.isEmpty then read else
+    withOptions (fun o => distill.setsAround.set o (" ".intercalate (distill.setsAround.get o :: names.toList.map toString))) read
+
 mutual
 
 /-- Take a noun phrase apart. `subjects?` are the objects it is said of, if they have names already. -/
@@ -977,7 +990,8 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
                 let d ← x.fvarId!.getDecl
                 return if d.binderInfo.isExplicit then some d.type else none
               return types.size == 2 && types[0]! == types[1]!
-          pure ((isAutoBoundImplicitLocalException? e).isSome && !ofOneKind)
+          let around := (distill.setsAround.get (← getOptions)).splitOn " "
+          pure ((isAutoBoundImplicitLocalException? e).any (!around.contains ·.toString) && !ofOneKind)
     if isType then
       type? := some (term (mkNode ``conceptType (#[noun] ++ (type?.map (·.raw)).toArray)))
       isOpenType := concepts.any (·.isOpen)
@@ -1003,7 +1017,11 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
 
 /-- The meaning of a node of the grammar. With `general`, names that are not known in "if P, then Q"
 stand for any object. -/
-partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term := withRef p do
+partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term :=
+  if [``dpForEvery, ``dpExists, ``dpFor].any p.isOfKind then withSetsOf p (propToTermHere p general) else propToTermHere p general
+
+/-- See `propToTerm`. -/
+partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := withRef p do
   let args := p.getArgs
   let sub (i : Nat) (general := general) : TermElabM Term := propToTerm p[i] general
   let implication (a b : Nat) : TermElabM Term := do
@@ -1372,6 +1390,11 @@ partial def extractFactList (stx : Syntax) : Array Syntax :=
   else if s.isOfKind dpAnd then (listItems s).flatMap extractFactList
   else if s.isOfKind dpTerm then #[s[0]]
   else #[s]
+
+/-- Whether what `facts` says with an object like "a set X" can as well be said after introducing `X`. It can if all that it says there is what kind of
+object something is. "A is not a subset of a set X" is something else. -/
+def areAboutKinds (facts : Syntax) : Bool :=
+  (extractFactList (mainReading facts)).all fun fact => (saysWhatKind? (mainReading fact)).isSome || (introducedInSlots fact).1.isEmpty
 
 /-- `extractFactList` for sentences that could be read as lists of different facts. The names that
 the facts are about are in context. -/

@@ -25,7 +25,7 @@ private partial def takesForGranted (sentence : Syntax) (x : Name) : Bool := !in
 where introduces (stx : Syntax) : Bool := (stx.isOfKind ``«term_∈_» && stx[0].getId == x) || stx.getArgs.any introduces
 
 /-- What the goal is about before anything is said of it. `for?` is the sentence that comes next. -/
-partial def introLeadingAmbientBinders (for? : Option Syntax := none) : TacticM Unit := do
+partial def introLeadingAmbientBinders (for? : Option Syntax := none) (isWanted : Name → Bool := fun _ => true) : TacticM Unit := do
   if (← getGoals).isEmpty then return ()
   let g ← getMainGoal
   let name? ← g.withContext do
@@ -39,13 +39,13 @@ partial def introLeadingAmbientBinders (for? : Option Syntax := none) : TacticM 
       let isMember := for?.any (!takesForGranted · tw.bindingName!) && match tw.bindingBody!.consumeMData with
         | .forallE _ fact _ _ => fact.isAppOfArity ``Membership.mem 5 && fact.appArg! == .bvar 0
         | _ => false
-      pure (if isAmbient && !isMember then some tw.bindingName! else none)
+      pure (if isAmbient && !isMember && isWanted tw.bindingName!.eraseMacroScopes then some tw.bindingName! else none)
     else pure none
   if let some nm := name? then
     let (_, g') ← g.intro nm
     replaceMainGoal [g']
     recordMove `intro [("names", toString nm)] .above
-    introLeadingAmbientBinders for?
+    introLeadingAmbientBinders for? isWanted
 
 partial def introLeadingPropArrows : TacticM Unit := do
   if (← getGoals).isEmpty then return ()

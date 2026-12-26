@@ -57,6 +57,16 @@ Phrases are found by an index from their words, so parsing does not slow down as
 
 Words can mean two things where symbols cannot. A sentence that a reader could take in two ways, such as "P and Q or R" or "x is not in A and B", is an error that says how to write it. `Tests/Sentences.lean` lists sentences with what they mean, and mistakes with the message they get. `Tests/SayAndRead.lean` says random propositions and the theorems of Lean's library in words, and checks that they are read back as the same. New grammar needs an entry in the first, and has to keep the second.
 
+### What Distill reads, and what it leaves out
+
+Distill reads a **controlled** English. It should be close to how mathematics is written, and it is not meant to read everything that is written: some gaps are better closed in the text than in Distill. A new way of saying something is added if all of this holds:
+
+1. A good textbook for this audience says it like this, and often.
+2. It has one meaning. What a reader has to guess from the context, Distill would have to guess, too.
+3. It fits into the grammar that is there: a new word, a noun with a slot, or a node that has a meaning already. "f : A → B is injective" is what "x, y ∈ ℤ are odd" was before, and "subsets of a set X" introduces X like a sentence before it. If it needs a rule for one phrase only, it stays out.
+
+What stays out is not an accident either. It has a line in `advice` (`English/Unread.lean`) that says what to write instead: "Prove or disprove", LaTeX commands, a condition after a claim that is far from what it is about. No message is in the words of Lean's parser. LaTeX is only read when it is pasted, where signs become signs and theorems become theorems. A command that is not known stays on the page.
+
 The informalizer uses the same entries: consecutive hypotheses about a new object are gathered into one noun phrase, and a formula without notation is said with its phrase.
 
 ## 4. Moves, and asking the writer

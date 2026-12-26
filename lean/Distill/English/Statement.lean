@@ -224,11 +224,9 @@ where
     return #[(mkNode ``dsLet #[mkAtom "Let ", object, mkAtom "."]).raw,
       (mkNode ``dsSuppose #[mkAtom "Suppose ", mkNullNode, ← `($x:ident = $(⟨part[2]⟩)), mkAtom "."]).raw]
 
-/-- "Let A and B be subsets of a set X" is "Let X be a set. Let A and B be subsets of X", and so for "Suppose that R is a relation on a set A". Of
-other facts, that would not be the meaning: "Suppose that A is no subset of a set X". There the phrase is refused. -/
+/-- "Let A and B be subsets of a set X" is "Let X be a set. Let A and B be subsets of X", and so for "Suppose that R is a relation on a set A". -/
 private def withObjectsInSlots (line : Syntax) : Array Syntax :=
-  let isAboutKinds := [``dsLetBe, ``dsLet].any line.isOfKind || (line.isOfKind ``dsSuppose &&
-    (extractFactList (mainReading line[2][0])).all fun fact => (saysWhatKind? (mainReading fact)).isSome || (introducedInSlots fact).1.isEmpty)
+  let isAboutKinds := [``dsLetBe, ``dsLet].any line.isOfKind || (line.isOfKind ``dsSuppose && areAboutKinds line[2][0])
   if !isAboutKinds then #[line] else
     let (before, line) := introducedInSlots line
     before.map (fun d => (mkNode ``dsLet #[mkAtom "Let ", d, mkAtom "."]).raw) |>.push line
