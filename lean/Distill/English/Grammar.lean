@@ -1737,20 +1737,25 @@ private partial def proposition (p : String.Pos.Raw) : ReadM (Array Reading) := 
   if let some known := (← get).propositions[key]? then return known
   let opened ← prefixed p
   let claims ← several (← related p)
-  let trailing ← flat <$> claims.mapM forObjects
+  let trailing ← flat <$> claims.mapM (forObjects (claims.map (·.stop)))
   let result := trim (opened ++ trailing ++ (← butNotBoth trailing) ++ claims)
   modify fun m => { m with propositions := m.propositions.insert key result }
   return result
 where
   /-- "P for all x". In "P if Q for all x", that is about `Q`, unless `P` is about `x` too. -/
-  forObjects (a : Reading) : ReadM (Array Reading) := do
+  forObjects (others : Array String.Pos.Raw) (a : Reading) : ReadM (Array Reading) := do
     let some for_ ← words? (((← sign? a.stop ",").map (·.stop)).getD a.stop) ["for"] | return #[]
     let some quantifier ← oneOf? for_.stop [["every"], ["all"], ["any"], ["each"], ["some"]] | return #[]
     let isSome := hasWord quantifier.stx ["some"]
     flat <$> (← described quantifier.stop (named := true)).mapM fun d => do
       -- "P for some integer" names nothing that `P` could be about.
       if isSome && (namesOf d.stx).isEmpty then return #[]
-      if isSome && hides (namesOf d.stx) a.stx then
+      let isOne ← isOneObject d.stx
+      -- "for some integer k and n > 0" is about one integer, and `n` is not another.
+      if isOne && (namesOf d.stx).size > 1 && d.stx[3].getNumArgs > 0 then return #[]
+      -- If the sentence can also be read with "for some x" inside of what it says of each, as in "every x satisfies x ≤ k for some k", then its author
+      -- is asked which one is meant.
+      if isSome && hides (namesOf d.stx) a.stx && !others.contains d.stop then
         problem for_.stop "it is not clear whether this is the same object for all that the sentence is about. Say where it comes from, as in \
           'for every even integer n, there is an integer k such that n = 2 * k'"
         return #[]
@@ -1780,7 +1785,7 @@ where
       for r in ← proposition joiner.stop do
         let isSame := mentions (namesOf d.stx) r.stx
         if isSame && (!isSome || (isObject r.stx && startsWithName r.stx)) then continue
-        if !isSame && isObject r.stx then continue
+        if !isSame && !(isSome && isOne) && isObject r.stx then continue
         let whole := if isSame then a.stx else one.stx
         let some stx := joined? a.stx whole kind separator (comma?.map (·.stx)) r.stx | do
           problem r.stop "this can be read in two ways. Say it in two sentences, or use parentheses to say which is meant"
@@ -1788,6 +1793,12 @@ where
         let both := { r with stx, cost := one.cost + r.cost + 1 }
         found := found.push (if isSame then about { a with stx, cost := a.cost + r.cost + 1 } for_ quantifier { d with stop := r.stop } else both)
       return found
+  /-- "integer k", and not "integers k and m" or "k ∈ A" -/
+  isOneObject (d : Syntax) : ReadM Bool := do
+    let some noun := d[1].getArgs[0]? | return false
+    let some start := noun.getPos? | return false
+    let isSaid (isPlural : Bool) := return (← concept .noun start (isBase := some isPlural)).any fun (r, _) => r.stx.structEq noun
+    return (← isSaid false) && !(← isSaid true)
   isList (stx : Syntax) : Bool := stx.isOfKind dpAnd || stx.isOfKind dpOr
   isRelated (stx : Syntax) : Bool := relations.any fun (_, kind) => stx.isOfKind kind
   /-- What "`before` for some x, and `next`" says as a whole, where `one` is what `before` says with its object. The words "for some x" change nothing
@@ -1813,8 +1824,9 @@ where
     let isHiding : Syntax → Bool := fun s =>
       if s.isOfKind dpSaysOf then !hasWord s[0] ["some"] && mentions names s[2]
       else if s.isOfKind dpSays then
-        let isValue := (s[1].find? fun a => a.isOfKind dcAdjective && hasWord a ["equal"]).isSome
-        mentions names s[1] && (hasWord s[1][0] ["not", "neither", "cannot"] || (isValue && s[0].getNumArgs > 1))
+        let isValue := (s[1].find? fun a => (a.isOfKind dcAdjective || a.isOfKind dcVerb) && hasWord a ["equal"]).isSome
+        let isAboutEach := s[0].getNumArgs > 1 && !hasWord s[0] ["or"]
+        mentions names s[1] && (hasWord s[1][0] ["not", "neither", "cannot"] || (isValue && isAboutEach))
       else if s.isOfKind dpNeither then mentions names s
       else if s.isOfKind dpNot then s[0].getNumArgs == 0 && mentions names s
       else false

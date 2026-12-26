@@ -1227,8 +1227,13 @@ partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term :
       -- "x and y are positive or even" says it of each.
       if isOr && subjects.size > 1 then
         return ← forEach (isOr := false) subjects fun s => said predicate #[s]
-      forEach isOr (adjectives.map term) fun a => do
-        if isNeither then `(¬ $(← sayOne a)) else sayOne a
+      -- "a and b are neither 0 nor 1" says it of each, too. Only "neither disjoint nor equal" is about both together.
+      if isNeither then
+        let env ← getEnv
+        return ← forEach false (adjectives.map term) fun a => do
+          if isAboutAll env a subjects.size then return ← `(¬ $(says a subjects))
+          forEach false subjects fun s => `(¬ $(says a #[s]))
+      forEach isOr (adjectives.map term) fun a => sayOne a
     | _ =>
       -- "x and y are elements of A with x ≠ y" says `x ≠ y` once.
       let condition := predicate[1][5]
@@ -1543,7 +1548,8 @@ where
 def namesIntroduced (p : Syntax) : TermElabM (Array Ident) := do
   let p := mainReading p
   let ds := if p.isOfKind dpForEvery then p[1].getArgs.filter (·.isOfKind dnpDescribed)
-    else if p.isOfKind dpExists then p.getArgs.filter (·.isOfKind dnpDescribed) else #[]
+    else if p.isOfKind dpExists then p.getArgs.filter (·.isOfKind dnpDescribed)
+    else if p.isOfKind dpFor then p[2].getArgs.filter (·.isOfKind dnpDescribed) else #[]
   ds.flatMapM fun d => return (← describe d).names
 
 /-- The proposition that one of these facts holds. -/

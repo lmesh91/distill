@@ -324,6 +324,8 @@ def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onP
   elabCommand cmd
   let some info := (← getEnv).find? fullName | return
   checkSymbols stx (info.value?.getD info.type)
+  -- "if n = 4 * k for some integer k and n > 0": this can be another `n`.
+  unless english?.isNone do checkNames body (info.value?.getD info.type)
   unless english?.isNone do
     let introduced := binders.flatMap fun b => if b.raw.isOfKind ``Lean.Parser.Term.instBinder then #[] else b.raw[1].getArgs.map (·.getId)
     checkWords #[body] introduced info.type

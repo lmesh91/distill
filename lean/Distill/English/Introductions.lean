@@ -138,8 +138,8 @@ partial def introduceFact (propStx : Syntax) : TacticM Unit := do
   -- "Assume P k for some k ≥ 0" names the number in the step of an induction, and `k ≥ 0` has to be true.
   if let some (phrase, facts) := saidOfSome? propStx then
     if let some d ← observing? (withMainContext (introduced #[] phrase)) then
-      if h : d.names.size = 1 then if ← nameInductionObject d.names[0].getId propStx then
-          if let some type := d.type? then checkTypeOf d.names[0].getId type
+      if let #[x] := d.names then if ← nameInductionObject x.getId propStx then
+        if let some type := d.type? then checkTypeOf x.getId type
         for condition in d.conditions do
           let claim ← withMainContext do instantiateMVars (← Tactic.elabTermEnsuringType condition (mkSort Level.zero))
           discard <| withMainContext (proveClaimWithAudit claim #[] .none)
@@ -150,7 +150,10 @@ partial def introduceFact (propStx : Syntax) : TacticM Unit := do
   let termStx ← distillPropToTerm propStx
   let expected ← elabDistillProp propStx
   let introducedFv? ← assumeOneProp termStx.raw expected
-  if (mainReading propStx).isOfKind dpExists then
+  let said := mainReading propStx
+  -- "Suppose that n = 2 * k for some integer k"
+  let isForSome := said.isOfKind dpFor && hasWord said[1] ["some"]
+  if said.isOfKind dpExists || isForSome then
     let some xId := (← namesIntroduced propStx)[0]? | return
     let gNow ← getMainGoal
     let unpackFVar (fv : FVarId) : TacticM Bool := do

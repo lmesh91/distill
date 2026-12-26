@@ -76,6 +76,16 @@ run_cmd do
       ("Let n be an integer. If n is not 2 * k for some integer k, then n is odd.", "error"),
       ("Let n be an integer. If n is not equal to 2 * k for some integer k, then n is odd.", "error"),
       ("For every even integer n, n is 2 * k for some integer k.", "∀ (n : Int), Even n → ∃ k, n = 2 * k"),
+      ("Let m and n be integers. If m and n equal 2 * k for some integer k, then m = n.", "error"),
+      ("Let m and n be integers. If m or n is equal to 2 * k for some integer k, then m * n is even.", "(∃ k, m = 2 * k ∨ n = 2 * k) → Even (m * n)"),
+      ("Let A be a set of integers. Then every x ∈ A satisfies x ≤ k for some integer k.", "error"),
+      ("Every integer x satisfies x = c for some integer c.", "error"),
+      -- `n` is no second object in "for some integer k and n > 0".
+      ("Let n be an integer. Then n = 4 * k for some integer k and n > 0.", "(∃ k, n = 4 * k) ∧ n > 0"),
+      ("Let n be an integer. Then n = a + b for some integers a and b > 0.", "∃ a b, a > 0 ∧ b > 0 ∧ n = a + b"),
+      ("Let a and b be integers. If a = 0 and b = 1, then a and b are neither 0 nor 1.", "a = 0 ∧ b = 1 → (¬a = 0 ∧ ¬b = 0) ∧ ¬a = 1 ∧ ¬b = 1"),
+      ("Let a and b be integers. Then a and b are neither even nor positive.", "(¬Even a ∧ ¬Even b) ∧ ¬0 < a ∧ ¬0 < b"),
+      ("Let A and B be sets of integers. Then A and B are neither disjoint nor empty.", "¬Disjoint A B ∧ ¬A = ∅ ∧ ¬B = ∅"),
       ("Let n be an integer. Then n is 0 or positive.", "n = 0 ∨ 0 < n"),
       ("Let m be an integer. Then m is divisible by 2 or 3.", "2 ∣ m ∨ 3 ∣ m"),
       ("Let m be an integer. Then m is 1 or divisible by 2 or 3.", "m = 1 ∨ 2 ∣ m ∨ 3 ∣ m"),
@@ -136,5 +146,48 @@ distill theorem not odd
 proof
   We have that a is not odd, so a is even.
   QED
+
+-- What is supposed with "for some" has a name afterwards.
+distill theorem supposed for some
+  Let n be an integer. If n = 4 * k + 2 for some integer k, then n is even.
+proof
+  Suppose that n = 4 * k + 2 for some integer k.
+  Then n = 2 * (2 * k + 1). Hence n is even.
+
+distill theorem supposed for some two
+  Let n be an integer. If n = 2 * a + 2 * b for some integers a and b, then n is even.
+proof
+  Suppose that n = 2 * a + 2 * b for some integers a and b. Then n = 2 * (a + b). Hence n is even.
+
+distill theorem other words for some
+  Let n be an integer. If n is odd, then n^2 is odd.
+proof
+  Suppose that n = 2 * k + 1 for some integer k.
+  Then n^2 = 2 * (2 * k^2 + 2 * k) + 1. Hence n^2 is odd.
+
+distill theorem cases of exactly one
+  Let m and n be integers. If exactly one of m and n is even, then m + n is odd.
+proof
+  Suppose exactly one of m and n is even.
+  Case 1: m is even and n is odd. Then m + n is odd.
+  Case 2: m is odd and n is even. Then m + n is odd.
+
+-- A definition is asked the same as a theorem.
+distill def fourfold
+  Let n be an integer. We say that n is fourfold if n = 4 * k for some integer k and n > 0.
+distill theorem not all are fourfold
+  It is not the case that 1 is fourfold.
+proof
+  Suppose that 1 is fourfold. Then 1 = 4 * k for some integer k. This is a contradiction.
+
+/-- error: 'n' stands for two things in this statement. Give one of them another name -/
+#guard_msgs in
+distill def twice said
+  Let n be an integer. We say that n is twice said if there are integers k and n such that n > k.
+
+/-- error: This can mean ∃ k, ∀ (x : Int), x ∈ A → x ≤ k or ∀ (x : Int), x ∈ A → ∃ k, x ≤ k. Say which one is meant -/
+#guard_msgs in
+distill def capped
+  Let A be a set of integers. We say that A is capped if every x ∈ A satisfies x ≤ k for some integer k.
 
 end Distill.Tests.HowMany

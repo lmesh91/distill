@@ -1277,7 +1277,7 @@ where
 
 /-- What Lean understood has to be what a reader understands. The names in the sentences are the only thing that both
 have, so each of them has to stand for one thing. -/
-private def checkNames (statement : Syntax) (type : Expr) : CommandElabM Unit := do
+def checkNames (statement : Syntax) (type : Expr) : CommandElabM Unit := do
   let some x := takenTwice? [] type | return
   let mentions (stx : Syntax) := (stx.find? fun | .ident _ _ y _ => y.eraseMacroScopes == x | _ => false).isSome
   -- The last sentence with this name is the one that takes it again.
