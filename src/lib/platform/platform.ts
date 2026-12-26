@@ -39,8 +39,8 @@ export type DeskNotice =
 	| { kind: 'changed'; isKnown: boolean; isEdited: boolean }
 	| { kind: 'missing' }
 	/** It has been written to its file for a while, and that is not done. */
-	| { kind: 'saving'; isKept: boolean }
-	/** That did not work in the end. */
+	| { kind: 'saving'; name: string; isKept: boolean }
+	/** That, or an export, did not work in the end. It can be about another document. */
 	| { kind: 'failed'; problem: string }
 	/** Its file cannot be read now, such as on a drive that does not answer. */
 	| { kind: 'unreachable'; isKept: boolean }

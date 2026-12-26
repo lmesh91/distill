@@ -84,8 +84,6 @@ interface Text extends Omit<Draft, 'id'> {
 	other?: string;
 	/** The notices that the author has closed, by what they were about. */
 	closed: Set<string>;
-	/** A save that nobody waited for any more has failed. */
-	failure?: string;
 }
 
 /** A file that is just being written */
@@ -179,6 +177,13 @@ export function createDocuments(
 	const writing = new Set<Writing>();
 	const isBeingWritten = (path: string, real?: string) =>
 		[...writing].some((each) => each.path === path || (real !== undefined && each.real === real));
+	/** Whether this is the last save of its document that has begun */
+	const isLast = ({ id, copy }: Writing) =>
+		id !== undefined && documents.get(id)?.next?.copy === copy;
+	/** A save or an export that nobody waited for any more has failed. That is told whatever document is open. */
+	let failure: { id?: string; problem: string } | undefined;
+	/** Copies next to files that hang, of saves that no document waits for any more. If Distill ends before them, the next start clears them away. */
+	const stale = new Set<string>();
 	/** Ends when nothing is written there any more, or after `patience`: a drive can hang. The answer is whether it can be used now. */
 	async function free(path: string): Promise<boolean> {
 		const real = writing.size > 0 ? await realOf(path) : undefined;
@@ -219,6 +224,7 @@ export function createDocuments(
 			const maps = [known.documents, known.trusted, known.written].map((pairs) => new Map(pairs));
 			[documents, trusted, written] = maps as [typeof documents, typeof trusted, typeof written];
 			if (typeof known.open === 'string') open = known.open;
+			for (const copy of known.copies ?? []) stale.add(copy);
 			isRemembered = true;
 		})
 		.catch((error) => {
@@ -252,6 +258,7 @@ export function createDocuments(
 					documents: [...documents],
 					trusted: [...trusted],
 					written: [...written],
+					...(stale.size > 0 && { copies: [...stale] }),
 					open
 				})
 			);
@@ -329,11 +336,15 @@ export function createDocuments(
 				isKnown: text.wasSame === true,
 				isEdited: digest(writtenAs(text)) !== document.file?.content
 			},
-			[...writing].some((each) => each.id === id && each.isSlow) && {
-				kind: 'saving',
-				isKept: drafts.textOf(id) === text.text
-			},
-			text.failure !== undefined && { kind: 'failed', problem: text.failure },
+			...[...writing]
+				// If the author has saved it in another place since, that is where it is, and this one is no news.
+				.filter((each) => each.id === id && each.isSlow && isLast(each))
+				.map(({ path }): DeskNotice => ({
+					kind: 'saving',
+					name: basename(path),
+					isKept: drafts.textOf(id) === text.text
+				})),
+			failure && { kind: 'failed', problem: failure.problem },
 			isFileMissing(document) && { kind: 'missing' },
 			isFileUnreachable(document) && { kind: 'unreachable', isKept: isSafe(document) },
 			isBehind && document.file !== undefined && { kind: 'record' },
@@ -644,6 +655,8 @@ export function createDocuments(
 			let older: string | undefined;
 			if (id !== undefined) {
 				older = documents.get(id)?.next?.copy;
+				if (older !== undefined && [...writing].some(({ copy }) => copy === older))
+					stale.add(older);
 				const known: Known = {
 					origin: 'file',
 					...documents.get(id),
@@ -693,31 +706,35 @@ export function createDocuments(
 			);
 		const outcome = await inTurn(async (): Promise<Outcome> => {
 			writing.delete(now);
+			stale.delete(copy);
 			const known = id === undefined ? undefined : documents.get(id);
-			/** The author has saved it in another place meanwhile. */
-			const isLast = known?.next?.copy === copy;
+			/** Otherwise the author has saved it in another place meanwhile. */
+			const isNow = isLast(now) || id === undefined;
 			if (failed) {
 				const { error } = failed;
 				// If nobody answered, nobody knows what is in the file and next to it. `settle` finds out later.
-				if (id !== undefined && isLast && !(error instanceof NoAnswer)) {
+				if (known && id !== undefined && isNow && !(error instanceof NoAnswer)) {
 					moved.delete(id);
 					put(documents, id, { ...known, next: undefined }, isInUse);
 					await remember();
 				}
 				const problem = problemOf(basename(path), error);
-				if (now.isSlow && isLast && id !== undefined && texts.has(id))
-					texts.get(id)!.failure = problem.problem;
+				if (now.isSlow && isNow) failure = { id, problem: problem.problem };
 				return error instanceof CannotReplace && !now.isSlow ? 'risk' : problem;
 			}
 			put(written, path, content);
 			const { source } = readText(text);
-			if (id !== undefined && isLast)
-				put(documents, id, { origin: known.origin, path, real, content, isMine: true }, isInUse);
+			if (known && id !== undefined) {
+				const { origin } = known;
+				if (isNow) put(documents, id, { origin, path, real, content, isMine: true }, isInUse);
+				// It was Distill that has changed this file, also if the author is saving the document elsewhere.
+				else if (known.path === path) put(documents, id, { ...known, content }, isInUse);
+			}
 			for (const [other, { path: place }] of documents)
 				if (place === path && texts.has(other))
 					// It is no other program that has changed the file of those.
 					Object.assign(texts.get(other)!, { now: { content, source }, wasSame: other === id });
-			if (id === undefined || isLast) onwritten?.();
+			if (isNow) onwritten?.();
 			await remember();
 			return { written: content };
 		}).catch((error) => {
@@ -887,6 +904,11 @@ export function createDocuments(
 			watchOpen();
 			// What a crash has left next to other files.
 			void inTurn(async () => {
+				const left = [...stale];
+				await Promise.all(
+					left.map((copy) => disk.remove(copy).then(() => stale.delete(copy), console.error))
+				);
+				if (left.length > 0) await remember();
 				for (const other of [...documents.keys()]) await settle(other);
 			});
 			return unread;
@@ -956,7 +978,7 @@ export function createDocuments(
 			const text = open === undefined ? undefined : texts.get(open);
 			if (notice.kind === 'damaged') damaged = 0;
 			else if (notice.kind === 'forgotten') hasForgotten = false;
-			else if (notice.kind === 'failed' && text) text.failure = undefined;
+			else if (notice.kind === 'failed') failure = undefined;
 			else text?.closed.add(nameOfNotice(notice, text.now));
 			say();
 		},
@@ -1014,14 +1036,14 @@ export function createDocuments(
 				if (path === undefined) return undefined;
 				const now = writtenAs({ text: saved, form: text.form });
 				const expected = path === known?.path ? known.content : written.get(path);
-				text.failure = undefined;
+				if (failure?.id === id) failure = undefined;
 				const outcome = await writeOrAsk(id, path, now, expected, () => {
 					const { crlf, details } = readText(now);
 					if (isTrusted(documents.get(id)?.origin)) put(trusted, digest(now), true);
 					// It can have been deleted from the list, and then opened again as a new one.
 					if (texts.get(id) !== text) return;
 					text.form = { crlf, details };
-					text.failure = text.shownFrom = text.other = undefined;
+					text.shownFrom = text.other = undefined;
 					text.closed.clear();
 					keep(id, text);
 					watchOpen();

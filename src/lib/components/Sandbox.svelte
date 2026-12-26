@@ -825,7 +825,7 @@ open Distill Distill.English
 				};
 			case 'saving':
 				return {
-					text: `${fileName} is still being saved. Its drive is slow, or does not answer.${notice.isKept ? ' Your text is kept as a draft.' : ''}`,
+					text: `${notice.name} is still being saved. Its drive is slow, or does not answer.${notice.isKept ? ' Your text is kept as a draft.' : ''}`,
 					action: { label: 'Save as…', run: saveElsewhere },
 					close
 				};

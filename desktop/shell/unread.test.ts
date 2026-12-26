@@ -425,6 +425,93 @@ test('a save that fails after nobody waited for it any more is told', async () =
 	await app.end();
 });
 
+test('a slow save is told by the name of its file, and is no other program', async () => {
+	const folder = await mkdtemp(join(tmpdir(), 'distill-'));
+	const slow = join(folder, 'slow.lean');
+	const { held, disk } = slowDisk(slow);
+	const app = await start(folder, slow, disk);
+	const id = 'new';
+	app.documents.begin(id);
+	app.write(id, 'mine\n');
+	await app.documents.save(id, 'mine\n', false);
+	await isSaid(app, 'saving');
+	const notice = app.state()?.notices.find(({ kind }) => kind === 'saving');
+	assert.ok(notice?.kind === 'saving' && notice.name === 'slow.lean');
+	held.resolve();
+	await app.end();
+	assert.equal(app.documents.stateOf(id)?.label, 'Saved');
+});
+
+test('a save elsewhere that fails does not make the slow one before it another program', async () => {
+	const folder = await mkdtemp(join(tmpdir(), 'distill-'));
+	const [slow, full] = [join(folder, 'slow.lean'), join(folder, 'full.lean')];
+	await writeFile(slow, 'x\n');
+	const first = await opened(folder, slow);
+	await first.app.end();
+	const { held, disk } = slowDisk(slow);
+	const app = await start(folder, full, {
+		...disk,
+		write: async (path, ...rest) => {
+			if (path === full) throw error('ENOSPC');
+			return disk.write(path, ...rest);
+		}
+	});
+	await app.documents.save(first.id, 'mine\n', false);
+	app.write(first.id, 'mine 2\n', 2);
+	const elsewhere = await app.documents.save(first.id, 'mine 2\n', true);
+	assert.ok(elsewhere && 'problem' in elsewhere);
+	held.resolve();
+	await app.end();
+	assert.equal(app.documents.stateOf(first.id)?.label, 'Edited');
+	assert.ok(!app.kinds().includes('changed'));
+});
+
+test('an export that fails late is told', async () => {
+	const folder = await mkdtemp(join(tmpdir(), 'distill-'));
+	const other = join(folder, 'b.lean');
+	await writeFile(other, 'x\n');
+	const held = Promise.withResolvers<void>();
+	const { app } = await opened(folder, other, {
+		...realDisk,
+		write: async (path, ...rest) => {
+			if (path !== other) return realDisk.write(path, ...rest);
+			await held.promise;
+			throw error('ENOSPC');
+		}
+	});
+	await app.documents.export('b.lean', 'text\n');
+	held.resolve();
+	await isSaid(app, 'failed');
+	await app.end();
+});
+
+test('the copy of a save that nobody waits for is cleared away by the next start', async () => {
+	const folder = await mkdtemp(join(tmpdir(), 'distill-'));
+	const [hangs, elsewhere] = [join(folder, 'hangs.lean'), join(folder, 'elsewhere.lean')];
+	await writeFile(hangs, 'x\n');
+	const first = await opened(folder, hangs);
+	await first.app.end();
+	const app = await start(folder, elsewhere, {
+		...realDisk,
+		write: async (path, text, isInPlaceFine, copy) => {
+			if (path !== hangs) return realDisk.write(path, text, isInPlaceFine, copy);
+			await writeFile(copy!, text);
+			await new Promise(() => {});
+		}
+	});
+	await app.documents.save(first.id, 'mine\n', false);
+	assert.deepEqual(await app.documents.save(first.id, 'mine 2\n', true), {
+		name: 'elsewhere.lean'
+	});
+	await app.drafts.settle();
+	const copies = async () => (await readdir(folder)).filter((name) => name.endsWith('.new'));
+	assert.equal((await copies()).length, 1);
+	const next = await start(folder, elsewhere);
+	await next.end();
+	assert.deepEqual(await copies(), []);
+	assert.equal(await readFile(elsewhere, 'utf8'), 'mine 2\n');
+});
+
 test('what another program writes at the end of a save is seen', async () => {
 	const folder = await mkdtemp(join(tmpdir(), 'distill-'));
 	const file = join(folder, 'a.lean');
