@@ -189,6 +189,13 @@ run_cmd do
         "error: this does not fit together: one object cannot be a set of natural numbers and be called 'set of integers'"),
       ("Let m and n ∈ ℤ be an even integer. Then m is even.",
         "error: This is about one object, and 'm and n ∈ ℤ' has 2. Say it for all of them, as in 'be integers', or for each"),
+      ("Let A ⊆ ℤ and let B ⊆ A be a nonempty set. Then A is nonempty.",
+        "∀ (A B : Set Int), (∃ x, x ∈ B) → B ⊆ A → ∃ x, x ∈ A"),
+      ("Let A be a set and let B ⊆ A be a nonempty set. Then A is nonempty.",
+        "∀ {α : Type u_1} {A B : Set α}, (∃ x, x ∈ B) → B ⊆ A → ∃ x, x ∈ A"),
+      -- "Q if P" says the same as "if P, then Q".
+      ("A ⊆ B if A is a subset of a set B.", "∀ {α : Type u_1} (B A : Set α), A ⊆ B → A ⊆ B"),
+      ("x ∈ B whenever x ∈ A and A is a subset of a set B.", "∀ {α : Type u_1} (B A : Set α), A ⊆ B → ∀ (x : α), x ∈ A → x ∈ B"),
       ("Then 2 × 3 = 6.", "error: '×' is for sets here. Write '2 * 3' for the product of two numbers"),
       ("Let A and B be sets. Then A × B = A × zork.", "error: nothing above says what 'zork' is"),
       ("Let A, B and C be sets. Then A × B ∪ A × C = A × (B ∪ C).",
@@ -211,5 +218,15 @@ run_cmd do
 
 -- An author's own notation with `×` counts, and in Lean `×` is Lean's.
 example : Int × Int := (1, 2)
+
+-- In "Q if P, which is …", what comes before "which" is in `P`, and nobody claims that.
+/-- error: it is not clear what this is about. Say it as a sentence of its own -/
+#guard_msgs (error) in
+distill theorem which after a condition
+  Let m and n be integers. If n = m - 1 and m = 5, then n = 4.
+proof
+  Suppose that n = m - 1 and m = 5.
+  We have n = 4 if m = 5, which is even.
+  Hence n = 4.
 
 end Distill.Tests.OrdinaryHomework

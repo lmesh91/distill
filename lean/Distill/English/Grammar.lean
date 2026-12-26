@@ -1,5 +1,6 @@
 import Distill.Core.Concepts
 import Distill.Core.Letters
+import Distill.English.Nodes
 
 /-!
 # The grammar of propositions
@@ -87,103 +88,6 @@ private def openingWords : Std.HashSet String := .ofList [
   "there", "every", "each", "no", "neither", "either", "both", "some", "all", "any", "it", "not", "at", "exactly", "of"]
 
 private def quantifiers : Std.HashSet String := .ofList ["every", "all", "any", "each"]
-
-/-! ## Syntax kinds
-
-The nodes that the parser below makes. `Distill.English.PropElab` says what each one means. -/
-
-/-- A proposition, as `choice` if it can be read in several ways. -/
-def dpProp : SyntaxNodeKind := `Distill.English.dpProp
-/-- `[formula, ["holds"]]` -/
-def dpTerm : SyntaxNodeKind := `Distill.English.dpTerm
-/-- `[P, words, Q, words, R]` -/
-def dpAnd : SyntaxNodeKind := `Distill.English.dpAnd
-def dpOr : SyntaxNodeKind := `Distill.English.dpOr
-/-- `[P, words, Q]` -/
-def dpImplies : SyntaxNodeKind := `Distill.English.dpImplies
-def dpWhenever : SyntaxNodeKind := `Distill.English.dpWhenever
-def dpIff : SyntaxNodeKind := `Distill.English.dpIff
-/-- `["if", P, [",", "then"], Q]` -/
-def dpIf : SyntaxNodeKind := `Distill.English.dpIf
-/-- `[words, [described, words, described, …], P]` -/
-def dpForEvery : SyntaxNodeKind := `Distill.English.dpForEvery
-/-- `[words, described, words, described, …]`, where the last of the first words says how many. -/
-def dpExists : SyntaxNodeKind := `Distill.English.dpExists
-/-- `[words, P]` -/
-def dpNot : SyntaxNodeKind := `Distill.English.dpNot
-/-- `["neither", P, "nor", Q]` -/
-def dpNeither : SyntaxNodeKind := `Distill.English.dpNeither
-/-- `[words, P, words]`, which means the same as `P`: "either …", "( … )". -/
-def dpSame : SyntaxNodeKind := `Distill.English.dpSame
-/-- `[[X, words, Y, …], predicate]` -/
-def dpSays : SyntaxNodeKind := `Distill.English.dpSays
-/-- `[x]`, instead of the first words of `dpSame`: this can only be meant if `x` is known. -/
-def dpKnown : SyntaxNodeKind := `Distill.English.dpKnown
-/-- `[message]`: this reading makes no sense, for a reason that does not depend on types -/
-def dpFailed : SyntaxNodeKind := `Distill.English.dpFailed
-/-- `[message]`: why a sentence cannot be read, if no other reading makes sense -/
-def dpProblem : SyntaxNodeKind := `Distill.English.dpProblem
-/-- `[P, words, Q]`: "P unless Q" -/
-def dpUnless : SyntaxNodeKind := `Distill.English.dpUnless
-/-- `[P, words, [described, words, described, …]]`: "x < y for some y" -/
-def dpFor : SyntaxNodeKind := `Distill.English.dpFor
-/-- `[described]`, which says of objects with these names what kind they are: "x, y ∈ ℤ", or "x, y ∈ ℤ
-are odd", which is "x, y ∈ ℤ that are odd". In the same way "f : A → B is injective" is "a function f : A → B that is injective". -/
-def dpObjects : SyntaxNodeKind := `Distill.English.dpObjects
-/-- `[words]`: "the previous two relations are true". The second to last word says how many. -/
-def dpPrevious : SyntaxNodeKind := `Distill.English.dpPrevious
-/-- `[described]` in a slot: "a set X" in "subsets of a set X", which introduces `X` as well. See `introducedInSlots`. -/
-def objectInSlot : SyntaxNodeKind := `Distill.English.newInSlot
-/-- `[word, described, predicate]` -/
-def dpSaysOf : SyntaxNodeKind := `Distill.English.dpSaysOf
-
-/-- `[["is", "not"], [adjective, words, adjective, …]]`. The words before an adjective can have a "not". -/
-def dvAdjectives : SyntaxNodeKind := `Distill.English.dvAdjectives
-/-- `[["is", "not", "a"], described]` -/
-def dvNoun : SyntaxNodeKind := `Distill.English.dvNoun
-/-- `[["has", "a"], described]`, where the noun is of the subject: "S has an upper bound" -/
-def dvHas : SyntaxNodeKind := `Distill.English.dvHas
-/-- Stands for the subject in `dvHas`, and for the object in "an integer that is even". -/
-def theSubject : Name := `Distill.subject
-/-- The sides of the equation that a sentence is about: "both sides are 0". -/
-def leftSide : Name := `Distill.leftSide
-def rightSide : Name := `Distill.rightSide
-/-- The two cases of the last "P or Q": "the first is false". -/
-def theFirst : Name := `Distill.theFirst
-def theSecond : Name := `Distill.theSecond
-/-- What is to be shown: "the statement is true". -/
-def theGoal : Name := `Distill.theGoal
-/-- The two objects that the sentence before was about: "their sum", "both are even". -/
-def theirFirst : Name := `Distill.theirFirst
-def theirSecond : Name := `Distill.theirSecond
-/-- An object that a sentence talks about without naming it: "every element of A is in B". -/
-def unnamed : Name := `Distill.unnamed
-def otherUnnamed : Name := `Distill.otherUnnamed
-/-- "it" in "since n is not even, it is odd": what the sentence was about before. -/
-def theIt : Name := `Distill.it
-/-- `["satisfies", P]`, which says `P` and mentions the subject by its name -/
-def dvSatisfies : SyntaxNodeKind := `Distill.English.dvSatisfies
-/-- `["the", noun, name]`, as the subject of a sentence -/
-def dsThe : SyntaxNodeKind := `Distill.English.dsThe
-/-- `[["does", "not"], verb]` -/
-def dvVerb : SyntaxNodeKind := `Distill.English.dvVerb
-
-/-- `[adjectives, [noun], names, [relation], more adjectives, [words, P]]`. `P` can also be a predicate. -/
-def dnpDescribed : SyntaxNodeKind := `Distill.English.dnpDescribed
-
-/-- The words of a concept, with a `dcSlot` for each slot. -/
-def dcNoun : SyntaxNodeKind := `Distill.English.dcNoun
-def dcAdjective : SyntaxNodeKind := `Distill.English.dcAdjective
-def dcVerb : SyntaxNodeKind := `Distill.English.dcVerb
-def dcOperation : SyntaxNodeKind := `Distill.English.dcOperation
-/-- `[value, words, value, …]`, or `[[words], value, words, value, …]` as in "both A and B" -/
-def dcSlot : SyntaxNodeKind := `Distill.English.dcSlot
-/-- Names inside a noun: "a subset B of A". -/
-def dcNames : SyntaxNodeKind := `Distill.English.dcNames
-/-- Words that should be a concept but are not. -/
-def dcUnknown : SyntaxNodeKind := `Distill.English.dcUnknown
-/-- The declaration whose name the words before it are -/
-def dcNamed : SyntaxNodeKind := `Distill.English.dcNamed
 
 def WordClass.kind : WordClass → SyntaxNodeKind
   | .noun => dcNoun
@@ -344,11 +248,6 @@ private def noWords : Syntax := mkNullNode
 /-- Say what is wrong with the sentence at `p`, in case nothing is found that goes on after it. -/
 private def problem (p : String.Pos.Raw) (message : String) : ReadM Unit :=
   modify fun m => if m.problem?.any (p ≤ ·.1) then m else { m with problem? := some (p, message) }
-
-/-- Whether these words have one of `ws` in them. -/
-def hasWord (words : Syntax) (ws : List String) : Bool :=
-  -- At the beginning of a sentence, a word has a capital letter.
-  (words.find? fun | .atom _ a => ws.contains a || ws.contains a.decapitalize | _ => false).isSome
 
 /-! ### Formulas -/
 
@@ -826,23 +725,6 @@ private partial def adjectivesBefore (p : String.Pos.Raw) (parts : Array Syntax 
 
 /-! ### Where "if", "for every" and "there exists" end -/
 
-/-- The items of a list `[x, words, y, words, z]`. -/
-def listItems (stx : Syntax) : Array Syntax := Id.run do
-  let mut items := #[]
-  for a in stx.getArgs, i in [0:stx.getNumArgs] do if i % 2 == 0 then items := items.push a
-  return items
-
-/-- The names that a noun phrase gives to objects. -/
-def namesOf (described : Syntax) : Array Name :=
-  let inNoun := described[1][0].getArgs.filter (·.isOfKind dcNames) |>.flatMap listItems
-  let related := if described[3].getNumArgs == 1 then (described[3][0].find? (·.isIdent)).toArray else #[]
-  (inNoun ++ listItems described[2] ++ related).map (·.getId)
-
-/-- "x, y ∈ ℤ" and "f : A → B" as the names in it. -/
-def namesInRelation (described : Syntax) : Array Syntax :=
-  let isTyped := described[3].getNumArgs == 2
-  listItems described[2] ++ if isTyped then #[] else (described[3].getArgs.back?.bind (·.find? (·.isIdent))).toArray
-
 /-- What the slots in `stx` introduce, and `stx` with only the names: "a set X" and "subsets of X". Whoever introduces an object with such a
 phrase introduces these before it. In a claim, "A is a subset of a set X" would say that there is such a set, so there they stay and are refused. -/
 partial def introducedInSlots (stx : Syntax) : Array Syntax × Syntax :=
@@ -863,8 +745,7 @@ not clear whether `Q` is about this `X`. There the object stays and is refused. 
 partial def withObjectsOfClaim (claim : Syntax) : Syntax :=
   if claim.isOfKind dpForEvery then
     let (before, objects) := introducedInSlots claim[1]
-    before.foldr (init := (claim.setArg 1 objects).setArg 2 (withObjectsOfClaim claim[2])) fun d rest =>
-      mkNode dpForEvery #[mkNullNode, mkNullNode #[d], rest]
+    before.foldr (init := (claim.setArg 1 objects).setArg 2 (withObjectsOfClaim claim[2])) fun d rest => mkForEvery #[d] rest
   else if claim.isOfKind dpIf then claim.setArg 3 (withObjectsOfClaim claim[3])
   else if claim.isOfKind dpImplies then claim.setArg 2 (withObjectsOfClaim claim[2])
   else if [choiceKind, dpProp, `Distill.English.dpProposition].contains claim.getKind || claim.getKind matches .num .. then
@@ -876,9 +757,7 @@ private partial def mentions (names : Array Name) (stx : Syntax) : Bool :=
   if names.isEmpty then false
   else if stx.isIdent then names.contains stx.getId || names.contains stx.getId.getRoot
   else
-    let own := if [dpForEvery, dpExists, dpFor, dpSaysOf].any stx.isOfKind then
-      stx.getArgs.flatMap (fun a => if a.isOfKind dnpDescribed then #[a] else a.getArgs.filter (·.isOfKind dnpDescribed))
-        |>.flatMap namesOf else #[]
+    let own := (Claim.of stx).objects.flatMap namesOf
     let names := names.filter (!own.contains ·)
     stx.getArgs.any (mentions names)
 
@@ -886,8 +765,9 @@ private partial def mentions (names : Array Name) (stx : Syntax) : Bool :=
 reader goes on with the `x` that there is. -/
 partial def freeNames (stx : Syntax) : Array Name :=
   if stx.isIdent then #[stx.getId] else
-  let own := if stx.isOfKind dpForEvery || (stx.isOfKind dpFor && !hasWord stx[1] ["some"]) then
-    stx.getArgs.flatMap (fun a => if a.isOfKind dnpDescribed then #[a] else a.getArgs.filter (·.isOfKind dnpDescribed)) |>.flatMap namesOf else #[]
+  let own := match Claim.of stx with
+    | .thereIs .some .. | .says (some .some) .. => #[]
+    | claim => claim.objects.flatMap namesOf
   (stx.getArgs.flatMap freeNames).filter (!own.contains ·)
 
 /-- `[P, words, Q, …]` as one node. `P and Q` in a list of "and" is two items of it. -/

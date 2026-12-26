@@ -174,8 +174,13 @@ private def obtain : AskingElab := fun ref move prefixReason steps => do
       let mut begins : Option (Array (Intro Syntax)) := some #[]
       for said in claims do
         let isKnown (x : Ident) := lctx.usesUserName x.getId || known.contains x.getId
-        let names := if said.isOfKind dpObjects then namesInRelation said[0] |>.map (⟨·⟩) else
-          match said[0] with | `($x:ident ∈ $_) => #[x] | `($pair ∈ $_) => (namesOfPair? pair).getD #[] | _ => #[]
+        let names : Array Ident := match Claim.of said with
+          | .kind described => (namesInRelation described).map (⟨·⟩)
+          | .formula formula => match formula with
+            | `($x:ident ∈ $_) => #[x]
+            | `($pair ∈ $_) => (namesOfPair? pair).getD #[]
+            | _ => #[]
+          | _ => #[]
         -- "Let n ∈ ℤ and n > 0": the second part is about what the first one introduces.
         if names.isEmpty && known.isEmpty || names.any (lctx.usesUserName ·.getId) then begins := none
         let isFact := names.isEmpty || said.isOfKind dpObjects || names.any isKnown
@@ -243,8 +248,7 @@ private def existenceIn? (claim : Syntax) : TacticM (Option (Existence × Expr))
       let some d ← observing? (withMainContext (introduced #[] phrase)) | return none
       let d := d.saying (← facts.mapM (distillPropToTerm ·))
       pure { objects := d.names, type? := d.type?, facts := d.conditions }
-    else if (mainReading claim).isOfKind dpExists && (mainReading claim).getNumArgs == 2 then
-      Existence.of #[] #[(mainReading claim)[1]]
+    else if let .thereIs _ #[object] none := Claim.of (mainReading claim) then Existence.of #[] #[object]
     else return none
   let isNamed (x : Ident) := (claim.find? fun s => s.isIdent && s.getId == x.getId).isSome
   let lctx ← withMainContext getLCtx

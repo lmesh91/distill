@@ -1204,7 +1204,7 @@ private def askForNumbersOfClaim (statement : Syntax) (binders : Array (TSyntax 
   if !others.isEmpty then
     let unsaid ← read open_
     -- That there is a number `y` is all the more true if it is an integer, unless something says "no" or "not" before it.
-    let canBeNegated := (claim.find? fun s => s.isOfKind dpNot || (s.isOfKind dpExists && hasWord s[0] ["no", "not"])).isSome
+    let canBeNegated := (claim.find? fun s => Claim.of s matches .not .. | .thereIs .none ..).isSome
     let bound := unsaid.bound.filter fun (_, isExists) => !isExists || canBeNegated
     asked := asked ++ (unsaid.free ++ bound.map (·.1)).filter fun x =>
       !(others ++ said).contains x.eraseMacroScopes && isWritten x.eraseMacroScopes
