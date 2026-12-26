@@ -686,6 +686,8 @@ private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
       let mistakes := (← get).messages.toList.filter (·.severity == .error)
       modify ({ · with messages := now })
       if let some mistake := mistakes[0]? then
+        -- A word that nobody knows has been reported, and Lean does not know what it is about, either.
+        if now.hasErrors && isAboutUnknownKind (← mistake.data.toString) then return claim
         -- What Lean calls `?m` is no help. In "Let X be a set. Suppose that A ⊆ X", nobody has said what `A` is.
         let unknown ← if !isAboutUnknownKind (← mistake.data.toString) then pure #[] else
           runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders (binders.extract 0 n) fun _ => unknownNames.unknownIn ⟨line⟩
@@ -698,6 +700,7 @@ private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
   let isOnlyTheClaim ← try discard <| typeOfBinders binders (← `(True)); pure true catch _ => pure false
   modify ({ · with messages := now })
   unless isOnlyTheClaim do
+    if messages.hasErrors || now.hasErrors then return claim
     -- Two lines before it do not fit together, or one of them does not say enough. Lean would say so later, in its own words.
     for n in [0:binders.size] do
       let error? ← try discard <| typeOfBinders (binders.extract 0 (n + 1)) (← `(True)); pure none catch e => pure (some e)
@@ -1169,10 +1172,14 @@ private def askForNumbersOfClaim (statement : Syntax) (binders : Array (TSyntax 
   let some line := statement.getArgs.back? | return
   let claim := if line.isOfKind ``dsThen then line[1] else if line.isOfKind ``dsClaim then line[0] else if line.isOfKind ``dsThenBelow then line[2] else .missing
   if claim.isMissing then return
+  -- What is wrong with the statement has been said.
+  let messages ← Core.getMessageLog
+  if messages.hasErrors then return
   let unsaid ← try
       let given ← Term.withoutModifyingElabMetaStateWithInfo <| Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => distillPropToTerm (withoutClaim claim)
       unsaidNumbers binders given
     catch _ => return
+    finally Core.setMessageLog messages
   let some x := (unsaid.free ++ unsaid.bound.map (·.1))[0]? | return
   let some t := (type.find? fun e => e.isBinding && e.bindingName!.eraseMacroScopes == x.eraseMacroScopes).map (·.bindingDomain!) | return
   let kind := ([(``Int, "an integer"), (``Nat, "a natural number"), (``Rat, "a rational number")].lookup (t.constName?.getD .anonymous)).getD "a number of this kind"

@@ -69,21 +69,21 @@ Of the theorems in these files of Lean's own library, **2957 of 3068 (96%)** hav
 
 | File                           | Theorems explained | Other declarations stated | Lean (ms) | Distill (ms) |
 | ------------------------------ | ------------------ | ------------------------- | --------- | ------------ |
-| `Init/Core.lean`               | 185 of 191 (96%)   | 86 of 178 (48%)           | 2379      | 10969        |
-| `Init/PropLemmas.lean`         | 255 of 258 (98%)   | 1 of 10 (10%)             | 1591      | 10161        |
-| `Init/Classical.lean`          | 29 of 31 (93%)     | 0 of 13 (0%)              | 332       | 1422         |
-| `Init/Data/Function.lean`      | 23 of 23 (100%)    | 8 of 8 (100%)             | 293       | 1424         |
-| `Init/Data/Prod.lean`          | 13 of 13 (100%)    | 3 of 3 (100%)             | 174       | 1542         |
-| `Init/Data/Nat/Basic.lean`     | 284 of 299 (94%)   | 11 of 32 (34%)            | 1803      | 12863        |
-| `Init/Data/Nat/Dvd.lean`       | 37 of 37 (100%)    | 0 of 1 (0%)               | 410       | 1892         |
-| `Init/Data/Nat/Gcd.lean`       | 102 of 104 (98%)   | 5 of 6 (83%)              | 924       | 5726         |
-| `Init/Data/Int/Lemmas.lean`    | 138 of 144 (95%)   | 1 of 7 (14%)              | 1689      | 9069         |
-| `Init/Data/Int/Order.lean`     | 369 of 372 (99%)   | 8 of 13 (61%)             | 3256      | 22462        |
-| `Init/Data/Option/Lemmas.lean` | 404 of 414 (97%)   | 9 of 10 (90%)             | 4963      | 57946        |
-| `Init/Data/List/Sublist.lean`  | 215 of 231 (93%)   | 0 of 10 (0%)              | 4443      | 33100        |
-| `Init/Data/List/Pairwise.lean` | 60 of 66 (90%)     | 0 of 0 (0%)               | 1154      | 21866        |
-| `Init/Data/Array/Lemmas.lean`  | 783 of 823 (95%)   | 0 of 5 (0%)               | 13757     | 314250       |
-| `Init/Data/Order/Lemmas.lean`  | 60 of 62 (96%)     | 23 of 43 (53%)            | 1136      | 8117         |
+| `Init/Core.lean`               | 185 of 191 (96%)   | 86 of 178 (48%)           | 2556      | 11616        |
+| `Init/PropLemmas.lean`         | 255 of 258 (98%)   | 1 of 10 (10%)             | 1622      | 9675         |
+| `Init/Classical.lean`          | 29 of 31 (93%)     | 0 of 13 (0%)              | 227       | 1190         |
+| `Init/Data/Function.lean`      | 23 of 23 (100%)    | 8 of 8 (100%)             | 206       | 1076         |
+| `Init/Data/Prod.lean`          | 13 of 13 (100%)    | 3 of 3 (100%)             | 201       | 1379         |
+| `Init/Data/Nat/Basic.lean`     | 284 of 299 (94%)   | 11 of 32 (34%)            | 1625      | 11643        |
+| `Init/Data/Nat/Dvd.lean`       | 37 of 37 (100%)    | 0 of 1 (0%)               | 366       | 1786         |
+| `Init/Data/Nat/Gcd.lean`       | 102 of 104 (98%)   | 5 of 6 (83%)              | 770       | 4708         |
+| `Init/Data/Int/Lemmas.lean`    | 138 of 144 (95%)   | 1 of 7 (14%)              | 1607      | 9361         |
+| `Init/Data/Int/Order.lean`     | 369 of 372 (99%)   | 8 of 13 (61%)             | 3270      | 22003        |
+| `Init/Data/Option/Lemmas.lean` | 404 of 414 (97%)   | 9 of 10 (90%)             | 5589      | 56477        |
+| `Init/Data/List/Sublist.lean`  | 215 of 231 (93%)   | 0 of 10 (0%)              | 3421      | 30876        |
+| `Init/Data/List/Pairwise.lean` | 60 of 66 (90%)     | 0 of 0 (0%)               | 1049      | 22148        |
+| `Init/Data/Array/Lemmas.lean`  | 783 of 823 (95%)   | 0 of 5 (0%)               | 14320     | 308724       |
+| `Init/Data/Order/Lemmas.lean`  | 60 of 62 (96%)     | 23 of 43 (53%)            | 1024      | 8107         |
 
 The 116 steps that are shown as Lean:
 
