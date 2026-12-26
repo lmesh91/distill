@@ -26,6 +26,8 @@ export const CHANNELS = {
 	dropped: 'file:dropped',
 	save: 'file:save',
 	export: 'file:export',
+	/** A page has begun, and hears what it is asked from here on. */
+	begun: 'window:begun',
 	/** To the page: the window is about to close, so it takes no more words. And the answer, when it has said what it shows. */
 	closing: 'window:closing',
 	readyToClose: 'window:ready',

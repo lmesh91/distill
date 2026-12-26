@@ -284,14 +284,20 @@ function holdPage(): Promise<'said' | 'gone'> {
 		// Otherwise something is only on the page, and the person is asked.
 		if (documents.hear({ shown, waiting }).length === waiting.length) resolve('said');
 	};
+	const ask = () => contents.send(CHANNELS.closing, number);
+	const onBegun = (event: IpcMainEvent) => {
+		if (isPage(event)) ask();
+	};
 	contents.on('render-process-gone', onGone);
 	ipcMain.on(CHANNELS.readyToClose, onAnswer);
-	contents.send(CHANNELS.closing, number);
+	ipcMain.on(CHANNELS.begun, onBegun);
+	ask();
 	// Also if nobody waits for the answer any more.
 	notHeld.push(onGone);
 	return promise.finally(() => {
 		contents.off('render-process-gone', onGone);
 		ipcMain.off(CHANNELS.readyToClose, onAnswer);
+		ipcMain.off(CHANNELS.begun, onBegun);
 	});
 }
 

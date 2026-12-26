@@ -15,6 +15,8 @@ listen<number>(CHANNELS.closing, (number) => {
 	void answerClosing?.(number);
 });
 listen(CHANNELS.stay, () => (askedToClose = undefined));
+// What was asked while the page before this one went is lost with it, so it is asked again.
+ipcRenderer.send(CHANNELS.begun);
 
 const bridge: Bridge = {
 	startLean(onmessage) {
