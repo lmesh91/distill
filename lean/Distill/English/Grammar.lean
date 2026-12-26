@@ -831,10 +831,11 @@ private partial def mentions (names : Array Name) (stx : Syntax) : Bool :=
     let names := names.filter (!own.contains ·)
     stx.getArgs.any (mentions names)
 
-/-- The names in `stx` that it does not introduce itself: `B` in "for every x ∈ A, x ∈ B", and `A`, but not `x` -/
+/-- The names in `stx` that something else can be about, too: `B` in "for every x ∈ A, x ∈ B", and `A`, but not `x`. In "there is x ∈ A", it is, since a
+reader goes on with the `x` that there is. -/
 partial def freeNames (stx : Syntax) : Array Name :=
   if stx.isIdent then #[stx.getId] else
-  let own := if [dpForEvery, dpExists, dpFor, dpSaysOf].any stx.isOfKind then
+  let own := if stx.isOfKind dpForEvery || (stx.isOfKind dpFor && !hasWord stx[1] ["some"]) then
     stx.getArgs.flatMap (fun a => if a.isOfKind dnpDescribed then #[a] else a.getArgs.filter (·.isOfKind dnpDescribed)) |>.flatMap namesOf else #[]
   (stx.getArgs.flatMap freeNames).filter (!own.contains ·)
 

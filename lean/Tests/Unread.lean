@@ -68,6 +68,12 @@ def cases : List (String × String) := [
   ("  If A, B ⊆ C and D ⊆ C, then D ⊆ C.", "nothing above says what 'A' is"),
   ("  Let P be a proposition. If P and for every subset A of a set X, A ⊆ X, then P.", "'X' is introduced in the middle of this"),
   ("  Let P be a proposition. Then P or for every subset A of a set X, A ⊆ X.", "'X' is introduced in the middle of this"),
+  ("  Let A and B be sets of integers. Suppose that there is x ∈ A such that x > 3. Suppose that if x ∈ A, then x ∈ B. Then A ⊆ B.",
+    "'x' stands for two things"),
+  ("  Suppose 2 * n = 3. Then n is an even integer.", "nothing before this says what kind of object 'n' is"),
+  ("  If 2 * n = 3, then n is an odd integer or n = 7.", "nothing before this says what kind of object 'n' is"),
+  ("  For every n, if 2 * n = 3, then n ∈ ℤ.", "nothing before this says what kind of object 'n' is"),
+  ("  If neither a nor b and c are even, then a = b.", "nothing above says what 'a' is"),
   ("  If n < 1, then if n is an integer, then n = 0.", "something is said about 'n' before it is said what it is"),
   ("  Suppose x ∈ A and P. Then P.", "this does not fit together"),
   ("  Let X be a set. Suppose there is a set A such that A ⊆ X. Suppose X ⊆ A. Then X ⊆ A.", "'A' is only introduced inside of a claim"),
@@ -261,6 +267,18 @@ proof
   Suppose that neither x nor y ∈ A. Then x ∉ A.
 
 example : ∀ (A : Set α) (x y : α), ¬x ∈ A ∧ ¬y ∈ A → ¬x ∈ A := @neither_of_two_elements α
+
+distill theorem neither of two claims
+  Let P and Q be propositions. Let x be an integer. If neither P nor Q ∧ x = 1, then not P.
+proof
+  Suppose neither P nor Q ∧ x = 1. Then not P.
+
+example : ∀ (P Q : Prop) (x : Int), ¬P ∧ ¬(Q ∧ x = 1) → ¬P := neither_of_two_claims
+
+distill theorem subset in the end
+  If A ⊆ B, then A is a subset of B.
+proof
+  Suppose that A ⊆ B. Then A is a subset of B.
 
 distill theorem letters in two sentences
   Suppose P or 1 = 2. Suppose not P. Then 1 = 2.

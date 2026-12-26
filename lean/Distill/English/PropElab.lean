@@ -67,9 +67,9 @@ syntax (name := newObjectTerm) "distill_newObjectTerm% " term : term
 syntax (name := ifNewTerm) "distill_ifNewTerm% " term : term
 /-- `[described]`: see `introducedInSlots`. -/
 syntax (name := newInSlot) "distill_newInSlot% " term : term
-/-- `[letter, meaning]`: a letter that is a claim by itself, beside claims that are no logic. Nobody means the `f` in "f, g : A → B and h : B → C" so. It has
+/-- `[letter, meaning, other]`: a letter that is a claim by itself, beside claims that are no logic. Nobody means the `f` in "f, g : A → B and h : B → C" so. It has
 to be introduced, and is not taken for any proposition. -/
-syntax (name := letterAsClaim) "distill_letterAsClaim% " ident term : term
+syntax (name := letterAsClaim) "distill_letterAsClaim% " ident term (term)? : term
 /-- `[P]`: `P`, where the sentence does not say the type of every object. -/
 syntax (name := untypedTerm) "distill_untypedTerm% " term : term
 /-- `[[message]]`: a reading that makes no sense. -/
@@ -634,7 +634,14 @@ private def isRequest (e : Exception) : Bool :=
   let x := stx[0]
   -- Lean introduces these itself, since nobody else has.
   let byLean := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
-  let isIntroduced := ((← getLCtx).findFromUserName? x.getId).any (!byLean.contains ·.toExpr)
+  let object? := (← getLCtx).findFromUserName? x.getId
+  -- "Neither m nor n is even": unless `m` is a proposition, the same is said of it as of `n`.
+  if stx.getNumArgs > 2 then
+    let isClaim ← match object? with
+      | some d => pure (← instantiateMVars d.type).isProp
+      | none => pure false
+    unless isClaim do return ← Term.elabTerm stx[2] type?
+  let isIntroduced := object?.any (!byLean.contains ·.toExpr)
   unless isIntroduced do throwErrorAt x "nothing above says what '{x.getId}' is"
   Term.elabTerm stx[1] type?
 
@@ -1086,7 +1093,10 @@ partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := wit
         return r.setArg 0 (mkNode ``failedTerm #[mkNode dpFailed #[message]])))
   | ``dpProblem => return term p
   | ``dpTerm =>
-    if p[0].isOfKind ``letterAsClaim then return term (p[0].setArg 1 (← meaning p[0][0]))
+    if p[0].isOfKind ``letterAsClaim then
+      let letter := p[0].setArg 1 (← meaning p[0][0])
+      if letter.getNumArgs > 2 then return term (letter.setArg 2 (← propToTerm p[0][2] general))
+      return term letter
     meaning p[0]
   | ``dpObjects =>
     let d ← describe p[0]
@@ -1379,16 +1389,24 @@ private partial def markLetters (claimed : Array Name) (p : Syntax) : Syntax :=
   let mark (item : Syntax) := if isLone item then item.setArg 0 (mkNode ``letterAsClaim #[item[0], item[0]]) else item
   if p.isOfKind dpNeither then
     -- "Neither m nor n is even" says the same of both.
-    let said? := if isLone p[1] then sameOf? p[1][0] p[3] else none
-    p.setArg 1 (said?.getD (mark p[1])) |>.setArg 3 (mark p[3])
+    let first := if isLone p[1] then
+        match sameOf? p[1][0] p[3] with
+        | some said => p[1].setArg 0 (mkNode ``letterAsClaim #[p[1][0], p[1][0], said])
+        | none => mark p[1]
+      else p[1]
+    p.setArg 1 first |>.setArg 3 (mark p[3])
   else if p.isOfKind dpAnd || p.isOfKind dpOr then p.setArgs (p.getArgs.map mark) else p
 where
   /-- What `claim` says about its subject, said about `x` -/
   sameOf? (x claim : Syntax) : Option Syntax :=
-    if claim.isOfKind dpSays then some (claim.setArg 0 (mkNullNode #[x]))
-    else if claim.isOfKind dpTerm && claim[0].getNumArgs == 3 && claim[0][0].isIdent && claim[0][1].isAtom then some (claim.setArg 0 (claim[0].setArg 0 x))
+    if claim.isOfKind dpSays then if (listItems claim[0]).size == 1 then some (claim.setArg 0 (mkNullNode #[x])) else none
+    else if claim.isOfKind dpTerm && claim[0].getNumArgs == 3 && claim[0][0].isIdent && isSign claim[0][1] then some (claim.setArg 0 (claim[0].setArg 0 x))
     else if claim.isOfKind dpProp then (sameOf? x claim[0]).map (claim.setArg 0)
     else none
+  /-- A sign that says something about two objects, and not about two claims -/
+  isSign : Syntax → Bool
+    | .atom _ sign => ["=", "≠", "<", "≤", ">", "≥", "∈", "∉", "⊆", "∣"].contains sign.trimAscii.toString
+    | _ => false
 
 /-- Translate a proposition in English to a Lean term. With `autoGeneralize` (in proof steps), names
 that are not known in "if P, then Q" stand for any object. -/
@@ -1443,6 +1461,38 @@ where unknownIn (body : Term) : TermElabM (Array Name) :=
           let xs := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
           xs.mapM fun x => return (← x.fvarId!.getDecl).userName
     catch _ => return #[]
+
+/-- `x` in "x ∈ A": it is one of the things in `A`. -/
+partial def namesOfMembers (stx : Syntax) : Array Name :=
+  if stx.isOfKind ``«term_∈_» && stx[0].isIdent then #[stx[0].getId] else stx.getArgs.flatMap namesOfMembers
+
+/-- The names of which a claim says what kind of object they are, and nothing before it does: `n` in "if 2 * n = 3, then n is an even integer". -/
+partial def kindsClaimed (env : Environment) (p : Syntax) : Array Syntax :=
+  let p := mainReading p
+  let without (names : Array Name) (found : Array Syntax) := found.filter fun x => !names.contains x.getId
+  let after (condition claim : Syntax) := without (kindsSaid condition) (kindsClaimed env claim)
+  -- That something is a subset is a fact like others. That it is an integer decides what all the rest is about.
+  let isType (noun : Syntax) := noun.isOfKind dcNoun && (conceptsOf env noun).any fun c => c.sense == .type && !c.value.isLambda
+  if let some (names, phrase) := saysWhatKind? p then if phrase[1].getArgs.any isType || phrase[3].getNumArgs > 0 then names.map (·.raw) else #[]
+  else if p.isOfKind dpTerm then (memberOf? p[0]).toArray
+  else if p.isOfKind dpIf then after p[1] p[3]
+  else if p.isOfKind dpImplies then after p[0] p[2]
+  else if p.isOfKind dpWhenever then after p[2] p[0]
+  else if p.isOfKind dpForEvery then without (ownNames p[1]) (kindsClaimed env p[2])
+  else if p.isOfKind dpFor then without (ownNames p[2]) (kindsClaimed env p[0])
+  else if [dpAnd, dpOr, dpNot, dpNeither, dpIff, dpUnless, dpSame, dpProp].contains p.getKind then p.getArgs.flatMap (kindsClaimed env)
+  else #[]
+where
+  memberOf? (formula : Syntax) : Option Syntax :=
+    if formula.isOfKind ``«term_∈_» && formula[0].isIdent && [`ℕ, `ℤ, `ℚ, `ℝ, `ℂ].contains formula[2].getId then some formula[0] else none
+  kindsSaid (p : Syntax) : Array Name := Id.run do
+    let mut names := #[]
+    for part in p.topDown do
+      if let some (said, _) := saysWhatKind? part then names := names ++ said.map (·.getId)
+    return names ++ namesOfMembers p
+  /-- "For all n" does not say what `n` is. -/
+  ownNames (objects : Syntax) : Array Name :=
+    (objects.getArgs.filter fun d => d.isOfKind dnpDescribed && d[1].getNumArgs + d[3].getNumArgs > 0).flatMap namesOf
 
 /-- The names that "for every" or "there exists" introduces. -/
 def namesIntroduced (p : Syntax) : TermElabM (Array Ident) := do

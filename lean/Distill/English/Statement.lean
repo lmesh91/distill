@@ -488,6 +488,8 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
   let allLines := lines ++ conclusion?.toArray
   let mut binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
   let mut usedNames : Array Name := #[]
+  -- Those that no sentence introduces
+  let mut mentioned : Array Name := #[]
   -- All sets in a statement are sets of the same type, unless it says something else.
   let env ← getEnv
   let isAboutSets : Syntax × Option Described → Bool
@@ -534,12 +536,19 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
         let itemTerm ← propAfter known item (autoGeneralize := !(← sharesNames known allLines line item))
         for x in ← firstMentioned binders itemTerm do
           usedNames := usedNames.push x
+          mentioned := mentioned.push x
           binders := binders.push (← `(bracketedBinder| {$(mkIdent x) : _}))
         let hNm := freshHypName (deriveHypBaseFromSyntax itemTerm.raw) usedNames
         usedNames := usedNames.push hNm
         let hId := mkIdent hNm
         binders := binders.push (← `(bracketedBinder| ($hId : $itemTerm)))
   let some claim := claim? | return (binders, none)
+  -- "Suppose 2 * n = 3. Then n is an even integer": that `n` is an integer is claimed here. It would be taken for granted, and the claim would follow.
+  let introduced := binders.flatMap fun b => if b.raw.isOfKind ``Lean.Parser.Term.instBinder then #[] else b.raw[1].getArgs.map (·.getId)
+  let members := binders.flatMap (namesOfMembers ·)
+  for x in kindsClaimed (← getEnv) claim do
+    if !members.contains x.getId && (mentioned.contains x.getId || !introduced.contains x.getId) then
+      throwErrorAt x "nothing before this says what kind of object '{x.getId}' is, and here that would be a part of the claim. Say it first, as in \"Let {x.getId} be an integer.\""
   let shares ← sharesNames binders allLines (conclusion?.getD .missing) claim
   let claim ← propAfter binders claim (autoGeneralize := !shares)
   for x in ← firstMentioned binders claim do binders := binders.push (← `(bracketedBinder| {$(mkIdent x) : _}))
