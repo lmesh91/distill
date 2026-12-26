@@ -135,6 +135,9 @@ private partial def compileForm (cs : List Char) (out : String := "") :
   | ' ' :: cs | '\n' :: cs => compileForm cs out
   | '~' :: cs => compileForm cs (out ++ " distill_adverb*")
   | '(' :: cs => let (g, cs) ← group cs ')'; compileForm cs s!"{out} {g}"
+  -- Lean prefers the wording that got the furthest, even if it failed there. Without `atomic`, "We have P, since Q" would hide "We have P" in
+  -- "We have P, so R", since it reads the comma.
+  | '[' :: ',' :: ']' :: ' ' :: '(' :: cs => let (g, cs) ← group cs ')'; compileForm cs s!"{out} atomic((\", \")? {g})"
   | '[' :: cs => let (g, cs) ← group cs ']'; compileForm cs s!"{out} ({g})?"
   | '!' :: '(' :: cs => let (g, cs) ← group cs ')'; compileForm cs s!"{out} notFollowedBy({g})"
   | '{' :: cs =>

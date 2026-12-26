@@ -17,6 +17,18 @@ is one that the facts and the claim already mention. Each part is closed by a ta
 is a script of ordinary tactics, for Code view.
 -/
 
+namespace Distill
+
+/-! "n = 2 * k + 1 for some k" says what remainder `n` has. In this form, arithmetic can compare "odd" with "not even". -/
+
+theorem exists_eq_mul (n c : Int) : (∃ k, n = c * k) ↔ c ∣ n := Iff.rfl
+theorem exists_eq_mul_add (n c d : Int) : (∃ k, n = c * k + d) ↔ c ∣ n - d := by
+  constructor
+  · rintro ⟨k, rfl⟩; exact ⟨k, by omega⟩
+  · rintro ⟨k, h⟩; exact ⟨k, by omega⟩
+
+end Distill
+
 namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
@@ -771,6 +783,14 @@ where search (g : MVarId) (taken : Array Name) : TacticM (Option Script) := do
         if let some first ← routine? parts.1.mvarId! then
           if let some second ← routine? parts.2.mvarId! then
             found? := some (named.push (.give (.tuple #[.shown first, .shown second])))
+    if found?.isNone then
+      -- "Not both are odd, so one of them is even": what numbers leave as remainders is arithmetic.
+      restoreState before
+      let (g', unfolded) ← dsimpGoalWithRegistryTracked g
+      let unfold : Script := if unfolded.isEmpty then #[] else #[.tactic s!"simp only [{", ".intercalate (unfolded.toList.map toString)}] at *" given]
+      let remainders := s!"simp only [{``exists_eq_mul}, {``exists_eq_mul_add}]"
+      if let some (some (g', line)) ← rewriteAll? g' remainders then
+        if let some last ← closeWith? g' ["omega"] then found? := some (named ++ unfold ++ #[line, last])
     if found?.isSome then setGoals goals else restoreState saved
     return found?
   catch _ =>
