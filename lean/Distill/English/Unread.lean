@@ -120,8 +120,8 @@ def Unread.explain (u : Unread) : String := Id.run do
   return s!"{place}. {match rule? with | some (_, say) => if [".", ".\""].any (fun e => say.endsWith e) then s!"{say} " else s!"{say}. " | none => ""}{examples}"
 
 /-- Words that `import Distill.Course` brings. `Tests/Course.lean` compares them with what is there. -/
-def courseWords : List String := ["antisymmetric", "bijection", "bijective", "congruent", "disjoint", "empty", "even", "image", "injection", "nonempty",
-  "odd", "power", "preimage", "prime", "reflexive", "surjection", "symmetric", "transitive"]
+def courseWords : List String := ["Cartesian", "antisymmetric", "bijection", "bijective", "congruent", "disjoint", "empty", "even", "image", "injection", "nonempty",
+  "odd", "power", "preimage", "prime", "range", "reflexive", "surjection", "symmetric", "transitive"]
 
 /-- Whether the name at `p` is that of a LaTeX command, as in `A \subseteq B`. What is after the sign of a difference is a letter. -/
 def isLatexCommand (p : String.Pos.Raw) (input : String) : Bool :=

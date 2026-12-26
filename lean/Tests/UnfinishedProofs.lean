@@ -94,7 +94,7 @@ run_cmd do
       "    Since P, Q.", "  Case Q holds.", "    Since Q, Q ∨ P."]),
     ("unknown fact", ["  Since Q ∨ Q, we have P."]),
     ("wrong count", ["  Since P ∨ Q, we consider three cases."]),
-    ("wrong goal", ["  We show that P."]),
+    ("wrong goal", ["  We show that 1 = 1."]),
     ("stray indent", ["  Since P ∨ Q, P ∨ Q.", "    Since P ∨ Q, P ∨ Q."]),
     ("gibberish", ["  Blah blah ( blah."])]
   for (tag, body) in mistakes do

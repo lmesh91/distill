@@ -965,7 +965,7 @@ scoped syntax (name := lmSuppose) (&"suppose " <|> &"assume ") (&"that ")? disti
 /-- "Let n ∈ ℕ and z ∈ ℤ.": the second "let" can be left out. After "Suppose", "and z ∈ ℤ" is a fact, and not here. -/
 syntax lmObjects := distill_let_part
 /-- "Let A = {1, 2, 3}.", "Let X be a set and let U, V ⊆ X.", "Let n be an integer, and suppose that n is odd." -/
-scoped syntax (name := dsLetSeveral) (priority := low)
+scoped syntax (name := dsLetSeveral) (priority := 50)
   "Let " distill_let_part (((", " (&"and ")?) <|> &"and ") (distill_let_more <|> lmObjects))* distillPeriod : distill_stmt_line
 /-- "Suppose that n is odd, and let m = 2 * n." -/
 scoped syntax (name := dsSupposeSeveral) (priority := low)

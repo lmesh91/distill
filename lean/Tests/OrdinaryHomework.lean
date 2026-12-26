@@ -153,4 +153,14 @@ proof
   Let X ∈ 𝒫(A ∩ B). Then X ⊆ A ∩ B. So X ⊆ A and X ⊆ B. Hence X ∈ 𝒫(A) and X ∈ 𝒫(B). So X ∈ 𝒫(A) ∩ 𝒫(B).
   Let X ∈ 𝒫(A) ∩ 𝒫(B). Then X ⊆ A and X ⊆ B. So X ⊆ A ∩ B. Hence X ∈ 𝒫(A ∩ B).
 
+-- "We show that …" can be about something that is enough, and not about anything else.
+theorem one_of_two (P Q : Prop) (h : P) : Q ∨ P := by
+  We show that P.
+  This is clear.
+
+/-- error: The current goal is Q ∨ P, not 1 = 1. -/
+#guard_msgs in
+theorem no_use (P Q : Prop) (h : P) : Q ∨ P := by
+  We show that 1 = 1.
+
 end Distill.Tests.OrdinaryHomework

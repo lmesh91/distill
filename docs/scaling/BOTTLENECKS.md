@@ -1,0 +1,36 @@
+# What will hold Distill back
+
+A review of the architecture on 26 December 2026, with what was measured. The most important comes first.
+
+## 1. A sentence has no type of its own
+
+`English/Grammar.lean` gives a tree of Lean's `Syntax` with 42 kinds of nodes, and what is where in a node is only written in a comment: `p[1]` is the condition of one kind and the words of another. About 670 places use such numbers, and 18 functions walk over the tree, each with its own list of kinds: what a claim supposes (`withoutClaims`), which kinds it says (`kindsClaimed`), which letters are propositions (`claimedLetters`), what an object belongs to (`hides`), what is mentioned (`mentions`), and the translation itself. A new kind of node has to be added to each of them, and nothing says when one is missing.
+
+This is where wrong readings come from. Of eight blockers in the last review, seven were about what "for some k" belongs to, and each was in another of these functions.
+
+**What to do:** one type for what a sentence says, with its quantifiers, what they bind and what is supposed at each place, and one function that visits its parts. The parser can stay: first a view of its nodes as this type, and then one function after another uses the view instead of numbers. A kind that a function does not know is an error of the compiler then. This comes before more grammar.
+
+## 2. Who has introduced a name is worked out again and again
+
+Lean binds names by itself, and chooses types for them. A mathematician does neither. So Distill reads a statement several times to find out what Lean has decided: with each kind of number, without the claim, without the inner objects. The answers go from one part to the other as 13 internal options (`distill.given`, `distill.saidNames`, `distill.claimedLetters`, …).
+
+**What to do:** with 1, a table of names before Lean reads anything: who introduces each one, where, as what, or that nobody does. The options go away, and Lean only gets statements in which everything is introduced.
+
+## 3. Numbers and sets beyond Lean's core
+
+Real numbers, `√2`, infinite sets and cardinality are chapters of a first course, and Lean itself has none of them. Mathlib has all of them, but it is some gigabytes, for each person who installs the desktop app. The other way is a small library of our own for the course. This has to be decided before a whole course can be taught with Distill, and it is a question of what the product is, not of code.
+
+## 4. One document
+
+A document cannot use another one of the same person. The words and theorems of a library already come with `import`, so Lean is ready for it. The page, the drafts and the desktop app each know exactly one text at a time.
+
+## 5. The page of the sandbox
+
+`src/routes/app/lean/+page.svelte` has 1,910 lines: the bar, menus, dialogs, three views, files, and the connection to Lean. The site and the desktop app both use it, so everything that is added for one can break the other. It should be taken apart when something is added next, along those lines.
+
+## What is no bottleneck now
+
+- **Time:** a statement takes about 0.1 s, a step of a proof about 0.15 s, and a wrong step up to 0.6 s. The time grows with the number of steps and not faster (10, 20 and 40 steps: 0.6, 1.5 and 4.3 s). Only what comes after an edit is checked again.
+- **Memory:** Lean with Distill has 1.7 GB, but 1.5 GB of that are files that all processes share. Each further person needs about 130 MB, and more while a proof is checked.
+- **The first start** takes 18 to 25 s if nothing is in the computer's memory yet, and then 1 to 2 s. That is a matter of what the app says meanwhile.
+- **Growing vocabulary:** words are looked up in an index, so more of them do not slow down the parser.

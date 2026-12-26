@@ -190,7 +190,13 @@ def elabProve : ClauseElab := onMove fun c move prefixReason => do
       let saved ← saveState
       let messages ← Core.getMessageLog
       Core.resetMessageLog
-      let isEnough ← try reduceTo c (.reduce goalStx reason) prefixReason; pure (← Core.getMessageLog).toList.isEmpty catch _ => pure false
+      let goal := goals[0]!
+      let isEnough ← try
+          reduceTo c (.reduce goalStx reason) prefixReason
+          -- What is shown has to be of use for the goal.
+          let pf := (← instantiateMVars (mkMVar goal)).headBeta
+          pure ((← Core.getMessageLog).toList.isEmpty && (← getGoals).any fun g => (pf.find? (· == .mvar g)).isSome)
+        catch _ => pure false
       unless isEnough do undo saved
       Core.setMessageLog messages
       matched := isEnough

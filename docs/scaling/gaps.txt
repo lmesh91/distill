@@ -49,7 +49,6 @@ contradiction: Assume there is such an integer m.
 contradiction: But we cannot have both a < b and b < a.
 contradiction: These two inequalities contradict each other.
 contradiction: document with (n : ℤ) (h : Even n) : ¬Odd n
-contrapositive: We show that if n is not even, then n * n is not even.
 contrapositive: document with (a b : ℤ) (h : a + b > 10) : a > 5 ∨ b > 5
 contrapositive: statement of (a b : ℤ) (h : a + b > 10) : a > 5 ∨ b > 5
 counting: The number of elements of l is 3.
@@ -230,7 +229,6 @@ induction: document with (a : ℕ → ℕ) (h : a 0 = 0) (hs : ∀ n, a (n + 1) 
 induction: document with (f : ℕ → ℕ) (h0 : f 0 = 0) (h : ∀ n, f (n + 1) = f n + 2) (n : ℕ) : f n = 2 * n
 induction: document with (n : ℕ) : 3 ∣ 4 ^ n - 1
 induction: document with (s : ℕ → ℕ) (h0 : s 0 = 0) (h : ∀ n, s (n + 1) = s n + (n + 1)) (n : ℕ) : 2 * s n = n * (n + 1)
-induction: proof of (n : ℕ) : 3 ∣ 4 ^ n - 1
 induction: proof of (s : ℕ → ℕ) (h0 : s 0 = 0) (h : ∀ n, s (n + 1) = s n + (n + 1)) (n : ℕ) : 2 * s n = n * (n + 1)
 induction: statement of (P : ℕ → Prop) (h0 : P 0) (h1 : P 1) (hs : ∀ n, P n → P (n + 2)) : ∀ n, P n
 induction: statement of (a : ℕ → ℕ) (h : a 0 = 0) (hs : ∀ n, a (n + 1) = a n + 2) : ∀ n, a n = 2 * n
