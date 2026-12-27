@@ -48,9 +48,16 @@ In the document, words between the declarations are comments and code is code, a
 
 **Done (26 December):** the place decides, and one small reader (`codeEnd.ts`) says whether the code above has ended. Every file of Lean in this repository is pasted and typed as a test, and none of its code may get lost.
 
+## 8. An edit near the top checks everything below it
+
+Lean keeps what is above an edit, and checks all commands below it again, since it cannot know that nothing changes for them. The page waits for the last of them before it shows a new translation. For 11 theorems of homework, an edit in the first took 4.6 s, and with proofs that are checked at the same time 2.8 s on two cores.
+
+**What to do:** first answer in parts: what is above the edit and the edited command at once, the rest with its old translation until Lean is done, and no verdict before that. Then keep proofs that cannot have changed, as translations are kept already.
+
 ## What is no bottleneck now
 
-- **Time:** a statement takes about 0.1 s, a step of a proof about 0.15 s, and a wrong step up to 0.6 s. The time grows with the number of steps and not faster (10, 20 and 40 steps: 0.6, 1.5 and 4.3 s). Only what comes after an edit is checked again.
+- **Time in one theorem:** a statement takes about 0.03 s, a step of a proof about 0.15 s, and a wrong step up to 0.6 s. The time grows with the number of steps and not faster (10, 20 and 40 steps: 0.6, 1.5 and 4.3 s).
+- **More cores:** Lean checks the proofs of a file at the same time (27 December), and nothing in Distill waits for a proof above (`Core/Lookup.lean`). `scripts/dev/measure.py` measures what a person waits for.
 - **Memory:** Lean with Distill has 1.7 GB, but 1.5 GB of that are files that all processes share. Each further person needs about 130 MB, and more while a proof is checked.
 - **The first start** takes 18 to 25 s if nothing is in the computer's memory yet, and then 1 to 2 s. That is a matter of what the app says meanwhile.
 - **Growing vocabulary:** words are looked up in an index, so more of them do not slow down the parser.
