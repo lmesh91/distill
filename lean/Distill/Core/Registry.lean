@@ -694,11 +694,16 @@ private partial def notationToLatex (stx : Syntax) : MetaM String := do
   | .node _ ``Parser.Term.proj #[e, _, field] =>
     return s!"{← notationToLatex e}.{← notationToLatex field}"
   | .node _ `hygieneInfo _ => return ""
+  | .node _ ``Parser.Term.paren args => return String.join (← args.mapM notationToLatex).toList
   | .node _ _ args => return " ".intercalate ((← args.mapM notationToLatex).filter (· != "")).toList
   | .missing => throwError "nothing to typeset"
 
-/-- What `delab` gives has no parentheses yet: `(A ∪ B)ᶜ` would be typeset as `A ∪ Bᶜ`. -/
-private def withParentheses (stx : Term) : MetaM Syntax := PrettyPrinter.parenthesizeTerm stx
+/-- What `delab` gives has no parentheses yet: `(A ∪ B)ᶜ` would be typeset as `A ∪ Bᶜ`. Lean knows how tightly each notation binds, so it says whether
+there are some around the whole, too, where something has to bind as tightly as `outerPrec`. -/
+private def withParentheses (stx : Term) (outerPrec : Nat) : MetaM Syntax :=
+  -- From powers on, only what can stand by itself needs none.
+  let level := if outerPrec > 75 then Parser.maxPrec else outerPrec
+  PrettyPrinter.parenthesize (PrettyPrinter.Parenthesizer.categoryParser.parenthesizer `term level) stx
 
 /-- Whether `e` is typeset as something that goes on to the end, such as a sum. -/
 private def goesOn (e : Expr) : MetaM Bool := do
@@ -1070,7 +1075,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
         unless exArgs.isEmpty do
           -- What another library writes with a notation of its own.
           let stx ← PrettyPrinter.delab e
-          unless isApplication stx do return ← notationToLatex (← withParentheses stx)
+          unless isApplication stx do return ← notationToLatex (← withParentheses stx outerPrec)
           -- `Nat.sqrt 5` and `Real.sqrt 5`: only the name says which numbers these are.
           let isUnsaid ← exArgs.anyM fun a => do
             if (isNumeral a || (operands? a).isSome) && (← typeForReader? a).isNone then
@@ -1104,7 +1109,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
             if let (some f, some g) := (function? a, function? b) then
               return wrapPrec s!"{← go f prec} {op} {← go g (prec + 1)}" prec outerPrec
         return wrapPrec s!"{escapeLatexIdent (toString n.eraseMacroScopes)} \\mapsto {← go (body.instantiate1 x) 0}" 5 outerPrec
-    | _ => notationToLatex (← withParentheses (← PrettyPrinter.delab e))
+    | _ => notationToLatex (← withParentheses (← PrettyPrinter.delab e) outerPrec)
   -- The `0` at the end of a calculation in a ring `R` that was introduced is the one of `R`.
   if hasTypes && !(← instantiateMVars (← inferType e)).getAppFn.isFVar && (← isOfUnsaidKind e) then
     unclear.modify (·.insert e none)

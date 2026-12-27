@@ -145,6 +145,7 @@ distill latex (Set.ProperSubset A B) "#A \\subsetneq #B"
 distill noun "proper subset of {B}" (A B : Set α) := Set.ProperSubset A B
 distill noun "strict subset of {B}" (A B : Set α) := Set.ProperSubset A B
 distill adjective "properly contained in {B}" (A B : Set α) := Set.ProperSubset A B
+distill adjective "strictly contained in {B}" (A B : Set α) := Set.ProperSubset A B
 
 /-- We define the set difference `A \ B` to be the set of all elements that belong to `A`
 and do not belong to `B`.

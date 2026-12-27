@@ -888,6 +888,32 @@ private partial def untypedObject? (e : Expr) : Option Name :=
     unless first?.any isRequest do throwErrorAt p[0] p[0][0].getAtomVal
   throw (first?.getD (.error stx "This sentence has no meaning in Lean"))
 
+/-- What to say if `m` is where a function goes, or what a relation is about. "If g ∘ f is injective" does not say where `g` goes to, and neither does
+"if g ∘ f is injective for some g". To take a set that is there would make the theorem one about fewer functions, or a false one. So it counts for
+every object of `e`, whatever has introduced it. -/
+private def functionWithout? (m : MVarId) (xs : Array Expr) (e : Expr) : MetaM (Option MessageData) := do
+  let isOpen (type : Expr) : MetaM Bool := do
+    let type ← instantiateMVars type
+    return type.isForall && (type.findMVar? (· == m)).isSome && !(← isProp type)
+  let message (x : Name) (type : Expr) (isFree : Bool) : MetaM MessageData := do
+    let x := x.eraseMacroScopes
+    let isRelation ← forallTelescopeReducing (← instantiateMVars type) fun _ to => return to.isProp
+    return match isRelation, isFree with
+      | true, true => m!"nothing says what '{x}' is a relation on. Say it in a sentence before, as in 'Let {x} be a relation on A.'"
+      | true, false => m!"nothing says what '{x}' is a relation on. Say it there, as in 'relation {x} on A'"
+      | false, true => m!"nothing says from where to where '{x}' goes. Say it in a sentence before, as in 'Let {x} : B → C be a function.'"
+      | false, false => m!"nothing says from where to where '{x}' goes. Say it there, as in '{x} : B → C'"
+  for x in xs do
+    let type ← inferType x
+    if ← isOpen type then return some (← message (← x.fvarId!.getUserName) type true)
+  let found ← IO.mkRef none
+  Meta.forEachExpr' (← instantiateMVars e) fun part => do
+    if (← found.get).isSome then return false
+    if part.isForall || part.isLambda then
+      if ← isOpen part.bindingDomain! then found.set (some (← message part.bindingName! part.bindingDomain! false))
+    return true
+  found.get
+
 /-- Put a variable for each type in `e` that nothing says. The names in `e` are still free. -/
 private def forAnyType (letter : Name) (e : Expr) : TermElabM Expr := do
   let xs := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
@@ -901,12 +927,7 @@ private def forAnyType (letter : Name) (e : Expr) : TermElabM Expr := do
     if (← m.isAssigned) || outside.contains m then continue
     let type ← whnf (← instantiateMVars (← m.getType))
     unless type.isSort do continue
-    -- "If g ∘ f is injective" does not say where `g` goes to. To take a set that is there would make the theorem one about fewer functions.
-    for x in xs do
-      let kind ← whnf (← instantiateMVars (← inferType x))
-      if kind.isForall && (kind.findMVar? (· == m)).isSome then
-        let x := (← x.fvarId!.getUserName).eraseMacroScopes
-        throwError "nothing says from where to where '{x}' goes. Say it in a sentence before, as in 'Let {x} : B → C be a function.'"
+    if let some message ← functionWithout? m xs e then throwError message
     if let some α ← ambientType? type then m.assign α; continue
     -- Lean starts again with a type of this name, which is here then.
     let some α ← xs.findM? fun x => return (← x.fvarId!.getUserName).eraseMacroScopes == letter | throwAutoBoundImplicitLocal letter

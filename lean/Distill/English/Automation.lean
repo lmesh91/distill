@@ -567,13 +567,24 @@ private def justifyByMethod (factExprs : Array Expr) (reason : ResolvedReason) (
 private def howToShow? (claim : Expr) : MetaM (Option MessageData) := do
   let claim ← instantiateMVars claim
   let isSet (e : Expr) : MetaM Bool := return (← instantiateMVars (← inferType e)).isAppOf `Distill.Set
-  let said (e : Expr) : MetaM String := ppExprOneLine e
+  -- The author has not used a name of Lean's, such as `Image f A` for "f(A)", and does not know it.
+  let isPlain (s : String) : Bool := ((s.splitToList (!·.isAlphanum)).all (·.length ≤ 1))
+  let lctx ← getLCtx
+  let x := ([`x, `y, `z, `u, `v, `w].find? (!lctx.usesUserName ·)).getD `x
   if let some (_, a, b) := claim.eq? then
     if ← isSet a then
-      return m!"Two sets are equal if each has the elements of the other: 'We show that {← said claim}. Let x ∈ {← said a}. …', and then 'Conversely, let x ∈ {← said b}. …'"
+      let (P, A, B) := (← ppExprOneLine claim, ← ppExprOneLine a, ← ppExprOneLine b)
+      return if isPlain P then
+        m!"Two sets are equal if each has the elements of the other: 'We show that {P}. Let {x} ∈ {A}. …', and then 'Conversely, let {x} ∈ {B}. …'"
+      else m!"Two sets are equal if each has the elements of the other. Take any element of the one and show that it is in the other, and then do the same the other way round"
   if claim.isAppOfArity ``HasSubset.Subset 4 then
     if ← isSet claim.appArg! then
-      return m!"To show it, take any element: 'We show that {← said claim}. Let x ∈ {← said claim.appFn!.appArg!}. …', up to 'x ∈ {← said claim.appArg!}'"
+      let (P, A, B) := (← ppExprOneLine claim, ← ppExprOneLine claim.appFn!.appArg!, ← ppExprOneLine claim.appArg!)
+      return if isPlain P then m!"To show it, take any element: 'We show that {P}. Let {x} ∈ {A}. …', up to '{x} ∈ {B}'"
+      else m!"To show it, take any element of the first set, and show that it is in the second"
+  if claim.isAppOfArity `Distill.Set.ProperSubset 3 then
+    let (A, B) := (← ppExprOneLine claim.appFn!.appArg!, ← ppExprOneLine claim.appArg!)
+    if isPlain A && isPlain B then return m!"A proper subset has two parts: 'We show that {A} ⊆ {B}. …', and then 'We show that {A} ≠ {B}. …'"
   return none
 
 /-- Three-layer justification engine on a single metavariable `mvarId`. -/

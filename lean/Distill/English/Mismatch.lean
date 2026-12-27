@@ -46,7 +46,6 @@ private def otherWays (l : Term) (sign : String) (r : Term) : TermElabM (Array T
   | "∩" => return #[← `($l ∩ {$r:term}), ← `({$l:term} ∩ $r)]
   | "\\" => return #[← `($l \ {$r:term})]
   | "-" => return #[← `($l \ $r), ← `($l \ {$r:term})]
-  | "+" => return #[← `($l ∪ $r)]
   | _ => return #[]
 
 /-- `f` and what it is applied to, in `f x` and `f(x, y)`. -/

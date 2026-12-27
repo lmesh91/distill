@@ -13,6 +13,14 @@ def Foo (A : Set α) : Set α := A
 notation:max A:max "°" => Foo A
 def fac : Nat → Nat | 0 => 1 | n+1 => (n+1) * fac n
 notation:80 n:80 "!!" => fac n
+def Bar (A B : Set α) : Set α := A ∪ B
+infixl:60 " ⊛ " => Bar
+def Boundary (A : Set α) : Set α := A
+prefix:30 "∂" => Boundary
+def plus (m n : Nat) : Nat := m + n
+infixl:65 " ⊞ " => plus
+def size : Nat → Nat := id
+notation "‖" m "‖" => size m
 
 run_cmd
   for (formula, wanted) in [
@@ -21,9 +29,30 @@ run_cmd
       (← `(fun (A B : Set Nat) => Aᶜ ∩ Bᶜᶜ),
         "A^{c} \\cap (B^{c})^{c}"),
       (← `(fun (A B : Set Nat) => (A ∪ B)°),
-        "( A ∪ B ) °"),
+        "(A ∪ B) °"),
       (← `(fun (n : Nat) => (n + 1)!! * 2),
-        "( n + 1 ) !! \\cdot 2"),
+        "(n + 1) !! \\cdot 2"),
+      -- Inside of what Distill knows, too
+      (← `(fun (A B : Set Nat) => (A ⊛ B)ᶜ),
+        "(A ⊛ B)^{c}"),
+      (← `(fun (A B C : Set Nat) => (A ⊛ B) ∩ C),
+        "(A ⊛ B) \\cap C"),
+      (← `(fun (A B C : Set Nat) => (A ∩ B) ⊛ C),
+        "A ∩ B ⊛ C"),
+      (← `(fun (A B : Set Nat) => Product (A ⊛ B) A),
+        "(A ⊛ B) \\times A"),
+      (← `(fun (A B : Set Nat) => (∂A) ∪ B),
+        "(∂ A) \\cup B"),
+      (← `(fun (A B : Set Nat) => A ⊛ B = B ⊛ A),
+        "A ⊛ B = B ⊛ A"),
+      (← `(fun (m n k : Nat) => (m ⊞ n) * k),
+        "(m ⊞ n) k"),
+      (← `(fun (m n : Nat) => (m ⊞ n)^2),
+        "(m ⊞ n)^{2}"),
+      (← `(fun (m n : Nat) => m ⊞ n < 2),
+        "m ⊞ n < 2"),
+      (← `(fun (m n : Nat) => ‖m ⊞ n‖^2),
+        "‖ m ⊞ n ‖^{2}"),
       (← `(fun (f : Nat → Nat) (B : Set Nat) => Preimage f (Image f B ∪ B)),
         "f^{-1}(f(B) \\cup B)"),
       (← `(fun (f g : Nat → Nat) (B : Set Nat) => Preimage (g ∘ f) B),

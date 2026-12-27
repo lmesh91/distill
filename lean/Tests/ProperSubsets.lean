@@ -34,6 +34,9 @@ run_cmd
         "error: '⊂' does not say whether 'A' and 'B' can be equal, and books differ. Write 'A ⊊ B' for a proper subset, and 'A ⊆ B' for any subset"),
       ("Let A and B be sets. Then A - B ⊆ A.",
         "error: 'A' is a set and 'B' is a set, so 'A - B' does not make sense. Did you mean 'A \\ B'?"),
+      -- In some books, this is the symmetric difference.
+      ("Let A and B be sets. Then A + B = B.",
+        "error: 'A' is a set and 'B' is a set, so 'A + B' does not make sense"),
       ("Let A and B be sets. Then A * B ⊆ A.",
         "error: 'A' is a set and 'B' is a set, so 'A * B' does not make sense"),
       -- Where `g` goes is no detail: with `g : B → A`, this is about fewer functions.
@@ -43,6 +46,20 @@ run_cmd
         "error: nothing says from where to where 'g' goes. Say it in a sentence before, as in 'Let g : B → C be a function.'"),
       ("If f is injective, then f is injective.",
         "error: nothing says from where to where 'f' goes. Say it in a sentence before, as in 'Let f : B → C be a function.'"),
+      -- The same for a letter that "for some" and "for all" bring in. With `g : B → A`, the first is false for an empty `A`, and was accepted.
+      ("Let f : A → B be a function and let b ∈ B. If g ∘ f is injective for some g, then there is x ∈ A such that x = x.",
+        "error: nothing says from where to where 'g' goes. Say it there, as in 'g : B → C'"),
+      ("Let f : A → B be a function. If g ∘ f = h ∘ f implies g = h for all g and h, then f is surjective.",
+        "error: nothing says from where to where 'g' goes. Say it there, as in 'g : B → C'"),
+      ("Let R be a relation on A. If S is not reflexive for every S, then R = R.",
+        "error: nothing says what 'S' is a relation on. Say it there, as in 'relation S on A'"),
+      ("Let R be a relation. If S is symmetric, then S is symmetric.",
+        "error: nothing says what 'S' is a relation on. Say it in a sentence before, as in 'Let S be a relation on A.'"),
+      ("Let f : A → B be a function and let C be a set. If g ∘ f = h ∘ f implies g = h for all functions g, h : B → C, then f = f.",
+        "∀ {A : Sort u_1} {B : Sort u_2} (f : A → B) (C : Type u_3), (∀ (g h : B → C), g ∘ f = h ∘ f → g = h) → f = f"),
+      ("Let R be a relation on A. If S is reflexive for some relation S on A, then R = R.",
+        "∀ {A : Sort u_1} (R : A → A → Prop), (∃ S, Reflexive S) → R = R"),
+      ("Let f : ℤ → ℤ be a function. If f = g for some g, then f = f.", "∀ (f : Int → Int), (∃ g, f = g) → f = f"),
       ("Let f : A → B. Suppose that g ∘ f is injective. Then f is injective.",
         "∀ {A : Sort u_1} {B : Sort u_2} {β : Sort u_3} {g : B → β} (f : A → B),   Function.Injective (g ∘ f) → Function.Injective f"),
       ("Let f : A → B be a function. Then f : A → C is injective.",
@@ -91,7 +108,12 @@ run_cmd
         "'A ⊊ C' has two parts. Say which one you show, as in 'We show that A ⊆ C.'"),
       ("Let A and B be sets. Then A ⊆ B if and only if A ∩ B = A.",
         "Suppose A ⊆ B. Then A ∩ B = A. Conversely, suppose A ∩ B = A. Then A ⊆ B.",
-        "Two sets are equal if each has the elements of the other: 'We show that A ∩ B = A. Let x ∈ A ∩ B. …', and then 'Conversely, let x ∈ A. …'")] do
+        "Two sets are equal if each has the elements of the other: 'We show that A ∩ B = A. Let x ∈ A ∩ B. …', and then 'Conversely, let x ∈ A. …'"),
+      ("Let A and B be sets. If A ⊆ B, then A ⊊ B.", "Suppose that A ⊆ B. Then A ⊊ B.",
+        "'We show that A ⊆ B. …', and then 'We show that A ≠ B. …'"),
+      -- Nobody has written `Image f A`, and `x` is taken here.
+      ("Let f : A → A be a function and let X be a subset of A. Then f(X) = X.", "Then f(X) = X.", "Take any element of the one"),
+      ("Let A be a set, let B be a set and let x ∈ A. Then A ⊆ B.", "Then A ⊆ B.", "'We show that A ⊆ B. Let y ∈ A. …', up to 'y ∈ B'")] do
     let is ← errorOf statement argument
     if is == "none" || (is.splitOn wanted).length < 2 && wanted != "" then logError m!"{statement}\nsays{indentD is}\nand not{indentD wanted}"
 

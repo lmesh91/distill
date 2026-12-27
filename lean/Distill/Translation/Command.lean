@@ -101,17 +101,9 @@ def extractSemanticTokens (tree : InfoTree) : IO (Array SemanticToken) := do
             seen := s'
   return tokens
 
-/-- True when `raw` is a bare word, dotted Lean name, or hyphenated prose fragment with no math
-operators, symbols, or application delimiters. -/
+/-- True when `raw` has only words and names, such as `Nat.succ` or `well-founded`. Every other sign makes it a formula, whoever has declared it. -/
 private def isPlainProseOrIdent (raw : String) : Bool :=
-  let hasMathChar := raw.any fun c =>
-    c == '=' || c == '≠' || c == '<' || c == '>' || c == '≤' || c == '≥' ||
-    c == '∈' || c == '∉' || c == '⊆' || c == '⊂' || c == '⊊' || c == '⊇' || c == '∩' || c == '∪' ||
-    c == '∅' || c == '→' || c == '↔' || c == '⇒' || c == '⇔' || c == '∀' || c == '∃' ||
-    c == '∧' || c == '∨' || c == '¬' || c == '×' || c == '∘' || c == '⊞' ||
-    c == '+' || c == '*' || c == '/' || c == '^' || c == '(' || c == ')' ||
-    c == '{' || c == '}' || c == '[' || c == ']' || c == '\\' || c == '∖'
-  !hasMathChar
+  raw.all fun c => c.isWhitespace || c.isAlphanum || isLetterLike c || isSubScriptAlnum c || "-._',\"`".contains c
 
 /-- True when `raw` is a single-letter math variable optionally followed by subscript digits,
 underscores, or primes (e.g. `x`, `x₁`, `x'`, `a_0`). -/
@@ -146,7 +138,7 @@ def extractMathSpans (tree : InfoTree) (symbolTable : SymbolTable := {}) :
           if okVar then entry :: acc else acc
         else if start.line == stop.line && stop.column > start.column && !rawSrc.isEmpty then
           let stxKind := ti.stx.getKind.toString
-          if stxKind == "Lean.Parser.Command.declId" || stxKind.startsWith "Distill." then
+          if stxKind == "Lean.Parser.Command.declId" || stxKind.startsWith "Distill.English." then
             acc
           else if ti.stx.isIdent then
             match ti.expr.consumeMData with

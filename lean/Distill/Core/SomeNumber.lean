@@ -49,8 +49,11 @@ def mentionsGuessed (e : Lean.Expr) : Bool :=
 
 open Lean Meta in
 /-- Do something with `SomeNumber` wherever Lean would choose a kind of number by itself. It is chosen exactly when Lean would do that, and
-not earlier: in `{n, 1}` with an integer `n`, that these are elements of one set comes first, and then the 1 is an integer. -/
-def withSomeNumber [Monad m] [MonadEnv m] [MonadFinally m] (act : m α) : m α := withoutModifyingEnv do
+not earlier: in `{n, 1}` with an integer `n`, that these are elements of one set comes first, and then the 1 is an integer.
+
+What is read here is not what the author has said, so nothing of it is recorded for an editor. -/
+def withSomeNumber [Monad m] [MonadEnv m] [MonadFinally m] [Elab.MonadInfoTree m] (act : m α) : m α :=
+    withoutModifyingEnv <| Elab.withEnableInfoTree false do
   for (className, instanceName) in [(``OfNat, ``SomeNumber.ofNat), (``Neg, ``SomeNumber.neg),
       (``OfScientific, ``SomeNumber.ofScientific)] do
     modifyEnv fun env =>
