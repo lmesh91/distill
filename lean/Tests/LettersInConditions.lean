@@ -74,6 +74,22 @@ proof
 
 example (k : Int) : (0 ∈ S → k ∈ S) → S = S := one_side S
 
+/-- It does not matter how the assumption says what `k` is. -/
+distill theorem one side with a noun
+  Let S be a set of integers. If k is an even integer implies 1 ∈ S, then S = S.
+proof
+  Proof omitted.
+
+example (k : Int) : (Even k → 1 ∈ S) → S = S := one_side_with_a_noun S k
+
+/-- Both sides of "if and only if" are assumed for the other one. -/
+distill theorem in an equivalence
+  Let A and B be sets. Then A ⊆ B if and only if (x ∈ A implies x ∈ B).
+proof
+  Proof omitted.
+
+example : A ⊆ B ↔ ∀ x, x ∈ A → x ∈ B := in_an_equivalence
+
 /-- "For every m > 0" is what both directions are about, too. -/
 distill theorem directions with a condition
   Let n be an integer. Then for every integer m > 0, m = n if and only if n = m.

@@ -93,18 +93,19 @@ unsafe def importDistill (modules : Array Name := #[`Distill]) : IO Environment 
   enableInitializersExecution
   importModules (modules.map ({ module := · })) {} (loadExts := true)
 
-/-- What the file at `path` imports besides what every file has, in the order of the names. Nothing if it cannot be read. -/
+/-- What the file at `path` imports, in its order: for notation and instances, the last one wins. Nothing if it cannot be read, or only once, as
+what another program writes. -/
 def importsOf (path : System.FilePath) : IO (Array Name) := do
-  let source ← try IO.FS.readFile path catch _ => return #[]
+  let source ← try if (← path.metadata).type == .file then IO.FS.readFile path else return #[] catch _ => return #[]
   let (header, _, _) ← Parser.parseHeader (Parser.mkInputContext source path.toString)
-  let modules := (HeaderSyntax.imports header).map (·.module) |>.filter (![`Init, `Distill].contains ·)
-  return (modules.qsort Name.lt).toList.eraseDups.toArray
+  let modules := (HeaderSyntax.imports header).map (·.module) |>.filter (· != `Init)
+  return if modules == #[`Distill] then #[] else modules
 
 /-- The environment for files that import `modules`, to be given to `checkFile`. It has all of these at once: a second environment takes long, and 2 GB,
 since the files of the first one are already where Lean wants to have those of the second. -/
 unsafe def importFor (modules : Array Name) : IO Environment := do
   -- What cannot be imported is said of the file that asks for it.
-  try importDistill (#[`Distill] ++ modules) catch _ => importDistill
+  try importDistill (if modules.contains `Distill then modules else modules.push `Distill) catch _ => importDistill
 
 /-- The module of `env` that the file at `path` is the source of. -/
 private def importedModule? (env : Environment) (path : System.FilePath) : IO (Option Name) := do

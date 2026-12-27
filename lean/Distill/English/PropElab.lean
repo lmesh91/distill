@@ -1265,7 +1265,14 @@ inductive NewLetters where
   | claimed
   /-- "x ∈ A implies x ∈ B" is assumed. See `isAboutEvery`. -/
   | assumed
+  /-- This is a part of what is assumed or denied, where "for every" would be another sentence. They are there once for the whole sentence. -/
+  | fixed
   deriving BEq, Inhabited
+
+/-- What becomes of them in a part that is claimed if the whole is -/
+def NewLetters.ofPart (letters : NewLetters) : NewLetters := match letters with
+  | .open | .claimed => .open
+  | .assumed | .fixed => .fixed
 
 /-- Whether `p`, which is assumed, is an implication about every `x`, as "x ∈ A implies x ∈ B". That is the one that has it on
 both sides: "(x ∈ A implies x ∈ B) implies A = B" says nothing about an `x`, and "0 ∈ S implies k ∈ S" is about one `k`.
@@ -1389,7 +1396,7 @@ partial def propToTermHere (p : Syntax) (general : NewLetters) : TermElabM Term 
   let implication (condition claim : Syntax) : TermElabM Term := do
     -- "If f : A → B is injective and g : B → C is injective, then …": each part can say what kind of object something is, for all that comes
     -- after it, so this is "if …, then if …, then …".
-    if (saysWhatKind? condition).isSome then
+    if general.ofPart == .open && (saysWhatKind? condition).isSome then
       let (before, condition') := introducedInSlots condition
       unless before.isEmpty do
         return ← propToTerm (before.foldr (fun d rest => mkForEvery #[d] rest) (mkIfThen condition' claim)) general
@@ -1404,14 +1411,17 @@ partial def propToTermHere (p : Syntax) (general : NewLetters) : TermElabM Term 
       let nested := items.pop.foldr (init := mkIfThen items.back! claim) mkIfThen
       return ← propToTerm nested general
     if let some (names, phrase) ← saysWhatKindHere? condition then
-      -- "If n is an integer, then …" is about every integer, unless `n` is known already.
+      -- "If n is an integer, then …" is about every integer, unless `n` is known already. Where it is assumed, both sides have to be about it, as in
+      -- `isAboutEvery`.
+      unless general.ofPart == .open || names.all fun x => (freeNames claim).contains x.getId do
+        return ← liftMacroM (implies (← propToTerm condition .fixed) (← propToTerm claim .fixed))
       let every ← forEvery (← describe phrase (some names)) (← withBound (names.map (·.getId)) (propToTerm claim general))
-      let known ← try liftMacroM (implies (← propToTerm condition .open) (← propToTerm claim .open)) catch _ => propToTerm claim .open
+      let known ← try liftMacroM (implies (← propToTerm condition .fixed) (← propToTerm claim general.ofPart)) catch _ => propToTerm claim general.ofPart
       return term (mkNode ``ifNewTerm #[mkNullNode names, every, known])
     let every ← if general == .assumed then isAboutEvery p else pure #[]
     let ofClaim := if general == .claimed then .open else general
     let t ← withBound every do
-      liftMacroM (implies (← propToTerm condition (if ← isAboutItsOwn condition claim then .assumed else .open)) (← propToTerm claim ofClaim))
+      liftMacroM (implies (← propToTerm condition (if ← isAboutItsOwn condition claim then .assumed else .fixed)) (← propToTerm claim ofClaim))
     return if general == .claimed then term (mkNode ``generalTerm #[t]) else aboutEvery every t
   match p.getKind with
   | `null => propToTerm p[0] general
@@ -1458,17 +1468,18 @@ partial def propToTermHere (p : Syntax) (general : NewLetters) : TermElabM Term 
     items.pop.foldrM (init := items.back!) join
   | kind => match Claim.of p with
     | .implies condition claim => implication condition claim
-    | .unless claim exception => `(¬ $(← propToTerm exception .open) → $(← propToTerm claim .open))
+    | .unless claim exception => `(¬ $(← propToTerm exception .fixed) → $(← propToTerm claim general.ofPart))
     | .iff left right => do
       let shared := (← lettersLeft left).filter (← lettersLeft right).contains
       -- "Suppose that x ∈ A if and only if x ∈ B" is about one `x` on both sides.
       let every ← if general == .assumed then isAboutEvery p else pure #[]
       let isAbout := general == .claimed && !shared.isEmpty
-      let ofPart := if isAbout then .open else general
+      -- Each side is assumed for the other one.
+      let ofPart := if isAbout then .fixed else if general == .claimed then .assumed else general
       let t ← withBound every `($(← propToTerm left ofPart) ↔ $(← propToTerm right ofPart))
       return if isAbout then term (mkNode ``generalTerm #[t]) else aboutEvery every t
-    | .not claim => `(¬ $(← propToTerm claim .open))
-    | .neither left right => `(¬ $(← propToTerm left .open) ∧ ¬ $(← propToTerm right .open))
+    | .not claim => `(¬ $(← propToTerm claim .fixed))
+    | .neither left right => `(¬ $(← propToTerm left .fixed) ∧ ¬ $(← propToTerm right .fixed))
     | .forEvery objects claim =>
       -- "for any two integers m and n and any set A"
       if p.isOfKind dpForEvery then
