@@ -47,6 +47,18 @@ partial def introLeadingAmbientBinders (for? : Option Syntax := none) (isWanted 
     recordMove `intro [("names", toString nm)] .above
     introLeadingAmbientBinders for? isWanted
 
+/-- "x ∈ A if and only if x ∈ B" is about every `x`. Whoever shows both directions of it does so for one of them. -/
+partial def introForDirections : TacticM Unit := do
+  let g ← getMainGoal
+  let name? ← g.withContext do
+    let .forallE name domain _ _ ← whnfR (← g.getType) | return none
+    if ← isProp domain then return none
+    return if ← forallTelescopeReducing (← g.getType) fun _ claim => return claim.isAppOfArity ``Iff 2 then some name else none
+  let some name := name? | return
+  replaceMainGoal [(← g.intro name).2]
+  recordMove `intro [("names", toString name)] .above
+  introForDirections
+
 partial def introLeadingPropArrows : TacticM Unit := do
   if (← getGoals).isEmpty then return ()
   let g ← getMainGoal

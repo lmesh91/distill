@@ -1,5 +1,4 @@
-import Distill.Core.WholeNumbers
-import Lean.Elab.Tactic.Omega
+import Distill.Informalize.NotZero
 
 /-!
 # Differences and quotients that are what a reader expects
@@ -68,63 +67,6 @@ private def alwaysDivides (m : Nat) (e : Expr) : Bool := Id.run do
     if remainder m value e != 0 then return false
   return true
 
-/-- Whether `claim` follows from what is known here, by the arithmetic of whole numbers. -/
-private def follows (claim : Expr) : MetaM Bool := withoutModifyingState do
-  try
-    let goal ← mkFreshExprMVar claim
-    -- "n is even" says that there is a `k`.
-    let mut opened := goal.mvarId!
-    for d in ← getLCtx do
-      if d.isImplementationDetail || !(← isProp d.type) then continue
-      let some type ← unfolded? (← instantiateMVars d.type) | continue
-      opened := (← (← opened.assert d.userName type d.toExpr).intro1P).2
-    for part in ← openAll 8 opened do
-      let some left ← part.falseOrByContra | continue
-      left.withContext do Lean.Elab.Tactic.Omega.omega (← getLocalHyps).toList left
-    return true
-  catch _ => return false
-where
-  unfolded? (type : Expr) : MetaM (Option Expr) := do
-    if type.isAppOf ``Exists || type.isAppOf ``And then return some type
-    let some e ← delta? type | return none
-    let e := e.headBeta
-    return if e.isAppOf ``Exists || e.isAppOf ``And then some e else none
-  openAll (n : Nat) (g : MVarId) : MetaM (List MVarId) := do
-    let n + 1 := n | return [g]
-    let found ← g.withContext do (← getLCtx).findDeclM? fun d => do
-      if d.isImplementationDetail then return none
-      let type ← instantiateMVars d.type
-      return if type.isAppOf ``Exists || type.isAppOf ``And then some d.fvarId else none
-    let some x := found | return [g]
-    let goals ← g.cases x
-    return (← goals.toList.mapM fun s => openAll n s.mvarId).flatten
-
-/-- Whether `claim` about fractions follows from what is known here -/
-private def followsForFractions (claim : Expr) : MetaM Bool := withoutModifyingState do
-  for d in ← getLCtx do
-    if !d.isImplementationDetail && (← instantiateMVars d.type) == claim then return true
-  try
-    let goal ← mkFreshExprMVar claim
-    let left ← withTheReader Core.Context ({ · with maxHeartbeats := 20000 * 1000 }) <| withCurrHeartbeats <|
-      (Lean.Elab.Tactic.run goal.mvarId! (do Lean.Elab.Tactic.evalTactic (← `(tactic| grind)))).run'
-    return left.isEmpty
-  catch _ => return false
-
-/-- Whether `e` is known not to be 0. -/
-private partial def isNotZero (e : Expr) : MetaM Bool := do
-  let e := e.consumeMData
-  if isCalculation e then return (worth? e).any (·.lean != 0)
-  match e.getAppFnArgs with
-  | (``HMul.hMul, #[_, _, _, _, a, b]) | (``HDiv.hDiv, #[_, _, _, _, a, b]) => if (← isNotZero a) && (← isNotZero b) then return true
-  | (``HPow.hPow, #[_, _, _, _, a, _]) | (``Neg.neg, #[_, _, a]) | (``Inv.inv, #[_, _, a]) => if ← isNotZero a then return true
-  | (``Nat.cast, #[_, _, a]) | (``Int.cast, #[_, _, a]) | (``NatCast.natCast, #[_, _, a]) | (``IntCast.intCast, #[_, _, a]) =>
-    if ← isNotZero a then return true
-  | _ => pure ()
-  let type ← inferType e
-  let zero ← mkAppOptM ``OfNat.ofNat #[type, mkRawNatLit 0, none]
-  let claim ← mkAppM ``Ne #[e, zero]
-  if numberKind? type == some .fractions then followsForFractions claim else follows claim
-
 /-- Why a formula may be something else than a reader expects -/
 inductive Surprise where
   /-- A difference of natural numbers is never negative. -/
@@ -143,16 +85,20 @@ def surprise? (e : Expr) : MetaM (Option Surprise) := do
     unless t == t' && numberKind? t == some .natural do return none
     if a == b then return none
     if let some n := b.nat? then if n ≤ (← atLeast a) then return none
-    return if ← follows (← mkAppM ``LE.le #[b, a]) then none else some .difference
+    return if ← followsForWhole (← mkAppM ``LE.le #[b, a]) then none else some .difference
   | (``HDiv.hDiv, #[t, _, t', _, a, b]) =>
     let some kind := if t == t' then numberKind? t else none | return none
     if kind != .fractions then
       if let some m := b.nat? <|> (b.int?.map (·.natAbs)) then if alwaysDivides m a then return none
-      unless ← follows (← mkAppM ``Dvd.dvd #[b, a]) do return some .rounded
+      unless ← followsForWhole (← mkAppM ``Dvd.dvd #[b, a]) do return some .rounded
     return if ← isNotZero b then none else some .byZero
-  | (``HMod.hMod, #[t, _, t', _, _, b]) => if t == t' && (numberKind? t).isSome && !(← isNotZero b) then return some .byZero else return none
-  | (``Inv.inv, #[t, _, b]) => if (numberKind? t).isSome && !(← isNotZero b) then return some .byZero else return none
-  | _ => return none
+  | _ =>
+    let some b := divisor? e | return none
+    if (numberKind? (← whnfR (← inferType e))).isNone || (← isNotZero b) then return none
+    -- `x ^ n` for an integer `n` divides by `x` if `n` is negative.
+    if let some n := integerExponent? e then
+      if ← followsForWhole (← mkAppM ``LE.le #[toExpr (0 : Int), n]) then return none
+    return some .byZero
 
 def isUnexpected (e : Expr) : MetaM Bool := return (← surprise? e).isSome
 
@@ -186,26 +132,28 @@ partial def unexpectedIn (e : Expr) : MetaM (Array Unexpected) := do
   | .lam x t b i => withLocalDecl x i t fun a => unexpectedIn (b.instantiate1 a)
   | .letE x t v b _ => return (← unexpectedIn v) ++ (← withLetDecl x t v fun a => unexpectedIn (b.instantiate1 a))
   | .app .. =>
-    if e.isAppOfArity ``And 2 then return ← ofParts (partsOf e) #[]
+    if e.isAppOfArity ``And 2 then return ← ofParts (partsOf ``And e) #[] id
+    -- "x = 0 or x / x = 1" says the second of an `x` that is not 0.
+    if e.isAppOfArity ``Or 2 then return ← ofParts (partsOf ``Or e) #[] mkNot
     let args := e.getAppArgs
     let print (e : Expr) : MetaM String := return (← ppExpr e).pretty 1000 |>.replace "↑" ""
     let here ← match ← surprise? e with
-      | some why => pure #[{ why, whole := ← print e, left := ← print (args[4]?.getD args.back!), right := ← print args.back! }]
+      | some why => pure #[{ why, whole := ← print e, left := ← print (args[4]?.getD args.back!), right := ← print ((divisor? e).getD args.back!) }]
       | none => pure #[]
     return here ++ (← args.flatMapM fun a => do if (← isClass? (← inferType a)).isSome then return #[] else unexpectedIn a)
   | _ => return #[]
 where
-  partsOf (e : Expr) : List Expr := match e.consumeMData.and? with
-    | some (p, q) => partsOf p ++ partsOf q
+  partsOf (sign : Name) (e : Expr) : List Expr := match e.consumeMData.app2? sign with
+    | some (p, q) => partsOf sign p ++ partsOf sign q
     | none => [e]
   /-- What a sentence says at once is known at once. But a part only says something about the others if a reader understands it by itself, or from
-  parts that he understands: "a - b + b = a and b + (a - b) = a" would be two reasons for each other. -/
-  ofParts (left : List Expr) (known : Array Expr) : MetaM (Array Unexpected) := do
+  parts that he understands: "a - b + b = a and b + (a - b) = a" would be two reasons for each other. `given` is what a part says for the others. -/
+  ofParts (left : List Expr) (known : Array Expr) (given : Expr → Expr) : MetaM (Array Unexpected) := do
     if left.isEmpty then return #[]
     let found ← withFacts known.toList <| left.mapM fun p => return (p, ← unexpectedIn p)
     let (clear, unclear) := found.partition (·.2.isEmpty)
     if clear.isEmpty then return (unclear.flatMap (·.2.toList)).toArray
-    ofParts (unclear.map (·.1)) (known ++ (clear.map (·.1)).toArray)
+    ofParts (unclear.map (·.1)) (known ++ (clear.map (given ·.1)).toArray) given
   withFacts {α : Type} (facts : List Expr) (act : MetaM α) : MetaM α := match facts with
     | [] => act
     | p :: rest => withLocalDeclD `h p fun _ => withFacts rest act

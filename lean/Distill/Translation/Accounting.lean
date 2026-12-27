@@ -65,6 +65,13 @@ private def usesOf (info : ConstantInfo) : Array Name :=
 private def isExampleSyntax (stx : Syntax) : Bool :=
   stx.isOfKind ``Parser.Command.declaration && stx[1].isOfKind ``Parser.Command.example
 
+/-- Whether Lean itself deals with the example in this command, so that whatever the kernel says of it is in the messages. An example leaves nothing
+that could be given to the kernel once more, and a command of the author's own can keep a message for itself. -/
+private partial def isPlainExample (env : Environment) (stx : Syntax) : Bool :=
+  let isLeans := (Command.commandElabAttribute.getEntries env stx.getKind).all fun e => (env.getModuleIdxFor? e.declName).isSome || !env.contains e.declName
+  isLeans && if stx.isOfKind ``Parser.Command.in then isPlainExample env stx[2] else
+    isExampleSyntax stx || stx.isOfKind ``Distill.English.distillExampleCmd
+
 /-- The name that a declaration gives, unless it is an instance without one. -/
 private def nameIn? (stx : Syntax) : Option Name := do
   guard (stx.isOfKind ``Parser.Command.declaration)
@@ -181,6 +188,8 @@ def CommandFacts.of (state : Command.State) (stx : Syntax) (line : Nat) (hasErro
         | none => !added.isEmpty
       unless isThere do
         wrong := wrong.push (unknown ((name?.map (s!"{·}")).getD "a declaration") "Lean did not add it")
+  if (!seen.examples.isEmpty || (stx.find? isExampleSyntax).isSome) && !isPlainExample env stx then
+    wrong := wrong.push (unknown "an example" "it is inside of another command, and that may not show what Lean says of it")
   let added := added.filterMap fun n => return (n, usesOf (← env.constants.find? n))
   return { line, hasErrors, doubt?, added, examples := seen.examples, unknown := wrong, hasUnnamed := seen.declared.contains none }
 
@@ -298,7 +307,7 @@ private def countObligations (commands : Array CommandFacts) (env : Environment)
     for n in names do
       -- The kernel does not ask whether `unsafe def x : False := x` ends.
       if let some info := env.constants.find? n then
-        if (info.isUnsafe || info.isPartial) && !n.isInternalDetail && !taints.contains n then
+        if (info.isUnsafe || info.isPartial) && !(n.isInternalDetail && isPart n) && !taints.contains n then
           unchecked := unchecked.push
             { what := s!"{userName n}", line := c.line, status := .unverified, reason := "it is unsafe" }
     for e in c.examples do

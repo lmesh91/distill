@@ -62,10 +62,10 @@ def declNameOfTitle (title : String) (preserveSingleCase : Bool := false) :
   if (Parser.getTokenTable (← getEnv)).find? s |>.isSome then return Name.mkSimple s!"{s}_"
   return if s.front.isDigit then Name.mkSimple s!"thm_{s}" else name
 
-/-- Elaborate a statement-position `distill_prop` into a Lean `term`. With `autoGeneralize`, "if n is even, …" is about every `n`;
+/-- Elaborate a statement-position `distill_prop` into a Lean `term`. With `unsaid`, "if n is even, …" is about every `n`;
 otherwise a name that nothing introduces is an object of the theorem. -/
-def stmtPropToTerm (p : Syntax) (autoGeneralize : Bool := true) : CommandElabM (TSyntax `term) :=
-  liftTermElabM (distillPropToTerm p autoGeneralize)
+def stmtPropToTerm (p : Syntax) (unsaid : NewLetters := .claimed) : CommandElabM (TSyntax `term) :=
+  liftTermElabM (distillPropToTerm p unsaid)
 
 /-- Extract a short alphanumeric tag (≤ 2 chars for atomic identifiers, ≤ 4 chars for binary
 relations) from a proposition syntax node to derive readable hypothesis names (e.g. `C ⊆ A` →
@@ -113,19 +113,21 @@ private def objectBinder (d : Described) (x : Ident) :
     | some type => `(bracketedBinder| ($x : $type))
     | none => `(bracketedBinder| {$x : _})
 
-/-- "element of G" is about a type or a set, and only the objects before it say which. -/
-private def needsObjects (env : Environment) (p : Syntax) : Bool :=
-  (p.find? fun s => (s.isOfKind dcNoun &&
+/-- "element of G" is about a type or a set, and only the objects before it say which. They also say which letters are new in an implication that is
+assumed: see `isAboutEvery`. -/
+private def needsObjects (env : Environment) (p : Syntax) (unsaid : NewLetters) : Bool :=
+  let isAssumed (s : Syntax) := (Claim.of s matches .implies .. | .iff ..) && (unsaid == .assumed || s != p && s != mainReading p)
+  (p.find? fun s => isAssumed s || (s.isOfKind dcNoun &&
     (let senses := (conceptsOf env s).map (·.sense); senses.contains .type && senses.any (· != .type))) ||
     -- So is "x ∈ G"
     s.isOfKind `«term_∈_»).isSome
 
 /-- `stmtPropToTerm` after what `binders` introduce. -/
 private def propAfter (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder)) (p : Syntax)
-    (autoGeneralize : Bool := true) :
+    (unsaid : NewLetters := .claimed) :
     CommandElabM (TSyntax `term) := do
-  if !needsObjects (← getEnv) p then return ← stmtPropToTerm p autoGeneralize
-  runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => distillPropToTerm p autoGeneralize
+  if !needsObjects (← getEnv) p unsaid then return ← stmtPropToTerm p unsaid
+  runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun _ => distillPropToTerm p unsaid
 
 /-- The objects that a line introduces by name. -/
 private def objectsOfLine (line : Syntax) : Array Syntax :=
@@ -149,7 +151,7 @@ private def relationLines (known : Array Name) (line : Syntax) : CommandElabM (A
   let object := mkNode ``dnpDescribed
     #[mkNullNode, mkNullNode, mkNullNode #[R], mkNullNode #[mkAtom ":", ← `($(⟨type⟩) → $(⟨type⟩) → Prop)], mkNullNode, mkNullNode]
   let related ← `($(⟨R'⟩) $(⟨x⟩) $(⟨y⟩))
-  let condition ← stmtPropToTerm condition (autoGeneralize := false)
+  let condition ← stmtPropToTerm condition (unsaid := .open)
   return #[(mkNode ``dsLet #[mkAtom "Let ", object, mkAtom "."]).raw,
     (mkNode ``dsSuppose #[mkAtom "Suppose ", mkNullNode, ← `(∀ $(⟨x⟩):ident $(⟨y⟩):ident, $related ↔ $condition), mkAtom "."]).raw]
 
@@ -559,7 +561,7 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
       let facts ← if !listed.any hasReadings then pure listed else
         runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ => chooseFacts listed
       for item in ← facts.flatMapM (oneForEach known) do
-        let itemTerm ← propAfter known item (autoGeneralize := !(← sharesNames known allLines line item))
+        let itemTerm ← propAfter known item (unsaid := if ← sharesNames known allLines line item then .open else .assumed)
         for x in ← firstMentioned binders itemTerm do
           usedNames := usedNames.push x
           mentioned := mentioned.push x
@@ -576,7 +578,7 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
     if !members.contains x.getId && (mentioned.contains x.getId || !introduced.contains x.getId) then
       throwErrorAt x "nothing before this says what kind of object '{x.getId}' is, and here that would be a part of the claim. Say it first, as in \"Let {x.getId} be an integer.\""
   let shares ← sharesNames binders allLines (conclusion?.getD .missing) claim
-  let claim ← propAfter binders claim (autoGeneralize := !shares)
+  let claim ← propAfter binders claim (unsaid := if shares then .open else .claimed)
   for x in ← firstMentioned binders claim do binders := binders.push (← `(bracketedBinder| {$(mkIdent x) : _}))
   return (binders, some claim)
 where

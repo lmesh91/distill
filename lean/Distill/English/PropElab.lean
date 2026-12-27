@@ -1222,20 +1222,67 @@ def mainReading (p : Syntax) : Syntax := Id.run do
   let p := if p.isOfKind dpProp then p[0] else p
   return if p.isOfKind choiceKind then p[0][0] else p
 
+/-- The parts of `p` that `isOne` holds for, each without those inside of it. -/
+private partial def allOf (p : Syntax) (isOne : Syntax → Bool) : Array Syntax :=
+  if isOne p then #[p] else p.getArgs.flatMap (allOf · isOne)
+
 /-- The letters in `p` that nobody has introduced, and that are no propositions -/
 def lettersLeft (p : Syntax) : TermElabM (Array Name) := do
   let { propositions, .. } ← getAround
   let lctx ← getLCtx
-  return (freeNames p).filter fun x =>
-    let x := x.eraseMacroScopes
+  -- "x R y" is about `x` and `y`, although it looks like `P x y`.
+  let isRelation (R : Name) : MetaM Bool := do
+    let some d := lctx.findFromUserName? R.eraseMacroScopes | return false
+    let .forallE _ _ rest _ ← whnf (← instantiateMVars d.type) | return false
+    return rest matches .forallE _ _ (.sort .zero) _
+  let related ← (allOf p fun s => s.isOfKind ``Lean.Parser.Term.app && s[0].isIdent && s[1][0].isIdent).flatMapM fun s => do
+    return if ← isRelation s[1][0].getId then freeNames s else #[]
+  let propositions := propositions.filter fun x => !related.any (·.eraseMacroScopes == x)
+  return ((freeNames p).map (·.eraseMacroScopes)).toList.eraseDups.toArray.filter fun x =>
     isOneLetter x.toString && !lctx.usesUserName x && !propositions.contains x
+
+/-- What becomes of the letters in an implication that nothing says anything of. -/
+inductive NewLetters where
+  /-- They are left as they are. What is around this says what they are, or it is a mistake. -/
+  | open
+  /-- "If n is even, then n^2 is even" is claimed, so it is about every `n`. -/
+  | claimed
+  /-- "x ∈ A implies x ∈ B" is assumed. See `isAboutEvery`. -/
+  | assumed
+  deriving BEq, Inhabited
+
+/-- Whether `x` is in an implication inside of `p`, so that it may be about every `x` there. -/
+private def isInAnImplication (p : Syntax) (x : Name) : Bool :=
+  (p.find? fun q => (Claim.of q matches .implies .. | .iff .. | .unless ..) && (freeNames q).contains x).isSome
+
+/-- Whether `p`, which is assumed, is an implication about every `x`, as "x ∈ A implies x ∈ B". That is the smallest one that has every `x`:
+"(x ∈ A implies x ∈ B) implies A = B" says nothing about an `x`.
+
+With two letters, one of them may be meant to stay the same, as `k` in "n ∈ S implies n > k", and somebody who reads it takes it for that. So the
+author has to say it. "Whenever" does not say it either: "n > k whenever n ∈ S". -/
+def isAboutEvery (p : Syntax) : TermElabM Bool := do
+  let (left, right) ← match Claim.of p with
+    | .implies left right | .iff left right => pure (left, right)
+    | _ => return false
+  let own := (← lettersLeft p).filter fun x =>
+    (freeNames left).contains x && (freeNames right).contains x || !isInAnImplication left x && !isInAnImplication right x
+  match own.toList with
+  | [] => return false
+  | [_] => return true
+  | x :: y :: _ =>
+    throwErrorAt p "is this about every '{x}' and every '{y}', or does one of them stay the same? Say it, as in 'for all {x} and {y}, …', or introduce \
+      the one that stays the same before."
+
+private partial def withoutParentheses (p : Syntax) : Syntax := match Claim.of (mainReading p) with
+  | .same p none => withoutParentheses p
+  | _ => mainReading p
 
 /-- "If x ∈ A implies x ∈ B, then A ⊆ B": nothing but the condition is about `x`, so it is about every `x` there, and not the whole sentence. -/
 def isAboutItsOwn (condition claim : Syntax) : TermElabM Bool := do
   let own ← lettersLeft condition
   if own.isEmpty || own.any (freeNames claim).contains then return false
   let items := if condition.isOfKind dpAnd then listItems condition else #[condition]
-  return items.all fun p => Claim.of (mainReading p) matches .implies .. | .iff .. || !own.any (freeNames p).contains
+  return items.all fun p => Claim.of (withoutParentheses p) matches .implies .. | .iff .. || !own.any (freeNames p).contains
 
 mutual
 
@@ -1316,18 +1363,18 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
     let sets := if noun?.any (isSetNoun env) then names.map (·.getId) else #[]
     let P ←
       -- A name that is new in "such that a n < ε whenever n ≥ N" is any number.
-      if isPredicate then said condition (names.map (⟨·.raw⟩)) else (asserted condition ·) <$> around (fun a => { a with sets := a.sets ++ sets }) (propToTerm condition true)
+      if isPredicate then said condition (names.map (⟨·.raw⟩)) else (asserted condition ·) <$> around (fun a => { a with sets := a.sets ++ sets }) (propToTerm condition .assumed)
     -- "such that every element of A is even" is about objects without a name of its own.
     conditions := conditions.push (← if names.any (·.getId == unnamed) then pure P else nameObjects P)
   return { names, type?, structure?, conditions, own, isOpenType }
 
 /-- The meaning of a node of the grammar. With `general`, names that are not known in "if P, then Q"
 stand for any object. -/
-partial def propToTerm (p : Syntax) (general : Bool) : TermElabM Term :=
+partial def propToTerm (p : Syntax) (general : NewLetters) : TermElabM Term :=
   if [``dpForEvery, ``dpExists, ``dpFor].any p.isOfKind then withSetsOf p (propToTermHere p general) else propToTermHere p general
 
 /-- See `propToTerm`. -/
-partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := withRef p do
+partial def propToTermHere (p : Syntax) (general : NewLetters) : TermElabM Term := withRef p do
   let args := p.getArgs
   let implication (condition claim : Syntax) : TermElabM Term := do
     -- "If f : A → B is injective and g : B → C is injective, then …": each part can say what kind of object something is, for all that comes
@@ -1349,10 +1396,12 @@ partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := wit
     if let some (names, phrase) ← saysWhatKindHere? condition then
       -- "If n is an integer, then …" is about every integer, unless `n` is known already.
       let every ← forEvery (← describe phrase (some names)) (← propToTerm claim general)
-      let known ← try liftMacroM (implies (← propToTerm condition false) (← propToTerm claim false)) catch _ => propToTerm claim false
+      let known ← try liftMacroM (implies (← propToTerm condition .open) (← propToTerm claim .open)) catch _ => propToTerm claim .open
       return term (mkNode ``ifNewTerm #[mkNullNode names, every, known])
-    let t ← liftMacroM (implies (← propToTerm condition (← isAboutItsOwn condition claim)) (← propToTerm claim false))
-    return if general then term (mkNode ``generalTerm #[t]) else t
+    let isAbout ← if general == .assumed then isAboutEvery p else pure (general == .claimed)
+    let ofClaim := if isAbout then .open else general
+    let t ← liftMacroM (implies (← propToTerm condition (if ← isAboutItsOwn condition claim then .assumed else .open)) (← propToTerm claim ofClaim))
+    return if isAbout then term (mkNode ``generalTerm #[t]) else t
   match p.getKind with
   | `null => propToTerm p[0] general
   | ``dpProp => propToTerm p[0] general
@@ -1398,15 +1447,16 @@ partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := wit
     items.pop.foldrM (init := items.back!) join
   | kind => match Claim.of p with
     | .implies condition claim => implication condition claim
-    | .unless claim exception => `(¬ $(← propToTerm exception false) → $(← propToTerm claim false))
+    | .unless claim exception => `(¬ $(← propToTerm exception .open) → $(← propToTerm claim .open))
     | .iff left right => do
       let shared := (← lettersLeft left).filter (← lettersLeft right).contains
       -- "Suppose that x ∈ A if and only if x ∈ B" is about one `x` on both sides.
-      let isAbout := general && !shared.isEmpty
-      let t ← `($(← propToTerm left (general && !isAbout)) ↔ $(← propToTerm right (general && !isAbout)))
+      let isAbout ← if general == .assumed then isAboutEvery p else pure (general == .claimed && !shared.isEmpty)
+      let ofPart := if isAbout then .open else general
+      let t ← `($(← propToTerm left ofPart) ↔ $(← propToTerm right ofPart))
       return if isAbout then term (mkNode ``generalTerm #[t]) else t
-    | .not claim => `(¬ $(← propToTerm claim false))
-    | .neither left right => `(¬ $(← propToTerm left false) ∧ ¬ $(← propToTerm right false))
+    | .not claim => `(¬ $(← propToTerm claim .open))
+    | .neither left right => `(¬ $(← propToTerm left .open) ∧ ¬ $(← propToTerm right .open))
     | .forEvery objects claim =>
       -- "for any two integers m and n and any set A"
       if p.isOfKind dpForEvery then
@@ -1487,7 +1537,7 @@ partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term :
         else if words.contains "unique" || words.contains "exactly" then thereIsOne d
         else thereIs d
       liftMacroM (conjunction ps)
-    | ``dvSatisfies => propToTerm predicate[1] false
+    | ``dvSatisfies => propToTerm predicate[1] .open
     | ``dvAdjectives =>
       let adjectives := listItems predicate[1]
       let isOr := predicate[1].getArgs.any fun s => s.isOfKind nullKind && hasWord s ["or"]
@@ -1509,7 +1559,7 @@ partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term :
       let condition := predicate[1][5]
       let isShared := subjects.size > 1 && isGrammarNode condition[1]
       let predicate := if isShared then predicate.setArg 1 (predicate[1].setArg 5 mkNullNode) else predicate
-      let shared ← if isShared then pure #[← propToTerm condition[1] false] else pure #[]
+      let shared ← if isShared then pure #[← propToTerm condition[1] .open] else pure #[]
       let ps ← subjects.flatMapM fun (s : Term) => do
         -- "n is an even integer" is about the object that `n` stands for.
         let x := mkIdentFrom s.raw (← mkFreshUserName `x)
@@ -1714,21 +1764,21 @@ where
     | .atom _ sign => ["=", "≠", "<", "≤", ">", "≥", "∈", "∉", "⊆", "⊊", "∣"].contains sign.trimAscii.toString
     | _ => false
 
-/-- Translate a proposition in English to a Lean term. With `autoGeneralize` (in proof steps), names
+/-- Translate a proposition in English to a Lean term. With `unsaid` (in proof steps), names
 that are not known in "if P, then Q" stand for any object. -/
-def distillPropToTerm (p : Syntax) (autoGeneralize : Bool := true) : TermElabM Term := do
-  return asserted p (← distillFormulaToTerm p autoGeneralize)
-where distillFormulaToTerm (p : Syntax) (autoGeneralize : Bool) : TermElabM Term := do
+def distillPropToTerm (p : Syntax) (unsaid : NewLetters := .claimed) : TermElabM Term := do
+  return asserted p (← distillFormulaToTerm p unsaid)
+where distillFormulaToTerm (p : Syntax) (unsaid : NewLetters) : TermElabM Term := do
   let p := if p.isOfKind ``dpProposition then p[0] else p
   if !(isRanked p || isGrammarNode p) then return ← meaning p
   -- "Suppose P. Then P or 1 = 2.": other sentences of the statement can say that `P` is a proposition.
-  return untyped p (← nameObjects (← propToTerm (markLetters (claimedLetters p ++ (← getAround).propositions) p) autoGeneralize))
+  return untyped p (← nameObjects (← propToTerm (markLetters (claimedLetters p ++ (← getAround).propositions) p) unsaid))
 
 /-- A proposition in English inside of a formula: "n is even and n > 0" in `{n ∈ ℤ | n is even and n > 0}` -/
 syntax (name := englishTerm) "distill_english% " inBracesParser : term
 
 @[term_elab englishTerm] def elabEnglishTerm : Term.TermElab := fun stx type? => do
-  Term.elabTerm (← distillPropToTerm stx[1] (autoGeneralize := false)) (type? <|> some (mkSort .zero))
+  Term.elabTerm (← distillPropToTerm stx[1] (unsaid := .open)) (type? <|> some (mkSort .zero))
 
 /-- Elaborate a proposition in the current tactic context. -/
 def elabDistillProp (stx : Syntax) : TacticM Expr := withMainContext do
@@ -1750,11 +1800,11 @@ def hasReadings (p : Syntax) : Bool := (readings? p).isSome
 def chooseReading (p : Syntax) : TermElabM Syntax := do
   let some readings := readings? p | return p
   for r in readings.getArgs do
-    if let .ok _ ← attempt (do Term.elabType (← propToTerm r[0] true)) then return r[0]
+    if let .ok _ ← attempt (do Term.elabType (← propToTerm r[0] .claimed)) then return r[0]
   return p
 
 /-- The names in a proposition that nothing in context has, in the order in which they occur. -/
-def unknownNames (p : Syntax) : TermElabM (Array Name) := do unknownIn (← distillPropToTerm p (autoGeneralize := false))
+def unknownNames (p : Syntax) : TermElabM (Array Name) := do unknownIn (← distillPropToTerm p (unsaid := .open))
 where unknownIn (body : Term) : TermElabM (Array Name) :=
   withoutModifyingState do
     try

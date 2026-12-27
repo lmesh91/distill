@@ -46,7 +46,13 @@ run_cmd do
       -- Nothing is divided by 0, among fractions, too, and whoever writes the type can still have forgotten it.
       [q, "Then q / 0 = 0."], [q, "Then (q / 0 : ℚ) = 0."], ["Then (1 : ℚ) / 0 = 0."], [q, "Then q / q = 1."], [q, "Then q⁻¹ * q = 1."],
       ["Let f : ℚ → ℚ be the function defined by f(x) = 1 / x.", "Then f is surjective."], [n, "Then 5 % n = 5 or n ≥ 1."],
-      [q, "Suppose that q ≥ 0.", "Then 1 / q ≥ 0."], [q, "Then 1 / (q - 1) = 1 / (q - 1)."]] do
+      [q, "Suppose that q ≥ 0.", "Then 1 / q ≥ 0."], [q, "Then 1 / (q - 1) = 1 / (q - 1)."],
+      -- A power with a negative exponent is a quotient, too.
+      ["Then (0 : ℚ) ^ (-1 : ℤ) = 0."], [q, "Then q ^ (-1 : ℤ) * q ^ 2 = q."],
+      -- A divisor with a zero that nothing excludes
+      [q, "Suppose that q ≠ 1.", "Then 1 / (q ^ 2 - 1) = 1 / (q ^ 2 - 1)."], [q, "Then 1 / (q ^ 2 + 2 * q + 1) ≥ 0."],
+      [q, "Let r be a rational number.", "Then 1 / (q ^ 2 + r ^ 2) ≥ 0."], [q, "Then q ≠ 0 or 1 / q = 0."],
+      ["Let A = {x ∈ ℚ | x ≥ 0 and 1 / x ≥ 0}.", "Then A = A."], [x, "Then (1 : ℚ) / (x + 1) = 1 / (x + 1)."]] do
     if (← questionsOf lines).isEmpty then wrong := wrong.push s!"nobody is asked: {lines}"
   for lines in [
       [n, "Suppose that n ≥ 1.", "Then n - 1 + 1 = n."], [n, "Suppose that n > 0.", "Then n - 1 < n."], [n, "Then if n ≥ 3, then n - 2 + 2 = n."],
@@ -63,6 +69,13 @@ run_cmd do
       [q, "Suppose that q > 1.", "Then 1 / (q - 1) > 0."], [q, "Suppose that q ≠ 0.", "Then 1 / (2 * q ^ 2) = 1 / (2 * q * q)."],
       [n, "Then (n : ℚ) / (n + 1) < 1."], ["Let a and b be integers with b ≠ 0.", "Then (a : ℚ) / b * b = a."],
       ["For every rational number q, if q ≠ 0, then q / q = 1."], [n, "Suppose that n > 0.", "Then 0 % n = 0."],
+      [q, "Then q = 0 or q / q = 1."], [q, "Then q / q = 1 or q = 0."], [q, "Then 1 / (q ^ 2 + 1) > 0."], [q, "Then 1 / (q ^ 2 + q + 1) > 0."],
+      [q, "Suppose that q ≠ 1 and q ≠ -1.", "Then 1 / (q ^ 2 - 1) = 1 / ((q - 1) * (q + 1))."], [q, "Suppose that q > 1 or q < -1.", "Then 1 / (q ^ 2 - 1) > 0."],
+      [q, "Suppose that 0 < q and q < 1.", "Then 1 / (1 - q ^ 2) > 1."], [q, "Let r be a rational number.", "Suppose that q ≠ 0 or r ≠ 0.", "Then 1 / (q ^ 2 + r ^ 2) > 0."],
+      [q, "Then 1 / (q ^ 2 - 2) = 1 / (q ^ 2 - 2)."], [x, "Then (1 : ℚ) / (x ^ 2 + 1) > 0."], [x, "Suppose that x > 1.", "Then (1 : ℚ) / (x - 1) > 0."],
+      [x, "Then (1 : ℚ) / (2 * x + 1) = 1 / (2 * x + 1)."], ["For every positive integer n, (1 : ℚ) / n - 1 / (n + 1) = 1 / (n * (n + 1))."],
+      ["Let a and b be integers such that a * b ≠ 0.", "Then (1 : ℚ) / a + 1 / b = (a + b) / (a * b)."],
+      ["Let A = {x ∈ ℚ | x ≠ 0 and 1 / x > 0}.", "Then A = A."], [q, "Suppose that q ≠ 0.", "Then q ^ (-1 : ℤ) = 1 / q."],
       -- Whoever writes the type knows it.
       [n, "Then (n : Nat) - (n + 1) = 0."], ["Then 5 - 2 = 3 and 6 / 2 = 3."]] do
     let asked ← questionsOf lines

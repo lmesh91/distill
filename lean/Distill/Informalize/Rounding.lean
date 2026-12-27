@@ -82,7 +82,7 @@ def unexpectedDifferencesIn (tree : InfoTree) : IO (Array (Syntax × Unexpected)
   let mut found := #[]
   for (ctx, lctx, e, stx, r) in claims.filter (fun (_, _, e, _, _) => mayRound e) ++ others do
     -- Only with everything that the sentence says around it
-    if (if claims.any (fun (_, _, _, _, s) => r == s) then claims else others).any fun (_, _, _, _, s) => isIn r s && r != s then continue
+    if (claims ++ others).any fun (_, _, _, _, s) => isIn r s && r != s then continue
     let (lctx, e) := withKnownUniverses ctx.mctx lctx e
     let here ← try ctx.runMetaM lctx (withCurrHeartbeats (unexpectedIn e)) catch _ => pure #[]
     for u in here do

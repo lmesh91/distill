@@ -112,7 +112,7 @@ private def introduceNamesOf (propStx : Syntax) : TacticM Unit := withMainContex
       let (_, g') ← g.introN count order
       let fits ← g'.withContext do
         let prop ← Term.withoutErrToSorry <| Term.withSynthesize do
-          Term.elabType (← distillPropToTerm propStx (autoGeneralize := false))
+          Term.elabType (← distillPropToTerm propStx (unsaid := .open))
         let mut goal ← whnf (← g'.getType)
         if ← isDefEq goal.bindingDomain! prop then return true
         -- "Suppose R x y and R y z", where these are two assumptions
@@ -149,7 +149,7 @@ where
         written := written.push name
         if isFact then facts := facts.push h
       let isSame ← g.withContext do
-        let said ← Term.withoutErrToSorry <| Term.withSynthesize do Term.elabType (← distillPropToTerm propStx (autoGeneralize := false))
+        let said ← Term.withoutErrToSorry <| Term.withSynthesize do Term.elabType (← distillPropToTerm propStx (unsaid := .open))
         let parts := (ConnTree.ofVisible ``And (← instantiateMVars said)).leaves
         if parts.size != facts.size then return false
         (parts.zip facts).allM fun (part, h) => do isDefEq part (← h.getType)

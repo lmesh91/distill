@@ -111,8 +111,15 @@ partial def isCalculation (e : Expr) : Bool :=
 /-- Whether a reader who calculates `e` is known to find what Lean does. -/
 def isAsRead (e : Expr) : Bool := (worth? e).any (·.isAsRead)
 
+/-- `n` in `x ^ n`, if that is an integer which is not known to be positive. `x ^ (-1)` is `1 / x`. -/
+def integerExponent? (e : Expr) : Option Expr :=
+  match e.getAppFnArgs with
+  | (``HPow.hPow, #[_, t, _, _, _, n]) => if t.isConstOf ``Int && !(worth? n).any (0 ≤ ·.lean) then some n else none
+  | _ => none
+
 /-- What `e` is divided by, if it is a quotient or what remains of one -/
 def divisor? (e : Expr) : Option Expr :=
+  if (integerExponent? e).isSome then e.getAppArgs[4]? else
   match e.getAppFnArgs with
   | (``HDiv.hDiv, #[_, _, _, _, _, b]) | (``HMod.hMod, #[_, _, _, _, _, b]) | (``Inv.inv, #[_, _, b]) => some b
   | _ => none
@@ -125,7 +132,7 @@ private def canRound (e : Expr) : Bool :=
   match e.getAppFnArgs with
   | (``HSub.hSub, #[t, _, _, _, _, _]) => numberKind? t == some .natural
   | (``HDiv.hDiv, #[t, _, _, _, _, _]) => (numberKind? t).any (· != .fractions) || isByZero e
-  | (``HMod.hMod, #[t, _, _, _, _, _]) | (``Inv.inv, #[t, _, _]) => (numberKind? t).isSome && isByZero e
+  | (``HMod.hMod, #[t, _, _, _, _, _]) | (``Inv.inv, #[t, _, _]) | (``HPow.hPow, #[t, _, _, _, _, _]) => (numberKind? t).isSome && isByZero e
   | _ => false
 
 /-- Whether `e` is a difference or a quotient of numerals that is not known to be what a reader finds. -/

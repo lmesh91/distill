@@ -213,6 +213,7 @@ def elabProve : ClauseElab := onMove fun c move prefixReason => do
 def elabSplit : ClauseElab := onMove fun c move _ => do
   let .split _ into _ := move | throwUnsupportedSyntax
   introLeadingBindersAndArrows
+  if into == .directions then introForDirections
   withMainContext do
     let g ← getMainGoal
     let tgtWhnf ← whnf (← g.getType)
