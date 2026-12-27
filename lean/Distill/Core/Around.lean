@@ -35,6 +35,8 @@ structure Around where
   kindsInGoal : Array Name := #[]
   /-- One more than the number of things that are known where this is read, or 0 in a statement -/
   knownBefore : Nat := 0
+  /-- The names that the claims around this introduce, sets or not -/
+  bound : Array Name := #[]
   deriving Inhabited, BEq
 
 /-- Lean hands on options to everything that it runs, also in another thread, and nothing else. An option can be syntax, so names stay names. -/
@@ -44,12 +46,12 @@ private def Around.toSyntax (a : Around) : Syntax :=
   let names (xs : Array Name) := mkNullNode (xs.map (mkIdent ·))
   let flag (b : Bool) := names (if b then #[`yes] else #[])
   mkNullNode #[flag a.isOnPaper, flag a.isInProof, names a.given, names a.introduced, names a.propositions, names a.sets, names a.namedInLean,
-    names a.kindsInGoal, Syntax.mkNumLit (toString a.knownBefore)]
+    names a.kindsInGoal, Syntax.mkNumLit (toString a.knownBefore), names a.bound]
 
 private def Around.ofSyntax (stx : Syntax) : Around :=
   let names (i : Nat) := stx[i].getArgs.map (·.getId)
   { isOnPaper := !(names 0).isEmpty, isInProof := !(names 1).isEmpty, given := names 2, introduced := names 3, propositions := names 4, sets := names 5,
-    namedInLean := names 6, kindsInGoal := names 7, knownBefore := stx[8].isNatLit?.getD 0 }
+    namedInLean := names 6, kindsInGoal := names 7, knownBefore := stx[8].isNatLit?.getD 0, bound := names 9 }
 
 def aroundIn (options : Options) : Around := match options.find? distill.around.name with
   | some (.ofSyntax stx) => .ofSyntax stx
