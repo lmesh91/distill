@@ -172,38 +172,74 @@ export const SAME = [
 	'ast *'
 ].map((names) => names.split(' '));
 
-/** Commands that become the same letter or sign here, and are another one on the page. The first one is the usual one. */
-const ALIKE: RegExp[][] = [
-	[/\\cdot(?![A-Za-z])/g, /\\ast(?![A-Za-z])|\*/g],
-	[/\\varepsilon(?![A-Za-z])/g, /\\epsilon(?![A-Za-z])/g],
-	[/\\varphi(?![A-Za-z])/g, /\\phi(?![A-Za-z])/g],
-	[/\\mathcal(?![A-Za-z])/g, /\\mathscr(?![A-Za-z])/g],
-	[/\\(?:mathbb|Bbb)(?![A-Za-z])/g, /\\mathbf(?![A-Za-z])/g]
-];
+/** Of two that would be the same here, the one that is read. The others stay commands. `*` is the sign that Distill has for a product. */
+const USUAL = '* cdot varepsilon varphi mathcal mathbb'.split(' ');
+
+/** What a text says about its commands, and what is found out about it on the way */
+export class Reading {
+	/** These stay commands. */
+	readonly kept: ReadonlySet<string>;
+	/** For each sign that comes out, how it was written */
+	private readonly written = new Map<string, Set<string>>();
+	constructor(kept: ReadonlySet<string> = new Set()) {
+		this.kept = kept;
+	}
+	note(sign: string, command: string) {
+		// `*` itself cannot stay a command, so in a text that has it, others have to.
+		const isStar = command === '*';
+		const name = isStar ? '*' : (SAME.find((names) => names.includes(command))?.[0] ?? command);
+		this.written.set(sign, (this.written.get(sign) ?? new Set()).add(name));
+	}
+	/** The commands that have to stay, so that no two signs become one: `\\phi` in a text that has `\\varphi`, too */
+	keptApart(): Set<string> {
+		const kept = new Set<string>();
+		for (const names of this.written.values()) {
+			if (names.has('*')) names.delete('ast');
+			if (names.size < 2) continue;
+			const order = (name: string) => (USUAL.includes(name) ? USUAL.indexOf(name) : USUAL.length);
+			const [, ...others] = [...names].sort((a, b) => order(a) - order(b));
+			for (const name of others)
+				for (const same of SAME.find((all) => all.includes(name)) ?? [name]) kept.add(same);
+		}
+		return kept;
+	}
+}
 
 /**
- * The commands that have to stay as they are in the formulas of `source`: the ones that it gives a meaning of its own, and those that would become the
- * same sign as another one in it.
+ * `source` with its own commands written out: `\\newcommand{\\R}{\\mathbb{R}}`, and `\\renewcommand{\\epsilon}{\\varepsilon}`. One that takes arguments stays
+ * where it is used, also if this file knows another command with its name (`own`).
  */
-export function keptApart(source: string): ReadonlySet<string> {
-	const kept = new Set<string>();
+export function writtenOut(source: string): { text: string; own: Set<string> } {
+	const own = new Set<string>();
+	const meanings = new Map<string, string>();
 	const define =
-		/\\(?:(?:re|provide)?newcommand|DeclareMathOperator|DeclareRobustCommand|def|let|gdef|edef)\*?\s*\{?\s*\\([A-Za-z]+)/g;
-	for (const [, name] of source.matchAll(define)) kept.add(name);
-	// The star of `align*` or `\\*` is no sign.
-	const signs = source.replace(
-		/\\(?:begin|end)\{\w+\*\}|\\\\\*|\\(?:[A-Za-z]*(?:section|chapter|paragraph|space)|operatorname)\*/g,
-		' '
-	);
-	for (const [usual, other] of ALIKE) {
-		const [here, there] = [signs.match(usual), signs.match(other)];
-		if (!here || !there) continue;
-		// `*` is the sign that Distill has for a product, so there it is the other one that stays.
-		const apart = there.includes('*') ? here : there;
-		for (const command of apart) kept.add(command.slice(1));
+		/\\(?:((?:re|provide)?newcommand|DeclareRobustCommand|DeclareMathOperator|g?def)\*?\s*(?:\{\s*\\([A-Za-z]+)\s*\}|\\([A-Za-z]+))|let\s*\\([A-Za-z]+)\s*=?\s*(\\[A-Za-z]+))/g;
+	let text = '';
+	let from = 0;
+	for (let found = define.exec(source); found; found = define.exec(source)) {
+		const [whole, kind, braced, bare, copy, original] = found;
+		const name = braced ?? bare ?? copy;
+		const reader = new Reader(source, new Reading());
+		reader.at = found.index + whole.length;
+		const body =
+			original ?? (/^\s*\{/.test(source.slice(reader.at)) ? reader.argument() : undefined);
+		own.add(name);
+		if (body === undefined || new RegExp(`\\\\${name}(?![A-Za-z])|#\\d`).test(body)) continue;
+		const meaning = kind === 'DeclareMathOperator' ? `\\operatorname{${body}}` : body;
+		// What it says uses the commands as they are at this place.
+		meanings.set(name, inOwn(meaning, meanings));
+		own.delete(name);
+		text += inOwn(source.slice(from, found.index), meanings, name);
+		from = define.lastIndex = reader.at;
 	}
-	return kept;
+	return { text: text + inOwn(source.slice(from), meanings), own };
 }
+const inOwn = (text: string, meanings: Map<string, string>, except?: string): string =>
+	text.replace(/\\([A-Za-z]+)|\\[^A-Za-z]/g, (written, name?: string) =>
+		name !== undefined && name !== except && meanings.has(name)
+			? `{${meanings.get(name)}}`
+			: written
+	);
 
 /** Where the environment that began before `at` ends. */
 export function endOf(source: string, at: number, name: string) {
@@ -243,12 +279,11 @@ const ARGUMENTS: Record<string, number> = {
 
 export class Reader {
 	readonly text: string;
-	/** See `keptApart`. */
-	readonly kept: ReadonlySet<string>;
+	readonly reading: Reading;
 	at = 0;
-	constructor(text: string, kept: ReadonlySet<string>) {
+	constructor(text: string, reading: Reading) {
 		this.text = text;
-		this.kept = kept;
+		this.reading = reading;
 	}
 
 	get isDone() {
@@ -366,11 +401,12 @@ function pieceOf(command: string, reader: Reader): Piece | undefined {
 	/** The formula in the argument */
 	const part = () => {
 		const inner = reader.argument();
-		return inner === undefined ? undefined : formula(inner, reader.kept).trim();
+		return inner === undefined ? undefined : formula(inner, reader.reading).trim();
 	};
-	if (reader.kept.has(command)) return undefined;
+	if (reader.reading.kept.has(command)) return undefined;
 	if (Object.hasOwn(SIGNS, command)) {
 		const sign = SIGNS[command];
+		reader.reading.note(sign.trim(), command);
 		// The space after a command only ends its name.
 		return { text: BETWEEN.test(sign) ? ` ${sign} ` : sign, kind: kindOf(sign.trim()[0]) };
 	}
@@ -420,14 +456,24 @@ function pieceOf(command: string, reader: Reader): Piece | undefined {
 			const inner = reader.argument()?.trim() ?? '';
 			const isScript = command === 'mathcal' || command === 'mathscr';
 			const letter = isScript ? scriptLetter(inner) : NUMBERS[inner];
+			if (letter !== undefined) reader.reading.note(letter, command === 'Bbb' ? 'mathbb' : command);
 			return letter === undefined ? undefined : { text: letter, kind: 'factor' };
 		}
 	}
 	return undefined;
 }
 
-function piecesOf(source: string, kept: ReadonlySet<string>): Piece[] {
-	const reader = new Reader(source, kept);
+/**
+ * Whether the argument of `\\text` and the like has words in it. A letter is none: "R" in upright letters is another one than R. And in bold or italic,
+ * only words are: `\\textbf{0}` is another thing than 0.
+ */
+const areWords = (command: string, rest: string) =>
+	/^text(bf|it)$/.test(command)
+		? /^\s*\{[\p{L}\s.,;:'()-]*\p{Ll}{2}[\p{L}\s.,;:'()-]*\}/u.test(rest)
+		: !/^\s*\{\p{L}\}/u.test(rest);
+
+function piecesOf(source: string, reading: Reading): Piece[] {
+	const reader = new Reader(source, reading);
 	const pieces: Piece[] = [];
 	const push = (text: string, kind: Piece['kind']) => pieces.push({ text, kind });
 	/** What an exponent, an index or a prime belongs to */
@@ -445,7 +491,8 @@ function piecesOf(source: string, kept: ReadonlySet<string>): Piece[] {
 		const c = String.fromCodePoint(source.codePointAt(start)!);
 		const environment = environmentAt(source, start);
 		if (environment) {
-			if (environmentAt(source, start, FORMULAS)) pieces.push(...piecesOf(environment.inner, kept));
+			if (environmentAt(source, start, FORMULAS))
+				pieces.push(...piecesOf(environment.inner, reading));
 			else push(source.slice(start, environment.to), 'unknown');
 			reader.at = environment.to;
 		} else if (c === '^' || c === '_') {
@@ -455,7 +502,7 @@ function piecesOf(source: string, kept: ReadonlySet<string>): Piece[] {
 				push(c, 'unknown');
 				continue;
 			}
-			const inner = formula(raw, kept).trim();
+			const inner = formula(raw, reading).trim();
 			const piece = base();
 			const isPlain = /^[\p{L}\p{N}]$|^\d+$/u.test(inner);
 			piece.end = isPlain ? c : undefined;
@@ -471,7 +518,7 @@ function piecesOf(source: string, kept: ReadonlySet<string>): Piece[] {
 			const inner = reader.argument();
 			if (inner === undefined) reader.at++;
 			if (inner === undefined) push(c, 'unknown');
-			else pieces.push(...piecesOf(inner, kept));
+			else pieces.push(...piecesOf(inner, reading));
 		} else if (c === '~' || c === '&') {
 			reader.at++;
 			push(' ', 'space');
@@ -496,8 +543,7 @@ function piecesOf(source: string, kept: ReadonlySet<string>): Piece[] {
 				reader.at += dot.length;
 				push(' ', 'space');
 			} else if (/^[{}%&#_$]$/.test(name)) push(name, kindOf(name));
-			else if (TEXTS.has(command) && !/^\s*\{\p{L}\}/u.test(source.slice(reader.at))) {
-				// Words. One letter is none: "R" in upright letters is another one than R.
+			else if (TEXTS.has(command) && areWords(command, source.slice(reader.at))) {
 				const inner = reader.argument();
 				push(inner?.replace(/[$~]/g, ' ') ?? rest.slice(0, name.length + 1), 'name');
 			} else if (UNSEEN.has(command)) {
@@ -509,6 +555,7 @@ function piecesOf(source: string, kept: ReadonlySet<string>): Piece[] {
 				if (piece) pieces.push(piece);
 				else {
 					reader.at = after;
+					if (/^\*\s*[{[]/.test(source.slice(after))) reader.at++;
 					push(source.slice(start, reader.skipArguments()), 'unknown');
 				}
 			}
@@ -517,9 +564,9 @@ function piecesOf(source: string, kept: ReadonlySet<string>): Piece[] {
 	return pieces;
 }
 
-/** A formula in LaTeX, with parentheses and spaces where the page can do without. `kept`: see `keptApart` */
-export function formula(source: string, kept: ReadonlySet<string>): string {
-	const pieces = piecesOf(source, kept);
+/** A formula in LaTeX, with parentheses and spaces where the page can do without.  */
+export function formula(source: string, reading: Reading): string {
+	const pieces = piecesOf(source, reading);
 	const neighbor = (i: number, step: 1 | -1) => {
 		do i += step;
 		while (pieces[i]?.text === ' ');
@@ -527,6 +574,18 @@ export function formula(source: string, kept: ReadonlySet<string>): string {
 	};
 	const isAny = (i: number, ...kinds: Piece['kind'][]) =>
 		pieces[i] !== undefined && kinds.includes(pieces[i].kind);
+	// A star between two things. In `x^*` and "By (*)", it is another one.
+	pieces.forEach(({ text }, i) => {
+		const isSide = (piece?: Piece) =>
+			piece !== undefined && /^(factor|open|close|name|unknown)$/.test(piece.kind);
+		if (
+			text === '*' &&
+			isSide(pieces[neighbor(i, -1)]) &&
+			isSide(pieces[neighbor(i, 1)]) &&
+			!isAny(neighbor(i, -1), 'open')
+		)
+			reading.note('*', '*');
+	});
 	/** Whether `a/b` is all there is on both sides of it. "x - 1/2" is as on the page, but in "-1/2", the sign belongs to the 1. */
 	const isAlone = (before: number, after: number) => {
 		const isSum = isAny(before, 'sum') && isAny(neighbor(before, -1), 'factor', 'close');

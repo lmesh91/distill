@@ -218,8 +218,9 @@
 
 	// starts the level over from its starter code
 	function retry() {
-		// What Lean and the checker have said was about the proof that goes away now.
 		checker.cancel();
+		if (code === data.level.starterCode) return leanEditor?.goTo(0, 0);
+		// What Lean has said was about the proof that goes away now.
 		leanDiagnostics = [];
 		inspection = null;
 		inspectedCode = null;

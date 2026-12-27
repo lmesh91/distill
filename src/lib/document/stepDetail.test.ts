@@ -16,7 +16,8 @@ test('the setting goes below the imports, and taking it back gives the same text
 		'import Distill /- a\nb -/\nopen Distill\n',
 		'import Distill\nopen Distill\n  Distill.English\n',
 		'import Distill\n/- set_option a b\nimport Lean -/\n',
-		'import Distill\nopen Distill\nopen Nat in\n'
+		'import Distill\nopen Distill\nopen Nat in\n',
+		'import Distill\nopen Distill\n  example : True := trivial\n'
 	]) {
 		const source = header + proof;
 		assert.equal(stepDetail(source), 'usual');

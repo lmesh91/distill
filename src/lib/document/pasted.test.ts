@@ -119,6 +119,9 @@ test('what is pasted is the same document before and after Lean has answered', (
 test('what could be a command of a library stays code until Lean says what it is', () => {
 	const file = 'import Mathlib\n\ntheorem ok : True := trivial\n\n#find _ + _\n\nalias a := b';
 	assert.ok(serializeBlocks(added(empty(false), file)).endsWith(file));
+	const words = 'The sum of two numbers that are\nodd is even, as we will see in\nthe next part.';
+	const shown = serializeBlocks(added(empty(false), `import Mathlib\n\n${words}`));
+	assert.ok(shown.endsWith(words.replace(/^/gm, '-- ')), shown);
 });
 
 test('a string of several lines is no comment', () => {

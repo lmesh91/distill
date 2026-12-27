@@ -208,7 +208,7 @@ test('what looks different on the page stays different', () => {
 		for (const b of TOKENS) {
 			if (areSame(a, b)) continue;
 			// Both in one text, as in "\\phi = \\varphi"
-			const [left, right] = fromLatex(`$${a} 1$ @ $${b} 1$`).split(' @ ');
+			const [left, right] = fromLatex(`$x ${a} 1$ @ $x ${b} 1$`).split(' @ ');
 			assert.notEqual(left.trim(), right?.trim(), `${a} and ${b}`);
 			if (isLetter(a) && isLetter(b)) assert.notEqual(left, right);
 		}
@@ -235,21 +235,60 @@ test('nothing goes away that can be seen on the page', () => {
 });
 
 test('what a text gives a new meaning is not read with the old one', () => {
-	assert.equal(
-		fromLatex(tex`\renewcommand{\subset}{\subseteq} $A \subset B$`)
-			.split('} ')
-			.at(-1),
-		tex`A \subset B`
-	);
+	const cases = [
+		[tex`\renewcommand{\subset}{\subseteq} $A \subset B$`, 'A ⊆ B'],
+		[tex`\newcommand*{\R}{\mathbb{R}}\newcommand\eps{\varepsilon} $\eps \in \R$`, 'ε ∈ ℝ'],
+		[tex`\renewcommand{\epsilon}{\varepsilon} $\epsilon > 0$`, 'ε > 0'],
+		[tex`\let\old\emptyset \let\emptyset\varnothing $\old = \emptyset$`, '∅ = ∅'],
+		[tex`\DeclareMathOperator{\im}{im} $\im f$`, 'im f'],
+		// With arguments, it stays, and so does one that says something of itself.
+		[tex`$\iff{a}$ \newcommand{\iff}[1]{(#1)}`, tex`\iff{a} \newcommand{\iff}[1]{(#1)}`]
+	];
+	for (const [latex, text] of cases) assert.equal(fromLatex(latex).trim(), text);
 	assert.match(fromLatex(tex`$a \cdot b = a \ast b$`), /a\s+\* b = a \\ast b/);
 	assert.match(fromLatex(tex`\begin{align*}a \cdot b\end{align*}`), /a\s+\* b/);
 	assert.match(fromLatex(tex`$a \cdot b = a * b$`), /\\cdot/);
+	// A star that is no operation
+	for (const star of [
+		'By (*),',
+		tex`$x^* \in A$`,
+		'% **** Problem 1 ****\n',
+		tex`\begin{align*}a &= b \tag{*}\end{align*}`,
+		'Problem 1*.',
+		tex`$c \\* d$`,
+		tex`$(*)$`
+	])
+		assert.match(fromLatex(`${star} ${tex`$a \cdot b = b \cdot a$`}`), /a\s+\* b = b\s+\* a/, star);
+	assert.match(fromLatex('% \\varepsilon\nLet $\\epsilon > 0$.'), /ε > 0/);
+	assert.equal(fromLatex(tex`$\textbf{0} = 0$, $\textbf{AB}$`), tex`\textbf{0} = 0, \textbf{AB}`);
+	assert.equal(fromLatex(tex`\newtheorem*{remark}{Remark}`), tex`\newtheorem*{remark}{Remark}`);
 });
 
 test('a box is only the end of a proof', () => {
 	const proof = (end: string) =>
 		fromLatex(tex`\begin{lemma}[a]P\end{lemma}\begin{proof}Clear. ${end}\end{proof}`);
-	for (const end of ['', tex`\qed`, tex`$\square$`, tex`\blacksquare`, tex`$\Box$ `])
-		assert.equal(proof(end), 'distill theorem a\n  P\nproof\n  Clear.');
+	const boxes = [
+		'',
+		tex`\qed`,
+		tex`$\square$`,
+		tex`\blacksquare`,
+		tex`$\Box$ `,
+		tex`\(\square\)`,
+		tex`\[\square\]`
+	];
+	boxes.push(
+		tex`$$\square$$`,
+		tex`{$\square$}`,
+		tex`$\square$ \\`,
+		tex`\hfill$\blacksquare$\vspace{1em}`,
+		tex`$\square$\newline`
+	);
+	for (const end of boxes) assert.equal(proof(end), 'distill theorem a\n  P\nproof\n  Clear.', end);
+	assert.match(proof(tex`$a = b \quad \square$`), /a = b$/);
 	assert.match(proof(tex`$\Box P$`), /\\Box P/);
+	assert.match(proof(tex`$P \to \Box$`), /\\Box/);
+	assert.equal(
+		fromLatex(tex`\textit{Proof.} Then $a = b$. \hfill $\square$`),
+		'Proof. Then a = b.'
+	);
 });

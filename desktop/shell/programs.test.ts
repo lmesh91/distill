@@ -50,6 +50,8 @@ test('everything that runs code of a document is noticed', () => {
 		'@[deprecated "]", init f] def g := 1',
 		'@[deprecated "a" (since := "]"), init f] def g := 1',
 		'@[deprecated «]», init f] def g := 1',
+		'@[distill_signature IsField [Add K], init f] def g := 1',
+		'@[distill_signature IsField [Add K, init f] def g := 1',
 		'@[to_additive (attr := init f)] def g := 1',
 		'@[ext, simp',
 		'attribute [-simp, init f] g',
@@ -79,6 +81,9 @@ test('English and plain theorems are not', () => {
 		'set_option maxHeartbeats 400000 in\nset_option pp.all true\n#check a\n#print axioms a',
 		'@[deprecated "Use [a, b] (or c)" (since := "2026-01-01"), simp ↓] theorem a : True := trivial',
 		'attribute [-simp] foo',
+		'@[distill_signature IsField [Add K] [Mul K]] class IsField (K : Type) : Prop where',
+		'@[simp, grind! ←] theorem a : True := trivial',
+		'@[distill_name «group»] def g := 1',
 		'It is an attribute of sets -- and "attribute" is a word',
 		'@[distill_name subset property of intersection]\ntheorem a : True := trivial',
 		'instance : Add Point where add a b := ⟨a.x + b.x⟩\nderiving instance Repr for Point'

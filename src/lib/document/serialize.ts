@@ -181,7 +181,7 @@ interface Cutting {
 export const mayHaveOtherWords = (doc: BlockDocument, pasted: string[]): boolean =>
 	doc.commandWords === undefined &&
 	[pasted, sourceLines(doc).map((l) => l.text)].some((lines) =>
-		headerOf(lines.join('\n')).imports.some((name) => !/^Distill\b/.test(name))
+		headerOf(lines.join('\n')).imports.some((name) => !name.startsWith('Distill'))
 	);
 
 /**
@@ -232,14 +232,14 @@ export function parseTopLevelBlocks(
 	const newLines = isNewWords ? lines.map((l, ln) => (canBeWords(ln) ? l : '')) : [];
 	const inBlock = linesInsideBlocks(newLines).map((is, ln) => is && canBeWords(ln));
 	const english = frameEnglish(lines);
-	const areWords = (ln: number): boolean =>
+	const areWords = (ln: number, isBelowText = false): boolean =>
 		canBeWords(ln) &&
 		lines[ln].trim() !== '' &&
 		!startsComment(lines[ln]) &&
 		!startsCommand(lines[ln], words) &&
-		(isTyping || !hasOtherWords || !COULD_BE_COMMAND.test(lines[ln]));
+		(isTyping || isBelowText || !hasOtherWords || !COULD_BE_COMMAND.test(lines[ln]));
 	/** Whether a line goes on with the words above it. */
-	const goesOn = (ln: number): boolean => inBlock[ln] || areWords(ln);
+	const goesOn = (ln: number): boolean => inBlock[ln] || areWords(ln, true);
 	let i = 0;
 	while (i < lines.length) {
 		// Under text, a line that is moved in goes on with it. Anywhere else, it is a part of some code.
@@ -459,7 +459,7 @@ function addOpening(
 export function sourceLines(doc: BlockDocument): SourceLine[] {
 	const textOf = (ls: SourceLine[]) => ls.map((l) => l.text);
 	const importsOf = (ls: SourceLine[]) => headerOf(textOf(ls).join('\n')).imports;
-	const hasDistill = (ls: SourceLine[]) => importsOf(ls).some((name) => /^Distill\b/.test(name));
+	const hasDistill = (ls: SourceLine[]) => importsOf(ls).some((name) => name.startsWith('Distill'));
 	if (!doc.structuredFromLean) {
 		const out = doc.blocks.flatMap(linesOfBlock);
 		if (hasEnglish(out)) {
@@ -737,7 +737,8 @@ export function headerEnd(lines: string[]): number {
 	for (let i = start; i < lines.length; i++) {
 		// `open Nat in` and `set_option … in` are for the next command, and belong to it.
 		if (/\bin$/.test(code[i])) break;
-		const goesOn = i > start && end === i && /^\s/.test(lines[i]);
+		const goesOn =
+			i > start && end === i && /^\s/.test(lines[i]) && !startsCommand(code[i], KNOWN_WORDS);
 		if (/^(open|set_option)\s/.test(code[i]) || (goesOn && code[i] !== '')) end = i + 1;
 		else if (code[i] !== '') break;
 	}

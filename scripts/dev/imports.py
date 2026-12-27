@@ -20,8 +20,9 @@ def name_of(path: Path) -> str:
     return ".".join(path.relative_to(LEAN).with_suffix("").parts)
 
 
-# `Distill.Course` is imported by its own name.
-files = [f for f in [*LEAN.glob("Distill/**/*.lean"), LEAN / "Distill.lean"] if f.name != "Course.lean"]
+# These are imported by their own names.
+apart = {LEAN / "Distill/Course.lean", LEAN / "Distill/Definitions/Sets.lean"}
+files = [f for f in [*LEAN.glob("Distill/**/*.lean"), LEAN / "Distill.lean"] if f not in apart]
 imports = {name_of(f): re.findall(r"^import (Distill[\w.]*)", f.read_text(), re.MULTILINE) for f in files}
 
 

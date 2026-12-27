@@ -123,12 +123,13 @@ export function canRunPrograms(text: string): boolean {
  */
 function onlyDescribes(rest: string): boolean {
 	const string = String.raw`"(?:[^"\\]|\\.)*"`;
-	const argument = String.raw`(?:${string}|(?!--|/-)[^[\]"«»(),]|\((?:${string}|(?!--|/-|attr\b)[^[\]"«»()])*\))*`;
+	const name = String.raw`«[^«»]*»`;
+	const argument = String.raw`(?:${string}|${name}|\[(?:(?!--|/-)[^[\]"«»()])*\]|(?!--|/-)[^[\]"«»(),]|\((?:${string}|(?!--|/-|attr\b)[^[\]"«»()])*\))*`;
 	const item = String.raw`[\s←-]*(?:(?:local|scoped)\s+)?([\p{L}_][\p{L}\p{N}_.!?']*)(?![\p{L}\p{N}_.!?'])${argument}`;
 	const next = new RegExp(`^${item}([,\\]])`, 'su');
 	for (let left = rest; ;) {
 		const found = next.exec(left);
-		if (!found || !describing.has(found[1])) return false;
+		if (!found || !describing.has(found[1].replace(/!$/, ''))) return false;
 		if (found[2] === ']') return true;
 		left = left.slice(found[0].length);
 	}

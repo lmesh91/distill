@@ -1653,6 +1653,7 @@ test('the page can only reach what it is given, and the app asks nothing of the 
 			'desk.remove',
 			'desk.save',
 			'desk.showDamaged',
+			'isTested',
 			'onClosing',
 			'onCommand',
 			'startLean'

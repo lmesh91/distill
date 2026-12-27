@@ -453,6 +453,8 @@ export function connectLean(
 		}
 		leanViewCode = nextLeanText;
 		leanViewDiags = [];
+		// Until Lean says something about this text
+		leanViewProcessing = [{}];
 		sayLeanViewDiagnostics([]);
 		sayLeanViewStatus('checking');
 		if (!leanViewOpened) {
