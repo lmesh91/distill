@@ -17,4 +17,8 @@ elab "after_the_rest" : tactic => do
     IO.sleep 100
   throwError "for a minute nothing below this proof has been read, so something waits for it"
 
+elab "the_rest_is_read" : tactic => do
+  restIsRead.set true
+  Tactic.evalTactic (← `(tactic| trivial))
+
 end Distill.Tests.ProofsAtOnce

@@ -25,7 +25,7 @@ private def translate (above : Above) (source : String) : CommandElabM (Document
   let checked ← IO.processCommandsIncrementally input {} above.state none
   let commands := CheckedCommand.allFrom input.fileMap checked.initialSnap
   let messages ← checked.commandState.messages.toList.filter (·.severity != .information) |>.mapM (·.data.toString)
-  return ((← ({} : TranslatedDocument).update commands).inspection, messages)
+  return ((← ({} : TranslatedDocument).update commands (first? := above.state.env)).inspection, messages)
 
 /-- How many parts the proofs are in, so that they can be checked side by side. -/
 abbrev parts : Nat := 2

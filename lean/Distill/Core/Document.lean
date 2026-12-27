@@ -400,7 +400,7 @@ structure DistillDeclMeta where
   headerSpan : RpcSpan
   bodySpan? : Option RpcSpan := none
   role? : Option String := none
-  leanText? : Option Faithful := none
+  leanText : Later (Option Faithful) := ⟨.pure none⟩
   /-- Its documentation, attributes and modifiers, as they are written. -/
   modifiers? : Option WrittenModifiers := none
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson

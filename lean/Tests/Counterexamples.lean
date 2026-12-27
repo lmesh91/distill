@@ -27,7 +27,7 @@ private def inspect (source : String) : CommandElabM (DocumentInspection × Mess
   let input := Parser.mkInputContext source "document.lean"
   let checked ← IO.processCommandsIncrementally input {} cs none
   let commands := CheckedCommand.allFrom input.fileMap checked.initialSnap
-  return ((← ({} : TranslatedDocument).update commands).inspection, checked.commandState.messages)
+  return ((← ({} : TranslatedDocument).update commands (first? := cs.env)).inspection, checked.commandState.messages)
 
 private def errorsOf (messages : MessageLog) : IO (List String) :=
   messages.toList.filterMapM fun m => do if m.severity == .error then return some (← m.data.toString) else return none

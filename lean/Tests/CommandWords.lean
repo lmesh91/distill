@@ -18,6 +18,14 @@ private def expectWords (expected unexpected : List String) : CommandElabM Unit 
 
 run_cmd expectWords ["theorem", "def", "@[", "private", "distill", "#check", "/--", "open", "notation"] ["ident", "The", "by", "a", "Let", "conjecture", "hint!"]
 
+-- The page has these words from the start: see `src/lib/lean/commandWords.ts`.
+open Distill.English in
+run_cmd do
+  let file ← IO.FS.readFile "../src/lib/lean/commandWords.ts"
+  let known := ((((file.splitOn "OF_LEAN = `")[1]?.getD "").splitOn "`")[0]?.getD "").split Char.isWhitespace |>.toList.map (·.toString) |>.filter (· != "")
+  let words := (commandWordsOf (← getEnv)).qsort (· < ·) |>.toList
+  unless known == words do throwError "`OF_LEAN` in src/lib/lean/commandWords.ts has to be\n{" ".intercalate words}"
+
 syntax "conjecture " str : command
 macro "hint! " n:num : command => `(#eval $n)
 

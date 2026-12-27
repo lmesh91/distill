@@ -287,7 +287,7 @@ private def unfinishedInEditor? (source : String) : CommandElabM (Option String)
   let input := Parser.mkInputContext source "document.lean"
   let checked ← IO.processCommandsIncrementally input {} state none
   let commands := CheckedCommand.allFrom input.fileMap checked.initialSnap
-  let inspection := (← ({} : TranslatedDocument).update commands).inspection
+  let inspection := (← ({} : TranslatedDocument).update commands (first? := state.env)).inspection
   if inspection.isVerified then return none
   let warning? := checked.commandState.messages.toList.find? (·.severity == .warning)
   let why ← match warning? with

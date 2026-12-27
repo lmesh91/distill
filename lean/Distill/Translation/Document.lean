@@ -281,7 +281,7 @@ private def translateChecked (cache : RenderCache) (c : CheckedCommand)
 `base` of an earlier version. `isFinished` says whether Lean got to the end of the document. `first?` is the environment before the first of the
 `commands`, unless that is only the header of the file: a definition has to be compared with something, also if nothing is above it. -/
 def TranslatedDocument.update (base : TranslatedDocument) (commands : Array CheckedCommand)
-    (isFinished : Bool := true) (start? : Option String.Pos.Raw := none) (first? : Option Environment := none) : IO TranslatedDocument := do
+    (isFinished : Bool := true) (start? : Option String.Pos.Raw := none) (first? : Option Environment := none) (base? : Option Environment := first?) : IO TranslatedDocument := do
   let commands := CheckedCommand.withUnread commands start?
   let cache ← RenderCache.new
   let mut unchanged := 0
@@ -293,7 +293,7 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
     | some old, some new => sameObject old.state.env.header new.state.env.header
     | _, _ => pure false
   let facts := if sameImports then base.facts else { base.facts with sound := {} }
-  let (accounting, facts) := (← facts.update unchanged toCount first?).account toCount.back? isFinished
+  let (accounting, facts) := (← facts.update unchanged toCount base?).account toCount.back? isFinished
   let fileNotations := (base.commands.take unchanged).flatMap (·.notations) ++
     (commands.drop unchanged).flatMap fun c => (c.tree?.map extractFileNotations).getD #[]
   let sameNotations (old : TranslatedCommand) : Bool :=

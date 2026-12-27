@@ -187,6 +187,31 @@ def Faithful.first? (before : Environment) (name : Name) (modifiers : WrittenMod
     if let some found ← Faithful.declaration? before name text hasModifiers others then return found
   return none
 
+/-- Something that is found out while Lean goes on. Whoever asks for it waits. -/
+structure Later (α : Type) where
+  task : Task α
+
+namespace Later
+
+def get (a : Later α) : α := a.task.get
+
+instance [Inhabited α] : Inhabited (Later α) := ⟨⟨.pure default⟩⟩
+instance [Repr α] : Repr (Later α) := ⟨fun a => reprPrec a.get⟩
+instance [BEq α] : BEq (Later α) := ⟨fun a b => a.get == b.get⟩
+instance [ToJson α] : ToJson (Later α) := ⟨fun a => toJson a.get⟩
+instance [FromJson α] : FromJson (Later α) := ⟨fun json => return ⟨.pure (← fromJson? json)⟩⟩
+
+end Later
+
+/-- `Faithful.first?` is only for whoever shows the declaration, and it needs the kernel, which has to be done with all proofs above before. So Lean
+does not wait for it. -/
+def Faithful.later? (before : Environment) (name : Name) (modifiers : WrittenModifiers) (texts : List (CommandElabM String))
+    (others : Array Name := #[]) : CommandElabM (Later (Option Faithful)) := do
+  let find := Faithful.first? before name modifiers texts others
+  unless Elab.async.get (← getOptions) do return ⟨.pure (← find)⟩
+  let task ← (find.run { (← read) with snap? := none, cancelTk? := none } |>.run' (← get)).asTask
+  return ⟨task.map fun | .ok found => found | .error _ => none⟩
+
 /-! ## English -/
 
 /-- What Distill writes in English for a declaration in Lean. -/

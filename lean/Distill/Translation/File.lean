@@ -41,6 +41,8 @@ structure CheckedFile where
   start : String.Pos.Raw
   /-- What the file imports. -/
   imported : Environment
+  /-- What the kernel is given the constants of the file on top of -/
+  base : Environment := imported
 
 /-- `env`, but with what `ctx` has opened. -/
 private def withScopes (env : Environment) (ctx : CommandContextInfo) : BaseIO Environment := do
@@ -98,8 +100,12 @@ private def importedModule? (env : Environment) (path : System.FilePath) : IO (O
     let module? ← searchModuleNameOfFileName path [root]
     return module?.filter env.header.moduleNames.contains
 
-/-- Let Lean check the file at `path`. `distillEnv` comes from `importDistill`. -/
-unsafe def checkFile (distillEnv : Environment) (path : System.FilePath) : IO CheckedFile := do
+/-- What files have imported besides `Distill`, by the names. An environment takes up to 2 GB, and is never given back. -/
+abbrev Imported := Std.HashMap (List Name) Environment
+
+/-- Let Lean check the file at `path`. `distillEnv` comes from `importDistill`. Files with the same imports share what they import if they are
+given the same `imported`. -/
+unsafe def checkFile (distillEnv : Environment) (path : System.FilePath) (imported? : Option (IO.Ref Imported) := none) : IO CheckedFile := do
   let source ← IO.FS.readFile path
   let distillModule? ← importedModule? distillEnv path
   let module := distillModule?.getD `_file
@@ -117,12 +123,16 @@ unsafe def checkFile (distillEnv : Environment) (path : System.FilePath) : IO Ch
     else if imports.all (distillEnv.header.moduleNames.contains ·.module) then
       -- Nothing is missing, and importing everything again takes long and a lot of memory.
       pure (distillEnv.setMainModule module, messages)
+    else if let some env := (← imported?.mapM (·.get)).bind (·[(imports.map (·.module)).toList]?) then
+      pure (env.setMainModule module, messages)
     else
       -- Distill does not use Lean's module system, so a file that imports it cannot either.
       processHeaderCore (HeaderSyntax.startPos header) (imports.push { module := `Distill }) (isModule := false)
         opts messages input (mainModule := module)
   if let some m := messages.toArray.find? (·.severity == .error) then
     throw <| IO.userError s!"{path}: cannot import what the file needs: {← m.data.toString}"
+  let isShared := distillModule?.isNone && !imports.all (distillEnv.header.moduleNames.contains ·.module)
+  if isShared then if let some imported := imported? then imported.modify (·.insert (imports.map (·.module)).toList env)
   let state := { Command.mkState env messages opts with infoState := { enabled := true } }
   let checked ← IO.processCommandsIncrementally input parserState state none
   let commands := CheckedCommand.allFrom input.fileMap checked.initialSnap
@@ -131,10 +141,12 @@ unsafe def checkFile (distillEnv : Environment) (path : System.FilePath) : IO Ch
       let env := withPrivateParts (distillEnv.setMainModule module) checked.commandState.env
       commands.mapM (·.inEnvironment env)
     else pure commands
-  return { commands, messages := checked.commandState.messages, text := input.fileMap, start := parserState.pos, imported := env }
+  return { commands, messages := checked.commandState.messages, text := input.fileMap, start := parserState.pos, imported := env
+           -- A file of the library is translated in an environment that has the file already, with all that Lean's build has checked.
+           base := if distillModule?.isSome then distillEnv else env }
 
 /-- What the editor would show for the file. -/
 def CheckedFile.inspection (file : CheckedFile) : IO DocumentInspection :=
-  return (← ({} : TranslatedDocument).update file.commands (start? := file.start) (first? := file.imported)).inspection
+  return (← ({} : TranslatedDocument).update file.commands (start? := file.start) (first? := file.imported) (base? := file.base)).inspection
 
 end Distill

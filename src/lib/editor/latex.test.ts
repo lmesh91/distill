@@ -253,6 +253,15 @@ test('what a text gives a new meaning is not read with the old one', () => {
 			tex`\newcommand{\a}{\b}\newcommand{\b}{\a} $\a$`,
 			tex`\newcommand{\a}{\b}\newcommand{\b}{\a} \a`
 		],
+		[tex`\newcommand{\R} {\mathbb R}\def\Q{{\Bbb{Q}}} $\R, \Q$`, 'ℝ, ℚ'],
+		// What a name stands for can be another thing where it is used.
+		[
+			tex`\newcommand{\x}{\alpha}\newcommand{\y}{\x}\renewcommand{\x}{\beta} $\y$`,
+			tex`\newcommand{\y}{\x} \y`
+		],
+		[tex`{\renewcommand{\phi}{\psi} $\phi$} $\phi$`, tex`\renewcommand{\phi}{\psi} \phi \phi`],
+		// A name for how the page looks is a sign if the text says so.
+		[tex`\def\big{B} $a \big = 1$`, tex`\def\big{B} a \big = 1`],
 		// With arguments, it stays, and so does one that says something of itself.
 		[tex`$\iff{a}$ \newcommand{\iff}[1]{(#1)}`, tex`\iff{a} \newcommand{\iff}[1]{(#1)}`]
 	];

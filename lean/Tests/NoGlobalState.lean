@@ -12,6 +12,9 @@ namespace Distill.Tests.NoGlobalState
 /-- Explicit allowlist for any global mutable reference in `Distill.*`.
 Any entry MUST include a written justification. -/
 def allowedMutableRefs : Array (Name × String) := #[
+  (`Distill.Informalize.known,
+    "A cache by the identity of Lean's own objects (`ptrEq`): it can only give back what the same question about the same objects has given \
+     before. Without it, each key at the end of a proof would try all steps above it again."),
   (``Distill.Core.RenderCache.formulas,
     "A field, not a global: each inspection creates its own cache and drops it when it is done."),
   (``Distill.Core.RenderCache.phrases,
@@ -59,17 +62,19 @@ private partial def isMutableRefReturnType (e : Expr) : Bool :=
   let mut scanned := 0
   let mut offenders : Array (Name × String) := #[]
   for (name, ci) in env.constants.map₁.toList do
-    if name.getRoot == `Distill then
+    -- A private name begins with `_private` and its file.
+    if (privateToUserName name).getRoot == `Distill then
       scanned := scanned + 1
       if isMutableRefReturnType ci.type then
-        let allowed := allowedMutableRefs.any fun (an, just) => an == name && !just.trimAscii.toString.isEmpty
+        let allowed := allowedMutableRefs.any fun (an, just) => an == privateToUserName name && !just.trimAscii.toString.isEmpty
         if !allowed then
           offenders := offenders.push (name, toString ci.type)
   for (name, ci) in env.constants.map₂.toList do
-    if name.getRoot == `Distill then
+    -- A private name begins with `_private` and its file.
+    if (privateToUserName name).getRoot == `Distill then
       scanned := scanned + 1
       if isMutableRefReturnType ci.type then
-        let allowed := allowedMutableRefs.any fun (an, just) => an == name && !just.trimAscii.toString.isEmpty
+        let allowed := allowedMutableRefs.any fun (an, just) => an == privateToUserName name && !just.trimAscii.toString.isEmpty
         if !allowed then
           offenders := offenders.push (name, toString ci.type)
   if !offenders.isEmpty then

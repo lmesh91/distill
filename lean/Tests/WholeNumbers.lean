@@ -18,7 +18,8 @@ private def questionsOf (lines : List String) : CommandElabM (List String) := do
   let messages ← (s.commandState.messages.toList.filter (·.severity != .information)).mapM (·.toString)
   if s.commandState.messages.hasErrors then throwError "{lines}: {messages}"
   -- What the author is told is also why the document is not verified.
-  let asked := messages.filter fun m => (m.splitOn "' is 0 here if '").length > 1 || (m.splitOn "' is rounded down here if '").length > 1
+  let asked := messages.filter fun m => (m.splitOn "' is 0 here if '").length > 1 || (m.splitOn "' is rounded down here if '").length > 1 ||
+    (m.splitOn "' is nothing if '").length > 1 || (m.splitOn "this divides by 0").length > 1
   let doubts ← s.commandState.infoState.trees.toList.filterMapM (Informalize.doubtIn? ·)
   unless asked.isEmpty == doubts.isEmpty do throwError "{lines}: the author is told {asked}, and the verdict says {doubts}"
   return asked
@@ -27,6 +28,7 @@ run_cmd do
   let mut wrong := #[]
   let n := "Let n be a natural number."
   let x := "Let x be an integer."
+  let q := "Let q be a rational number."
   for lines in [
       [n, "Then n - (n + 1) = 0."], [n, "Then n - 1 + 1 = n."], [n, "Then n - 1 < n + 1."], [n, "Then (n - 1) * (n + 1) + 1 = n * n."],
       [n, "Then if n - 1 = 0, then n = 1."], [n, "Suppose that n - 5 = 0.", "Then n = 5."],
@@ -40,7 +42,11 @@ run_cmd do
       -- Quotients
       ["There exists a natural number n such that n / 2 + n / 2 ≠ n."], [x, "Suppose that x = 7.", "Then x / 2 = 3."], [n, "Then n / 2 * 2 = n."],
       [n, "Then n * (n + 2) / 2 * 2 = n * (n + 2)."], [n, "Then n * (n + 1) / 3 * 3 = n * (n + 1)."], [x, "Then x / 0 = 0."],
-      [n, "Let m be a natural number.", "Suppose that m divides n.", "Then n / m * m = n."]] do
+      [n, "Let m be a natural number.", "Suppose that m divides n.", "Then n / m * m = n."],
+      -- Nothing is divided by 0, among fractions, too, and whoever writes the type can still have forgotten it.
+      [q, "Then q / 0 = 0."], [q, "Then (q / 0 : ℚ) = 0."], ["Then (1 : ℚ) / 0 = 0."], [q, "Then q / q = 1."], [q, "Then q⁻¹ * q = 1."],
+      ["Let f : ℚ → ℚ be the function defined by f(x) = 1 / x.", "Then f is surjective."], [n, "Then 5 % n = 5 or n ≥ 1."],
+      [q, "Suppose that q ≥ 0.", "Then 1 / q ≥ 0."], [q, "Then 1 / (q - 1) = 1 / (q - 1)."]] do
     if (← questionsOf lines).isEmpty then wrong := wrong.push s!"nobody is asked: {lines}"
   for lines in [
       [n, "Suppose that n ≥ 1.", "Then n - 1 + 1 = n."], [n, "Suppose that n > 0.", "Then n - 1 < n."], [n, "Then if n ≥ 3, then n - 2 + 2 = n."],
@@ -53,6 +59,10 @@ run_cmd do
       [n, "Then n ^ 2 * (n + 1) ^ 2 / 4 * 4 = n ^ 2 * (n + 1) ^ 2."], [n, "Then n = n."],
       [n, "Suppose that there exists a natural number k such that n = 2 * k.", "Then n / 2 + n / 2 = n."],
       [x, "Then x - 1 < x."], [x, "Then x * (x - 1) / 2 * 2 = x * (x - 1)."], ["Let q be a rational number.", "Then q / 2 + q / 2 = q."],
+      [q, "Suppose that q ≠ 0.", "Then q / q = 1."], [q, "Suppose that q > 0.", "Then 1 / q > 0."], [q, "Suppose that q < 0.", "Then 1 / q < 0."],
+      [q, "Suppose that q > 1.", "Then 1 / (q - 1) > 0."], [q, "Suppose that q ≠ 0.", "Then 1 / (2 * q ^ 2) = 1 / (2 * q * q)."],
+      [n, "Then (n : ℚ) / (n + 1) < 1."], ["Let a and b be integers with b ≠ 0.", "Then (a : ℚ) / b * b = a."],
+      ["For every rational number q, if q ≠ 0, then q / q = 1."], [n, "Suppose that n > 0.", "Then 0 % n = 0."],
       -- Whoever writes the type knows it.
       [n, "Then (n : Nat) - (n + 1) = 0."], ["Then 5 - 2 = 3 and 6 / 2 = 3."]] do
     let asked ← questionsOf lines

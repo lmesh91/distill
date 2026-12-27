@@ -100,7 +100,8 @@ function inline(source: string, reading: Reading, isComment = false): string {
 		} else if (c === '\\') {
 			const name = reader.command();
 			const command = name.replace(/\*$/, '');
-			if (command === '\\') {
+			if (reading.kept.has(command)) out += source.slice(start, reader.skipArguments());
+			else if (command === '\\') {
 				reader.option();
 				out += ' ';
 			} else if (/^[,;:! \n]$/.test(name)) out += ' ';

@@ -205,12 +205,19 @@ export class Reading {
 	}
 }
 
-/** One sign or letter that is complete by itself: `\\varepsilon`, `\\mathbb{R}` */
+/** One sign or letter that is complete by itself: `\varepsilon`, `\mathbb{R}` */
 const ONE_SIGN =
-	/^(?:\\([A-Za-z]+)|\\math(?:bb|bf|cal|scr|rm)\s*\{\s*[A-Za-z]+\s*\}|\\operatorname\s*\{[A-Za-z]+\})$/;
+	/^(?:\\([A-Za-z]+)|\\(?:math(?:bb|bf|cal|scr|rm)|Bbb|operatorname)(?:\s*\{\s*[A-Za-z]{1,20}\s*\}|\s+[A-Za-z]))$/;
+
+/** `text` without what is nothing around a sign: braces, `\ensuremath` and `\xspace` */
+function plain(text: string): string {
+	const inner = text.replace(/\\xspace\s*$/, '').trim();
+	const wrapped = /^(?:\\ensuremath\s*)?\{([^{}]*(?:\{[^{}]*\})?[^{}]*)\}$/.exec(inner)?.[1];
+	return wrapped === undefined ? inner : plain(wrapped);
+}
 
 /**
- * `source` with the names that it gives to single signs replaced by these: `\\newcommand{\\R}{\\mathbb{R}}`, and `\\renewcommand{\\epsilon}{\\varepsilon}`. Every other
+ * `source` with the names that it gives to single signs replaced by these: `\newcommand{\R}{\mathbb{R}}`, and `\renewcommand{\epsilon}{\varepsilon}`. Every other
  * command that it defines is in `own`, and stays as it is wherever it is used. This is no reader of macros on purpose: what a macro does to
  * the text around it is for LaTeX to say, and a wrong guess would change a theorem.
  */
@@ -222,36 +229,50 @@ export function withNames(source: string): { text: string; own: Set<string> } {
 			name !== undefined && signs.has(name) ? `{${signs.get(name)}}` : written
 		);
 	const define =
-		/\\(?:((?:re|provide)?newcommand|DeclareRobustCommand|DeclareMathOperator|g?def)\*?\s*(?:\{\s*\\([A-Za-z]+)\s*\}|\\([A-Za-z]+))|let\s*\\([A-Za-z]+)\s*=?\s*(\\[A-Za-z]+))/g;
+		/\\(?:((?:re|provide)?newcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|g?def)\*?\s*(?:\{\s*\\([A-Za-z]+)\s*\}|\\([A-Za-z]+))|let\s*\\([A-Za-z]+)\s*=?\s*(\\[A-Za-z]+))/g;
+	const nameIn = ([, , braced, bare, copy]: RegExpMatchArray) => braced ?? bare ?? copy;
+	const defined = new Set([...source.matchAll(define)].map(nameIn));
+	/** How many braces are open at `seen` */
+	let depth = 0;
+	let seen = 0;
 	let text = '';
 	let from = 0;
 	for (let found = define.exec(source); found; found = define.exec(source)) {
-		const [whole, kind, braced, bare, copy, original] = found;
-		const name = braced ?? bare ?? copy;
+		const [whole, kind, , , , original] = found;
+		const name = nameIn(found);
 		const reader = new Reader(source, new Reading());
 		reader.at = found.index + whole.length;
-		let meaning = original;
-		if (!meaning && source[reader.at] === '{') meaning = reader.argument()?.trim() ?? '';
+		let meaning: string = original ?? '';
+		if (original === undefined) {
+			const start = reader.at;
+			reader.skipSpace();
+			if (reader.peek() === '{') meaning = plain(reader.argument() ?? '');
+			else reader.at = start;
+		}
 		if (kind === 'DeclareMathOperator') meaning = `\\operatorname{${meaning}}`;
-		meaning =
-			/^\\ensuremath\s*\{([^{}]*(?:\{[^{}]*\})?[^{}]*)\}$/.exec(meaning ?? '')?.[1].trim() ??
-			meaning;
-		const [isOne, command] = ONE_SIGN.exec(meaning ?? '') ?? [];
-		text += named(source.slice(from, found.index));
-		from = found.index;
-		signs.delete(name);
-		own.add(name);
+		for (; seen < found.index; seen++)
+			if (source[seen] === '\\') seen++;
+			else if (source[seen] === '{') depth++;
+			else if (source[seen] === '}') depth--;
+		const [isOne, command] = ONE_SIGN.exec(meaning) ?? [];
 		const isKnown =
 			command === undefined ||
+			command === name ||
 			signs.has(command) ||
 			(Object.hasOwn(SIGNS, command) && !own.has(command));
-		// `\\let` and the other two agree on signs that are known already.
-		if (!isOne || !(isKnown || command === name)) {
-			// The definition itself stays, too, so that the author sees what is missing.
-			text += source.slice(from, reader.at);
-		} else {
-			signs.set(name, (command !== undefined && signs.get(command)) || meaning!);
-			own.delete(name);
+		// Only `\let` takes a meaning as it is at its place. The others look it up where they are used, and it can be another one there.
+		const isSettled =
+			kind === undefined || command === undefined || command === name || !defined.has(command);
+		text += named(source.slice(from, found.index));
+		signs.delete(name);
+		own.delete(name);
+		// What is defined inside of braces is over with them.
+		if (isOne && isKnown && isSettled && depth === 0)
+			signs.set(name, (command !== undefined && signs.get(command)) || meaning);
+		else {
+			own.add(name);
+			// The definition stays, too, so that the author sees what is missing.
+			text += source.slice(found.index, reader.at);
 		}
 		from = define.lastIndex = reader.at;
 	}
@@ -547,7 +568,8 @@ function piecesOf(source: string, reading: Reading): Piece[] {
 		} else {
 			const name = reader.command();
 			const command = name.replace(/\*$/, '');
-			if (command === '\\') {
+			if (reading.kept.has(command)) push(source.slice(start, reader.skipArguments()), 'unknown');
+			else if (command === '\\') {
 				const [space] = /^\s*\[-?[\d.]+\s*(ex|em|pt|cm|mm|in)\]/.exec(source.slice(reader.at)) ?? [
 					''
 				];

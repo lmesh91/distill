@@ -50,6 +50,5 @@ proof
 
 theorem in_lean (A : Set Nat) : A ⊆ A := the_slow_one
 
-#check the_slow_one
-
-run_cmd Distill.Tests.ProofsAtOnce.restIsRead.set true
+-- Not with `run_cmd`, which Lean compiles, and for that it waits.
+example : True := by the_rest_is_read

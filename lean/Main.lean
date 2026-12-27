@@ -113,9 +113,10 @@ def Verdict.show (v : Verdict) : String := Id.run do
 
 unsafe def verify (paths : List String) (asJson : Bool) : IO UInt32 := do
   let env ← importDistill
+  let imported ← IO.mkRef ({} : Imported)
   let mut code : UInt32 := 0
   for path in paths do
-    let file ← try checkFile env path catch e =>
+    let file ← try checkFile env path (some imported) catch e =>
       IO.eprintln s!"{path}: could not be checked: {e}"
       code := 2
       continue
@@ -142,9 +143,10 @@ unsafe def main (args : List String) : IO UInt32 := do
     IO.eprintln usage
     return 2
   let env ← importDistill
+  let imported ← IO.mkRef ({} : Imported)
   let mut failed := false
   for path in paths do
-    let file ← try checkFile env path catch e =>
+    let file ← try checkFile env path (some imported) catch e =>
       IO.eprintln s!"{e}"
       failed := true
       continue

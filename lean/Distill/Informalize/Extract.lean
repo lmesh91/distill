@@ -1372,7 +1372,7 @@ def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
           axioms? := if axiomsFailed then none else some axioms
           attachedNotations
           -- What was written in English and has no Lean that says the same is shown in English.
-          leanText? := if headerOrigin == .english then meta?.bind (·.leanText?) else (
+          leanText? := if headerOrigin == .english then meta?.bind (·.leanText.get) else (
             if !isProofRole then
               (tree.collectNodesBottomUp fun _ info _ acc => match info with
                 | .ofCommandInfo ci =>

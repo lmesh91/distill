@@ -387,9 +387,9 @@ def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onP
         else if body.isOfKind ``ddbMatch then s!"\n  {text body}" else s!" {text body}")
     let ways := (if english?.isSome then [] else [return whole (← textOfKept (← written))]) ++
       ([(fun o => o)] ++ moreTypes ++ [allArguments]).map fun options => return whole (← leanText shortName { defined with binders } options)
-    let leanText? ← if (← get).messages.hasErrors then pure none else Faithful.first? before fullName preface.modifiers ways
+    let leanText ← if (← get).messages.hasErrors then pure ⟨.pure none⟩ else Faithful.later? before fullName preface.modifiers ways
     let metaVal : DistillDeclMeta := {
-      declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some "definition", leanText? }
+      declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some "definition", leanText }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
 
 /-- Command elaborator for `distill def <title> ...`, supporting term bodies, `defined as`,
@@ -448,7 +448,7 @@ def elabStructureLike (stx : Syntax) (preface : Preface) : CommandElabM Unit := 
       String.intercalate "\n" ([preface.modifiers.show #[s!"distill_name {title}"] ++ (← textOfKept src)] ++ notLines.toList)
     let metaVal : DistillDeclMeta := {
       declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some "structure"
-      leanText? := ← Faithful.first? before fullName preface.modifiers [return leanFull] }
+      leanText := ← Faithful.later? before fullName preface.modifiers [return leanFull] }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
 
 /-- Command elaborator for `distill structure <title> ... where ...`. -/
@@ -502,7 +502,7 @@ def elabInductiveLike (stx : Syntax) (preface : Preface) : CommandElabM Unit := 
       String.intercalate "\n" ([preface.modifiers.show #[s!"distill_name {title}"] ++ (← textOfKept src)] ++ notLines.toList)
     let metaVal : DistillDeclMeta := {
       declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some "inductive"
-      leanText? := ← Faithful.first? before fullName preface.modifiers [return leanFull] }
+      leanText := ← Faithful.later? before fullName preface.modifiers [return leanFull] }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
 
 /-- Command elaborator for `distill inductive <title> ... where ...`. -/
@@ -535,7 +535,7 @@ def declareSaid (stx : Syntax) (preface : Preface) (fullName : Name) (title : St
   if let some fullSpan := mkRpcSpan? (← getFileMap) (preface.start?.getD stx) stx then
     let metaVal : DistillDeclMeta := {
       declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some role
-      leanText? := ← Faithful.first? before fullName preface.modifiers ((id :: moreTypes ++ [allArguments]).map fun options =>
+      leanText := ← Faithful.later? before fullName preface.modifiers ((id :: moreTypes ++ [allArguments]).map fun options =>
         return String.join (← othersBefore.toList.mapM fun other => return (← textOfKept other options) ++ "\n\n") ++
           preface.modifiers.show #[s!"distill_name {title}"] ++ (← textOfKept src options) ++
           String.join (← after.toList.mapM fun other => return "\n\n" ++ (← textOfKept other options))) others }
@@ -580,7 +580,7 @@ def elabInstanceSaid (stx : Syntax) (preface : Preface) : CommandElabM Unit := o
   if let some fullSpan := mkRpcSpan? (← getFileMap) (preface.start?.getD stx) stx then
     let metaVal : DistillDeclMeta := {
       declName := name, headerOrigin := .english, headerSpan := fullSpan, role? := some "instance"
-      leanText? := ← Faithful.first? before name preface.modifiers <| (id :: moreTypes ++ [allArguments]).map fun options =>
+      leanText := ← Faithful.later? before name preface.modifiers <| (id :: moreTypes ++ [allArguments]).map fun options =>
         return preface.modifiers.show ++ (← textOfKept src options) }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })
 
