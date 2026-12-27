@@ -72,7 +72,7 @@ distill theorem one side
 proof
   Proof omitted.
 
-example (k : Int) : (0 ∈ S → k ∈ S) → S = S := one_side S k
+example (k : Int) : (0 ∈ S → k ∈ S) → S = S := one_side S
 
 /-- "For every m > 0" is what both directions are about, too. -/
 distill theorem directions with a condition
@@ -84,10 +84,10 @@ proof
 
 /-! ## One of two letters may stay the same -/
 
-/-- error: is this about every 'x' and every 'P', or does one of them stay the same? Say it, as in 'for all x and P, …', or introduce the one that stays the same before. -/
+/-- error: nothing above says what 'P' is -/
 #guard_msgs in
 distill theorem proposition
-  Let A be a set. If x ∈ A implies P, then A = ∅.
+  Let A and B be sets. If x ∈ A implies x ∈ B and P, then A = ∅.
 proof
   Proof omitted.
 
