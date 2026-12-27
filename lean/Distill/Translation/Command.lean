@@ -110,6 +110,35 @@ underscores, or primes (e.g. `x`, `x₁`, `x'`, `a_0`). -/
 private def isShortMathVar (raw : String) : Bool :=
   raw != "." && raw != "-" && raw.length == 1 || isOneLetter raw
 
+/-- The words of two letters or more and the commas of `raw`, except for what is between braces: `{n ∈ ℤ | n is even}` is read as a whole -/
+private def wordsAndCommas (raw : String) : Array String := Id.run do
+  let mut found := #[]
+  let mut word := ""
+  let mut (braces, brackets) := (0, 0)
+  for c in raw.toList ++ [' '] do
+    if c.isAlpha then word := word.push c; continue
+    if word.length > 1 && braces == 0 then found := found.push word
+    word := ""
+    if c == '{' then braces := braces + 1
+    if c == '}' then braces := braces - 1
+    if c == '(' || c == '[' || c == '⟨' then brackets := brackets + 1
+    if c == ')' || c == ']' || c == '⟩' then brackets := brackets - 1
+    if c == ',' && braces == 0 && brackets == 0 then found := found.push ","
+  return found
+
+/-- What the author has written in a formula, without the English in it -/
+private partial def leavesOf : Syntax → Array String
+  | .ident _ raw x _ => #[raw.toString, toString x.eraseMacroScopes]
+  | .atom _ s => #[s]
+  | .node _ kind args => if kind.toString.startsWith "Distill.English." then #[] else args.flatMap leavesOf
+  | .missing => #[]
+
+/-- Whether `stx` has every word and every comma of its text. If not, it has been made of a sentence: "x, y ∈ A" is not the formula `x ∈ A`, and "the
+union of A and B is A ∪ B" is not `A ∪ B = A ∪ B`. -/
+private def saysAllOf (stx : Syntax) (raw : String) : Bool :=
+  let parts := wordsAndCommas raw
+  parts.isEmpty || (let leaves := leavesOf stx; parts.all fun part => leaves.any fun leaf => (leaf.splitOn part).length > 1)
+
 /-- Extract maximal non-overlapping elaborated term/prop math spans from an `InfoTree`, rendering
 each expression to LaTeX directly from Lean's elaborated `Expr` and the active notation registry.
 Line numbers in the returned `MathSpan`s are 0-based (matching LSP positions). -/
@@ -156,9 +185,22 @@ def extractMathSpans (tree : InfoTree) (symbolTable : SymbolTable := {}) :
         else acc
       | _, _ => acc
     | _ => acc
+  -- What has been made of a sentence, such as "the union of A and B is A ∪ B", is no formula, and its sides can be.
+  let mut found := rawNodes.filter fun (_, ti, _, _, _, _, raw) => saysAllOf ti.stx raw
+  for (ctx, ti, _, _, _, _, raw) in rawNodes do
+    if saysAllOf ti.stx raw then continue
+    let #[l, .atom .., r] := ti.stx.getArgs | continue
+    let e ← try ctx.runMetaM ti.lctx (return (← instantiateMVars ti.expr).consumeMData) catch _ => pure ti.expr
+    if e.getAppNumArgs < 2 then continue
+    for (side, value) in [(l, e.appFn!.appArg!), (r, e.appArg!)] do
+      let some range := side.getRange? (canonicalOnly := true) | continue
+      let (start, stop) := (editorPosition fm range.start, editorPosition fm range.stop)
+      let raw := (String.Pos.Raw.extract fm.source range.start range.stop).trimAscii.toString
+      if start.line == stop.line && !side.getKind.toString.startsWith "Distill.English." && !isPlainProseOrIdent raw && saysAllOf side raw then
+        found := (ctx, { ti with stx := side, expr := value }, start.line - 1, start.column, stop.line - 1, stop.column, raw) :: found
   -- Sort by (startLine asc, startCol asc, spanLen desc) and keep maximal non-overlapping spans
   -- per line so sub-expressions are absorbed by their enclosing formula.
-  let sorted := rawNodes.mergeSort fun a b =>
+  let sorted := found.mergeSort fun a b =>
     let (_, _, al, ac, _, ae, _) := a
     let (_, _, bl, bc, _, be, _) := b
     if al != bl then al < bl
@@ -174,7 +216,7 @@ def extractMathSpans (tree : InfoTree) (symbolTable : SymbolTable := {}) :
       kept := kept.push item
   let mut spans : Array MathSpan := #[]
   for (ctx, ti, sl, sc, el, ec, raw) in kept do
-    let e := ti.expr.consumeMData
+    let e ← try ctx.runMetaM ti.lctx (return (← instantiateMVars ti.expr).consumeMData) catch _ => pure ti.expr.consumeMData
     if !e.hasSorry && !e.getUsedConstants.contains ``sorryAx then
       let (latex, symbols) ← match rendered[e]? with
         | some r => pure r
@@ -185,7 +227,8 @@ def extractMathSpans (tree : InfoTree) (symbolTable : SymbolTable := {}) :
           table := table'
           rendered := rendered.insert e (latex, symbols)
           pure (latex, symbols)
-      if (latex.splitOn "sorry").length <= 1 then
+      -- Lean's name for what it does not know is `?m.3`.
+      if (latex.splitOn "sorry").length <= 1 && (latex.splitOn "?m.").length <= 1 && (latex.splitOn "? \\mathrm{m").length <= 1 then
         spans := spans.push {
           startLine := sl
           startCol := sc

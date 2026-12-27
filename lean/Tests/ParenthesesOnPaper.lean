@@ -21,6 +21,10 @@ def plus (m n : Nat) : Nat := m + n
 infixl:65 " ⊞ " => plus
 def size : Nat → Nat := id
 notation "‖" m "‖" => size m
+def tri (m n : Nat) : Nat := m - n
+infixr:73 " ▷ " => tri
+def join (n : Nat) (f : Nat → Nat) : Nat := f n
+notation:67 "∐ " n ", " f:67 => join n f
 
 run_cmd
   for (formula, wanted) in [
@@ -31,7 +35,7 @@ run_cmd
       (← `(fun (A B : Set Nat) => (A ∪ B)°),
         "(A ∪ B) °"),
       (← `(fun (n : Nat) => (n + 1)!! * 2),
-        "(n + 1) !! \\cdot 2"),
+        "((n + 1) !!) \\cdot 2"),
       -- Inside of what Distill knows, too
       (← `(fun (A B : Set Nat) => (A ⊛ B)ᶜ),
         "(A ⊛ B)^{c}"),
@@ -51,6 +55,16 @@ run_cmd
         "(m ⊞ n)^{2}"),
       (← `(fun (m n : Nat) => m ⊞ n < 2),
         "m ⊞ n < 2"),
+      -- What goes on to the end, with something after it
+      (← `(fun (c a : Nat) => (∐ a, fun n => n) + c),
+        "(∐ a , \\operatorname{fun} n => n) + c"),
+      (← `(fun (c a : Nat) => c + ∐ a, id),
+        "c + (∐ a , \\mathrm{id})"),
+      -- A product has no sign that could say how much belongs to it.
+      (← `(fun (a b c : Nat) => c * (a ▷ b)),
+        "c (a ▷ b)"),
+      (← `(fun (a b c : Nat) => (a ▷ b) * c),
+        "(a ▷ b) c"),
       (← `(fun (m n : Nat) => ‖m ⊞ n‖^2),
         "‖ m ⊞ n ‖^{2}"),
       (← `(fun (f : Nat → Nat) (B : Set Nat) => Preimage f (Image f B ∪ B)),

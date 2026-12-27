@@ -130,14 +130,26 @@ private def elabFiller (stx : Syntax) (type : Expr) : TermElabM Expr :=
     return e
   else Term.elabTermEnsuringType stx type
 
-/-- The type variable that a set is a set of, when nobody says it: the first one in context. -/
-private def ambientType? (type : Expr) : MetaM (Option Expr) := do
+/-- What Distill calls the things that the sets of a statement are made of, if nobody has said what they are. One that the author has written is not
+Distill's. -/
+def ownLetters : Array Name := #[`α, `β, `γ, `ι, `τ]
+
+/-- What the sets here are sets of, when nobody says it. Sets of one theorem are parts of one whole, as in every book. That says nothing about the
+`A` and `B` of a function `f : A → B`, so only the type that Distill has introduced for this is meant. -/
+private def ambientType? (type : Expr) : TermElabM (Option Expr) := do
   if !type.isSort || type.isProp then return none
+  let { introduced, .. } ← getAround
   for d in ← getLCtx do
-    if d.isImplementationDetail then continue
+    let x := d.userName.eraseMacroScopes
+    if d.isImplementationDetail || !ownLetters.contains x || introduced.contains x then continue
     let t ← whnf (← instantiateMVars d.type)
     if t.isSort && !t.isProp then if ← isDefEq type t then return some d.toExpr
   return none
+
+/-- Whether an object of this type is an element of `x`, or a set of such. Of anything else, such as a function or a relation, nobody would think that
+it has to do with the sets that are there. -/
+private def isElementOrSetOf (x type : Expr) : Bool :=
+  type == x || (type.isApp && type.appArg! == x && type.getAppFn matches .const (.str _ "Set") _)
 
 /-- "Two" before one name, or before three, is a mistake that the author has to know about. -/
 def checkCount [Monad m] [MonadError m] (words : Syntax) (names : Nat) : m Unit := do
@@ -192,6 +204,9 @@ private def withOtherLetters (meaning : Expr) : TermElabM Expr := do
     | e => rename e
   return if own.any isTaken then body meaning else meaning
 
+/-- Whether `type` is one of relations -/
+private def goesToProp (type : Expr) : MetaM Bool := forallTelescopeReducing type fun _ to => return to.isProp
+
 /-- One concept, applied to subjects and to one filler for each slot. -/
 private def applyConcept (c : Concept) (subjects fillers : Array Syntax) : TermElabM Expr := do
   let levels ← c.levelParams.mapM fun _ => mkFreshLevelMVar
@@ -224,7 +239,16 @@ private def applyConcept (c : Concept) (subjects fillers : Array Syntax) : TermE
       else if fitting.size > 1 && type.getAppFn.isMVar == false then
         throwError "'{c.words}' can be about {MessageData.orList (fitting.toList.map fun d => m!"{d.toExpr}")}. Say which"
     else if c.sense == .type then
-      if let some x ← ambientType? (← instantiateMVars (← inferType a)) then a.mvarId!.assign x
+      let made := (← instantiateMVars (mkAppN value args)).headBeta
+      if made.isForall && !(← goesToProp made) then
+        throwError "this does not say from where to where the function goes. Say it, as in 'function from A to B'"
+      if let some x ← ambientType? (← instantiateMVars (← inferType a)) then
+        if isElementOrSetOf a made then a.mvarId!.assign x
+        else
+          -- "Let R be a relation" is about one on any set. Beside the sets of a theorem, it does not say which of them it is about.
+          let isUsed ← (← getLCtx).decls.toArray.filterMap id |>.anyM fun d => return !d.isImplementationDetail && isElementOrSetOf x (← instantiateMVars d.type)
+          if isUsed then throwError "this does not say what '{c.words}' is about. Say it, as in 'relation on A'"
+          a.mvarId!.assign x
   instantiateMVars (mkAppN value args).headBeta
 
 /-- What fills a slot: `[2, 3]` in "divisible by 2 and 3", and whether it is joined with "or". -/
@@ -888,15 +912,20 @@ private partial def untypedObject? (e : Expr) : Option Name :=
     unless first?.any isRequest do throwErrorAt p[0] p[0][0].getAtomVal
   throw (first?.getD (.error stx "This sentence has no meaning in Lean"))
 
-/-- What to say if `m` is where a function goes, or what a relation is about. "If g ∘ f is injective" does not say where `g` goes to, and neither does
+/-- What to say if `m` is where a function goes, what a relation is about, or a part of the type of anything else but elements and sets. "If g ∘ f is injective" does not say where `g` goes to, and neither does
 "if g ∘ f is injective for some g". To take a set that is there would make the theorem one about fewer functions, or a false one. So it counts for
 every object of `e`, whatever has introduced it. -/
 private def functionWithout? (m : MVarId) (xs : Array Expr) (e : Expr) : MetaM (Option MessageData) := do
+  -- An element, a set, or a set of sets
+  let rec isOfSets : Expr → Bool
+    | .app (.const (.str _ "Set") _) part => isOfSets part
+    | type => type == .mvar m
   let isOpen (type : Expr) : MetaM Bool := do
     let type ← instantiateMVars type
-    return type.isForall && (type.findMVar? (· == m)).isSome && !(← isProp type)
+    return (type.findMVar? (· == m)).isSome && !isOfSets type && !(← isProp type)
   let message (x : Name) (type : Expr) (isFree : Bool) : MetaM MessageData := do
     let x := x.eraseMacroScopes
+    unless (← whnf (← instantiateMVars type)).isForall do return m!"this does not say what kind of object '{x}' is. Say it where '{x}' is introduced"
     let isRelation ← forallTelescopeReducing (← instantiateMVars type) fun _ to => return to.isProp
     return match isRelation, isFree with
       | true, true => m!"nothing says what '{x}' is a relation on. Say it in a sentence before, as in 'Let {x} be a relation on A.'"
@@ -935,7 +964,7 @@ private def forAnyType (letter : Name) (e : Expr) : TermElabM Expr := do
     -- "If A ⊆ B, then …" is about any `A` and `B` in the same way.
     let isOfObject ← xs.anyM fun x => do
       let type ← instantiateMVars (← inferType x)
-      return x != α && (type == .mvar m || (type.isApp && type.appArg! == .mvar m && type.getAppFn matches .const (.str _ "Set") _))
+      return x != α && isElementOrSetOf (.mvar m) type
     let kind ← inferType α
     unless isOfObject && (← isDefEq kind (.sort (.succ (← mkFreshLevelMVar)))) && (← isDefEq type (← instantiateMVars kind)) do
       let withIt? ← xs.findM? fun x => return ((← instantiateMVars (← inferType x)).findMVar? (· == m)).isSome
@@ -957,7 +986,8 @@ private partial def elabGeneral (body : Syntax) : TermElabM Expr := do
       let e ← instantiateMVars (← Term.withSynthesize (Term.elabType body))
       -- "If A ⊆ C, then A ∪ B ⊆ C" does not say what these are sets of, so it is about sets of anything.
       -- The author can have used `α` for something else.
-      let letter := ([`α, `β, `γ, `ι].find? fun x => (body.find? fun s => s.isIdent && s.getId.eraseMacroScopes == x).isNone).getD `τ
+      let { introduced, .. } ← getAround
+      let letter := (ownLetters.find? fun x => !introduced.contains x && (body.find? fun s => s.isIdent && s.getId.eraseMacroScopes == x).isNone).getD `τ
       let e ← forAnyType letter e
       let xs := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
       -- The type that `forAnyType` has added last is what the others are elements of.

@@ -501,10 +501,11 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
   let isAboutSets : Syntax × Option Described → Bool
     | (_, d?) => d?.any (·.isOpenType)
   let claim? := conclusion?.map fun line => if line.isOfKind ``dsThen then line[1] else line[0]
-  if (introductions.any isAboutSets || claim?.any (isAboutEveryOpenType env ·) || areSetsOfOneType) &&
-      !introductions.any (fun (_, d?) => d?.any (·.names.any (·.getId == `α))) then
-    usedNames := usedNames.push `α
-    binders := binders.push (← `(bracketedBinder| {$(mkIdent `α) : Type _}))
+  if introductions.any isAboutSets || claim?.any (isAboutEveryOpenType env ·) || areSetsOfOneType then
+    let introduced := (← getAround).introduced ++ introductions.flatMap fun (_, d?) => (d?.map (·.names.map (·.getId))).getD #[]
+    let letter := (ownLetters.find? (!introduced.contains ·)).getD `α
+    usedNames := usedNames.push letter
+    binders := binders.push (← `(bracketedBinder| {$(mkIdent letter) : Type _}))
   for (line, d?) in introductions do
     if let some d := d? then
       let before := usedNames
@@ -836,10 +837,17 @@ def onPaper (act : CommandElabM α) : CommandElabM α := do
   let ref ← getRef
   let statement := statementOf ref
   let given := namesGiven ref
+  -- "Let x be an element of α" says that `α` is what the sets are made of. In `f : α → β` it is a set of the author's.
+  let rec isWritten (x : Name) : Syntax → Bool
+    | .ident _ _ y _ => y.eraseMacroScopes == x
+    | .node info kind args =>
+      let isElement := kind == ``dcNoun && ((wordsOf (.node info kind args)).startsWith "element")
+      !isElement && args.any (isWritten x)
+    | _ => false
   let known : Around := {
     isOnPaper := true
     given
-    introduced := (inPhrases statement ++ given).toList.eraseDups.toArray
+    introduced := (inPhrases statement ++ given ++ ownLetters.filter (isWritten · statement)).toList.eraseDups.toArray
     propositions := (claimedLetters statement).toList.eraseDups.toArray
     namedInLean := namesInLean ref }
   withScope (fun sc => { sc with opts := Around.set sc.opts fun _ => known }) act

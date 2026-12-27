@@ -66,4 +66,19 @@ run_cmd
           logError m!"'{c}' is in no formula of\n{line}"
         column := column + c.utf16Size.toNat
 
+-- What of a sentence is a formula. The page puts formulas next to each other together.
+run_cmd
+  for (said, wanted) in [
+      -- The `y` was lost here, since Lean has `x ∈ A`.
+      ("Let A be a set and let x, y ∈ A. Then x ∈ A.", ["A", "x", "y ∈ A", "x ∈ A"]),
+      -- A sentence is no formula, although Lean has made one of it.
+      ("Let A and B be sets. Then the union of A and B is A ∪ B.", ["A", "B", "A", "B", "A ∪ B"]),
+      ("Let n be an integer. Then the square of (n + 1) is (n + 1)^2.", ["n", "(n + 1)", "(n + 1)^2"]),
+      ("Let n be an integer. Then n ∈ {m ∈ ℤ | m is even and m > 0}.", ["n", "n ∈ {m ∈ ℤ | m is even and m > 0}"]),
+      ("Let a, b and n be integers. If a ≡ b (mod n), then b ≡ a (mod n).", ["a", "b", "n", "a ≡ b (mod n)", "b ≡ a (mod n)"]),
+      ("Let f : A → B be a function. Then f(x) = f(y) for all x, y ∈ A.", ["f", "A → B", "f(x) = f(y)", "x", "y", "A"])] do
+    let found ← inspect s!"open Distill Distill.Set Distill.English\ndistill theorem t\n  {said}\nproof\n  Proof omitted."
+    let is := found.mathSpans.toList.map (·.raw)
+    unless is == wanted do logError m!"{said}\nhas the formulas {is}\nand not {wanted}"
+
 end Distill.Tests.FormulasOnPaper

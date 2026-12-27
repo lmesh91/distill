@@ -698,11 +698,21 @@ private partial def notationToLatex (stx : Syntax) : MetaM String := do
   | .node _ _ args => return " ".intercalate ((← args.mapM notationToLatex).filter (· != "")).toList
   | .missing => throwError "nothing to typeset"
 
+/-- Whether what comes after `stx` would become a part of it, as after `∃ x, P x` and `fun n => n` -/
+private partial def isOpenAtEnd (stx : Syntax) : Bool :=
+  let args := stx.getArgs
+  match args.back? with
+  | none => false
+  | some last =>
+    let hasBody := args.pop.any fun s => s.isAtom && [",", "=>", "↦", "else", ";"].contains s.getAtomVal.trimAscii.toString
+    !last.isAtom && (hasBody || isOpenAtEnd last)
+
 /-- What `delab` gives has no parentheses yet: `(A ∪ B)ᶜ` would be typeset as `A ∪ Bᶜ`. Lean knows how tightly each notation binds, so it says whether
 there are some around the whole, too, where something has to bind as tightly as `outerPrec`. -/
 private def withParentheses (stx : Term) (outerPrec : Nat) : MetaM Syntax :=
-  -- From powers on, only what can stand by itself needs none.
-  let level := if outerPrec > 75 then Parser.maxPrec else outerPrec
+  -- On paper a product has no sign, so nothing without parentheses can stand beside another factor, and from there on only what stands by itself.
+  -- Lean does not know what comes after this.
+  let level := if outerPrec ≥ 70 || (outerPrec > 0 && isOpenAtEnd stx) then Parser.maxPrec else outerPrec
   PrettyPrinter.parenthesize (PrettyPrinter.Parenthesizer.categoryParser.parenthesizer `term level) stx
 
 /-- Whether `e` is typeset as something that goes on to the end, such as a sum. -/
