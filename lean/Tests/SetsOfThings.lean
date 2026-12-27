@@ -130,7 +130,7 @@ run_cmd
       ("If A ⊆ B, then Bᶜ ⊆ Aᶜ.",
         "∀ (α : Type u_1) (A B : Set α), A ⊆ B → Bᶜ ⊆ Aᶜ"),
       ("Let n be an integer and let m be n. Then m = n.",
-        "error: 'n' is an object, and no kind of object. '=' gives it another name, as in 'Let x = n'")
+        "error: 'n' is an object, and no kind of object. If it gets another name here, write 'x = n'")
     ] do
     let found ← understood said
     unless found == wanted do Lean.logError m!"“{said}” is\n{found}\nand not\n{wanted}"

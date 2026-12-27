@@ -389,7 +389,7 @@ where
   if stx[0].isOfKind dcUnknown then
     let word := (wordsOf stx[0]).toName
     if (← getLCtx).usesUserName word || (← getAround).introduced.contains word then
-      throwErrorAt stx[0] "'{word}' is an object, and no kind of object. '=' gives it another name, as in 'Let x = {word}'"
+      throwErrorAt stx[0] "'{word}' is an object, and no kind of object. If it gets another name here, write 'x = {word}'"
     throwErrorAt stx[0] "{unknownWords (← getEnv) stx[0] (isNoun := true)}"
   if stx.getNumArgs == 1 then return ← elabConcept stx[0] #[]
   let written ← Term.elabType stx[1]
