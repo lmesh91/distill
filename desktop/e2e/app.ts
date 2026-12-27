@@ -885,19 +885,27 @@ test('the question mark opens the guide, and asks if the document is in no file'
 	await close();
 });
 
-test('a problem can be reported, and the window opens nothing else in the browser', async (t) => {
+test('a problem can be reported, and any other address is opened only if the person has seen it', async (t) => {
 	const { app, page, close } = await start(t, 'report');
 	await settle(page);
 	await app.evaluate(({ shell, clipboard, dialog }) => {
-		const seen = { opened: [] as string[], copied: '' };
+		const seen = { opened: [] as string[], asked: [] as string[], copied: '', answer: 1 };
 		Object.assign(globalThis, { seen });
 		shell.openExternal = async (url: string) => void seen.opened.push(url);
 		clipboard.writeText = async (text) => void (seen.copied = text);
-		dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+		dialog.showMessageBox = async (_window: unknown, options?: { detail?: string }) => {
+			seen.asked.push(options?.detail ?? '');
+			return { response: seen.answer, checkboxChecked: false };
+		};
 	});
 	const seen = () =>
 		app.evaluate(
-			() => (globalThis as unknown as { seen: { opened: string[]; copied: string } }).seen
+			() =>
+				(
+					globalThis as unknown as {
+						seen: { opened: string[]; asked: string[]; copied: string; answer: number };
+					}
+				).seen
 		);
 
 	await choose(app, 'Report a problem…');
@@ -915,17 +923,30 @@ test('a problem can be reported, and the window opens nothing else in the browse
 		.first()
 		.click();
 	await until('the form is open', async () => (await seen()).opened.length === 1, 5000);
-	await page.evaluate(() => {
-		for (const url of [
-			'https://example.com/',
-			'https://github.com/lmesh91/distill/issues/new.evil?x',
-			'https://github.com/lmesh91/distill/issues/new/../../../../other?'
-		])
-			window.open(url);
+	const link = (url: string) => page.evaluate((to) => void window.open(to), url);
+	await app.evaluate(() => {
+		(globalThis as unknown as { seen: { answer: number } }).seen.answer = 0;
 	});
-	const { opened } = await seen();
+	for (const url of [
+		'https://example.com/',
+		'https://github.com/lmesh91/distill/issues/new.evil?x'
+	]) {
+		const before = (await seen()).asked.length;
+		await link(url);
+		await until('it asks', async () => (await seen()).asked.length === before + 1, 5000);
+		assert.equal((await seen()).asked.at(-1), url);
+	}
+	for (const url of ['file:///etc/passwd', 'vscode://file/x', 'https://github.com@evil.org/'])
+		await link(url);
+	const { opened, asked } = await seen();
 	assert.equal(opened.length, 1, `Opened ${opened.join(' and ')}`);
+	assert.ok(!asked.some((detail) => /passwd|vscode|evil\.org/.test(detail)), asked.join('\n'));
 	assert.match(opened[0], /^https:\/\/github\.com\/lmesh91\/distill\/issues\/new\?.*desktop/);
+	await app.evaluate(() => {
+		(globalThis as unknown as { seen: { answer: number } }).seen.answer = 1;
+	});
+	await link('https://example.com/');
+	await until('the link is open', async () => (await seen()).opened.length === 2, 5000);
 
 	await choose(app, 'About this Distill');
 	await until('it is copied', async () => (await seen()).copied !== '', 5000);

@@ -18,6 +18,7 @@ import { mkdir, rm } from 'node:fs/promises';
 import { release, totalmem } from 'node:os';
 import { join } from 'node:path';
 import type { Command, DeskNotice } from '../../src/lib/platform/platform.ts';
+import { addressOf } from './links.ts';
 import { NEW_ISSUE } from '../../src/lib/report.ts';
 import { answerWith, pageNow, text } from './answer.ts';
 import { fileFrom } from './arguments.ts';
@@ -336,18 +337,22 @@ const details = () =>
 		log.tail(10)
 	);
 
+/** Open a file or a folder with the system, or say where it is. */
+async function showPath(path: string, message: string) {
+	const problem = await shell.openPath(path);
+	if (problem) await dialog.showMessageBox(window!, { type: 'info', message, detail: path });
+}
+
 async function showDrafts() {
 	const folder = join(app.getPath('userData'), 'drafts');
 	// There is none before the first draft.
 	await mkdir(folder, { recursive: true }).catch(console.error);
-	const problem = await shell.openPath(folder);
-	if (problem)
-		await dialog.showMessageBox(window!, {
-			type: 'info',
-			message: 'Your drafts are here:',
-			detail: folder
-		});
+	await showPath(folder, 'Your drafts are here:');
 }
+
+const licences = app.isPackaged
+	? join(process.resourcesPath, 'licences.txt')
+	: join(app.getAppPath(), 'dist/licences.txt');
 
 async function showAbout() {
 	const { response } = await dialog.showMessageBox(window!, {
@@ -368,6 +373,7 @@ menu.push({
 		command('Report a problem…', 'report'),
 		{ label: 'Show my drafts', click: () => void showDrafts() },
 		{ type: 'separator' },
+		{ label: 'Licences', click: () => void showPath(licences, 'The licences are here:') },
 		{ label: 'About this Distill', click: () => void showAbout() }
 	]
 });
@@ -378,14 +384,35 @@ protocol.registerSchemesAsPrivileged([
 	{ scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } }
 ]);
 
+let isAskingAboutLink = false;
+async function askAboutLink(link: string) {
+	const address = addressOf(link);
+	if (!address || isAskingAboutLink) return;
+	isAskingAboutLink = true;
+	try {
+		const { response } = await dialog.showMessageBox(window!, {
+			type: 'question',
+			message: 'Open this link in your browser?',
+			detail: address,
+			buttons: ['Cancel', 'Open'],
+			defaultId: 0,
+			cancelId: 0
+		});
+		if (response === 1) await shell.openExternal(address);
+	} finally {
+		isAskingAboutLink = false;
+	}
+}
+
 // The page stays the page: it opens no other one, here or in a new window, and embeds none.
 app.on('web-contents-created', (_event, contents) => {
 	contents.on('will-navigate', (event) => event.preventDefault());
 	contents.on('will-frame-navigate', (event) => event.preventDefault());
 	contents.on('will-attach-webview', (event) => event.preventDefault());
 	contents.setWindowOpenHandler(({ url }) => {
-		// The form for a report opens in the browser. Nothing else does, whatever is in a document.
+		// The form for a report opens in the browser. A link in a document does if the person has seen where it leads.
 		if (url.startsWith(`${NEW_ISSUE}?`)) void shell.openExternal(url);
+		else void askAboutLink(url);
 		return { action: 'deny' };
 	});
 });

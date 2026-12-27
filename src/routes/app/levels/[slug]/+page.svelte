@@ -178,6 +178,7 @@
 	let lastSeenCode = untrack(() => data.initialCode);
 	let autosaver: Autosaver | undefined;
 	// autosavers for levels the user already left that still have code to save
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing on the page shows it
 	const leaving = new Set<Autosaver>();
 	const allSavers = () => [...(autosaver ? [autosaver] : []), ...leaving];
 

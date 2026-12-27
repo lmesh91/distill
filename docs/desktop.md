@@ -113,7 +113,9 @@ The decision is made in one place, `desktop/shell/gate.ts`, where text goes to L
 
 ### What a report has
 
-Help → About this Distill shows and copies the version, the system, whether there is a sandbox, and the last errors from `log.txt` in the app's folder (`desktop/shell/details.ts`). None of it is text of a document, but an error can name a file, with `~` for the person's folder. Nothing is sent. The window can open one address in the browser, the form for a new issue of Distill, and no other.
+Help → About this Distill shows and copies the version, the system, whether there is a sandbox, and the last errors from `log.txt` in the app's folder (`desktop/shell/details.ts`). None of it is text of a document, but an error can name a file, with `~` for the person's folder. Nothing is sent. The window opens one address in the browser without a question, the form for a new issue of Distill. For a link in a document (`desktop/shell/links.ts`), it first shows where the link leads.
+
+Help → Licences opens the licences of the npm packages and fonts that are in the app. The build writes the list from what it has put in (`desktop/scripts/licences.ts`), and fails if one of them has no text.
 
 ### Whose text it is
 

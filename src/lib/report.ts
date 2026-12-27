@@ -2,7 +2,7 @@ import { withoutComments } from './document/comments.ts';
 // A report about a sentence or a proof, for the form at `.github/ISSUE_TEMPLATE/sentence.yml`. Nothing is sent from here: the person sees the text,
 // can change it, and opens the form with it.
 
-/** Where a report goes. The desktop app opens addresses that begin with this, and no others. */
+/** Where a report goes. The desktop app opens addresses that begin with this without a question. */
 export const NEW_ISSUE = 'https://github.com/lmesh91/distill/issues/new';
 /** GitHub does not open much longer addresses. */
 const LONGEST = 7000;

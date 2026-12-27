@@ -15,6 +15,10 @@ extraResources:
   # Outside the archive of the app, because Lean reads these files itself.
   - from: dist/lean
     to: lean
+  - from: dist/licences.txt
+    to: licences.txt
+  - from: ../LICENSE
+    to: LICENSE.txt
 icon: icon.png
 npmRebuild: false
 # The app takes no code from its surroundings. `enableNodeCliInspectArguments` stays on: the test of a package needs it,

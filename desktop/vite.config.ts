@@ -1,6 +1,7 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 import { distillVersion } from '../src/lib/version.ts';
+import { licences } from './scripts/licences.ts';
 
 const out = 'dist/page';
 
@@ -28,6 +29,7 @@ export default defineConfig({
 					builder.writePrerendered(out);
 				}
 			}
-		})
+		}),
+		licences()
 	]
 });
