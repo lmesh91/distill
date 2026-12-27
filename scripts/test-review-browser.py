@@ -230,6 +230,9 @@ def check_comments(page):
         "def one : Nat :=\n1": "def one : Nat :=\n1",
         "| a | b |\n---|---|\n1 | 2 |": "/-\n| a | b |\n| ---|---|\n| 1 | 2 |\n-/",
         "/- by hand -/": "/- by hand -/",
+        "-- by hand\n\nNext one": "-- by hand\n\n-- Next one",
+        # A comment changes nothing for the code around it.
+        "def two : Nat → Nat\n| 0 => 1\n-- the rest\n| _ => 2": "def two : Nat → Nat\n| 0 => 1\n-- the rest\n| _ => 2",
         'conjecture "it holds"': 'conjecture "it holds"',
         "Words.\ntheorem x : True := trivial": "-- Words.\ntheorem x : True := trivial",
     }
