@@ -13,7 +13,9 @@ open Lean Elab Command
 -- The list of words fits what is there.
 run_cmd do
   let env ← getEnv
-  let first (c : Concept) := c.singular.findSome? fun | .word w => some w | _ => none
+  -- "{m} and {n} have the same parity" is recognized by "parity".
+  let isCommon (w : String) := ["and", "have", "the", "same"].contains w
+  let first (c : Concept) := c.singular.findSome? fun | .word w => if isCommon w then none else some w | _ => none
   let concepts := (getConcepts env).byId.toList.map (·.2)
   let known := concepts.filterMap first
   for word in courseWords do unless known.contains word do throwError "'{word}' is no word of the course"

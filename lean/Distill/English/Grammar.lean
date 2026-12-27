@@ -1956,7 +1956,7 @@ private def descriptions (p : String.Pos.Raw) : ReadM (Array Reading) := do
   let found ← described p (named := false)
   -- "Let X be the range of f" and "Let m be n^2" say what it is, and not of what kind. See `valueParser`.
   if !(← theOperation p).isEmpty then return #[]
-  let found := found.filter fun r => (r.stx[0].getArgs ++ r.stx[1].getArgs ++ r.stx[4].getArgs ++ r.stx[5].getArgs).size > 0
+  let found := found.filter fun r => r.stx[2].getNumArgs + r.stx[3].getNumArgs == 0 || (r.stx[0].getArgs ++ r.stx[1].getArgs ++ r.stx[4].getArgs ++ r.stx[5].getArgs).size > 0
   let gives (r : Reading) := r.stx[2].getNumArgs > 0 || (r.stx[1][0].getArgs.any (·.isOfKind dcNames))
   return found.filter fun r => !gives r || !found.any fun r' => !gives r' && r'.stop == r.stop
 
