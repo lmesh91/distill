@@ -19,7 +19,7 @@ async function open(t: TestContext) {
 		close() {},
 		postMessage: (message: ToPage) => void said.push(message)
 	});
-	let answer = (_text: string) => {};
+	let answer: (text: string) => void = () => {};
 	const session = startSession(port as unknown as MessagePortMain, {
 		install: {} as LeanInstall,
 		documents: {

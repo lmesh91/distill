@@ -101,9 +101,9 @@ async function start(
 	return {
 		app,
 		page,
-		async close() {
+		async close(expected: string[] = []) {
 			await app.close();
-			assert.deepEqual(errors, [], 'The page threw exceptions');
+			assert.deepEqual(errors, expected, 'The page threw exceptions');
 		}
 	};
 }
@@ -954,7 +954,8 @@ test('a problem can be reported, and any other address is opened only if the per
 		(await seen()).copied,
 		/^Distill \d.*\(desktop [0-9a-f]+\)\n.*GB of memory\nSandbox for Lean: /
 	);
-	await close();
+	// Chromium itself refuses the first of them, and says so.
+	await close(['Not allowed to load local resource: file:///etc/passwd']);
 });
 
 test('everything in the File menu can be reached in a small window', async (t) => {

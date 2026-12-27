@@ -242,8 +242,8 @@ export function keepDraft(
 
 const isLetter = (c: string) => /[\p{L}\p{N}]/u.test(c);
 
-/** How the text of a blank document begins. It is no name for what somebody makes of it. */
-export const BLANK_HINT = 'Type `/` on an empty line';
+/** How the paragraphs in the text of a blank document begin. They are no name for what somebody makes of it. */
+export const BLANK_HINTS = ['Type `/` on an empty line', 'Everything else is text in Markdown'];
 
 /** What to call a document: the first theorem, or else its first heading, or its first words. */
 export function titleOf(source: string): string {
@@ -258,15 +258,24 @@ export function titleOf(source: string): string {
 				.trim()
 				.slice(0, 60);
 	}
-	// Text between proofs is a comment for Lean, and can be a heading.
-	const prose = lines.map((l) =>
-		l
-			.trim()
-			.replace(/^(?:\/-[!-]?|--)\s*/, '')
-			.replace(/\s*-\/$/, '')
-	);
+	// Text between proofs is a comment for Lean, and can be a heading. What is in a block of code there is an example.
+	let isExample = false;
+	const prose = lines
+		.map((l) =>
+			l
+				.trim()
+				.replace(/^(?:\/-[!-]?|--)\s*/, '')
+				.replace(/\s*-\/$/, '')
+		)
+		.filter((l) => {
+			if (l.startsWith('```')) isExample = !isExample;
+			return !isExample && !l.startsWith('```');
+		});
 	const isName = (l: string) =>
-		l !== '' && isLetter(l[0]) && !/^(?:import|open)\b/.test(l) && !l.startsWith(BLANK_HINT);
+		l !== '' &&
+		isLetter(l[0]) &&
+		!/^(?:import|open)\b/.test(l) &&
+		!BLANK_HINTS.some((hint) => l.startsWith(hint));
 	const headings = prose.flatMap((l) => (/^#+\s/.test(l) ? [l.replace(/^#+\s*/, '')] : []));
 	const words = headings.find(isName) ?? prose.find(isName);
 	return words?.slice(0, 60) ?? 'Untitled';

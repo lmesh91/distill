@@ -118,9 +118,8 @@ test('nothing outside can be read, changed or listed, and there is no network', 
 		process.exit();
 	})()`;
 	const args = [secret, outside, scratch, process.env.USERPROFILE!, String(port), program];
-	const { network: _, ...free } = JSON.parse(
-		(await run(process.execPath, ['-e', code, ...args])).stdout
-	);
+	const free = JSON.parse((await run(process.execPath, ['-e', code, ...args])).stdout);
+	delete free.network;
 	for (const [what, came] of Object.entries(free))
 		assert.equal(came, 'done', `Without the sandbox, ${what} works, or this would say nothing`);
 	await rm(join(scratch, 'link'));

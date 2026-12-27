@@ -1,5 +1,5 @@
 /** The documents that the menu of the sandbox offers. The guide is one of them. */
-import { BLANK_HINT } from './editor/drafts.ts';
+import { BLANK_HINTS } from './editor/drafts.ts';
 import GUIDE from './guide.lean?raw';
 
 export const SAMPLES: Record<string, { label: string; code: string }> = {
@@ -85,7 +85,7 @@ theorem subset_inter_example {α : Type} (A B : Set α) : A ∩ B ⊆ B ∩ A :=
 open Distill Distill.English
 
 /-!
-${BLANK_HINT} to start a theorem or a definition, or write it like this:
+${BLANK_HINTS[0]} to start a theorem or a definition, or write it like this:
 
 \`\`\`text
 distill theorem <title>
@@ -96,7 +96,7 @@ proof
   …
 \`\`\`
 
-Everything else is text in Markdown, with formulas such as $A \\cap B$.
+${BLANK_HINTS[1]}, with formulas such as $A \\cap B$.
 -/
 
 `

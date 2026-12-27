@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+	BLANK_HINTS,
 	createDrafts,
 	fileNameOf,
 	keepDraft,
@@ -320,6 +321,10 @@ test('names for documents and files', () => {
 	);
 	assert.equal(titleOf('theorem add_zero (n : Nat) : n + 0 = n := rfl'), 'add_zero');
 	assert.equal(titleOf('import Distill\n'), 'Untitled');
+	// What a blank document says about itself is not its name.
+	const blank = `import Distill\n\n/-!\n${BLANK_HINTS[0]} to start.\n\n\`\`\`\ndistill theorem <title>\n  Let A be a set.\n\`\`\`\n\n${BLANK_HINTS[1]}, too.\n-/\n\n`;
+	assert.equal(titleOf(blank), 'Untitled');
+	assert.equal(titleOf(`${blank}-- old work`), 'old work');
 	assert.equal(fileNameOf('A ∩ B ⊆ B / "x"'), 'a-b-b-x.lean');
 	assert.equal(fileNameOf('∅'), 'document.lean');
 });
