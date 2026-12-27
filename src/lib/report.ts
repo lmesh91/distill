@@ -42,57 +42,106 @@ export const declarationsOf = (doc: BlockDocument): Lines[] =>
 		? computeBlockLineSpans(doc).filter((_, i) => doc.blocks[i].kind === 'declaration')
 		: [];
 
-/** Words that begin a command of its own, wherever they stand in the line */
-const BEGINS =
-	/^\s*(?:distill \w|@\[|#\w|\/--|(?:private|protected|noncomputable|partial|unsafe|scoped|local|nonrec|public|meta|open|end|namespace|section|variable|universe|set_option|import|export|include|omit|theorem|lemma|def|abbrev|axiom|example|structure|inductive|class|instance|opaque|notation|infix\w*|prefix|postfix|macro\w*|syntax|elab\w*|attribute|initialize|run_cmd|mutual|alias|deriving)\b)/;
-/** Of these, what a declaration can have in it: `open Nat in` in a proof, a private field of a structure, and the end of `mutual` */
-const CAN_BE_INSIDE =
-	/^\s*(?:(?:private|protected|end)\b(?!.*\b(?:theorem|lemma|def|instance)\b)|.*\bin\s*$)/;
+const MODIFIERS = String.raw`(?:(?:private|protected|noncomputable|partial|unsafe|scoped|local|nonrec|public|meta)\s+)*`;
+const DECLARES =
+	'theorem|lemma|def|abbrev|axiom|structure|inductive|coinductive|class|opaque|notation|infix[lr]?|prefix|postfix|macro(?:_rules)?|syntax|elab(?:_rules)?|alias|initialize|simproc|irreducible_def';
+/**
+ * A line that begins a command of its own. A sentence can begin with "open sets" or "example", and a field of a structure can be private, so the word
+ * alone does not say it.
+ */
+const COMMAND = new RegExp(
+	String.raw`^\s*(?:` +
+		[
+			String.raw`distill \w|@\[|#\w`,
+			String.raw`${MODIFIERS}(?:${DECLARES})\s+(?:\S+\s*$|.*(?::|=>|\bwhere\b|\bby\b|[({[]))`,
+			String.raw`${MODIFIERS}(?:instance|example)\s*(?:$|[:({[]|\S+\s*[:({[])`,
+			String.raw`(?:open|export|import|namespace)\s+(?:scoped\s+)?[A-Z(]`,
+			String.raw`(?:public\s+)?(?:section|end|mutual)(?:\s+[\w'.]*\w)?\s*$`,
+			String.raw`variable\s*[({[]|attribute\s*\[|set_option\s+\S+\.\S|deriving\s+instance\b|run_cmd\b`,
+			String.raw`(?:universe|include|omit)\s+[\w ]+$`
+		].join('|') +
+		')'
+);
+/** At the margin, a word that declares something is enough, since the rest of the line can be wrong. */
+const AT_MARGIN = new RegExp(`^${MODIFIERS}(?:${DECLARES}|instance|example)\\b`);
 /** What belongs to the lines above it although it stands at the margin */
-const GOES_ON = /^(?:proof\b|where\b|\||termination_by\b|decreasing_by\b|by\b|:=|[)\]}⟩])/;
+const GOES_ON =
+	/^(?:proof\b|where\b|\||termination_by\b|decreasing_by\b|deriving\b|by\b|:=|[)\]}⟩]|[-·•*]\s|\d+\.\s)/;
 /** What is around theorems, and nothing that a report could be about */
 const SETS_UP =
-	/^\s*(?:import|open|section|namespace|end|variable|universe|set_option|module|public)\b/;
+	/^\s*(?:import|open|export|section|namespace|end|variable|universe|set_option|module|public section)\b/;
 const isRemark = (line: string) => /^\s*--/.test(line);
 const isAttribute = (line: string) => /^\s*@\[[^\]]*\]\s*$/.test(line);
 
 /** The lines of a document, with what kind each of them is */
-function read(source: string) {
+interface Read {
+	lines: string[];
+	/** Not empty, and no comment */
+	isCode: boolean[];
+	isEmpty: boolean[];
+	/** A line of `/-- … -/`, which says something about what comes below it */
+	isAbove: boolean[];
+	begins: (i: number) => boolean;
+}
+
+function read(source: string): Read {
 	const lines = source.split('\n');
 	const code = withoutComments(lines);
 	const isCode = lines.map(
 		(line, i) => code[i].trim() !== '' && code[i] === line && !isRemark(line)
 	);
 	const isEmpty = lines.map((line) => line.trim() === '');
-	return { lines, isCode, isEmpty };
+	const isAbove = lines.map(() => false);
+	for (let i = 0; i < lines.length; i++) {
+		if (!isCode[i] || !/^\s*\/--/.test(lines[i])) continue;
+		let end = i;
+		while (end < lines.length - 1 && !lines[end].includes('-/')) end++;
+		const isAlone = !/-\/\s*\S/.test(lines[end]);
+		isAbove.fill(true, i, isAlone ? end + 1 : end);
+		i = end;
+	}
+	const begins = (i: number): boolean => {
+		const line = lines[i];
+		if (isAbove[i]) {
+			if (isAbove[i - 1] && !/^\s*\/--/.test(line)) return false;
+			let below = i;
+			while (below < lines.length && (isAbove[below] || isEmpty[below])) below++;
+			// Above a field, it is a part of the structure.
+			return below === lines.length || begins(below);
+		}
+		if (!isCode[i]) return false;
+		if (!/^\s/.test(line)) return COMMAND.test(line) || AT_MARGIN.test(line);
+		// `open Nat in`, in a proof
+		return COMMAND.test(line) && !/\bin\s*$/.test(line);
+	};
+	return { lines, isCode, isEmpty, isAbove, begins };
 }
 
 /**
  * The theorem that line `at` is in. It begins where Lean says, or else at the word that begins it. It ends at the first thing that is not a part of
  * it. What Lean has read as one is only the most that this can be: with an indented command below a theorem, that has both of them.
  */
-function pieceAt(
-	{ lines, isCode, isEmpty }: ReturnType<typeof read>,
-	at: number,
-	declarations: Lines[]
-): Lines {
+function pieceAt(document: Read, at: number, declarations: Lines[]): Lines {
+	const { lines, isCode, isEmpty, isAbove, begins } = document;
+	/** A comment in a proof is indented as the proof is. */
+	const isInside = (i: number) => isEmpty[i] || isCode[i] || /^\s+--/.test(lines[i]);
 	const known = declarations.find(({ start, end }) => start <= at && at < end);
 	let start = known?.start ?? at;
 	// What an author writes above a theorem can be about anything, so it stays out.
-	while (known && start < known.end - 1) {
-		if (/^\s*\/--/.test(lines[start])) {
-			while (!lines[start].includes('-/') && start < known.end - 1) start++;
-			if (/-\/\s*\S/.test(lines[start])) break;
-		} else if (isCode[start]) break;
-		start++;
-	}
-	if (known && at < start) at = start;
-	if (!known) {
+	const below = (i: number, end: number) => {
+		while (i < end - 1 && (isAbove[i] || !isCode[i])) i++;
+		return i;
+	};
+	if (known) {
+		start = below(start, known.end);
+		at = Math.max(at, start);
+	} else {
 		if (!isCode[at]) return { start: at, end: at };
-		while (!BEGINS.test(lines[start]) && start > 0 && (isCode[start - 1] || isEmpty[start - 1]))
-			start--;
+		while (!begins(start) && start > 0 && isInside(start - 1)) start--;
 		// There is nothing that it could be a part of.
-		if (!BEGINS.test(lines[start])) start = at;
+		if (!begins(start)) start = at;
+		start = below(start, lines.length);
+		at = Math.max(at, start);
 		while (start > 0 && isCode[start - 1] && isAttribute(lines[start - 1])) start--;
 	}
 	const endOf = (start: number): number => {
@@ -101,28 +150,25 @@ function pieceAt(
 		const isInWords = /^\s*distill /.test(lines[head]);
 		let isIndented = false;
 		for (let i = head + 1; i < (known?.end ?? lines.length); i++) {
-			const line = lines[i];
-			if (isEmpty[i]) {
-				if (!known && i > at) return i;
-				continue;
-			}
-			if (BEGINS.test(line) && !(known && CAN_BE_INSIDE.test(line))) return i;
+			if (begins(i)) return i;
 			if (known) continue;
-			if (!isCode[i]) return i;
-			if (/^\s/.test(line)) isIndented = true;
-			else if ((isIndented || !isInWords) && !GOES_ON.test(line)) return i;
+			if ((isEmpty[i] && i > at) || !isInside(i)) return i;
+			if (isEmpty[i]) continue;
+			if (/^\s/.test(lines[i])) isIndented = true;
+			else if ((isIndented || !isInWords) && !GOES_ON.test(lines[i])) return i;
 		}
 		return known?.end ?? lines.length;
 	};
 	for (;;) {
 		const end = endOf(start);
 		if (at < end || end <= start) return { start, end };
-		start = end;
+		start = below(end, lines.length);
+		at = Math.max(at, start);
 	}
 }
 
 /** The text of what line `at` is in, without the empty lines and the comments at its end, which can be about something else */
-function textAt(document: ReturnType<typeof read>, at: number, declarations: Lines[]): string {
+function textAt(document: Read, at: number, declarations: Lines[]): string {
 	const { start, end: below } = pieceAt(document, at, declarations);
 	let end = below;
 	while (end > start && !document.isCode[end - 1]) end--;
@@ -140,9 +186,9 @@ export function declarationAt(source: string, line: number, declarations: Lines[
 /** The theorem at `line`. If there is none, it is the next one, or else the last one. */
 function theoremNear(source: string, line: number, declarations: Lines[]): string {
 	const document = read(source);
-	const { lines, isCode } = document;
+	const { lines, isCode, begins } = document;
 	const isIn = declarations.some(({ start, end }) => start <= line && line < end);
-	const isAbout = (i: number) => isCode[i] && !SETS_UP.test(lines[i]);
+	const isAbout = (i: number) => isCode[i] && !(begins(i) && SETS_UP.test(lines[i]));
 	// Something that Lean has not read yet is still what the person looks at.
 	if (isIn || isAbout(line)) return textAt(document, line, declarations);
 	const all = lines.map((_, i) => i).filter(isAbout);

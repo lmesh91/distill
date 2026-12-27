@@ -212,6 +212,41 @@ test('what is wrong above "proof" is a sentence that is not read', () => {
 	assert.equal(about(13).kind, 'A step that is fine is not accepted');
 });
 
+test('a sentence or a field is no command, whatever word it begins with', () => {
+	const words = [
+		'distill theorem mine\n  Suppose that U and V are\n  open sets in X. Then U is closed.\nproof\n  Take an\n  example of this.\n  Bad.',
+		'distill theorem mine\nWe look at the\nopen sets and more.\nproof\n- First.\n- Second.',
+		'structure P where\n  /-- the x -/\n  x : Nat\n  /-- the y,\n  open to all -/\n  y : Nt\n  private z : Nat\nderiving Repr, DecidableEq',
+		'inductive Col\n  /-- red -/\n  | red\n  /-- blue -/\n  | blue : Cl',
+		'theorem mine : 1 = 1 := by\n  -- so\n  open Nat in\n  set_option pp.all true in\n  rfl'
+	];
+	const other = 'theorem other : 1 = 1 := rfl';
+	for (const mine of words) {
+		const { length } = mine.split('\n');
+		for (const read of [[], [{ start: 0, end: length + 1 }]])
+			for (let line = 0; line < length; line++)
+				if (!/^\s*(?:\/?--|open to)/.test(mine.split('\n')[line]))
+					assert.equal(declarationAt(`${mine}\n\n${other}`, line, read), mine, `${line}: ${mine}`);
+		assert.equal(reportAbout(`${mine}\n\n${other}`, [], 2, 'Checking…', []).text, mine);
+	}
+	// At the margin below an indented line, this could be anybody's own command if Lean has not read it.
+	const mixed = 'distill theorem mine\n  We look at the\nopen sets and more.\nproof\n  Bad.';
+	assert.equal(declarationAt(mixed, 0, [{ start: 0, end: 5 }]), mixed);
+	assert.equal(declarationAt(mixed, 0, []), 'distill theorem mine\n  We look at the');
+	for (const next of [
+		'private structure Secret where\n    x : Nat',
+		'private abbrev s := 1',
+		'instance : A B := c',
+		'open Nat',
+		'section',
+		'variable {s : Nat}'
+	])
+		assert.equal(
+			declarationAt(`theorem mine : 1 = 2 := by\n  rfl\n\n  ${next}`, 0, [{ start: 0, end: 5 }]),
+			'theorem mine : 1 = 2 := by\n  rfl'
+		);
+});
+
 test('errors come before warnings, and the first one counts', () => {
 	const report = reportAbout(
 		SOURCE,

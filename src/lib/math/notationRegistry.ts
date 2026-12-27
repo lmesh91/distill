@@ -506,8 +506,10 @@ function formulasIn(parts: TextPart[]): Array<{ raw: string; latex?: string }> {
 const SIGN = '[=<>≤≥≠≡∈∉⊆⊊∪∩×+-]';
 /** What can stand between two parts of one formula: a sign, with numbers and brackets around it */
 const JOINS = new RegExp(String.raw`^[\s\d()]*${SIGN}[\s\d()]*(?:${SIGN}[\s\d()]*)*$`);
+/** `->` and `==` are one sign each, and none of these. */
+const joins = (text: string) => JOINS.test(text) && !/[=<>+-]{2}/.test(text);
 /** The end of a formula after its last part, as in `n = 0 + 1` */
-const REST = new RegExp(String.raw`^(?:\)|\s*${SIGN}\s*\d+(?![\w(]|\.\d))*`);
+const REST = new RegExp(String.raw`^(?:\)|\s*${SIGN}\s*\d+(?![\w(/^]|[.,]\d))*`);
 
 /** How many brackets stay open, or `NaN` if one closes that was not opened */
 function openBrackets(text: string): number {
@@ -519,10 +521,22 @@ function openBrackets(text: string): number {
 	return open;
 }
 
+/** `next` without what `before` ends with already, which is `shared` in the text. Nothing if it is typeset in two ways. */
+export function withoutShared(before: string, next: string, shared: string): string | undefined {
+	const said = (text: string) => text.replace(/\\[A-Za-z]+/g, '').replace(/[^\p{L}\p{N}]/gu, '');
+	for (let length = Math.min(before.length, next.length); length > 0; length--) {
+		const common = next.slice(0, length);
+		if (before.endsWith(common) && said(common) === said(shared)) return next.slice(length);
+	}
+	return undefined;
+}
+
 /** The LaTeX of a part inside of a larger formula. `(a + b)` by itself needs no brackets on paper, and in `c - (a + b)` it does. */
 function latexInside({ raw, latex = unicodeToLatex(raw) }: LineFormula): string {
 	const isBracketed = raw.startsWith('(') && openBrackets(raw.slice(1, -1)) === 0;
-	return isBracketed && !/^(?:\\left)?\(.*\)$/.test(latex) ? `(${latex})` : latex;
+	return isBracketed && !(/^\(.*\)$/.test(latex) && openBrackets(latex.slice(1, -1)) === 0)
+		? `(${latex})`
+		: latex;
 }
 
 /**
@@ -533,12 +547,12 @@ function joinParts(lineText: string, parts: LineFormula[]): LineFormula[] {
 	const out: LineFormula[] = [];
 	for (let i = 0; i < parts.length;) {
 		let end = i + 1;
-		while (end < parts.length && JOINS.test(lineText.slice(parts[end - 1].to, parts[end].from)))
-			end++;
+		while (end < parts.length && joins(lineText.slice(parts[end - 1].to, parts[end].from))) end++;
 		const run = parts.slice(i, end);
 		i = end;
 		// `4(a + b) = 4a + 4b` begins before its first part.
-		const before = /\d*\($/.exec(lineText.slice(out.at(-1)?.to ?? 0, run[0].from))?.[0] ?? '';
+		const before =
+			/(?<![\w.^)])\d*\($/.exec(lineText.slice(out.at(-1)?.to ?? 0, run[0].from))?.[0] ?? '';
 		const from = run[0].from - before.length;
 		const to = run[run.length - 1].to;
 		const rest = REST.exec(lineText.slice(to))![0];
@@ -619,7 +633,13 @@ export function getMathSpansForLine(
 		const out: string[] = [];
 		let at = f.from;
 		for (const sp of parts) {
-			out.push(betweenParts(lineText.slice(at, sp.startCol)), sp.latex);
+			// In `a = b = c`, Lean reads `a = b` and `b = c`.
+			if (sp.startCol < at) {
+				if (sp.endCol <= at) continue;
+				const rest = withoutShared(out.at(-1)!, sp.latex, lineText.slice(sp.startCol, at));
+				if (rest === undefined) return unicodeToLatex(f.raw);
+				out.push(rest);
+			} else out.push(betweenParts(lineText.slice(at, sp.startCol)), sp.latex);
 			at = sp.endCol;
 		}
 		out.push(betweenParts(lineText.slice(at, f.to)));

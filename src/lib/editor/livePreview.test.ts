@@ -7,7 +7,8 @@ import {
 	setActiveMathSpans,
 	getMathSpansForLine,
 	getWordsForLine,
-	latexToUnicode
+	latexToUnicode,
+	withoutShared
 } from '../math/notationRegistry.ts';
 
 test('findMathSpans isolates math formulas without swallowing English prose', () => {
@@ -328,6 +329,24 @@ test('the parts of one formula are typeset as one, with everything between them'
 		],
 		// Lean's own LaTeX of a part has no brackets around it.
 		['Then a - (a + b) is.', [a, ['(a + b)', 'a + b']], [['a - (a + b)', 'a - (a + b)']]],
+		[
+			'Then k - ((a - b) - (a - k)) is.',
+			[k, ['((a - b) - (a - k))', '(a - b) - (a - k)']],
+			[['k - ((a - b) - (a - k))', 'k - ((a - b) - (a - k))']]
+		],
+		// `->` is no minus, and a number is not torn.
+		[
+			'If a -> b == k, 1.5(a + b) = k.',
+			[a, b, k, ['a + b', 'a + b'], k],
+			[
+				['a', 'a'],
+				['b', 'b'],
+				['k', 'k'],
+				['a + b', 'a + b'],
+				['k', 'k']
+			]
+		],
+		['So a = b = 1,000.', [['a = b', 'a = b']], [['a = b', 'a = b']]],
 		// Brackets of the sentence stay in the sentence.
 		['It is odd (since a = b = k) here.', [['a = b', 'a = b'], k], [['a = b = k', 'a = b = k']]],
 		[
@@ -352,5 +371,33 @@ test('the parts of one formula are typeset as one, with everything between them'
 	];
 	for (const [line, parts, wanted] of cases)
 		assert.deepEqual(formulasOf(line, parts), wanted, line);
+	setActiveMathSpans([]);
+});
+
+test('what two links of a chain share is typeset once', () => {
+	const cases: [before: string, next: string, shared: string, wanted: string | undefined][] = [
+		['n = n + 0', 'n + 0 = n + 1', 'n + 0', ' = n + 1'],
+		['n = n', 'n = n', 'n', ' = n'],
+		['4 = 2 + 2', '2 + 2 = 2 + 2', '2 + 2', ' = 2 + 2'],
+		['a = 2^{k + 1}', '2^{k + 1} \\le b', '2^(k + 1)', ' \\le b'],
+		['a = \\frac{n}{2}', '\\frac{n}{2} = b', 'n / 2', ' = b'],
+		['a = 2k', '2 \\cdot k = b', '2 * k', undefined]
+	];
+	for (const [before, next, shared, wanted] of cases)
+		assert.equal(withoutShared(before, next, shared), wanted, next);
+
+	const line = '  We have n = n + 0 = n + 1 = n.';
+	const span = (raw: string) => {
+		const startCol = line.indexOf(raw);
+		return { startLine: 0, endLine: 0, startCol, endCol: startCol + raw.length, raw, latex: raw };
+	};
+	setActiveMathSpans(['n = n + 0', 'n + 0 = n + 1', 'n + 1 = n'].map(span));
+	const [formula, ...more] = getMathSpansForLine(1, line, 1, [
+		{ kind: 'text', text: 'We have ' },
+		{ kind: 'math', text: 'n = n + 0 = n + 1 = n' },
+		{ kind: 'text', text: '.' }
+	]);
+	assert.equal(formula.latex?.replace(/\s+/g, ' '), 'n = n + 0 = n + 1 = n');
+	assert.deepEqual(more, []);
 	setActiveMathSpans([]);
 });
