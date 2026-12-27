@@ -322,6 +322,20 @@ test('a page that crashes before it has said its last words is not taken for one
 	assert.equal(await after.run(), true);
 });
 
+test('the page has its own patience, and the files have another', async () => {
+	const waitedFor: string[] = [];
+	const { did, run } = setup({
+		takesLong: async (what) => {
+			waitedFor.push(what);
+			return new Promise(() => {});
+		}
+	});
+	assert.equal(await run(), true);
+	// What has been asked for, the files, the drafts, and what would be lost
+	assert.deepEqual(waitedFor, ['page', 'files', 'files', 'files', 'files', 'page']);
+	assert.deepEqual(did, ['page', 'files', 'drafts', 'page']);
+});
+
 test('a page that has not heard the question is asked again', async () => {
 	let held = 0;
 	const { run } = setup({
