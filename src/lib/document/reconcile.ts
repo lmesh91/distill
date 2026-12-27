@@ -421,7 +421,7 @@ export function reconcileInspection(
 				: isNonProof
 					? iDecl.span.endLine
 					: iDecl.span.startLine;
-		if (isTermProof && !iDecl.bodySpan && iDecl.span.endLine > declStart) {
+		if (isTermProof && !isNonProof && !iDecl.bodySpan && iDecl.span.endLine > declStart) {
 			headerEnd = (hybridLines[declStart] ?? '').trimEnd().endsWith(':=')
 				? declStart
 				: iDecl.span.endLine;
@@ -440,7 +440,10 @@ export function reconcileInspection(
 			return doc;
 
 		const { englishHeader } = iDecl;
-		const said = typeof englishHeader === 'string' ? englishHeader : englishHeader?.text;
+		const inEnglish = typeof englishHeader === 'string' ? englishHeader : englishHeader?.text;
+		// Lean puts `sorry` where something is missing. Then there is no English for it yet, and the author goes on with the Lean.
+		const isBegun = inEnglish?.includes('sorry') && !rawHeaderLines.join(' ').includes('sorry');
+		const said = isBegun ? undefined : inEnglish;
 		const englishHeaderLines =
 			headerLanguage === 'lean' && said
 				? isNonProof

@@ -5,6 +5,7 @@ import {
 	applyBlockOp,
 	cloneBlockDocument,
 	createUnstructuredDocument,
+	type DocumentInspection,
 	getDeclBlocks,
 	getStepAtPath,
 	mapViewChangeToOp,
@@ -221,6 +222,34 @@ test('appending a new theorem in Code view preserves authored English prose of p
 		engAfter.includes('Similarly, because C ⊆ B'),
 		'Expected prior authored English prose to be preserved after appending in Code view, got:\n' +
 			engAfter
+	);
+});
+
+test('a definition in Lean stays as it is typed until it says something', () => {
+	const shown = (source: string, english: string) => {
+		const lines = source.split('\n');
+		const last = lines.length - 1;
+		const span = { startLine: 0, startChar: 0, endLine: last, endChar: lines[last].length };
+		const decl = {
+			id: 'd',
+			declName: 'one',
+			role: 'definition',
+			isTermProof: true,
+			span,
+			headerSpan: { ...span, endLine: 0 },
+			englishHeader: { text: english, doubt: 'meaning' }
+		};
+		const inspection = { declarations: [decl] } as unknown as DocumentInspection;
+		const doc = reconcileInspection(createUnstructuredDocument(source), inspection, []);
+		assert.equal(serializeBlocks(doc), source);
+		return projectView(doc, 'english').text;
+	};
+	assert.equal(shown('def one :', 'distill def one\n  : sorry := sorry'), 'def one :');
+	const said = 'distill def one\n  We define one to be 1.';
+	assert.equal(shown('def one : Nat :=\n1', said), said);
+	assert.equal(
+		shown('def one : Nat := sorry', 'distill def one\n  : sorry'),
+		'distill def one\n  : sorry'
 	);
 });
 
