@@ -93,7 +93,7 @@ run_cmd
       ("Every set is a subset of the empty set.",
         "∀ {α : Type u_1} (x : Set α), x ⊆ ∅"),
       ("Every nonempty set of integers is nonempty.",
-        "∀ (x : Set Int), (∃ x_1, x_1 ∈ x) → ∃ x_1, x_1 ∈ x"),
+        "∀ (x : Set Int), (∃ y, y ∈ x) → ∃ y, y ∈ x"),
       ("Let x be an integer. Then every integer divides itself.",
         "∀ (x y : Int), y ∣ y"),
       ("Let m and n be integers. If m and n have the same parity, then m + n is even.",
