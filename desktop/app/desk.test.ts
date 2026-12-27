@@ -114,14 +114,16 @@ async function setup() {
 			return opening.id;
 		},
 		/** Closes the window. A page that is not heard is asked about, and the person stays. */
-		close: (asked: string[] = []) =>
-			mayClose({
+		close(asked: string[] = []) {
+			const isLost = Promise.withResolvers<void>();
+			const noAnswer = () => (isLost.resolve(), new Promise<never>(() => {}));
+			return mayClose({
 				async holdPage() {
 					const sent = structuredClone(await page.hold());
 					const texts = sent.waiting.map(({ source }) => source);
-					if (wire.isLost('close', texts)) return new Promise(() => {});
+					if (wire.isLost('close', texts)) return noAnswer();
 					const { length } = documents.hear(pageNow(sent));
-					return length === sent.waiting.length ? 'said' : new Promise(() => {});
+					return length === sent.waiting.length ? 'said' : noAnswer();
 				},
 				askAboutCrash: async () => 'close',
 				changes: documents.changes,
@@ -136,8 +138,9 @@ async function setup() {
 				askAboutLoss: async () => (asked.push('loss'), 'cancel'),
 				askToWait: async (what) => (asked.push(what), 'stay'),
 				isAsking: () => false,
-				patience: { page: 300, files: 5000 }
-			})
+				takesLong: () => isLost.promise
+			});
+		}
 	};
 }
 

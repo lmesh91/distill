@@ -15,7 +15,6 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { after, mock, test } from 'node:test';
-import { setTimeout as pause } from 'node:timers/promises';
 import { mayClose } from './closing.ts';
 import { createDocuments, type Questions } from './documents.ts';
 import { realDisk } from './disk.ts';
@@ -797,6 +796,14 @@ test('the window waits for “Save as…”, a replacement and an export, whatev
 					: documents.save(id, 'the proof', false);
 			await busy.promise;
 			let isOver = false;
+			// It takes long three times while the person is asked, however fast this computer is, and never otherwise.
+			let times = 0;
+			const tookLong = Promise.withResolvers<void>();
+			const takesLong = async () => {
+				if (isAsking && ++times < 3) return;
+				if (isAsking) tookLong.resolve();
+				return new Promise(() => {});
+			};
 			const closing = mayClose({
 				holdPage: async () => 'said',
 				askAboutCrash: async () => assert.fail(),
@@ -812,9 +819,9 @@ test('the window waits for “Save as…”, a replacement and an export, whatev
 				askAboutLoss: async () => assert.fail(),
 				askToWait: async () => assert.fail('nobody is hurried while they answer a question'),
 				isAsking: () => isAsking,
-				patience: { page: 400, files: 400 }
+				takesLong
 			}).finally(() => (isOver = true));
-			await pause(900);
+			await tookLong.promise;
 			assert.equal(isOver, false, `${mode}: closed before the answer`);
 			answer.resolve();
 			assert.equal(await closing, outcome === 'yes', `${mode}, ${outcome}`);

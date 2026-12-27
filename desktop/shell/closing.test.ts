@@ -26,7 +26,7 @@ function setup(options: Partial<ClosingOptions>) {
 		save: async () => assert.fail('nothing is saved'),
 		askAboutLoss: async () => assert.fail('nothing is lost'),
 		askToWait: async () => assert.fail('nothing takes long'),
-		patience: { page: 50, files: 50 },
+		takesLong: () => setTimeout(50),
 		...options
 	};
 	return { did, run: () => mayClose(all) };
@@ -148,20 +148,26 @@ test('text that cannot be kept is saved, given up, or stays open, for every docu
 });
 
 test('a slow disk or page is waited for as long as the person wants', async () => {
+	// It is done when the person has waited twice, however fast this computer is.
 	let asked = 0;
-	const askToWait = async () => (++asked < 10 ? 'wait' : 'close');
-	const slow = setup({ filesAreSaved: () => setTimeout(180), askToWait });
+	let done = Promise.withResolvers<void>();
+	const askToWait = async () => {
+		if (++asked === 2) done.resolve();
+		return 'wait' as const;
+	};
+	const slow = setup({ filesAreSaved: () => done.promise, askToWait });
 	assert.equal(await slow.run(), true);
 	assert.ok(asked >= 2, String(asked));
 
 	// The last words are still in the page. They are written when it says them.
 	asked = 0;
+	done = Promise.withResolvers();
 	let changes = 1;
 	let written = 0;
 	const busy = setup({
 		holdPage: async () => {
 			if (changes > 1) return 'said';
-			await setTimeout(180);
+			await done.promise;
 			changes = 2;
 			return 'said';
 		},
@@ -213,15 +219,17 @@ test('whatever hangs, the person can go back or close', async () => {
 
 test('the question goes away when the answer comes, and then it does not matter', async () => {
 	let isSettled = false;
+	const answer = Promise.withResolvers<'said'>();
 	const { run } = setup({
-		holdPage: () => setTimeout(120, 'said' as const),
+		holdPage: () => answer.promise,
 		askToWait: (_what, signal) =>
-			new Promise((resolve) =>
+			new Promise((resolve) => {
+				answer.resolve('said');
 				signal.addEventListener('abort', () => {
 					isSettled = true;
 					resolve('stay');
-				})
-			)
+				});
+			})
 	});
 	assert.equal(await run(), true);
 	assert.ok(isSettled);
@@ -253,7 +261,7 @@ test('in every order of events, it closes only with what is on the disk or what 
 		};
 		const lost = () => (stored < said ? [one] : []);
 		const { run } = setup({
-			patience: { page: 4, files: 4 },
+			takesLong: () => setTimeout(4),
 			holdPage: async () => {
 				if (isGone) return 'gone';
 				await maybe('hold', () => {
@@ -326,13 +334,21 @@ test('a page that has not heard the question is asked again', async () => {
 test('nobody is told that saving takes long while they choose where to save', async () => {
 	let left = [one];
 	let isAsking = false;
+	let times = 0;
+	const chosen = Promise.withResolvers<void>();
 	const { run } = setup({
+		// It takes long three times while they choose, and never otherwise.
+		async takesLong() {
+			if (!isAsking) return new Promise(() => {});
+			if (++times === 3) chosen.resolve();
+			if (times >= 3) return new Promise(() => {});
+		},
 		lost: async () => left,
 		askAboutLoss: async () => 'save',
 		isAsking: () => isAsking,
 		async save() {
 			isAsking = true;
-			await setTimeout(200);
+			await chosen.promise;
 			isAsking = false;
 			left = [];
 			return true;

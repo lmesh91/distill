@@ -36,8 +36,8 @@ export interface ClosingOptions {
 	askToWait: (what: Awaited, signal: AbortSignal) => Promise<'wait' | 'stay' | 'close'>;
 	/** The person is just being asked something, such as where to save. That takes as long as it takes. */
 	isAsking: () => boolean;
-	/** Milliseconds, after which the person is asked. */
-	patience?: Record<Awaited, number>;
+	/** Ends when it has taken so long that the person is asked. */
+	takesLong?: (what: Awaited) => Promise<unknown>;
 }
 
 export type Awaited = 'page' | 'files';
@@ -46,6 +46,7 @@ export type Awaited = 'page' | 'files';
 class Stay extends Error {}
 
 const late = Symbol('late');
+const patience = { page: 2000, files: 10_000 };
 /** The page is held, so its text only changes in between if it does not do what it should. */
 const most = 20;
 
@@ -60,7 +61,7 @@ const most = 20;
 export async function mayClose(options: ClosingOptions): Promise<boolean> {
 	const { changes, hasFailedSince, lostWithoutFiles, askAboutLoss, askToWait } = options;
 	const since = performance.now();
-	const patience = options.patience ?? { page: 2000, files: 10_000 };
+	const takesLong = options.takesLong ?? ((what) => setTimeout(patience[what]));
 	/** What the person does not want to wait for any longer. */
 	const isGivenUp = { page: false, files: false };
 
@@ -74,7 +75,7 @@ export async function mayClose(options: ClosingOptions): Promise<boolean> {
 		// Whoever waits for it hears of an error, and if nobody does any more, it is none.
 		result.catch(() => {}).finally(() => settled.abort());
 		for (;;) {
-			const first = await Promise.race([result, setTimeout(patience[what], late)]);
+			const first = await Promise.race([result, takesLong(what).then(() => late)]);
 			if (first !== late) return first as T;
 			if (what === 'files' && options.isAsking()) continue;
 			const choice = await askToWait(what, settled.signal);
