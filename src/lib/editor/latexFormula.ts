@@ -205,13 +205,22 @@ export class Reading {
 	}
 }
 
+/** One sign or letter that is complete by itself: `\\varepsilon`, `\\mathbb{R}` */
+const ONE_SIGN =
+	/^(?:\\([A-Za-z]+)|\\math(?:bb|bf|cal|scr|rm)\s*\{\s*[A-Za-z]+\s*\}|\\operatorname\s*\{[A-Za-z]+\})$/;
+
 /**
- * `source` with its own commands written out: `\\newcommand{\\R}{\\mathbb{R}}`, and `\\renewcommand{\\epsilon}{\\varepsilon}`. One that takes arguments stays
- * where it is used, also if this file knows another command with its name (`own`).
+ * `source` with the names that it gives to single signs replaced by these: `\\newcommand{\\R}{\\mathbb{R}}`, and `\\renewcommand{\\epsilon}{\\varepsilon}`. Every other
+ * command that it defines is in `own`, and stays as it is wherever it is used. This is no reader of macros on purpose: what a macro does to
+ * the text around it is for LaTeX to say, and a wrong guess would change a theorem.
  */
-export function writtenOut(source: string): { text: string; own: Set<string> } {
+export function withNames(source: string): { text: string; own: Set<string> } {
 	const own = new Set<string>();
-	const meanings = new Map<string, string>();
+	const signs = new Map<string, string>();
+	const named = (text: string) =>
+		text.replace(/\\(?:([A-Za-z]+)|[^A-Za-z])/g, (written, name?: string) =>
+			name !== undefined && signs.has(name) ? `{${signs.get(name)}}` : written
+		);
 	const define =
 		/\\(?:((?:re|provide)?newcommand|DeclareRobustCommand|DeclareMathOperator|g?def)\*?\s*(?:\{\s*\\([A-Za-z]+)\s*\}|\\([A-Za-z]+))|let\s*\\([A-Za-z]+)\s*=?\s*(\\[A-Za-z]+))/g;
 	let text = '';
@@ -221,25 +230,33 @@ export function writtenOut(source: string): { text: string; own: Set<string> } {
 		const name = braced ?? bare ?? copy;
 		const reader = new Reader(source, new Reading());
 		reader.at = found.index + whole.length;
-		const body =
-			original ?? (/^\s*\{/.test(source.slice(reader.at)) ? reader.argument() : undefined);
+		let meaning = original;
+		if (!meaning && source[reader.at] === '{') meaning = reader.argument()?.trim() ?? '';
+		if (kind === 'DeclareMathOperator') meaning = `\\operatorname{${meaning}}`;
+		meaning =
+			/^\\ensuremath\s*\{([^{}]*(?:\{[^{}]*\})?[^{}]*)\}$/.exec(meaning ?? '')?.[1].trim() ??
+			meaning;
+		const [isOne, command] = ONE_SIGN.exec(meaning ?? '') ?? [];
+		text += named(source.slice(from, found.index));
+		from = found.index;
+		signs.delete(name);
 		own.add(name);
-		if (body === undefined || new RegExp(`\\\\${name}(?![A-Za-z])|#\\d`).test(body)) continue;
-		const meaning = kind === 'DeclareMathOperator' ? `\\operatorname{${body}}` : body;
-		// What it says uses the commands as they are at this place.
-		meanings.set(name, inOwn(meaning, meanings));
-		own.delete(name);
-		text += inOwn(source.slice(from, found.index), meanings, name);
+		const isKnown =
+			command === undefined ||
+			signs.has(command) ||
+			(Object.hasOwn(SIGNS, command) && !own.has(command));
+		// `\\let` and the other two agree on signs that are known already.
+		if (!isOne || !(isKnown || command === name)) {
+			// The definition itself stays, too, so that the author sees what is missing.
+			text += source.slice(from, reader.at);
+		} else {
+			signs.set(name, (command !== undefined && signs.get(command)) || meaning!);
+			own.delete(name);
+		}
 		from = define.lastIndex = reader.at;
 	}
-	return { text: text + inOwn(source.slice(from), meanings), own };
+	return { text: text + named(source.slice(from)), own };
 }
-const inOwn = (text: string, meanings: Map<string, string>, except?: string): string =>
-	text.replace(/\\([A-Za-z]+)|\\[^A-Za-z]/g, (written, name?: string) =>
-		name !== undefined && name !== except && meanings.has(name)
-			? `{${meanings.get(name)}}`
-			: written
-	);
 
 /** Where the environment that began before `at` ends. */
 export function endOf(source: string, at: number, name: string) {
@@ -418,6 +435,7 @@ function pieceOf(command: string, reader: Reader): Piece | undefined {
 		case 'bmod':
 			return { text: ' mod ', kind: 'tight' };
 		case 'wp':
+			reader.reading.note('𝒫', command);
 			return { text: '𝒫', kind: 'factor' };
 		case 'not':
 			if (next === undefined || next === '[') return undefined;
@@ -546,6 +564,8 @@ function piecesOf(source: string, reading: Reading): Piece[] {
 			else if (TEXTS.has(command) && areWords(command, source.slice(reader.at))) {
 				const inner = reader.argument();
 				push(inner?.replace(/[$~]/g, ' ') ?? rest.slice(0, name.length + 1), 'name');
+			} else if (command === 'ensuremath' && /^\s*\{/.test(source.slice(reader.at))) {
+				pieces.push(...piecesOf(reader.argument() ?? '', reading));
 			} else if (UNSEEN.has(command)) {
 				reader.option();
 				reader.argument();

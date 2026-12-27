@@ -7,7 +7,7 @@ import {
 	Reader,
 	Reading,
 	UNSEEN,
-	writtenOut
+	withNames
 } from './latexFormula.ts';
 
 /**
@@ -84,7 +84,10 @@ function inline(source: string, reading: Reading, isComment = false): string {
 		} else if (math !== undefined) {
 			const i = inner.findIndex((x) => x !== undefined);
 			// The end of a proof that is written as text
-			const isEnd = new RegExp(`^\\s*${BOX}\\s*$`).test(inner[i]) && /(?:^|[.!?])\s*$/.test(out);
+			const isEnd =
+				new RegExp(`^\\s*${BOX}\\s*$`).test(inner[i]) &&
+				/(?:^|[.!?])\s*$/.test(out) &&
+				/^\s*(?:\\\\|\\newline)?\s*$/.test(rest().slice(math.length));
 			// The first two are on a line of their own.
 			const sign = i < 2 ? '$$' : '$';
 			const text = isComment
@@ -111,6 +114,8 @@ function inline(source: string, reading: Reading, isComment = false): string {
 				reader.argument();
 			} else if (LOOKS.has(command)) out += ' ';
 			else if (/^l?dots$/.test(command)) out += '...';
+			else if (command === 'ensuremath' && /^\s*\{/.test(rest()))
+				out += formula(reader.argument() ?? '', reading);
 			else {
 				if (/^\*\s*[{[]/.test(rest())) reader.at++;
 				out += source.slice(start, reader.skipArguments());
@@ -203,7 +208,7 @@ export function fromLatex(
 	isOutside = false
 ): string {
 	// Nobody sees a comment on the page, and in Distill `%` is none. An empty line after it is one.
-	const { text, own } = writtenOut(
+	const { text, own } = withNames(
 		source.replace(/\r\n?/g, '\n').replace(/(?<!\\)%.*(\n(?!\s*\n))?/g, '')
 	);
 	// Which signs would become one is only known at the end. Then it is read once more, with some of them as they are.

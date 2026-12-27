@@ -26,17 +26,17 @@ Text outside of the theorems is Markdown with LaTeX, and a comment in the Lean f
 
 ## What it does to your part
 
-| Part                                 | What changes                                                                                                                                          |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Accounts, profiles, progress, admin  | Nothing. No table, route or API has changed                                                                                                           |
-| Submissions and sandboxing           | Nothing                                                                                                                                               |
-| `hooks.server.ts`, `/e2e-lean`       | The editor without sign-in, for browser tests. It only exists if the server was started with `DISTILL_E2E=1`. **Worth a careful look**                |
-| Level pages                          | They use the new editor and link a theorem to the level that proves it. Stored levels, saved work and verification have the format that they had      |
-| Lean definitions                     | `Distill.Definitions.Sets` is now `Distill.Library.Sets`, and comes with `import Distill`. A stored level that imports the old name has to be changed |
-| Translation (`Distill.Informalizer`) | Replaced by `Distill.Informalize`                                                                                                                     |
-| Desktop app (`desktop/`)             | New. It uses the components of the site, and adds files, drafts and the sandbox. Its workflow, `desktop.yaml`, only runs for changes to it            |
-| Licence                              | New: Apache 2.0, as Lean and Mathlib. **Everybody who has written a part of `main` has to agree to that before this is merged**                       |
-| Relay                                | It accepts one more host, for Codespaces                                                                                                              |
+| Part                                 | What changes                                                                                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Accounts, profiles, progress, admin  | Nothing. No table, route or API has changed                                                                                                      |
+| Submissions and sandboxing           | Nothing                                                                                                                                          |
+| `hooks.server.ts`, `/e2e-lean`       | The editor without sign-in, for browser tests. It only exists if the server was started with `DISTILL_E2E=1`. **Worth a careful look**           |
+| Level pages                          | They use the new editor and link a theorem to the level that proves it. Stored levels, saved work and verification have the format that they had |
+| Lean definitions                     | `Distill.Definitions.Sets` is now `Distill.Library.Sets`, and comes with `import Distill`. The old name can still be imported                    |
+| Translation (`Distill.Informalizer`) | Replaced by `Distill.Informalize`                                                                                                                |
+| Desktop app (`desktop/`)             | New. It uses the components of the site, and adds files, drafts and the sandbox. Its workflow, `desktop.yaml`, only runs for changes to it       |
+| Licence                              | New: Apache 2.0, as Lean and Mathlib. **Everybody who has written a part of `main` has to agree to that before this is merged**                  |
+| Relay                                | It accepts one more host, for Codespaces                                                                                                         |
 
 ## What to read
 
@@ -67,10 +67,9 @@ npm install && npm run test && npm run check && npm run lint
 cd lean && lake test
 ```
 
-CI runs these, the browser suites and Mathlib's part for each push. The first `lake build` takes about ten minutes.
+CI runs these, the linter among them, the browser suites and Mathlib's part for each push. The first `lake build` takes about ten minutes.
 
 ## After the merge
 
-- Search the `levels` collection for `Distill.Definitions`.
 - Run `lake build` on the machine that checks submissions, before the app is deployed.
 - `docs/scaling/DESIGN.md` has the roadmap. Its parts depend on each other only where it says so.

@@ -241,6 +241,18 @@ test('what a text gives a new meaning is not read with the old one', () => {
 		[tex`\renewcommand{\epsilon}{\varepsilon} $\epsilon > 0$`, 'ε > 0'],
 		[tex`\let\old\emptyset \let\emptyset\varnothing $\old = \emptyset$`, '∅ = ∅'],
 		[tex`\DeclareMathOperator{\im}{im} $\im f$`, 'im f'],
+		[
+			tex`\newcommand{\N}{\ensuremath{\mathbb{N}}} $n \in \N$, \ensuremath{x \in A}`,
+			'n ∈ ℕ, x ∈ A'
+		],
+		// Everything that is more than one sign stays, and its uses, too.
+		[tex`\let\bb\mathbb $x \in \bb{R}$`, tex`\let\bb\mathbb x ∈ \bb{R}`],
+		[tex`\newcommand{\s}{\sqrt} $\s{a+b}c$`, tex`\newcommand{\s}{\sqrt} \s{a+b}c`],
+		[tex`\newcommand{\x}{1} $\x$`, tex`\newcommand{\x}{1} \x`],
+		[
+			tex`\newcommand{\a}{\b}\newcommand{\b}{\a} $\a$`,
+			tex`\newcommand{\a}{\b}\newcommand{\b}{\a} \a`
+		],
 		// With arguments, it stays, and so does one that says something of itself.
 		[tex`$\iff{a}$ \newcommand{\iff}[1]{(#1)}`, tex`\iff{a} \newcommand{\iff}[1]{(#1)}`]
 	];
@@ -262,6 +274,14 @@ test('what a text gives a new meaning is not read with the old one', () => {
 	assert.match(fromLatex('% \\varepsilon\nLet $\\epsilon > 0$.'), /ε > 0/);
 	assert.equal(fromLatex(tex`$\textbf{0} = 0$, $\textbf{AB}$`), tex`\textbf{0} = 0, \textbf{AB}`);
 	assert.equal(fromLatex(tex`\newtheorem*{remark}{Remark}`), tex`\newtheorem*{remark}{Remark}`);
+});
+
+test('definitions that double each other are only text', () => {
+	const names = Array.from({ length: 40 }, (_, i) => `\\x${'a'.repeat(i + 1)}`);
+	const definitions = names.map(
+		(name, i) => `\\newcommand{${name}}{${(names[i - 1] ?? 'y').repeat(3)}}`
+	);
+	assert.ok(fromLatex(`${definitions.join('\n')} $${names.at(-1)}$`).length < 10_000);
 });
 
 test('a box is only the end of a proof', () => {
@@ -286,6 +306,7 @@ test('a box is only the end of a proof', () => {
 	for (const end of boxes) assert.equal(proof(end), 'distill theorem a\n  P\nproof\n  Clear.', end);
 	assert.match(proof(tex`$a = b \quad \square$`), /a = b$/);
 	assert.match(proof(tex`$\Box P$`), /\\Box P/);
+	assert.match(fromLatex(tex`We use logic. $\Box$ is a sign.`), /\\Box is/);
 	assert.match(proof(tex`$P \to \Box$`), /\\Box/);
 	assert.equal(
 		fromLatex(tex`\textit{Proof.} Then $a = b$. \hfill $\square$`),
