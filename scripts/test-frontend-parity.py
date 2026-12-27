@@ -308,11 +308,11 @@ theorem zero_add_peano (a : peano) : a ⊞ peano.zero = a := by
             # ── 7. The question mark opens the guide, and asks nothing about an example ──
             page.get_by_role("button", name="Guide", exact=True).click()
             page.wait_for_function("() => window.__distill.getHybridSource().includes('sum of evens')")
-            settle(page)
+            wait_verified(page)
             pill_txt = page.locator(".toolbar-status").first.inner_text()
             assert "Verified" in pill_txt, f"The guide is not verified: {pill_txt!r}"
             page.locator("select.sample-select").select_option("syntax-guide-examples")
-            settle(page)
+            wait_verified(page)
             print("[PASS] 7. The question mark opens the guide, which is verified")
 
             # ── 8. Split view: 0 errors, scroll sync, baselines ──
