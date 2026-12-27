@@ -3,15 +3,15 @@
 
     python3 scripts/dev/measure.py [--json FILE] [THEOREMS ...]
 
-The documents have the theorems of `lean/Tests/OrdinaryHomework.lean`, as often as it takes. Each time is the middle one of several, from the edit to the
+The documents have the theorems of `lean/Tests/OrdinaryHomework.lean`, as often as it takes. Each time is the median of six, from the edit to the
 answer that the page draws. It also says which part of that is Lean's check, how much is sent, and how much memory each document needs for itself.
 """
+import argparse
 import importlib.util
 import json
 import pathlib
 import re
 import statistics
-import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -42,9 +42,19 @@ def document(theorems: int) -> str:
 def memory(pid: int) -> dict:
     """In MB, of the process that has the document: all that it uses, and what of that is not a file, which every other document would need again."""
     found = {"own": 0, "all": 0}
+    parents = {}
+    for path in pathlib.Path("/proc").glob("[0-9]*/stat"):
+        try:
+            parents[int(path.parent.name)] = int(path.read_text().rpartition(")")[2].split()[1])
+        except OSError:
+            continue
+
+    def is_ours(process: int) -> bool:
+        return process == pid or (process in parents and is_ours(parents[process]))
+
     for path in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
         try:
-            if b"--worker" not in path.read_bytes():
+            if b"--worker" not in path.read_bytes() or not is_ours(int(path.parent.name)):
                 continue
             fields = dict(re.findall(r"^(\w+):\s+(\d+) kB", (path.parent / "smaps_rollup").read_text(), re.M))
         except OSError:
@@ -101,14 +111,16 @@ def measure(theorems: int) -> dict:
 
 
 def main() -> None:
-    args = sys.argv[1:]
-    out = args.pop(args.index("--json") + 1) if "--json" in args else None
+    parser = argparse.ArgumentParser(description="How long Distill takes for what a person does.")
+    parser.add_argument("--json", metavar="FILE")
+    parser.add_argument("theorems", nargs="*", type=int, default=[1, 10, 50, 150])
+    args = parser.parse_args()
     results = []
-    for theorems in [int(a) for a in args if a.isdigit()] or [1, 10, 50, 150]:
+    for theorems in args.theorems:
         results.append(measure(theorems))
         print(json.dumps(results[-1], ensure_ascii=False), flush=True)
-    if out:
-        pathlib.Path(out).write_text(json.dumps(results, indent=1))
+    if args.json:
+        pathlib.Path(args.json).write_text(json.dumps(results, indent=1))
 
 
 if __name__ == "__main__":

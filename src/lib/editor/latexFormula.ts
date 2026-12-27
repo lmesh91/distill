@@ -222,7 +222,6 @@ function plain(text: string): string {
  * the text around it is for LaTeX to say, and a wrong guess would change a theorem.
  */
 export function withNames(source: string): { text: string; own: Set<string> } {
-	const own = new Set<string>();
 	const signs = new Map<string, string>();
 	const named = (text: string) =>
 		text.replace(/\\(?:([A-Za-z]+)|[^A-Za-z])/g, (written, name?: string) =>
@@ -231,13 +230,15 @@ export function withNames(source: string): { text: string; own: Set<string> } {
 	const define =
 		/\\(?:((?:re|provide)?newcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|g?def)\*?\s*(?:\{\s*\\([A-Za-z]+)\s*\}|\\([A-Za-z]+))|let\s*\\([A-Za-z]+)\s*=?\s*(\\[A-Za-z]+))/g;
 	const nameIn = ([, , braced, bare, copy]: RegExpMatchArray) => braced ?? bare ?? copy;
-	/** How often each name is defined */
+	/** How often each name is defined, by whatever looks as if it defines one, `\edef` and `\RenewDocumentCommand`, too */
 	const defined = new Map<string, number>();
-	for (const found of source.matchAll(define))
-		defined.set(nameIn(found), (defined.get(nameIn(found)) ?? 0) + 1);
-	// What is defined in a group, an environment or a formula is over with it. A document is none.
+	const defines = /\\[A-Za-z@]*(?:def|let|[cC]ommand|[oO]perator)\*?\s*(?:\{\s*)?\\([A-Za-z]+)/g;
+	for (const [, name] of source.matchAll(defines)) defined.set(name, (defined.get(name) ?? 0) + 1);
+	// What is not applied below stays, however it is defined.
+	const own = new Set(defined.keys());
+	// What is defined in a group, an environment or a formula is over with it, and after `\iffalse` it may not be defined at all. A document is none.
 	const groups =
-		/\\(begin|end)(?:group\b|\{(?!document)\w+\*?\})|\\[\s\S]|([{}])|(\$\$?|\\[()[\]])/g;
+		/\\(?:begin|end)\s*\{(?!document)[^{}]*\}|\\(?:begin|end|b|e)group\b|\\if(?!f\b)[A-Za-z]*|\\fi\b|\\[\s\S]|[{}]|\$\$?/g;
 	let depth = 0;
 	let isInFormula = false;
 	const passGroupsTo = (at: number) => {
@@ -246,10 +247,10 @@ export function withNames(source: string): { text: string; own: Set<string> } {
 				groups.lastIndex = sign.index;
 				return;
 			}
-			const [whole, environment, brace, dollar] = sign;
-			if (environment === 'begin' || brace === '{') depth++;
-			else if (environment === 'end' || brace === '}') depth--;
-			else if (dollar) isInFormula = !isInFormula;
+			const [whole] = sign;
+			if (/^\{|^\\(b.|if)/.test(whole)) depth++;
+			else if (/^\}|^\\(e|fi)/.test(whole) && whole !== '\\e') depth--;
+			else if (whole.startsWith('$')) isInFormula = !isInFormula;
 			else if (whole === '\\(' || whole === '\\[') isInFormula = true;
 			else if (whole === '\\)' || whole === '\\]') isInFormula = false;
 		}
@@ -277,17 +278,17 @@ export function withNames(source: string): { text: string; own: Set<string> } {
 			command === name ||
 			signs.has(command) ||
 			(Object.hasOwn(SIGNS, command) && !own.has(command));
-		// Only `\let` takes a meaning as it is at its place. The others look it up where they are used, and it can be another one there.
-		const isSettled =
-			kind === undefined || command === undefined || command === name || !defined.has(command);
-		// Nor does it say anything if the name has a meaning already.
-		const isNew = kind !== 'providecommand' || !Object.hasOwn(SIGNS, name);
+		// A command that the text defines anywhere can be another sign here than where the name is used, and `\phi` kept as `\oldphi` has to look different
+		// from the new `\phi`.
+		const isSettled = command === undefined || command === name || !defined.has(command);
+		// This says nothing if the name has a meaning already, and only LaTeX knows which names have one.
+		const isNew = kind !== 'providecommand';
 		const isOnlyOne = defined.get(name) === 1 && depth === 0 && !isInFormula;
 		text += named(source.slice(from, found.index));
-		if (isOne && isKnown && isSettled && isNew && isOnlyOne)
+		if (isOne && isKnown && isSettled && isNew && isOnlyOne) {
 			signs.set(name, (command !== undefined && signs.get(command)) || meaning);
-		else {
-			own.add(name);
+			own.delete(name);
+		} else {
 			// The definition stays, too, so that the author sees what is missing.
 			text += source.slice(found.index, reader.at);
 		}

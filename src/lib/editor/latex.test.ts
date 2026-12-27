@@ -239,7 +239,36 @@ test('what a text gives a new meaning is not read with the old one', () => {
 		[tex`\renewcommand{\subset}{\subseteq} $A \subset B$`, 'A ⊆ B'],
 		[tex`\newcommand*{\R}{\mathbb{R}}\newcommand\eps{\varepsilon} $\eps \in \R$`, 'ε ∈ ℝ'],
 		[tex`\renewcommand{\epsilon}{\varepsilon} $\epsilon > 0$`, 'ε > 0'],
-		[tex`\let\old\emptyset \let\emptyset\varnothing $\old = \emptyset$`, '∅ = ∅'],
+		[
+			tex`\let\old\emptyset \let\emptyset\varnothing $\old = \emptyset$`,
+			tex`\let\old\emptyset \old = ∅`
+		],
+		// What the old sign is kept as has to look different from the new one.
+		[
+			tex`\let\oldphi\phi\renewcommand{\phi}{\oldphi_0} $\oldphi \ne \phi$`,
+			tex`\let\oldphi\phi\renewcommand{\phi}{\oldphi_0} \oldphi ≠ \phi`
+		],
+		[
+			tex`\providecommand{\varrho}{\rho} $\varrho \ne \rho$`,
+			tex`\providecommand{\varrho}{\rho} \varrho ≠ ρ`
+		],
+		[
+			tex`\newcommand{\x}{\alpha}\edef\x{\beta} $\x$`,
+			tex`\newcommand{\x}{\alpha}\edef\x{\beta} \x`
+		],
+		[
+			tex`\iffalse\renewcommand{\phi}{\psi}\fi $\phi$`,
+			tex`\iffalse\renewcommand{\phi}{\psi}\fi \phi`
+		],
+		[
+			tex`\bgroup\renewcommand{\phi}{\psi}\egroup $\phi$`,
+			tex`\bgroup\renewcommand{\phi}{\psi}\egroup \phi`
+		],
+		[tex`$P \iff Q$ \newcommand{\R}{\mathbb{R}} $\R$`, 'P ⇔ Q ℝ'],
+		[
+			tex`\RenewDocumentCommand{\phi}{}{\psi} $\phi \ne \psi$`,
+			tex`\RenewDocumentCommand{\phi}{}{\psi} \phi ≠ ψ`
+		],
 		[tex`\DeclareMathOperator{\im}{im} $\im f$`, 'im f'],
 		[
 			tex`\newcommand{\N}{\ensuremath{\mathbb{N}}} $n \in \N$, \ensuremath{x \in A}`,
