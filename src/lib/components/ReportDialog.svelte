@@ -36,8 +36,8 @@
 	<p>
 		This opens a form on GitHub, where you need an account. <strong>What you send is public.</strong
 		>
-		Take out what should not be, such as your name or homework that is not due yet. The rest of your document
-		is not included.
+		It is only what you see here, and nothing has been sent yet. Take out what should not be there, such
+		as your name or homework that is not due yet.
 	</p>
 	<label>
 		What happened?

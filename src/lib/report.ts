@@ -1,4 +1,7 @@
 import { withoutComments } from './document/comments.ts';
+import { computeBlockLineSpans } from './document/serialize.ts';
+import type { BlockDocument } from './document/types.ts';
+
 // A report about a sentence or a proof, for the form at `.github/ISSUE_TEMPLATE/sentence.yml`. Nothing is sent from here: the person sees the text,
 // can change it, and opens the form with it.
 
@@ -24,56 +27,72 @@ export interface Report {
 	kind: Kind;
 }
 
-/** What is stated or defined, and can be reported as a whole */
-const DECLARES =
-	/^(distill (theorem|lemma|def|example|structure|inductive|definition|instance)|(\w+ )*(theorem|lemma|def|axiom|example|structure|inductive|class|instance|abbrev))\b/;
-/** Any command of Lean. The sentences of a proof can stand at the margin as well, and begin with a capital letter. */
-const COMMAND =
-	/^(distill \w|@\[|#\w|(private|protected|noncomputable|partial|unsafe|scoped|local|nonrec|open|end|namespace|section|variable|universe|set_option|import|theorem|lemma|def|abbrev|axiom|example|structure|inductive|class|instance|notation|infix\w*|prefix|postfix|macro\w*|syntax|elab\w*|attribute|deriving instance|initialize|run_cmd|mutual|alias)\b)/;
-const isAttribute = (line: string) => /^@\[[^\]]*\]\s*$/.test(line);
-
-/** The commands of a document, as the lines from `start` to before `end`, without the comments between them. */
-function commandsOf(lines: string[]): { start: number; end: number }[] {
-	const found: { start: number; end: number }[] = [];
-	withoutComments(lines).forEach((line, i) => {
-		if (!COMMAND.test(line)) return;
-		const last = found.at(-1);
-		// An attribute belongs to what comes after it.
-		if (last && isAttribute(lines[i - 1] ?? '') && last.start <= i - 1) return;
-		found.push({ start: i, end: lines.length });
-		if (last) last.end = i;
-	});
-	for (const each of found)
-		// Comments at the end can be about something else, or have a name in them.
-		while (each.end > each.start + 1) {
-			const last = lines[each.end - 1];
-			if (last.trim() === '' || /^\s*--/.test(last)) each.end--;
-			else if (/-\/\s*$/.test(last)) {
-				let start = each.end - 1;
-				while (start > each.start && !lines[start].includes('/-')) start--;
-				if (!/^\s*\/-/.test(lines[start])) break;
-				each.end = start;
-			} else break;
-		}
-	return found;
+/** The lines `[start, end)` of something in the document, counted from 0 */
+export interface Lines {
+	start: number;
+	end: number;
 }
 
-/** The theorem, definition or other command that `line` is in, without the rest of the document. Lines count from 0. */
-export function declarationAt(source: string, line: number): string {
+/**
+ * The theorems and definitions of a document that Lean has read. Only Lean knows where they end: a line that is moved in can be a command of its own,
+ * and a comment can have others in it.
+ */
+export const declarationsOf = (doc: BlockDocument): Lines[] =>
+	doc.structuredFromLean
+		? computeBlockLineSpans(doc).filter((_, i) => doc.blocks[i].kind === 'declaration')
+		: [];
+
+/** Words that can begin something else, wherever they stand in the line */
+const BEGINS =
+	/^\s*(?:distill \w|@\[|#\w|(?:private|protected|noncomputable|partial|unsafe|scoped|local|nonrec|public|meta|open|end|namespace|section|variable|universe|set_option|import|theorem|lemma|def|abbrev|axiom|example|structure|inductive|class|instance|opaque|notation|infix\w*|prefix|postfix|macro\w*|syntax|elab\w*|attribute|initialize|run_cmd|mutual|alias)\b)/;
+const isRemark = (line: string) => /^\s*--/.test(line);
+const isAttribute = (line: string) => /^\s*@\[[^\]]*\]\s*$/.test(line);
+
+/**
+ * What stands around a line that Lean has not read as a part of anything. This takes too little rather than too much: it ends at an empty line, a
+ * comment, and everything that could begin something else.
+ */
+function piecesAround(lines: string[], line: number): Lines {
+	const code = withoutComments(lines);
+	const isCode = (i: number) =>
+		(code[i] ?? '').trim() !== '' && code[i] === lines[i] && !isRemark(lines[i]);
+	if (!isCode(line)) return { start: line, end: line };
+	let start = line;
+	while (!BEGINS.test(lines[start]) && isCode(start - 1)) start--;
+	while (isCode(start - 1) && isAttribute(lines[start - 1])) start--;
+	let end = line + 1;
+	while (
+		isCode(end) &&
+		(!BEGINS.test(lines[end]) || (end <= line + 1 && isAttribute(lines[end - 1])))
+	)
+		end++;
+	return { start, end };
+}
+
+/** The text of some lines, without the empty lines and the comments below it, which can be about something else */
+function textOf(lines: string[], { start, end }: Lines): string {
+	const own = lines.slice(start, end);
+	const code = withoutComments(own);
+	return own
+		.slice(0, code.findLastIndex((line) => line.trim() !== '' && !isRemark(line)) + 1)
+		.join('\n')
+		.trimEnd();
+}
+
+/** The theorem or definition that `line` is in, or what stands around it if Lean has not read it, without the rest of the document. */
+export function declarationAt(source: string, line: number, declarations: Lines[]): string {
 	const lines = source.split('\n');
 	const at = Math.min(Math.max(line, 0), lines.length - 1);
-	const command = commandsOf(lines).find(({ start, end }) => start <= at && at < end);
-	return command ? lines.slice(command.start, command.end).join('\n').trimEnd() : lines[at].trim();
+	return textOf(
+		lines,
+		declarations.find(({ start, end }) => start <= at && at < end) ?? piecesAround(lines, at)
+	);
 }
 
 /** The theorem at `line`, or the next one, or else the last one */
-function theoremNear(source: string, line: number): string {
-	const lines = source.split('\n');
-	const declarations = commandsOf(lines).filter(({ start, end }) =>
-		lines.slice(start, end).some((each) => DECLARES.test(each))
-	);
+function theoremNear(source: string, line: number, declarations: Lines[]): string {
 	const near = declarations.find(({ end }) => line < end) ?? declarations.at(-1);
-	return near ? declarationAt(source, near.start) : '';
+	return near ? textOf(source.split('\n'), near) : '';
 }
 
 /**
@@ -84,7 +103,8 @@ export function reportAbout(
 	source: string,
 	problems: { severity: number; message: string; range: { start: { line: number } } }[],
 	cursor: number,
-	status: string
+	status: string,
+	declarations: Lines[]
 ): Report {
 	const [first] = problems
 		// What an `#eval` prints is no problem.
@@ -92,13 +112,13 @@ export function reportAbout(
 		.toSorted((a, b) => a.severity - b.severity || a.range.start.line - b.range.start.line);
 	if (!first)
 		return {
-			text: theoremNear(source, cursor),
+			text: theoremNear(source, cursor, declarations),
 			said: status,
 			kind: status === 'Verified' ? 'Something wrong is accepted' : KINDS[3]
 		};
 	const isUnread = /cannot be read|is not known here|is not a kind of object/.test(first.message);
 	return {
-		text: declarationAt(source, first.range.start.line),
+		text: declarationAt(source, first.range.start.line, declarations),
 		said: first.message.trim(),
 		kind: isUnread ? 'A sentence is not read' : 'A step that is fine is not accepted'
 	};

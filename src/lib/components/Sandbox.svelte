@@ -40,7 +40,7 @@
 	import { createLeanViewCheck } from '$lib/editor/leanViewCheck';
 	import { createGoalTracker } from '$lib/editor/goalTracker';
 	import { createPause } from '$lib/editor/pause';
-	import { reportAbout, type Report } from '$lib/report';
+	import { declarationsOf, reportAbout, type Report } from '$lib/report';
 	import { createShownTexts } from '$lib/editor/viewText';
 	import { deduplicateDiagnostics, mapDiagnosticsToView } from '$lib/editor/diagnosticsInView';
 	import { outlinesOf } from '$lib/editor/outline';
@@ -602,7 +602,13 @@
 	/** What does not work can be told to the people who make Distill. */
 	function openReport() {
 		showFileMenu = false;
-		report = reportAbout(hybridSource, leanDiagnostics, cursorPos.line, toolbarStatus);
+		report = reportAbout(
+			hybridSource,
+			leanDiagnostics,
+			cursorPos.line,
+			toolbarStatus,
+			declarationsOf(hybrid)
+		);
 	}
 
 	/** The system has asked for a file while a report was open. */
