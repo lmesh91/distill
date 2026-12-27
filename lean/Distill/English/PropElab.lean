@@ -173,7 +173,7 @@ private def withOtherLetters (meaning : Expr) : TermElabM Expr := do
     | .app f a => letters f ++ letters a
     | .mdata _ e => letters e
     | _ => []
-  let own := letters meaning
+  let own := letters meaning.getLambdaBody
   let others := own.eraseDups.foldl (init := ([] : List (Name × Name))) fun others x =>
     if !isTaken x || x.hasMacroScopes then others else
       match [`x, `y, `z, `w, `u, `v].find? fun y => !isTaken y && !own.contains y && !others.any (·.2 == y) with
