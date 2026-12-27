@@ -77,10 +77,10 @@ test('a report has all of a theorem that Lean has read, without the comments bel
 			'distill theorem t\nLet n be an integer.\nThen n = n.\nproof\nThis is clear.'
 		],
 		[
-			'distill theorem t\nThen 1 = 1.\nproof\n-- a remark\nClearly.\n/- Bob,\n/- homework -/ 3 -/\n\ndef x := 1',
+			'distill theorem t\nThen 1 = 1.\nproof\n  -- a remark\nClearly.\n/- Bob,\n/- homework -/ 3 -/\n\ndef x := 1',
 			4,
 			8,
-			'distill theorem t\nThen 1 = 1.\nproof\n-- a remark\nClearly.'
+			'distill theorem t\nThen 1 = 1.\nproof\n  -- a remark\nClearly.'
 		]
 	];
 	for (const [source, line, end, wanted] of cases)
@@ -161,11 +161,11 @@ test('with an indented command below it, what Lean has read as one theorem is cu
 			'@[simp]\ntheorem mine : 1 = 1 := by\n  rfl'
 		],
 		['/-- Bob -/\ntheorem mine : 1 = 1 := by\n  rfl', 2, 'theorem mine : 1 = 1 := by\n  rfl'],
-		// This one has a comment, an empty line, and `open … in` in its proof.
+		// Of a proof with an empty line, only the part with the problem is certain.
 		[
-			'theorem mine : 1 = 1 := by\n  have h := 1\n\n  -- so\n  open Nat in\n  rfl',
+			'theorem mine : 1 = 1 := by\n  have h := 1\n\n  -- Bob\n  open Nat in\n  rfl',
 			5,
-			'theorem mine : 1 = 1 := by\n  have h := 1\n\n  -- so\n  open Nat in\n  rfl'
+			'  open Nat in\n  rfl'
 		]
 	];
 	for (const [source, line, wanted] of cases)
@@ -183,7 +183,8 @@ test('what Lean has not read yet is not replaced by the theorem beside it', () =
 	assert.equal(about(1), 'theorem other : 1 = 1 := by\n  rfl');
 	// Lean has not started.
 	assert.equal(about(4, []), 'theorem mine : 2 = 2 := by\n  rfl');
-	assert.equal(about(2, []), 'theorem mine : 2 = 2 := by\n  rfl');
+	// Below a theorem, the cursor stands after its last line.
+	assert.equal(about(2, []), 'theorem other : 1 = 1 := by\n  rfl');
 	assert.equal(about(5, []), 'theorem mine : 2 = 2 := by\n  rfl');
 });
 
@@ -286,6 +287,44 @@ test('whatever comes below a theorem, a report does not begin with it', () => {
 					`${margin}${broken}`
 				);
 		}
+});
+
+test('a report about a theorem in words does not begin with what is below it either', () => {
+	const mine =
+		'distill theorem mine\n  Let n be an integer. Then n = n.\nproof\n  Clearly, n = n + 1.';
+	for (const other of [
+		'\n  /-- Bob\n  secret -/ theorem o : 1 = 1 := rfl',
+		'\n  /-- Bob secret -/\n  example : 1 = 1 := rfl',
+		'\n  open Nat in\n  theorem secret : 1 = 1 := rfl',
+		'\n  -- Bob secret\n  #eval 1',
+		'  theorem secret : 1 = 1 := rfl',
+		'  #eval "secret"',
+		'\n  -- Bob\n  Bob notes',
+		'\n  conjecture secret : p'
+	]) {
+		const source = `${mine}\n${other}`;
+		const read = [{ start: 0, end: source.split('\n').length }];
+		for (let line = 0; line < 4; line++)
+			assert.equal(declarationAt(source, line, read), mine, other);
+	}
+	// With an empty line between, Lean can have taken two theorems for one.
+	const two = 'theorem secret : 1 = 1 := rfl\n\n  theorm mine : 1 = 2 := rfl';
+	assert.equal(declarationAt(two, 2, [{ start: 0, end: 3 }]), '  theorm mine : 1 = 2 := rfl');
+});
+
+test('a problem at what stands above a theorem is about that theorem', () => {
+	const source =
+		'theorem secret : 1 = 1 := by\n  rfl\n\n/-- Bob -/\n-- note\ninstance : Nat := by\n  bad\n';
+	const mine = 'instance : Nat := by\n  bad';
+	for (const read of [
+		[],
+		[
+			{ start: 0, end: 3 },
+			{ start: 3, end: 7 }
+		]
+	])
+		for (const line of [3, 4, 5, 6, 7])
+			assert.equal(declarationAt(source, line, read), mine, `${line}`);
 });
 
 test('the person can add the lines around it', () => {

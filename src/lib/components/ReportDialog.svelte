@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Shows what a report says before anything leaves this page. GitHub opens only when the person asks for it.
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import {
 		asText,
 		EMPTY_FORM,
@@ -26,11 +26,16 @@
 	// svelte-ignore state_referenced_locally
 	let around = $state.raw({ above: report.above ?? [], below: report.below ?? [] });
 	const hasMore = (lines: string[]) => lines.some((line) => line.trim() !== '');
-	function addLine(side: 'above' | 'below') {
+	let box = $state<HTMLTextAreaElement>();
+	async function addLine(side: 'above' | 'below') {
 		const more = withMore({ ...now, ...around }, side);
 		text = more.text;
 		around = { above: more.above ?? [], below: more.below ?? [] };
 		isChanged();
+		// What is sent has to be seen.
+		await tick();
+		box?.scrollTo({ top: side === 'above' ? 0 : box.scrollHeight });
+		if (!hasMore(around[side])) box?.focus();
 	}
 
 	const now = $derived<Report>({ text, said, kind });
@@ -65,7 +70,8 @@
 	</label>
 	<label>
 		What you wrote
-		<textarea bind:value={text} oninput={isChanged} rows="8" spellcheck="false"></textarea>
+		<textarea bind:this={box} bind:value={text} oninput={isChanged} rows="8" spellcheck="false"
+		></textarea>
 	</label>
 	<div class="more">
 		<span>Something is missing?</span>
@@ -109,6 +115,8 @@
 		width: min(620px, calc(100vw - 32px));
 		max-height: calc(100vh - 32px);
 		overflow-y: auto;
+		/* The bar with the buttons covers the end. */
+		scroll-padding-bottom: 120px;
 		margin: auto;
 		padding: 20px 24px;
 		border: 1px solid var(--color-border-subtle);
