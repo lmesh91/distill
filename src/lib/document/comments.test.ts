@@ -156,6 +156,12 @@ for (const isRead of [true, false]) {
 			'def x := (1,\n\n2)',
 			'def u := "a\n\nPrints it"',
 			'open Nat (add\nsub)',
+			'inductive A\n| a\n\n| b',
+			'def f : Nat → Nat\n| 0 => 1\n\n-- c\n| _ => 2',
+			'theorem t : 1 = 1 ∧ True := by\nconstructor\n\nall_goals trivial',
+			'def x := Id.run do\nlet a := 1\n\nlet b := 2\nreturn a + b',
+			'def f (n : Nat) : Nat := g n\n\ntermination_by n',
+			'example : ‹Nat› = 1\n\n:= rfl',
 			'syntax "conj " str : command\n\nconj "a"'
 		])
 			assert.equal(after(code), at(code));

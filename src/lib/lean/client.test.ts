@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { lineAfterImports, connectLean, suggestionsFrom, type Diagnostic } from './client.ts';
+import { connectLean, suggestionsFrom, type Diagnostic } from './client.ts';
+import { headerOf } from './header.ts';
 
 function setup() {
 	const sent: { id?: number; method: string; params: Record<string, unknown> }[] = [];
@@ -136,7 +137,7 @@ test('the imports end where something else begins', () => {
 		['import Distill\n', Infinity],
 		['/- not finished\nimport Distill\ntheorem a', Infinity]
 	] as const)
-		assert.equal(lineAfterImports(text), line, text);
+		assert.equal(headerOf(text).code, line, text);
 });
 
 test('closes the document and removes socket handlers on disposal', () => {

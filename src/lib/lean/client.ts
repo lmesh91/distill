@@ -2,6 +2,7 @@ import { isFullyVerified } from '../document/verification.ts';
 import type { StepKind, StepOrigin } from '$lib/document/types';
 import { disconnected } from '../document/leanStatus.ts';
 import type { LeanConnection } from './connection.ts';
+import { headerOf } from './header.ts';
 
 import {
 	setActiveNotations,
@@ -47,29 +48,6 @@ type Processing = { kind?: number }[];
 const hasStopped = (processing: Processing) =>
 	processing.length > 0 && processing.every(({ kind }) => kind === 2);
 
-/** The line of the first thing that is no import and no comment. */
-export function lineAfterImports(text: string): number {
-	let rest = text;
-	for (;;) {
-		const skipped =
-			/^(\s+|--.*|(?:public\s+|meta\s+)*import\s+(?:all\s+)?\S*|(?:module|prelude)\b)/.exec(rest);
-		if (skipped) rest = rest.slice(skipped[0].length);
-		else if (rest.startsWith('/-')) {
-			// These comments can have others in them.
-			let depth = 0;
-			let at = 0;
-			do {
-				const next = rest.slice(at).search(/\/-|-\//);
-				if (next < 0) return Infinity;
-				depth += rest.startsWith('/-', at + next) ? 1 : -1;
-				at += next + 2;
-			} while (depth > 0);
-			rest = rest.slice(at);
-		} else break;
-	}
-	return rest === '' ? Infinity : text.slice(0, text.length - rest.length).split('\n').length - 1;
-}
-
 /** Whether Lean has said all that it will say, or a program in the document has `ended` it. An error in the imports also stops Lean, and then there
  * is nothing more to say. */
 function progressIn(
@@ -79,7 +57,7 @@ function progressIn(
 ): 'done' | 'going on' | 'ended' {
 	if (processing.length === 0) return 'done';
 	if (!hasStopped(processing)) return 'going on';
-	const end = lineAfterImports(text);
+	const end = headerOf(text).code;
 	return diagnostics.some(({ severity, range }) => severity === 1 && range.start.line < end)
 		? 'done'
 		: 'ended';

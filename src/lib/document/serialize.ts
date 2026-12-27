@@ -5,6 +5,7 @@ import {
 	textOfComment,
 	writeComment
 } from './comments.ts';
+import { headerOf } from '../lean/header.ts';
 import { CodeEnd } from './codeEnd.ts';
 import { goesOnFrom, type Joined } from './pieces.ts';
 import {
@@ -277,7 +278,7 @@ export function parseTopLevelBlocks(
 	let i = 0;
 	while (i < lines.length) {
 		// Under text, a line that is moved in goes on with it. Anywhere else, it is a part of some code.
-		const canStart = above.isUnderText || (above.isOver && leadingWhitespace(lines[i]) === '');
+		const canStart = above.canBeText(lines[i]);
 		// One more line of a comment that somebody writes as Lean has it
 		const isBegun =
 			lines[i] === '-' && origins[i - 1] === 'signs' && lines[i - 1]?.startsWith('--');
@@ -481,21 +482,22 @@ function ownLinesOf(block: DocBlock): SourceLine[] {
 const generatedLines = (...texts: string[]): SourceLine[] =>
 	texts.map((text) => ({ text, offset: 0, isAdded: true }));
 
+/** Whether a line starts a declaration in English. */
+const startsInEnglish = ({ text }: SourceLine): boolean =>
+	text.trim().startsWith('distill ') &&
+	DECL_START_WORDS.has(firstWord(text.trim().slice(8).trimStart()));
+
 /** Add what a document in English starts with. Everything that is imported has to come before the first command. */
 function addOpening(
 	lines: SourceLine[],
 	{ needsImport, needsOpen }: { needsImport: boolean; needsOpen: boolean }
 ): void {
-	const isImport = (l: SourceLine) => l.text.trim().startsWith('import ');
-	const code = lines.findIndex((l) => startsCommand(l.text, new Set()) && !isImport(l));
-	const last = lines.slice(0, code < 0 ? lines.length : code).findLastIndex(isImport);
+	const { start, end, hasImports } = headerOf(lines.map((l) => l.text).join('\n'));
 	const open = needsOpen ? ['open Distill Distill.English'] : [];
-	if (last < 0) {
-		if (needsImport) lines.unshift(...generatedLines('import Distill', ...open, ''));
-		return;
-	}
-	lines.splice(last + 1, 0, ...generatedLines(...open));
-	if (needsImport) lines.unshift(...generatedLines('import Distill'));
+	if (hasImports) {
+		lines.splice(end, 0, ...generatedLines(...open));
+		if (needsImport) lines.splice(start, 0, ...generatedLines('import Distill'));
+	} else if (needsImport) lines.splice(start, 0, ...generatedLines('import Distill', ...open, ''));
 }
 
 /** The source of a document, line by line. */
@@ -504,12 +506,7 @@ export function sourceLines(doc: BlockDocument): SourceLine[] {
 	const textOf = (ls: SourceLine[]) => ls.map((l) => l.text);
 	if (!doc.structuredFromLean) {
 		const out = doc.blocks.flatMap(linesOfBlock);
-		const hasDistill = out.some(
-			({ text }) =>
-				text.trim().startsWith('distill ') &&
-				DECL_START_WORDS.has(firstWord(text.trim().slice(8).trimStart()))
-		);
-		if (hasDistill) {
+		if (out.some(startsInEnglish)) {
 			const hasOpen = hasActiveDistillEnglishOpen(textOf(out)) || hasOwnOpen(textOf(out));
 			addOpening(out, {
 				needsImport: !out.some(isImport) && !hasOwnImport(textOf(out)),
@@ -521,10 +518,16 @@ export function sourceLines(doc: BlockDocument): SourceLine[] {
 	}
 
 	const decls = doc.blocks.filter((b): b is DeclBlock => b.kind === 'declaration');
-	const needsOpen = decls.some(
-		(d) =>
-			d.headerLanguage === 'english' || anyAuthoredStep(d.steps, (s) => s.language === 'english')
+	// Lean has not read this one yet, and cannot without the lines.
+	const isNew = doc.blocks.some(
+		(b) => b.kind === 'prelude' && linesOfBlock(b).some(startsInEnglish)
 	);
+	const needsOpen =
+		isNew ||
+		decls.some(
+			(d) =>
+				d.headerLanguage === 'english' || anyAuthoredStep(d.steps, (s) => s.language === 'english')
+		);
 	const firstDeclIdx = doc.blocks.findIndex((b) => b.kind === 'declaration');
 	const out = (firstDeclIdx >= 0 ? doc.blocks.slice(0, firstDeclIdx) : doc.blocks).flatMap(
 		linesOfBlock
@@ -538,10 +541,12 @@ export function sourceLines(doc: BlockDocument): SourceLine[] {
 				text: `${leadingWhitespace(out[openIdx].text)}open Distill Distill.English`
 			};
 		else {
-			const isNew = !out.some((l) => l.text.trim().startsWith('import '));
+			const { hasImports } = headerOf(textOf(out).join('\n'));
 			const isEmpty = out.length === 0 && decls.length === 0;
-			if (!isNew || (!isEmpty && !hasOwnImport(textOf(out))))
-				addOpening(out, { needsImport: isNew, needsOpen: true });
+			const needsImport =
+				(isNew || !hasImports) && !out.some(isImport) && !hasOwnImport(textOf(out));
+			if (hasImports || (!isEmpty && needsImport))
+				addOpening(out, { needsImport, needsOpen: true });
 		}
 	}
 	if (firstDeclIdx >= 0) out.push(...doc.blocks.slice(firstDeclIdx).flatMap(linesOfBlock));

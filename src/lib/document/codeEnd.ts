@@ -8,7 +8,14 @@ const ONE_LINERS = new Set('import open namespace section end set_option univers
 
 /** What has to go on in the next line */
 const GOES_ON =
-	/(?::=|=>|[,:;+*/=<>→↔∧∨←|×∘∣≤≥≠∈⊆¬∀∃λ-]|(?<![\p{L}\p{N}_.'])(?:by|where|do|then|else|from|in|with|calc|have|let|show|fun|if|match|mutual|deriving|extends|theorem|lemma|def|example|instance|structure|class|inductive|abbrev|axiom|variable|noncomputable|private|protected|partial|unsafe|scoped|local))$/u;
+	/(?::=|=>|[,:;/=<>→↔∧∨←×∘∣≤≥≠∈⊆¬∀∃λ-]|(?<=\s)[+*|]|(?<![\p{L}\p{N}_.'])(?:by|where|do|then|else|from|in|with|calc|have|let|show|fun|if|match|mutual|deriving|extends|theorem|lemma|def|example|instance|structure|class|inductive|abbrev|axiom|variable|noncomputable|private|protected|partial|unsafe|scoped|local))$/u;
+
+/** No code of Lean starts like a heading or a block of code. */
+const IS_TEXT = /^(?:```|#+ )/;
+
+/** What starts a line that belongs to the command above it. A row of a table has more bars, and no arrow. */
+const IS_REST =
+	/^(?:\|\s(?=[^|]*$|.*=>)|:=|=>|\|>|<\||[)\]}⟩]|(?:termination_by|decreasing_by|else|catch)(?!\p{L}))/u;
 
 export class CodeEnd {
 	private depth = 0;
@@ -21,15 +28,21 @@ export class CodeEnd {
 	/** Lines that are moved in can belong to the last command. */
 	private hasBody = false;
 	private isText = false;
+	/** The last command goes on in lines that are not moved in, so an empty line does not end it. */
+	private isAtMargin = false;
 
-	/** Text can start on the next line. */
-	get isOver(): boolean {
-		return this.isApart && !this.goesOn && !this.string && this.comments === 0 && this.depth === 0;
+	/** Whether this can be the next line, and be text */
+	canBeText(line: string): boolean {
+		if (!this.isOver) return false;
+		if (IS_TEXT.test(line)) return true;
+		if (this.isAtMargin) return false;
+		if (/^\s/.test(line)) return this.isText && !this.hasBody;
+		return !(this.hasBody && IS_REST.test(line));
 	}
 
-	/** Text is above, and a line that is moved in goes on with it. */
-	get isUnderText(): boolean {
-		return this.isOver && this.isText && !this.hasBody;
+	/** Text can start on the next line. */
+	private get isOver(): boolean {
+		return this.isApart && !this.goesOn && !this.string && this.comments === 0 && this.depth === 0;
 	}
 
 	/** Go past text, or a comment. */
@@ -61,9 +74,12 @@ export class CodeEnd {
 		const [word] = /^[^\s:([{]*/.exec(line)!;
 		const isOneLiner = isCommand && ONE_LINERS.has(word);
 		// An attribute and `/-- … -/` belong to what comes next.
-		this.goesOn = isDoc || GOES_ON.test(code) || /^@\[[^\]]*\]$/.test(code);
+		this.goesOn =
+			isDoc || (GOES_ON.test(code) && !/ at \*$/.test(code)) || /^@\[[^\]]*\]$/.test(code);
 		this.isApart = isOneLiner;
 		this.hasBody = !isOneLiner;
+		if (isCommand) this.isAtMargin = false;
+		else if (!isInside && /^\S/.test(line) && !IS_REST.test(line)) this.isAtMargin = true;
 		this.isText = false;
 	}
 
@@ -97,7 +113,10 @@ export class CodeEnd {
 				// `r#"…"#`, a character such as `'"'`, a name such as `h'`, and anything else
 				const raw = /^r(#*)"/.exec(rest);
 				const token =
-					raw?.[0] ?? /^'(?:\\.[^']*|[^\\'])'|^[\p{L}\p{N}_.!?]+'*/u.exec(rest)?.[0] ?? rest[0];
+					raw?.[0] ??
+					/^'(?:\\.[^']*|[^\\'])'|^[\p{L}\p{N}_.!?]+'*/u.exec(rest)?.[0] ??
+					/^«[^»]*»/.exec(rest)?.[0] ??
+					rest[0];
 				if (raw) this.string = `"${raw[1]}`;
 				else if (token === '"') this.string = '"';
 				else if ('([{⟨'.includes(token)) this.depth++;
