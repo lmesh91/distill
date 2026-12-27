@@ -142,7 +142,7 @@ private def isOfSets (x : Expr) : Expr → Bool
 /-- What the sets here are sets of, when nobody says it. Sets of one theorem are parts of one whole, as in every book. That says nothing about the
 `A` and `B` of a function `f : A → B`, so only the type that Distill has introduced for this is meant. And if a relation is on it, it is for that
 relation: "Let R be a relation. If x = x for some x, …" is not about something that `R` is about. -/
-private def ambientType? (type : Expr) (forSets := true) : TermElabM (Option Expr) := do
+def ambientType? (type : Expr) (forSets := true) : TermElabM (Option Expr) := do
   if !type.isSort || type.isProp then return none
   let { introduced, .. } ← getAround
   for d in ← getLCtx do
@@ -154,7 +154,8 @@ private def ambientType? (type : Expr) (forSets := true) : TermElabM (Option Exp
       let types ← (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail) |>.mapM fun other => instantiateMVars other.type
       -- With sets of it there, too, somebody has said that the relation is about their elements.
       let hasSets := types.any fun type => type.isApp && isOfSets d.toExpr type
-      let isTaken ← types.anyM fun type => return type.isForall && type.containsFVar d.fvarId && !(← isProp type)
+      -- Whatever else is on it takes it, whether it is a relation, a set of relations, or something that the author has defined.
+      let isTaken ← types.anyM fun type => return type.containsFVar d.fvarId && !isOfSets d.toExpr type && !(← isProp type) && !(← isClass? type).isSome
       if isTaken && !hasSets then continue
     if ← isDefEq type t then return some d.toExpr
   return none

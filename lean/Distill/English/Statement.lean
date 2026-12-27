@@ -443,8 +443,12 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
     (before : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]) (asTypes : Array Name := #[]) (areSetsOfOneType : Bool := false) :
     CommandElabM (Array (TSyntax `Lean.Parser.Term.bracketedBinder) × Option (TSyntax `term)) := do
   let mut introductions : Array (Syntax × Option Described) := #[]
-  let mut earlier := before
   let lines := setting.map (·.line)
+  -- "Let R be a relation" needs the type that it is about, already where the next object is read.
+  let ownLetter := (ownLetters.find? (!(← getAround).introduced.contains ·)).getD `α
+  let env ← getEnv
+  let own ← if (lines.any fun line => !(openNouns env line).isEmpty) then pure #[← `(bracketedBinder| {$(mkIdent ownLetter) : Type _})] else pure #[]
+  let mut earlier := own ++ before
   -- "Suppose P and Q" is two lines, if one of them says what kind some objects are.
   let lines := lines.flatMap fun line =>
     if !line.isOfKind ``dsSuppose then #[line] else
@@ -490,7 +494,12 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
       let parts ← types.mapM fun x => return { d with names := #[x], type? := some (← `(Type _)), isOpenType := false }
       for d in if others.isEmpty then parts else parts.push { d with names := others } do
         introductions := introductions.push (line, some d)
-        for x in d.names do earlier := earlier.push (← objectBinder d x)
+        -- "Let R and S be relations" is about two on one set, and "Let R be a relation and let S be a relation" does not say so.
+        let isOne := d.isOpenType && d.names.size > 1 && !(d.type?.any fun type => (openNouns env type).all (·.2))
+        for x in d.names do
+          let isNext := isOne && d.names.toList.head?.any fun first => first.getId != x.getId
+          let d := if isNext then { d with type? := d.names.toList.head?.map fun first => ⟨mkNode ``typeOfTerm #[first.raw]⟩ } else d
+          earlier := earlier.push (← objectBinder d x)
   let allLines := lines ++ conclusion?.toArray
   let mut binders : Array (TSyntax `Lean.Parser.Term.bracketedBinder) := #[]
   let mut usedNames : Array Name := #[]
@@ -535,7 +544,6 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
         let type ← d.type?.getDM `(_)
         let isExplicit := explicitBinders || (d.type?.isSome && !d.isOpenType)
         let bind (xs : Array Ident) (type : Term) := if isExplicit then `(bracketedBinder| ($xs* : $type)) else `(bracketedBinder| {$xs* : $type})
-        -- "Let R and S be relations" is about two on one set, and "Let R be a relation and let S be a relation" does not say so.
         if h : d.isOpenType ∧ xs.size > 1 ∧ !(openNouns env type).all (·.2) then
           binders := binders.push (← bind #[xs[0]] type)
           binders := binders.push (← bind (xs.extract 1 xs.size) ⟨mkNode ``typeOfTerm #[xs[0]]⟩)

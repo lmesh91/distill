@@ -80,7 +80,19 @@ run_cmd
         "error: this does not say what 'relation' is about, and there is more than one thing here that it could be. Say it, as in 'relation on A'"),
       -- The same in the other order, and with another relation. With one set for all of them, both were accepted, and are false.
       ("Let R be a relation and let X be a set. Suppose that x ∈ X for every x. Suppose that x = y for all x, y ∈ X. Then R is symmetric.",
-        "error: this does not say what 'relation' is about. Say it, as in 'relation on A'"),
+        "error: this does not say what 'set' is about, and there is more than one thing here that it could be. Say it, as in 'set of integers'"),
+      -- What has nothing to do with it does not matter.
+      ("Let R be a relation. Let n be an integer. Then n = n.", "∀ {α : Type u_1} {R : α → α → Prop} (n : Int), n = n"),
+      ("Let R and S be relations and let n be an integer. Then n = n.", "∀ {α : Type u_1} {R S : α → α → Prop} (n : Int), n = n"),
+      ("Let R be a relation and let S be a relation on A. Then S = S.",
+        "∀ {A : Sort u_1} {α : Type u_2} {R : α → α → Prop} (S : A → A → Prop), S = S"),
+      -- A set of relations is no set of its things either.
+      ("Let F be a set of relations. If X is nonempty for some X, then F = F.",
+        "error: this does not say what the sets in it are sets of. Say it, as in 'a set A of integers'"),
+      ("Let F be a set of relations. If a = b, then b = a.",
+        "∀ {α : Type u_1} (F : Set (α → α → Prop)) (β : Type u_2) (a b : β), a = b → b = a"),
+      ("Let f : A → B be a function and let X be a set. If X ⊆ A, then f(X) = f(X).",
+        "error: nothing says that 'X' is a part of 'A', so 'f(X)' does not make sense. Write 'Let X be a subset of A.'"),
       ("Let R be a relation. Suppose that x = y for all x and y such that x R y. Then every relation is symmetric.",
         "error: this does not say what 'relation' is about, and there is more than one thing here that it could be. Say it, as in 'relation on A'"),
       -- The type of a relation is its own, whatever word or letter comes after it. The first one was accepted, and is false for one on the empty set.

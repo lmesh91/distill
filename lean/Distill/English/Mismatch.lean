@@ -56,6 +56,10 @@ private def application? (stx : Syntax) : Option (Syntax × Array Syntax) := do
 
 def shown (s : Syntax) : String := ((s.reprint.getD "").trimAscii).toString
 
+private partial def namesIn : Syntax → Array Name
+  | .ident _ _ x _ => #[x.eraseMacroScopes]
+  | s => s.getArgs.flatMap namesIn
+
 /-- What is wrong with an application, if its parts make sense: `x(y, z)` for a number `x`, `f(x, y)` for a function of one argument,
 and `f(A)` for a function of numbers. -/
 private def applicationMismatch? (stx f : Syntax) (args : Array Syntax) : TermElabM (Option MessageData) := do
@@ -77,6 +81,15 @@ private def applicationMismatch? (stx f : Syntax) (args : Array Syntax) : TermEl
     let some given ← meaning? arg | return none
     let fits ← observing? <| withoutErrToSorry <| elabTermEnsuringType arg domain
     if fits.isNone then
+      -- "Let f : A → B and let X be a set. Then f(X) ⊆ B": what the elements of `X` are is not said, and the author has meant `A`.
+      let givenType ← instantiateMVars (← inferType given)
+      let isOpen (t : Expr) : MetaM Bool := do
+        let some x := t.fvarId? | return false
+        return [`α, `β, `γ, `ι, `τ].contains (← x.getUserName).eraseMacroScopes
+      if givenType.isAppOfArity `Distill.Set 1 && domain.isFVar && domain != givenType.appArg! then if ← isOpen givenType.appArg! then
+        let sets := (namesIn arg).toList.map (·.toString) |>.eraseDups
+        let what := if let [X] := sets then s!"Write 'Let {X} be a subset of {← ppExpr domain}.'" else s!"Write 'subsets of {← ppExpr domain}' where they are introduced"
+        return some m!"nothing says that '{shown arg}' is a part of '{← ppExpr domain}', so '{shown stx}' does not make sense. {what}"
       let some kind ← kindOf given | return none
       let some wanted ← withLocalDeclD `x domain fun x => (kindOf x : MetaM _) | return none
       return some m!"'{shown f}' takes {wanted.source} and '{shown arg}' is {kind.source}, {nonsense}"
