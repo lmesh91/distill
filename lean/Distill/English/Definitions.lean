@@ -62,7 +62,7 @@ private def elabNotationClauses
     if cl.isOfKind ``dncInfix then
       let sym := (⟨cl[1]⟩ : TSyntax `str).getString.trimAscii.toString
       let defaultPrec :=
-        if ["∈", "∉", "⊆", "⊂", "≤", "≥", "∣"].contains sym then 50
+        if ["∈", "∉", "⊆", "⊂", "⊊", "≤", "≥", "∣"].contains sym then 50
         else if ["∩", "*", "×", "\\"].contains sym then 70
         else 65
       let prec :=

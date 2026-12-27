@@ -1,0 +1,98 @@
+import Tests.CodeViewLib
+import Tests.HowMany
+
+/-!
+Proper subsets, signs that somebody mistakes for each other, and functions of which nobody has said where they go. In each of these, Distill once
+suggested or took something that is not what its author means.
+-/
+
+namespace Distill.Tests.ProperSubsets
+
+open Distill Distill.Set Distill.English
+open HowMany (understood)
+open Lean Elab Command
+
+def Within (A B : Set α) : Prop := A ⊆ B
+distill noun "part of {B}" (A B : Set α) := Within A B
+def SameAs (m n : Int) : Prop := m = n
+distill noun "copy of {n}" (m n : Int) := SameAs m n
+
+run_cmd
+  for (said, wanted) in [
+      ("Let A and B be sets. Then A is a proper subset of B.", "∀ {α : Type u_1} {A B : Set α}, A ⊊ B"),
+      ("Let A and B be sets. Then A is a strict subset of B.", "∀ {α : Type u_1} {A B : Set α}, A ⊊ B"),
+      ("Let A and B be sets. If A is properly contained in B, then A ≠ B.", "∀ {α : Type u_1} {A B : Set α}, A ⊊ B → A ≠ B"),
+      ("Let A be a set. Then A is not a proper subset of itself.", "∀ {α : Type u_1} {A : Set α}, ¬A ⊊ A"),
+      ("Let A and B be sets. Then A is a proper subset of B if and only if A ⊆ B and A ≠ B.",
+        "∀ {α : Type u_1} {A B : Set α}, A ⊊ B ↔ A ⊆ B ∧ A ≠ B"),
+      -- "itself", in the words of somebody else, too
+      ("Let A be a set. Then A is a part of itself.", "∀ {α : Type u_1} {A : Set α}, Within A A"),
+      ("Let n be an integer. Then n is a copy of itself.", "∀ (n : Int), SameAs n n"),
+      ("Let n be an integer. Then n is a divisor of itself.", "∀ (n : Int), n ∣ n"),
+      -- Books differ about this sign, and neither of the two is a correction of the other.
+      ("Let A and B be sets. If A ⊂ B, then A ⊆ B.",
+        "error: '⊂' does not say whether 'A' and 'B' can be equal, and books differ. Write 'A ⊊ B' for a proper subset, and 'A ⊆ B' for any subset"),
+      ("Let A and B be sets. Then A - B ⊆ A.",
+        "error: 'A' is a set and 'B' is a set, so 'A - B' does not make sense. Did you mean 'A \\ B'?"),
+      ("Let A and B be sets. Then A * B ⊆ A.",
+        "error: 'A' is a set and 'B' is a set, so 'A * B' does not make sense"),
+      -- Where `g` goes is no detail: with `g : B → A`, this is about fewer functions.
+      ("Let f : A → B. If g ∘ f is injective, then f is injective.",
+        "error: nothing says from where to where 'g' goes. Say it in a sentence before, as in 'Let g : B → C be a function.'"),
+      ("Let f : A → B. If g ∘ f is surjective, then g is surjective.",
+        "error: nothing says from where to where 'g' goes. Say it in a sentence before, as in 'Let g : B → C be a function.'"),
+      ("If f is injective, then f is injective.",
+        "error: nothing says from where to where 'f' goes. Say it in a sentence before, as in 'Let f : B → C be a function.'"),
+      ("Let f : A → B. Suppose that g ∘ f is injective. Then f is injective.",
+        "∀ {A : Sort u_1} {B : Sort u_2} {β : Sort u_3} {g : B → β} (f : A → B),   Function.Injective (g ∘ f) → Function.Injective f"),
+      ("Let f : A → B be a function. Then f : A → C is injective.",
+        "error: above, this is 'f : A → B', and not 'f : A → C'"),
+      ("Let f : A → B be a function. If f : A → B is injective, then f = f.",
+        "∀ {A : Sort u_1} {B : Sort u_2} (f : A → B), Function.Injective f → f = f")] do
+    let is ← understood said
+    unless is == wanted do logError m!"{said}\nis read as{indentD is}\nand not as{indentD wanted}"
+
+distill theorem a proper subset leaves something out
+  Let A and B be sets. If A is a proper subset of B, then there is x ∈ B such that x ∉ A.
+proof
+  Suppose that A ⊊ B. Then A ⊆ B and A ≠ B. Suppose for contradiction that there is no x ∈ B such that x ∉ A.
+  Then B ⊆ A. Since A ⊆ B and B ⊆ A, A = B. This is a contradiction.
+
+distill theorem one of two
+  Then {1} ⊊ {1, 2}.
+proof
+  We show that {1} ⊆ {1, 2}. Let x ∈ {1}. Then x = 1. So x ∈ {1, 2}.
+  We show that {1} ≠ {1, 2}. Then 2 ∈ {1, 2} and 2 ∉ {1}.
+
+distill theorem no set is a proper subset of itself
+  Let A be a set. Then A is not a proper subset of itself.
+proof
+  Suppose that A ⊊ A. Then A ≠ A, which is a contradiction.
+
+/-- The first error in this proof -/
+private def errorOf (statement argument : String) : CommandElabM String := do
+  let .ok stx := Parser.runParserCategory (← getEnv) `command s!"distill theorem tried\n  {statement}\nproof\n  {argument}\n" | return "it cannot be read"
+  let saved ← get
+  modify ({ · with messages := {} })
+  withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) <| elabCommand stx
+  let messages := (← get).messages
+  set saved
+  let some first := messages.toList.find? (·.severity == .error) | return "none"
+  first.data.toString
+
+/-! False things stay false, and what is refused says how it can be shown. -/
+
+run_cmd
+  for (statement, argument, wanted) in [
+      ("Let A and B be sets. If A ⊆ B, then A ⊊ B.", "Suppose that A ⊆ B. Then A ⊊ B.", "Distill cannot see that this follows"),
+      ("Let A be a set. Then ∅ ⊊ A.", "Clearly.", ""),
+      ("Let A and B be sets. If A ⊊ B, then B ⊆ A.", "Suppose that A ⊊ B. Then B ⊆ A.", "Distill cannot see that this follows"),
+      ("Let A, B and C be sets. If A ⊊ B and B ⊆ C, then A ⊊ C.", "Suppose that A ⊊ B and B ⊆ C. Let x ∈ A. Then x ∈ C.",
+        "'A ⊊ C' has two parts. Say which one you show, as in 'We show that A ⊆ C.'"),
+      ("Let A and B be sets. Then A ⊆ B if and only if A ∩ B = A.",
+        "Suppose A ⊆ B. Then A ∩ B = A. Conversely, suppose A ∩ B = A. Then A ⊆ B.",
+        "Two sets are equal if each has the elements of the other: 'We show that A ∩ B = A. Let x ∈ A ∩ B. …', and then 'Conversely, let x ∈ A. …'")] do
+    let is ← errorOf statement argument
+    if is == "none" || (is.splitOn wanted).length < 2 && wanted != "" then logError m!"{statement}\nsays{indentD is}\nand not{indentD wanted}"
+
+end Distill.Tests.ProperSubsets

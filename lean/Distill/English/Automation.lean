@@ -440,7 +440,7 @@ private partial def applyCitedReason (allFactExprs : Array Expr) (reason : Resol
       let (steps, defs) ← applyCitedReason allFactExprs part
       done := (done.1 ++ steps, done.2 ++ defs)
     return done
-  | .definition stx declName _ =>
+  | .definition _ declName _ =>
     -- "By the definition of a field, a · b = b · a": the definition consists of laws, and this is one of them.
     if isStructure env declName then
       let goal ← getMainGoal
@@ -562,6 +562,19 @@ private def justifyByMethod (factExprs : Array Expr) (reason : ResolvedReason) (
   let claim ← mvarId.withContext do ppExprOneLine (← mvarId.getType)
   throwErrorAt stx "'{claim}' does not follow by {phrase} from the facts given here. Say which \
     facts it needs with \"since\", or add a step before it."
+
+/-- How a proof about sets begins, for a claim that needs one: nobody can look that up while a sentence is not accepted. -/
+private def howToShow? (claim : Expr) : MetaM (Option MessageData) := do
+  let claim ← instantiateMVars claim
+  let isSet (e : Expr) : MetaM Bool := return (← instantiateMVars (← inferType e)).isAppOf `Distill.Set
+  let said (e : Expr) : MetaM String := ppExprOneLine e
+  if let some (_, a, b) := claim.eq? then
+    if ← isSet a then
+      return m!"Two sets are equal if each has the elements of the other: 'We show that {← said claim}. Let x ∈ {← said a}. …', and then 'Conversely, let x ∈ {← said b}. …'"
+  if claim.isAppOfArity ``HasSubset.Subset 4 then
+    if ← isSet claim.appArg! then
+      return m!"To show it, take any element: 'We show that {← said claim}. Let x ∈ {← said claim.appFn!.appArg!}. …', up to 'x ∈ {← said claim.appArg!}'"
+  return none
 
 /-- Three-layer justification engine on a single metavariable `mvarId`. -/
 private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
@@ -701,7 +714,8 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
           closed := run?.isSome
         if !closed then
           let found? ← try mvarId.withContext do falseFor? (← mvarId.getType) catch _ => pure none
-          let hint := found?.getD m!"Say which facts it follows from with 'since', or add a step before it"
+          let ofSets? ← mvarId.withContext do howToShow? (← mvarId.getType)
+          let hint := (found? <|> ofSets?).getD m!"Say which facts it follows from with 'since', or add a step before it"
           throwError m!"Distill cannot see that this follows from what is known so far. {hint}"
     let pf ← instantiateMVars (.mvar mvarId)
     if pf.hasExprMVar || pf.hasSorry then throwError "this step leaves something to show"

@@ -21,6 +21,8 @@ def introMemCore (xId : Ident) (setTerm : TSyntax `term) : TacticM Unit := do
     let (g, targetWhnf) ← unfoldEqViaExt g (← whnf target)
     if !targetWhnf.isForall then
       let tgtPp ← ppExpr target
+      if let some (part, _) := targetWhnf.and? then
+        throwError "'{tgtPp}' has two parts. Say which one you show, as in 'We show that {← ppExpr part}.'"
       throwError (
         m!"cannot introduce '{xId.getId} ∈ ...': current goal '{tgtPp}' " ++
         m!"is not a universal statement or subset inclusion"

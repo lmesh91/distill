@@ -81,7 +81,7 @@ def cases : List (String × String) := [
   ("  Let X be a set. Suppose there is x ∈ X. Then x ∈ X.", "'x' is only introduced inside of a claim"),
   ("  Let X be a set. Suppose for every set A, A ⊆ X. Then A ⊆ X.", "'A' is only introduced inside of a claim"),
   ("  If n is not even, so is n^2.", "so is n^2' cannot be read here"),
-  ("  Let A and B be sets. If A ⊂ B, then A ⊆ B.", "Did you mean 'A ⊆ B'?"),
+  ("  Let A and B be sets. If A ⊂ B, then A ⊆ B.", "Write 'A ⊊ B' for a proper subset, and 'A ⊆ B' for any subset"),
   ("  For example, 1 = 1.", "'example' is not a kind of object"),
   ("  For n, n = n.", "'n' is not a kind of object"),
   -- Nobody knows what some of this is about.
@@ -90,8 +90,8 @@ def cases : List (String × String) := [
   ("  Let A be a subset of a finite set X. Then A ⊆ X.", "'subset of a finite set' is not a kind of object"),
   ("  Let A be a subset of a set A. Then A ⊆ A.", "it is not clear what kind of objects it is about"),
   ("  A ⊆ B if A is a subset of B.", "nothing above says what 'B' is"),
-  ("  A ⊆ B if f is injective.", "this does not say what kind of object 'f' is"),
-  ("  Let f : A → B be a function. If f : B → A is injective, then f = f.", "it is not clear what kind of objects it is about"),
+  ("  A ⊆ B if f is injective.", "nothing says from where to where 'f' goes"),
+  ("  Let f : A → B be a function. If f : B → A is injective, then f = f.", "above, this is 'f : A → B', and not 'f : B → A'"),
   ("  If there is a set A such that f : A → A is injective, then f = f.", "it is not clear what kind of objects it is about"),
   ("  Let n be an integer. Then n = f(n).", "nothing above says what 'f' is")]
 

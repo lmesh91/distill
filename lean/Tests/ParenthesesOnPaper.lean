@@ -34,6 +34,8 @@ run_cmd
         "\\mathcal{P}(A \\cup B)"),
       (← `(fun (A B : Set Nat) => Product (A ∪ B) A ∩ Product A B),
         "((A \\cup B) \\times A) \\cap (A \\times B)"),
+      (← `(fun (A B C : Set Nat) => A ∩ B ⊊ B ∪ C),
+        "A \\cap B \\subsetneq B \\cup C"),
       (← `(fun (f g : Nat → Nat) (n : Nat) => (g ∘ f) n),
         "(g \\circ f)(n)"),
       (← `(fun (f g h : Nat → Nat) => (h ∘ (g ∘ f)) = (h ∘ g) ∘ f),

@@ -16,7 +16,7 @@ For teachers, and for everyone who wants to know how far to trust Distill.
 
 - The Lean beside the English says exactly what was proved. It is worth a look for a theorem that matters.
 - Where a sentence can be read in two ways that both make sense, Distill does not choose. It says so, and asks for another sentence.
-- Letters that nobody has introduced are taken for any object of the kind that the sentence needs. An unknown word is an error.
+- A letter that nobody has introduced is taken for any object of the kind that the sentence needs. If the sentence does not decide the kind, Distill asks. There is one exception: inside of "there is", such a letter can become an integer without a question, which is described in the [known issues](../KNOWN_ISSUES.md). An unknown word is an error.
 - Each change to how sentences are read is attacked by a reviewer who looks for false theorems before it is used. [What they found](scaling/REVIEWS.md) is public, and so are the [known issues](../KNOWN_ISSUES.md).
 
 **"Verified" is no grade.** A verified proof can be clumsy, skip more than you would allow in class, or use a fact that you wanted to be shown. Small steps are filled in, such as arithmetic, or that `x ∈ A` follows from `x ∈ A ∩ B`. A larger one is refused, with a message that asks for the step between. What is filled in can be seen under the step.

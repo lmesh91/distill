@@ -106,7 +106,7 @@ operators, symbols, or application delimiters. -/
 private def isPlainProseOrIdent (raw : String) : Bool :=
   let hasMathChar := raw.any fun c =>
     c == '=' || c == '≠' || c == '<' || c == '>' || c == '≤' || c == '≥' ||
-    c == '∈' || c == '∉' || c == '⊆' || c == '⊂' || c == '⊇' || c == '∩' || c == '∪' ||
+    c == '∈' || c == '∉' || c == '⊆' || c == '⊂' || c == '⊊' || c == '⊇' || c == '∩' || c == '∪' ||
     c == '∅' || c == '→' || c == '↔' || c == '⇒' || c == '⇔' || c == '∀' || c == '∃' ||
     c == '∧' || c == '∨' || c == '¬' || c == '×' || c == '∘' || c == '⊞' ||
     c == '+' || c == '*' || c == '/' || c == '^' || c == '(' || c == ')' ||

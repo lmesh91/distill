@@ -822,9 +822,18 @@ private def elabAmong (x : Syntax) (e : Expr) : TermElabM Expr := do
 @[term_elab Distill.English.amongTerm] def elabAmongTerm : Term.TermElab := fun stx type? => do
   elabAmong stx[0] (← Term.elabTerm stx[0] type?)
 
+/-- "f : B → A is injective" for a function `f` that goes from `A` to `B` -/
+private def checkFunction (x : Syntax) (wanted : Expr) : TermElabM Unit := do
+  let some f := (← getLCtx).findFromUserName? x.getId | return
+  let given ← instantiateMVars f.type
+  unless (← instantiateMVars wanted).isForall && given.isForall do return
+  unless ← isDefEq given wanted do
+    throwErrorAt x "above, this is '{x.getId} : {← ppExpr given}', and not '{x.getId} : {← ppExpr wanted}'"
+
 @[term_elab Distill.English.ofKindTerm] def elabOfKindTerm : Term.TermElab := fun stx type? => do
   let type ← Term.elabType stx[1]
   for x in stx.getArgs.extract 2 stx.getNumArgs do
+    checkFunction x type
     discard <| elabAmong x (← Term.elabTermEnsuringType x type)
   Term.elabTerm stx[0] type?
 
@@ -892,6 +901,12 @@ private def forAnyType (letter : Name) (e : Expr) : TermElabM Expr := do
     if (← m.isAssigned) || outside.contains m then continue
     let type ← whnf (← instantiateMVars (← m.getType))
     unless type.isSort do continue
+    -- "If g ∘ f is injective" does not say where `g` goes to. To take a set that is there would make the theorem one about fewer functions.
+    for x in xs do
+      let kind ← whnf (← instantiateMVars (← inferType x))
+      if kind.isForall && (kind.findMVar? (· == m)).isSome then
+        let x := (← x.fvarId!.getUserName).eraseMacroScopes
+        throwError "nothing says from where to where '{x}' goes. Say it in a sentence before, as in 'Let {x} : B → C be a function.'"
     if let some α ← ambientType? type then m.assign α; continue
     -- Lean starts again with a type of this name, which is here then.
     let some α ← xs.findM? fun x => return (← x.fvarId!.getUserName).eraseMacroScopes == letter | throwAutoBoundImplicitLocal letter
@@ -1427,8 +1442,10 @@ partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term :
             let among := term (mkNode ``amongTerm #[s.raw])
             if type.raw.isOfKind ``conceptType then pure (called type.raw[0] among) else `(($among : $type))
           | none => pure s
-        d.conditions.mapM fun c => return ⟨← c.raw.replaceM fun part =>
-          return if part.isIdent && part.getId == x.getId then some object.raw else none⟩
+        d.conditions.mapM fun c => return ⟨← c.raw.replaceM fun part => do
+          if !(part.isIdent && part.getId == x.getId) then return none
+          -- "itself" stands somewhere else, and that place is read, too.
+          return if (part.getRange? (canonicalOnly := true)).isSome && object.raw.isIdent then some (mkIdentFrom part object.raw.getId (canonical := true)) else some object.raw⟩
       liftMacroM (conjunction (ps ++ shared))
   if isNegated then `(¬ $body) else return body
 
@@ -1603,7 +1620,7 @@ where
     else none
   /-- A sign that says something about two objects, and not about two claims -/
   isSign : Syntax → Bool
-    | .atom _ sign => ["=", "≠", "<", "≤", ">", "≥", "∈", "∉", "⊆", "∣"].contains sign.trimAscii.toString
+    | .atom _ sign => ["=", "≠", "<", "≤", ">", "≥", "∈", "∉", "⊆", "⊊", "∣"].contains sign.trimAscii.toString
     | _ => false
 
 /-- Translate a proposition in English to a Lean term. With `autoGeneralize` (in proof steps), names

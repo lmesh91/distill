@@ -50,6 +50,8 @@ export const LEAN_ABBREVIATIONS: Record<string, string> = {
 	sub: '⊆',
 	subseteq: '⊆',
 	ssub: '⊂',
+	subsetneq: '⊊',
+	ssubset: '⊊',
 	subset: '⊂',
 	sup: '⊇',
 	supseteq: '⊇',

@@ -136,6 +136,16 @@ def Set.Insert (a : α) (A : Set α) : Set α where
 instance : Insert α (Set α) where
   insert := Set.Insert
 
+/-- `A` is a proper subset of `B` if every element of `A` is an element of `B`, and `A` and `B` are not equal. -/
+@[distill_name proper subset]
+def Set.ProperSubset (A B : Set α) : Prop := A ⊆ B ∧ A ≠ B
+
+@[inherit_doc] scoped notation:50 A:51 " ⊊ " B:51 => Set.ProperSubset A B
+distill latex (Set.ProperSubset A B) "#A \\subsetneq #B"
+distill noun "proper subset of {B}" (A B : Set α) := Set.ProperSubset A B
+distill noun "strict subset of {B}" (A B : Set α) := Set.ProperSubset A B
+distill adjective "properly contained in {B}" (A B : Set α) := Set.ProperSubset A B
+
 /-- We define the set difference `A \ B` to be the set of all elements that belong to `A`
 and do not belong to `B`.
 -/

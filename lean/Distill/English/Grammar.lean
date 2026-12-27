@@ -482,7 +482,7 @@ where
 
 /-- `a = b`, and not `a + b` -/
 private def isClaim : Syntax → Bool
-  | .node _ _ #[_, .atom _ sign, _] => ["=", "≠", "<", "≤", ">", "≥", "∈", "∉", "⊆", "∣", "∧", "∨", "→", "↔"].contains sign.trimAscii.toString
+  | .node _ _ #[_, .atom _ sign, _] => ["=", "≠", "<", "≤", ">", "≥", "∈", "∉", "⊆", "⊊", "∣", "∧", "∨", "→", "↔"].contains sign.trimAscii.toString
   | _ => false
 
 /-- How many of `[P, word, Q, word, …]` hold: "at least one of them", "not two of them", or both. It is said with "and", "or" and "not", so that all

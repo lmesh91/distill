@@ -727,7 +727,7 @@ private def fillTemplate (go : Expr → Nat → MetaM String) (template : String
     | _ => ""
   -- "#A \\cup #B" binds as tightly as its operator, and "#a #b" is a product.
   if let #[TemplatePart.slot a false, TemplatePart.text op, TemplatePart.slot b false] := parts then
-    if let some p := [("\\cup", 65), ("\\cap", 70), ("\\subseteq", 50), ("\\subset", 50), ("\\times", 70), ("", 70)].lookup op.trimAscii.toString then
+    if let some p := [("\\cup", 65), ("\\cap", 70), ("\\subseteq", 50), ("\\subset", 50), ("\\subsetneq", 50), ("\\times", 70), ("", 70)].lookup op.trimAscii.toString then
       let side (name : String) := ((slots.find? (·.1 == .mkSimple name)).map (·.2)).getD (mkConst `_)
       let right ← go (side b) (p + 1)
       -- "a · 0", since "a 0" is not a product.

@@ -36,9 +36,18 @@ private def meaning? (stx : Syntax) : TermElabM (Option Expr) := do
   catch _ => return none
   finally saved.restore
 
-/-- `x ∈ B` for `x ⊆ B`, `A ⊆ B` for `A ∈ B`, and `A ∪ {x}` for `A ∪ x`. -/
-private def otherWays (l r : Term) : TermElabM (Array Term) :=
-  return #[← `($l ∈ $r), ← `($l ⊆ $r), ← `($l ∪ {$r:term}), ← `($l ∩ {$r:term}), ← `($l \ {$r:term}), ← `({$l:term} ∪ $r), ← `({$l:term} ⊆ $r)]
+/-- `A ∪ {x}` for `A ∪ x`, and what somebody means who writes `x ⊆ B` for an element, `A ∈ B` for a subset, or `A - B` for sets. Another sign says
+something else, so only signs that are mistaken for each other are here. -/
+private def otherWays (l : Term) (sign : String) (r : Term) : TermElabM (Array Term) :=
+  match sign with
+  | "⊆" => return #[← `($l ∈ $r), ← `({$l:term} ⊆ $r)]
+  | "∈" => return #[← `($l ⊆ $r)]
+  | "∪" => return #[← `($l ∪ {$r:term}), ← `({$l:term} ∪ $r)]
+  | "∩" => return #[← `($l ∩ {$r:term}), ← `({$l:term} ∩ $r)]
+  | "\\" => return #[← `($l \ {$r:term})]
+  | "-" => return #[← `($l \ $r), ← `($l \ {$r:term})]
+  | "+" => return #[← `($l ∪ $r)]
+  | _ => return #[]
 
 /-- `f` and what it is applied to, in `f x` and `f(x, y)`. -/
 private def application? (stx : Syntax) : Option (Syntax × Array Syntax) := do
@@ -103,10 +112,11 @@ partial def mismatch? (stx : Syntax) : TermElabM (Option (Syntax × MessageData)
   let (K, K') := (← instantiateMVars (← inferType a), ← instantiateMVars (← inferType b))
   if K.isFVar && K == K' then
     return some (stx, m!"'{← ppExpr K}' has no '{sign.getAtomVal.trimAscii}' here")
-  let sameSign (t : Term) : Bool := (t.raw.getArg 1).getAtomVal.trimAscii == sign.getAtomVal.trimAscii
-  let ways ← otherWays ⟨l⟩ ⟨r⟩
-  -- With braces around one side, the sign is right. Otherwise, it is the sign that is wrong.
-  let ways := ways.filter fun t => (t.raw.getArg 0 == l && t.raw.getArg 2 == r) != sameSign t
+  let sign := sign.getAtomVal.trimAscii.toString
+  let ways ← otherWays ⟨l⟩ sign ⟨r⟩
+  if sign == "⊂" then if (← meaning? (← `($(⟨l⟩) ⊆ $(⟨r⟩)))).isSome then
+    let (l, r) := (shown l, shown r)
+    return some (stx, m!"'⊂' does not say whether '{l}' and '{r}' can be equal, and books differ. Write '{l} ⊊ {r}' for a proper subset, and '{l} ⊆ {r}' for any subset")
   if let some way ← ways.findM? fun t => return (← meaning? t).isSome then
     message := message ++ m!". Did you mean '{(← PrettyPrinter.ppTerm ⟨way⟩).pretty 1000}'?"
   return some (stx, message)

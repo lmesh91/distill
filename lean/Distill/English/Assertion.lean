@@ -161,9 +161,11 @@ private def lacking (claim : Syntax) : TermElabM (Array (Expr × String × Strin
   let mut absent : Array (Expr × Expr × String × String) := #[]
   for K in sets do
     for (cls, symbol, kind) in symbolClasses do
-      unless ← has cls K do absent := absent.push (K, ← mkAppM cls #[K], symbol, kind)
+      -- What can also be a proposition, such as the `A` of `f : A → B`, has no such thing.
+      let some type ← (try some <$> mkAppM cls #[K] catch _ => pure none) | continue
+      unless ← has cls K do absent := absent.push (K, type, symbol, kind)
     for n in numbers do
-      let cls ← mkAppM ``OfNat #[K, mkRawNatLit n]
+      let some cls ← (try some <$> mkAppM ``OfNat #[K, mkRawNatLit n] catch _ => pure none) | continue
       unless (← trySynthInstance cls) matches .some _ do absent := absent.push (K, cls, toString n, "an element")
   let missing := absent
   let rec go (left : List (Expr × Expr × String × String)) (given : Array Expr) : TermElabM (Array (Expr × String × String)) := match left with
