@@ -656,7 +656,7 @@ private def operatorOf : Std.HashMap String (String × Nat) := .ofList [
   ("GT.gt", ">", 50), ("Dvd.dvd", "\\mid", 50), ("HasSubset.Subset", "\\subseteq", 50),
   ("HasSSubset.SSubset", "\\subset", 50), ("Inter.inter", "\\cap", 70), ("Union.union", "\\cup", 65),
   ("SDiff.sdiff", "\\setminus", 70), ("Prod", "\\times", 35), ("HAppend.hAppend", "\\mathbin{+\\!\\!+}", 65),
-  ("Function.comp", "\\circ", 90), ("List.cons", "::", 67)]
+  ("Function.comp", "\\circ", 75), ("List.cons", "::", 67)]
 
 /-- How a relation is written when it does not hold. -/
 private def negatedRelation : Std.HashMap String String := .ofList [
@@ -696,6 +696,9 @@ private partial def notationToLatex (stx : Syntax) : MetaM String := do
   | .node _ `hygieneInfo _ => return ""
   | .node _ _ args => return " ".intercalate ((← args.mapM notationToLatex).filter (· != "")).toList
   | .missing => throwError "nothing to typeset"
+
+/-- What `delab` gives has no parentheses yet: `(A ∪ B)ᶜ` would be typeset as `A ∪ Bᶜ`. -/
+private def withParentheses (stx : Term) : MetaM Syntax := PrettyPrinter.parenthesizeTerm stx
 
 /-- Whether `e` is typeset as something that goes on to the end, such as a sum. -/
 private def goesOn (e : Expr) : MetaM Bool := do
@@ -1035,14 +1038,16 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
               return wrapPrec (applyLatexTemplate entry.latex a1) entry.precedence outerPrec
           else if entry.fixity == "infix" && exArgs.size >= 2 then
             -- "(A \ B) ∪ C": Lean ranks these operations, and readers do not.
-            let ofSets := [``Union.union, ``Inter.inter, ``SDiff.sdiff]
+            let ofSets := [``Union.union, ``Inter.inter, ``SDiff.sdiff, `Distill.Product]
             let isOtherOfSets (side : Expr) : Bool :=
               ofSets.any e.isAppOf && ofSets.any side.consumeMData.isAppOf && side.consumeMData.getAppFn.constName? != fn.constName?
             let level (side : Expr) (level : Nat) := if isOtherOfSets side then 100 else level
             let (left, right) := (exArgs[exArgs.size - 2]!, exArgs[exArgs.size - 1]!)
-            let a1 ← go left (level left entry.precedence)
-            let a2 ← go right (level right (entry.precedence + 1))
-            return wrapPrec s!"{a1} {entry.latex} {a2}" entry.precedence outerPrec
+            -- For Lean, `∘` binds more tightly than `^`. On paper, no operation between two things does.
+            let precedence := min entry.precedence 75
+            let a1 ← go left (level left precedence)
+            let a2 ← go right (level right (precedence + 1))
+            return wrapPrec s!"{a1} {entry.latex} {a2}" precedence outerPrec
           else if entry.fixity == "prefix" && exArgs.size >= 1 then
             let a1 ← go exArgs[exArgs.size - 1]! entry.precedence
             return wrapPrec s!"{entry.latex} {a1}" entry.precedence outerPrec
@@ -1065,7 +1070,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
         unless exArgs.isEmpty do
           -- What another library writes with a notation of its own.
           let stx ← PrettyPrinter.delab e
-          unless isApplication stx do return ← notationToLatex stx
+          unless isApplication stx do return ← notationToLatex (← withParentheses stx)
           -- `Nat.sqrt 5` and `Real.sqrt 5`: only the name says which numbers these are.
           let isUnsaid ← exArgs.anyM fun a => do
             if (isNumeral a || (operands? a).isSome) && (← typeForReader? a).isNone then
@@ -1099,7 +1104,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
             if let (some f, some g) := (function? a, function? b) then
               return wrapPrec s!"{← go f prec} {op} {← go g (prec + 1)}" prec outerPrec
         return wrapPrec s!"{escapeLatexIdent (toString n.eraseMacroScopes)} \\mapsto {← go (body.instantiate1 x) 0}" 5 outerPrec
-    | _ => notationToLatex (← PrettyPrinter.delab e)
+    | _ => notationToLatex (← withParentheses (← PrettyPrinter.delab e))
   -- The `0` at the end of a calculation in a ring `R` that was introduced is the one of `R`.
   if hasTypes && !(← instantiateMVars (← inferType e)).getAppFn.isFVar && (← isOfUnsaidKind e) then
     unclear.modify (·.insert e none)

@@ -62,6 +62,13 @@ distill operation Range "range of {f}"
 distill operation "image of {f}" (f : α → β) := Range f
 distill operation "preimage of {B}[ under {f}]" (f : α → β) (B : Set β) := Preimage f B
 distill operation Compl "complement of {A}"
+
+distill latex (Compl A) "#A^{c}"
+distill latex (Image f A) "#f(#A)"
+distill latex (Preimage f B) "#f^{-1}(#B)"
+distill latex (PowerSet A) "\\mathcal{P}(#A)"
+distill latex (Product A B) "#A \\times #B"
+
 distill phrase "{A} and {B} are disjoint" (A B : Set α) := Disjoint A B
 distill adjective "disjoint from {B}" (A B : Set α) := Disjoint A B
 distill adjective "empty" (A : Set α) := A = ∅
