@@ -61,7 +61,7 @@ export const LEAN_ABBREVIATIONS: Record<string, string> = {
 	un: '∪',
 	empty: '∅',
 	emptyset: '∅',
-	setminus: '∖',
+	setminus: '\\',
 	compl: 'ᶜ',
 	ne: '≠',
 	neq: '≠',

@@ -216,6 +216,7 @@ where
   letEach (objects : Array Syntax) (article kind : Syntax) : CommandElabM (Array Syntax) :=
     return (← withKind objects article kind).map fun object => (mkNode ``dsLet #[mkAtom "Let ", object, mkAtom "."]).raw
   letPart (part : Syntax) : CommandElabM (Array Syntax) := do
+    let part : Syntax := if part.isOfKind ``lpIs then (mkNode ``lpValue #[part[0], mkAtomFrom part[1] " = ", mainReading part[2]]).raw else part
     if part.isOfKind ``lpBe then
       discard <| partsOfLine known part
       return #[(mkNode ``dsLetBe #[mkAtom "Let ", part[0], part[1], part[2], part[3], mkNullNode, mkAtom "."]).raw]
@@ -1277,26 +1278,27 @@ def askForNumbers (statement : Syntax) (binders : Array (TSyntax `Lean.Parser.Te
 
 /-- A name of the statement that a quantifier inside of it takes for something else. In what Lean understood, `n` is
 one thing, so whatever read the sentences cannot hide here that it took the author's `k` for another one. -/
-partial def takenTwice? (known : List Name) : Expr → Option Name
-  | .forallE x t b i => again x t i <|> takenTwice? known t <|> takenTwice? (x :: known) b
+partial def takenTwice? (known : List Name) (isWritten : Name → Bool) : Expr → Option Name
+  | .forallE x t b i => again x t i <|> takenTwice? known isWritten t <|> takenTwice? (x :: known) isWritten b
   -- A set such as `{x | x > 0}` says itself what its `x` is.
-  | .lam x t b _ => takenTwice? known t <|> takenTwice? (x :: known) b
+  | .lam x t b _ => takenTwice? known isWritten t <|> takenTwice? (x :: known) isWritten b
   | .app f a => (if let .lam x t _ i := a then if f.isAppOf ``Exists then again x t i else none else none) <|>
-      takenTwice? known f <|> takenTwice? known a
-  | .letE x t v b _ => takenTwice? known t <|> takenTwice? known v <|> takenTwice? (x :: known) b
-  | .mdata _ e | .proj _ _ e => takenTwice? known e
+      takenTwice? known isWritten f <|> takenTwice? known isWritten a
+  | .letE x t v b _ => takenTwice? known isWritten t <|> takenTwice? known isWritten v <|> takenTwice? (x :: known) isWritten b
+  | .mdata _ e | .proj _ _ e => takenTwice? known isWritten e
   | _ => none
 where
   again (x : Name) (_ : Expr) (i : BinderInfo) : Option Name :=
-    if i.isInstImplicit || x.hasMacroScopes || !known.contains x then none else some x
+    if i.isInstImplicit || x.hasMacroScopes || !known.contains x || !isWritten x then none else some x
 
 /-- What Lean understood has to be what a reader understands. The names in the sentences are the only thing that both
 have, so each of them has to stand for one thing. -/
 def checkNames (statement : Syntax) (type : Expr) : CommandElabM Unit := do
-  let some x := takenTwice? [] type | return
-  let mentions (stx : Syntax) := (stx.find? fun | .ident _ _ y _ => y.eraseMacroScopes == x | _ => false).isSome
+  let mentions (x : Name) (stx : Syntax) := (stx.find? fun | .ident _ _ y _ => y.eraseMacroScopes == x | _ => false).isSome
+  -- In "Every nonempty set is nonempty", both letters are Distill's.
+  let some x := takenTwice? [] (mentions · statement) type | return
   -- The last sentence with this name is the one that takes it again.
-  let place := (statement.getArgs.reverse.find? mentions).getD statement
+  let place := (statement.getArgs.reverse.find? (mentions x)).getD statement
   logErrorAt place m!"'{x}' stands for two things in this statement. Give one of them another name"
 
 /-- The same for the symbols -/

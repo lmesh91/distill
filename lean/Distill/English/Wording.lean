@@ -68,6 +68,8 @@ syntax (name := Slot.description) (&"an " <|> &"a ")? descriptionParser : distil
 syntax (name := Slot.sources) distill_fact_list : distill_slot
 /-- Values for some objects: "x = 3 and y = 5". -/
 syntax (name := Slot.values) distill_value_list : distill_slot
+/-- What an object is: "the range of f", "n^2". -/
+syntax (name := Slot.itsValue) valueParser : distill_slot
 /-- "a", "any" or "two" before a kind of object, unless `a` is the name of the object: "Let a, b ∈ ℤ". -/
 syntax (name := Slot.article) atomic((&"an " <|> &"any " <|> &"some " <|> &"two " <|> &"a ")
   notFollowedBy(", " <|> " ∈ " <|> ":" <|> " = " <|> " ≠ " <|> " < " <|> " > " <|> " ≤ " <|> " ≥ " <|> " ⊆ " <|> " ∣ "
@@ -289,6 +291,7 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
     let values := (← slot `values)[0].getSepArgs
     return .witness (values.map (·[0])) (values.map (ofKind ·[2])) (slot `works).isSome facts
   | ``Move.define =>
+    if let some value := slot `itsValue then return .define #[← slot `object] #[mainReading value]
     let values := (← slot `values)[0].getSepArgs
     return .define (values.map (·[0])) (values.map (·[2]))
   | ``Move.sameCase => return .sameCase (← slot `claim)

@@ -61,6 +61,7 @@ def recordGoalClosed (g : MVarId) : TacticM Unit := do
   setGoalTracking {
     st with
     lastClosedGoal? := some g
+    afterClosed? := none
     pendingSubgoals := stillPending
     closedSubgoalTypes := closed
   }

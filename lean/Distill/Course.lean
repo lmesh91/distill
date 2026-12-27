@@ -29,6 +29,7 @@ distill noun Even "even number"
 distill noun Odd "odd number"
 distill adjective Prime "prime"
 distill noun Prime "prime[ number]"
+distill phrase "{m} and {n} have the same parity" (m n : Int) := Even m ↔ Even n
 distill adjective "congruent to {b} modulo {n}" (n a b : Int) := Congruent n a b
 distill phrase "{a} and {b} are congruent modulo {n}" (n a b : Int) := Congruent n a b
 
@@ -47,6 +48,9 @@ distill phrase "{a} and {b} are congruent modulo {n}" (n a b : Int) := Congruent
 @[distill_name preimage] def Preimage (f : α → β) (B : Set β) : Set α := { x | f x ∈ B }
 /-- `f` is injective and surjective. -/
 @[distill_name bijective] def Bijective (f : α → β) : Prop := Function.Injective f ∧ Function.Surjective f
+/-- What is not in `A` -/
+@[distill_name complement] def Compl (A : Set α) : Set α := { x | x ∉ A }
+@[inherit_doc] scoped notation:max A:max "ᶜ" => Compl A
 /-- `A` and `B` have no element in common. -/
 @[distill_name disjoint] def Disjoint (A B : Set α) : Prop := A ∩ B = ∅
 
@@ -57,6 +61,7 @@ distill operation "image of {A}[ under {f}]" (f : α → β) (A : Set α) := Ima
 distill operation Range "range of {f}"
 distill operation "image of {f}" (f : α → β) := Range f
 distill operation "preimage of {B}[ under {f}]" (f : α → β) (B : Set β) := Preimage f B
+distill operation Compl "complement of {A}"
 distill phrase "{A} and {B} are disjoint" (A B : Set α) := Disjoint A B
 distill adjective "disjoint from {B}" (A B : Set α) := Disjoint A B
 distill adjective "empty" (A : Set α) := A = ∅

@@ -64,6 +64,9 @@ structure GoalTrackingState where
   owed : Array Expr := #[]
   /-- The last goal was closed by a claim that says it in other words: `n ∣ a - b` for `a ≡ b (mod n)`. -/
   closedInOtherWords : Bool := false
+  /-- A goal that knows what the last goal knew when it was closed in other words, with what was said since. The writer does not see that the proof
+  is complete, and goes on to the goal as it was stated: "Then x ∈ A and x ∉ B. So x ∈ Bᶜ. Hence x ∈ A ∩ Bᶜ." -/
+  afterClosed? : Option MVarId := none
   /-- "Case 1." was said, and the next sentence says what is supposed in it. -/
   caseOpens? : Option Nat := none
   /-- The case that the steps are in, if they are not indented: its first sentence, how many goals there

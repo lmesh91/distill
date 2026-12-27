@@ -69,6 +69,8 @@ syntax (name := newObjectTerm) "distill_newObjectTerm% " term : term
 syntax (name := ifNewTerm) "distill_ifNewTerm% " term : term
 /-- `[described]`: see `introducedInSlots`. -/
 syntax (name := newInSlot) "distill_newInSlot% " term : term
+/-- "the set of even integers" -/
+syntax (name := objectsAsSet) "distill_setOf% " term : term
 /-- `[letter, meaning, other]`: a letter that is a claim by itself, beside claims that are no logic. Nobody means the `f` in "f, g : A → B and h : B → C" so. It has
 to be introduced, and is not taken for any proposition. -/
 syntax (name := letterAsClaim) "distill_letterAsClaim% " ident term (term)? : term
@@ -372,7 +374,7 @@ where
   return written
 
 /-- `(g ∘ f)(a)` applies a function, and `(k + 1)(k + 2)` is a product. -/
-@[term_elab Distill.English.juxtaposed] def elabJuxtaposed : Term.TermElab := fun stx type? => do
+private def elabJuxtaposedCore : Term.TermElab := fun stx type? => do
   let (first, others) := ((⟨stx[1]⟩ : Term), stx[4].getSepArgs.map fun a => (⟨a⟩ : Term))
   let e : Expr ← withoutModifyingState do
     let e ← Term.elabTerm first none
@@ -581,10 +583,9 @@ private def factorsOfApp? (stx : Syntax) : TermElabM (Option (Array Term)) := do
       return ← Term.elabTerm (mkNode ``conceptTerm #[mkNullNode #[mkAtom "the"], operation, mkNullNode]) type?
   Term.elabTerm (← `(Prod $a $b)) type?
 
-/-- "f(X)", where `X` is a set of what `f` can be applied to: the image of `X` under `f`, if there are words for that. -/
-private def imageOf? (stx : Syntax) : TermElabM (Option Syntax) := do
-  let #[arg] := stx[2].getSepArgs | return none
-  let f := stx[0]
+/-- `f(X)` and `f⁻¹(Y)`, where `X` is a set of what `f` can be applied to and `Y` a set of what it gives: the image and the preimage under
+`f`, if there are words for that. -/
+private def ofSetUnder? (word : String) (f arg : Syntax) : TermElabM (Option Syntax) := do
   let lctx ← getLCtx
   let elementsOf? (type : Expr) : MetaM (Option Expr) := do
     let type := (← instantiateMVars type).consumeMData
@@ -596,23 +597,45 @@ private def imageOf? (stx : Syntax) : TermElabM (Option Syntax) := do
     else if let some d := if part.isIdent then lctx.findFromUserName? part.getId.eraseMacroScopes else none then
       if (← elementsOf? d.type).isSome then isOfSets := true
   unless isOfSets do return none
-  let words := #["image", "of"]
+  let words := #[word, "of"]
   let key := nextSlot (nextWord (nextSlot (words.foldl nextWord WordClass.operation.key)) "under")
   if (conceptsSaid (← getEnv) key).isEmpty then return none
-  let isImage ← Term.withoutModifyingElabMetaStateWithInfo do
+  let isUnder ← Term.withoutModifyingElabMetaStateWithInfo do
     try
       let .forallE _ from_ to _ ← whnf (← instantiateMVars (← inferType (← Term.elabTerm f none))) | return false
       if to.hasLooseBVars then return false
-      let some elements ← elementsOf? (← inferType (← Term.withoutErrToSorry <| Term.elabTerm arg none)) | return false
-      isDefEq from_ elements
+      let side := if word == "image" then from_ else to
+      -- `∅` and `{1, 2}` do not say of what they are sets, and can be elements of a set of sets.
+      let isWritten := arg.isToken "∅" || arg[0].isToken "∅" || arg[0].isToken "{"
+      if isWritten && (← elementsOf? (← whnfR side)).isSome then return false
+      let expected? ← if isWritten then some <$> mkAppM `Distill.Set #[side] else pure none
+      let some elements ← elementsOf? (← inferType (← Term.withoutErrToSorry <| Term.elabTerm arg expected?)) | return false
+      isDefEq side elements
     catch _ => return false
-  unless isImage do return none
-  let operation := mkNode dcOperation #[mkAtom "image", mkAtom "of", mkNode dcSlot #[arg], mkAtom "under", mkNode dcSlot #[f]]
+  unless isUnder do return none
+  let operation := mkNode dcOperation #[mkAtom word, mkAtom "of", mkNode dcSlot #[arg], mkAtom "under", mkNode dcSlot #[f]]
   return some (mkNode ``conceptTerm #[mkNullNode #[mkAtom "the"], operation, mkNullNode])
+
+@[term_elab Distill.English.juxtaposed, inherit_doc elabJuxtaposedCore] def elabJuxtaposed : Term.TermElab := fun stx type? => do
+  if let #[arg] := stx[4].getSepArgs then
+    if let some image ← ofSetUnder? "image" (← `(($(⟨stx[1]⟩)))) arg then return ← Term.elabTerm image type?
+  elabJuxtaposedCore stx type?
+
+private def elabInverseAt (f arg : Term) (type? : Option Expr) : TermElabM Expr := do
+  if let some preimage ← ofSetUnder? "preimage" f arg then return ← Term.elabTerm preimage type?
+  let type ← withoutModifyingState do whnf (← instantiateMVars (← inferType (← Term.elabTerm f none)))
+  if type.isForall then throwErrorAt arg "'{f}⁻¹(…)' is for a set of values of '{f}', and '{arg}' is none"
+  Term.elabTerm (← product #[← `($f⁻¹), ← `(($arg))]) type?
+
+@[term_elab Distill.English.inverseAt] def elabIdentInverseAt : Term.TermElab := fun stx type? =>
+  elabInverseAt ⟨stx[0]⟩ ⟨stx[3]⟩ type?
+@[term_elab Distill.English.parenInverseAt] def elabParenInverseAt : Term.TermElab := fun stx type? => do
+  elabInverseAt (← `(($(⟨stx[1]⟩)))) ⟨stx[5]⟩ type?
 
 /-- `P(x)` applies `P`, and `a(k + 1)` is a product if `a` is a number. -/
 @[term_elab Distill.English.fnAppNoSpace] def elabFnAppNoSpace : Term.TermElab := fun stx type? => do
-  if let some image ← imageOf? stx then return ← Term.elabTerm image type?
+  if let #[arg] := stx[2].getSepArgs then
+    if let some image ← ofSetUnder? "image" stx[0] arg then return ← Term.elabTerm image type?
   if let some factors ← factorsOfApp? stx then return ← Term.elabTerm (← product factors) type?
   let f : Ident := ⟨stx[0]⟩
   checkIndex f
@@ -923,8 +946,15 @@ private def formula (stx : Syntax) : Term :=
   let hasWords := (stx.find? fun s => s.isOfKind ``Lean.Parser.Term.app && s[1].getArgs.any isWord).isSome
   term (if hasWords then mkNode ``formulaTerm #[stx] else stx)
 
+/-- "A is a subset of itself": the word stands for what the sentence is about, if that is one object. -/
+private def withItself (concept : Syntax) (subjects : Array Term) : Syntax :=
+  if let #[x] := subjects then
+    Id.run <| concept.replaceM fun s => pure <|
+      if !(s.isIdent && s.getId == `itself) then none else if x.raw.isIdent then some (mkIdentFrom s x.raw.getId (canonical := true)) else some (x.raw.copyHeadTailInfoFrom s)
+  else concept
+
 def says (concept : Syntax) (subjects : Array Term) : Term :=
-  term (mkNode ``conceptTerm #[mkNullNode, concept, mkNullNode (subjects.map (·.raw))])
+  term (mkNode ``conceptTerm #[mkNullNode, withItself concept subjects, mkNullNode (subjects.map (·.raw))])
 
 /-- "The integer 3", where the noun has to be a word for its type -/
 def called (noun : Syntax) (x : Term) : Term := term (mkNode ``calledTerm #[noun, x])
@@ -941,9 +971,9 @@ private def nameObjects (stx : Term) : TermElabM Term := do
     if (stx.raw.find? (·.getId == name)).isNone then continue
     let current := stx
     let isFree (x : Name) : TermElabM Bool :=
-      return (current.raw.find? (·.getId == x)).isNone && !(← getLCtx).usesUserName x
+      return (current.raw.find? (·.getId == x)).isNone && !(← getLCtx).usesUserName x && !(← getAround).introduced.contains x
     let letter := (← [`x, `y, `z, `w, `u, `v].findM? isFree).getD (← mkFreshUserName `x)
-    stx := ⟨← current.raw.replaceM fun s => return if s.getId == name then some (mkIdentFrom s letter) else none⟩
+    stx := ⟨← current.raw.replaceM fun s => return if s.getId == name then some (mkIdentFrom s letter (canonical := (s.getRange? (canonicalOnly := true)).isSome)) else none⟩
   return stx
 
 /-- The type in `x ∈ ℤ`. A set `s` is not one, also if a library lets Lean turn it into a type. -/
@@ -1053,13 +1083,15 @@ private def untyped (p : Syntax) (body : Term) : Term :=
   if isRanked p || (p.isOfKind dpProp && isRanked p[0]) || (p.find? isUntyped).isNone then body
   else term (mkNode ``untypedTerm #[body])
 
+/-- The noun is a word for a set. -/
+private def isSetNoun (env : Environment) (noun : Syntax) : Bool :=
+  (conceptsOf env noun).any fun c => c.sense == .type && c.value.getLambdaBody.getAppFn.constName?.any (·.getString! == "Set")
+
 /-- Read a part of `p` with the sets that `p` introduces: `B` in "for every set B and every element x of B". Lean does not know them yet. -/
 private def withSetsOf (p : Syntax) (read : TermElabM α) : TermElabM α := do
   let env ← getEnv
-  let isSet (noun : Syntax) := (conceptsOf env noun).any fun c =>
-    c.sense == .type && c.value.getLambdaBody.getAppFn.constName?.any (·.getString! == "Set")
   let phrases := (p.getArgs ++ p.getArgs.flatMap (·.getArgs)).filter (·.isOfKind dnpDescribed)
-  let names := phrases.flatMap fun d => if (ObjectPhrase.of d).noun?.any isSet then namesOf d else #[]
+  let names := phrases.flatMap fun d => if (ObjectPhrase.of d).noun?.any (isSetNoun env) then namesOf d else #[]
   if names.isEmpty then read else
     around (fun a => { a with sets := a.sets ++ names }) read
 
@@ -1139,9 +1171,12 @@ partial def describe (stx : Syntax) (names? : Option (Array Ident) := none) : Te
   let own := conditions.size
   if let some condition := phrase.condition? then
     let isPredicate := !(Predicate.of condition matches .other)
-    conditions := conditions.push <| ←
+    let sets := if noun?.any (isSetNoun env) then names.map (·.getId) else #[]
+    let P ←
       -- A name that is new in "such that a n < ε whenever n ≥ N" is any number.
-      if isPredicate then said condition (names.map (⟨·.raw⟩)) else (asserted condition ·) <$> propToTerm condition true
+      if isPredicate then said condition (names.map (⟨·.raw⟩)) else (asserted condition ·) <$> around (fun a => { a with sets := a.sets ++ sets }) (propToTerm condition true)
+    -- "such that every element of A is even" is about objects without a name of its own.
+    conditions := conditions.push (← if names.any (·.getId == unnamed) then pure P else nameObjects P)
   return { names, type?, structure?, conditions, own, isOpenType }
 
 /-- The meaning of a node of the grammar. With `general`, names that are not known in "if P, then Q"
@@ -1395,6 +1430,16 @@ partial def thereIsOne (d : Described) : TermElabM Term := do
   `(∃ $x:ident : $type, $body ∧ ∀ ($y : $type), $other → $y = $x)
 
 end
+
+@[term_elab Distill.English.objectsAsSet] def elabObjectsAsSet : Term.TermElab := fun stx type? => do
+  let d ← describe stx[1]
+  let #[x] := d.names | throwErrorAt stx[1] "a set of objects needs one name for them, as in 'the set of all integers n such that …'"
+  let P ← liftMacroM (conjunction d.conditions)
+  -- "primes" are some of the natural numbers, which `P` says.
+  let has ← match d.type? with
+    | some type => `(fun $x:ident : $type => $P)
+    | none => `(fun $x:ident => $P)
+  Term.elabTerm (← nameObjects (← `($(mkCIdent `Distill.Set.mk) $has))) type?
 
 /-! ## Uses in statements and proofs -/
 
@@ -1718,6 +1763,7 @@ def isAboutEveryOpenType (env : Environment) (p : Syntax) (inside : Bool := fals
   let introduced (s : Syntax) : Array Syntax := match Claim.of s with
     -- "For every set B ⊆ A" is about sets of the same things as `A`, unless nothing says that of what is there, as in "B ⊆ ∅": that is `inside`.
     | .forEvery objects _ => objects.filter fun d => inside || !(ObjectPhrase.of d).relation?.any (·.isOfKind ``«term_⊆_»)
+    | .says none object _ | .says (some .none) object _ => #[object]
     | .thereIs _ objects _ => if inside then objects else #[]
     | .implies condition _ =>
       let conditions := if condition.isOfKind dpAnd then listItems condition else #[condition]

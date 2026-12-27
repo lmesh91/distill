@@ -62,6 +62,34 @@ private def nameLongProof (claim : Expr) (said : String) : Sum String String →
     recordMove `claim [("name", toString name), ("type", said), ("proof", byBlock tactics)]
     return toString name
 
+/-- `claim` is known to what is said from here on, though the goal is closed. See `afterClosed?`. -/
+private def keepAfterClosed (g : MVarId) (claim pf : Expr) : TacticM Unit := do
+  let next ← g.withContext do
+    let next ← mkFreshExprSyntheticOpaqueMVar (mkConst ``True)
+    let (_, next) ← (← next.mvarId!.assert (← mkPropHypName claim) claim pf).intro1P
+    return next
+  modifyGoalTracking fun gt => { gt with afterClosed? := some next }
+
+/-- Read `prop` as one more claim behind a goal that was closed in other words. If it can be read there and does not follow, that is an
+error. -/
+private def claimAfterClosed (prop : Syntax) (reason : ResolvedReason) : TacticM Bool := do
+  let some g := (← getGoalTracking).afterClosed? | return false
+  if ((← getMCtx).findDecl? g).isNone then return false
+  let goals ← getGoals
+  let saved ← saveState
+  let claim? ← g.withContext do
+    try
+      setGoals [g]
+      let claim ← elabDistillProp prop
+      if claim.hasSorry || claim.hasExprMVar then pure none else pure (some claim)
+    catch _ => pure none
+  let some claim := claim? | saved.restore; return false
+  g.withContext do
+    let res ← proveClaimWithAudit claim #[] reason
+    keepAfterClosed g claim res.pf
+  setGoals goals
+  return true
+
 partial def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : TacticM Unit := do
   let g ← getMainGoal
   if ← isDefEq claimType (← g.getType) then
@@ -73,6 +101,7 @@ partial def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : 
     g.assign res.pf
     replaceMainGoal []
     recordGoalClosed g
+    unless isSame do keepAfterClosed g claimType res.pf
     match res.recordedLean with
     | .inl t => recordMove `exact [("proof", t)]
     | .inr tac =>
@@ -183,7 +212,7 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
         setGoals savedG; return ok
       catch _ => return false
     modifyThe Core.State fun st => { st with messages := savedCoreMsgs }
-    return ok
+    return ← pure ok <||> claimAfterClosed propStx reason
   if (← getGoals).isEmpty then
     if allowPostClose && factStxs.isEmpty then
       if ← tryVerifyInLastClosed then

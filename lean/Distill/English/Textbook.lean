@@ -162,7 +162,7 @@ private def readLaw (known : Array Binder) (set? : Option Ident) (letters : Arra
         for x in letters, a in found do Term.addTermInfo' x a (isBinder := used.contains a)
         -- A reader takes a name for what it was in the lines above. In "there exists b ∈ K such that a + b = 0", nothing else can be `b`.
         let known ← (xs ++ used).mapM fun x => x.fvarId!.getUserName
-        if let some x := takenTwice? known.toList claim then
+        if let some x := takenTwice? known.toList (fun _ => true) claim then
           throwErrorAt place "'{x}' stands for two things in this definition. Give one of them another name"
         -- `0` is an element, also if it comes with a ring that the definition begins with.
         let hasElement ← if !used.isEmpty || found.isEmpty then pure true else
@@ -263,7 +263,7 @@ private def declareMembers (stx : Syntax) (preface : Preface) (head : String) (m
   try
     for m in members do checkKept fullName m.name m.type
     let type := (← getConstInfo (getStructureCtor (← getEnv) fullName).name).type
-    if let some x := takenTwice? [] type then
+    if let some x := takenTwice? [] (fun _ => true) type then
       throwErrorAt stx[4] "'{x}' stands for two things in this definition. Give one of them another name"
     checkSymbols stx[4] type
   catch e => set { saved with infoState := (← get).infoState }; throw e

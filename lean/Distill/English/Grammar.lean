@@ -306,6 +306,7 @@ private partial def onPaper (stx : Syntax) : Syntax := match stx with
       | none => .none) "∣"
     .node info `«term_∣_» #[onPaper a, sign, onPaper b]
   | .node info `Distill.English.timesOnPaper #[a, .atom sign _, b] => .node info `Distill.English.paperProduct #[onPaper a, .atom sign "×", onPaper b]
+  | .node info `Distill.English.minusOnPaper #[a, .atom sign _, b] => .node info `«term_\_» #[onPaper a, .atom sign "\\", onPaper b]
   | .node info kind args =>
     let args := args.map onPaper
     if kind != choiceKind then .node info kind args else
@@ -324,10 +325,12 @@ private partial def hasBarInBraces (stx : Syntax) : Bool := match stx with
 
 /-- In a sentence, `×` is the sign of `timesOnPaper` in `Syntax.lean`, with the precedence that it has on paper: for Lean it is about types, and
 `A × C ⊆ B × C` would be `A × (C ⊆ B) × C`. If the author has a notation with `×`, that one counts. The sign that stands for it is as long as `×`,
-since Lean goes on reading behind it, and is one that nobody writes: Unicode has U+0091 for private use. -/
+since Lean goes on reading behind it, and is one that nobody writes: Unicode has U+0091 for private use.
+In the same way, `∖` is the sign of `minusOnPaper`. -/
 private def tokensOnPaper (c : ParserContextCore) : TokenTable :=
-  let known := ((getParserCategory? c.env `term).bind (·.tables.trailingTable.get? (.mkSimple "×"))).getD []
-  if known.length == 1 then c.tokens.insert "×" "\u0091" else c.tokens
+  let known (sign : String) := (((getParserCategory? c.env `term).bind (·.tables.trailingTable.get? (.mkSimple sign))).getD []).length
+  let tokens := if known "×" == 1 then c.tokens.insert "×" "\u0091" else c.tokens
+  if known "∖" == 0 then tokens.insert "∖" "\ue05c" else tokens
 
 /-- Read what Lean's parser `parse` reads, if it is not empty and ends at `stop`. -/
 private def parseLean (parse : ParserFn) (p stop : String.Pos.Raw) (mustReach : Bool) :
@@ -519,150 +522,6 @@ where
       some #[says stx[1][1][0], stx[1][1][1], says stx[1][1][2]]
     else none
 
-mutual
-
-/-- What can fill a slot: a formula, several, or a kind of object as in "set of integers". -/
-private partial def slotValues (p : String.Pos.Raw) : ReadM (Array Reading) := do
-  let objects ← theOperation p
-  let kinds := (← concept .noun p).filterMap fun (r, isType) =>
-    if isType then some { r with stx := mkNode dcSlot #[r.stx] } else none
-  let one := (← formulas p).map fun r =>
-    let isKind := kinds.any (·.stop == r.stop)
-    { r with stx := mkNode dcSlot #[r.stx], cost := r.cost + if isKind then 2 else 0 }
-  -- In "since 2 divides p, 2 = 1 or 2 = p" the number that 2 divides is `p`.
-  let several := (← listOf formulas ["and", "or"] p).filterMap fun r =>
-    if (r.stx.getArgs.extract 1 r.stx.getNumArgs).any isClaim then none
-    else some { r with stx := mkNode dcSlot r.stx.getArgs, cost := r.cost + 1 }
-  let mut paired := #[]
-  for (first, joiner) in [("both", "and"), ("either", "or"), ("neither", "nor")] do
-    if let some first ← words? p [first] then
-      paired := paired ++ (← listOf formulas [joiner] first.stop).map fun r =>
-        { r with stx := mkNode dcSlot (#[first.stx] ++ r.stx.getArgs) }
-  let introduced ← newObject p
-  -- "a set X" is no function `a` with two arguments.
-  let isArticle (s : Syntax) := s matches .ident _ _ `a _ || s matches .ident _ _ `an _
-  -- In "a finite set X" as well, also if nobody knows the word "finite".
-  let isBeforeWord (s : Syntax) := s.isOfKind ``Lean.Parser.Term.app && isArticle s[0] && s[1][0].isIdent && !looksLikeVariable s[1][0]
-  let isOwn (r : Reading) := (r.stx.find? fun s => isBeforeWord s || (isArticle s && !introduced.isEmpty)).isNone
-  return kinds ++ (objects.map fun r => { r with stx := mkNode dcSlot #[r.stx] }) ++ introduced ++ (one ++ several ++ paired).filter isOwn
-
-/-- "a set X", "a finite set X" -/
-private partial def newObject (p : String.Pos.Raw) : ReadM (Array Reading) := do
-  let some article ← oneOf? p [["a"], ["an"]] | return #[]
-  let mut found := #[]
-  let adjectives := (← concept .adjective article.stop).map fun (r, _) => ({ r with stx := mkNullNode #[r.stx] } : Reading)
-  for before in adjectives.push { stx := noWords, stop := article.stop } do
-    for (noun, _) in ← concept .noun before.stop do
-      for xs in ← names noun.stop do
-        -- "a function from a set A to B, and C": only one name belongs to "a".
-        if xs.stx.getNumArgs == 1 && looksLikeVariable xs.stx[0] then
-          let new := mkNode dnpDescribed #[before.stx, mkNullNode #[noun.stx], xs.stx, noWords, noWords, noWords]
-          found := found.push { xs with stx := mkNode dcSlot #[mkNode objectInSlot #[new]], cost := before.cost + noun.cost }
-  return found
-
-/-- "the square of n" -/
-private partial def theOperation (p : String.Pos.Raw) : ReadM (Array Reading) := do
-  if let some their ← words? p ["their"] then return ← ofThem their
-  let some the ← words? p ["the"] | return #[]
-  return (← concept .operation the.stop).map fun (r, _) => { r with
-    stx := mkNode `Distill.English.conceptTerm #[mkNullNode #[the.stx[0]], r.stx, noWords] }
-
-/-- "their sum" is the sum of the two objects that the sentence before was about. -/
-private partial def ofThem (their : Reading) : ReadM (Array Reading) := do
-  let nodes := (← read).concepts.nodes
-  let word ← wordAt their.stop
-  if word.isEmpty then return #[]
-  let key := nextSlot (nextWord (nextSlot (nextWord (nextWord WordClass.operation.key word) "of")) "and")
-  unless (nodes[key]?).any (!·.done.isEmpty) do return #[]
-  let atom ← atomTo their.stop (their.stop + word)
-  let slot (x : Name) := mkNode dcSlot #[mkIdentFrom atom.stx x]
-  let parts := #[atom.stx, mkAtomFrom atom.stx "of", slot theirFirst, mkAtomFrom atom.stx "and", slot theirSecond]
-  return #[{ atom with
-    stx := mkNode `Distill.English.conceptTerm #[mkNullNode #[their.stx[0]], mkNode dcOperation parts, noWords] }]
-
-/-- The concepts whose words are at `p`, and whether each can be the type of an object. -/
-private partial def concept (wordClass : WordClass) (p : String.Pos.Raw)
-    (canName : Bool := false) (isBase : Option Bool := none) : ReadM (Array (Reading × Bool)) := do
-  let found ← go wordClass.key #[] p 0 canName
-  if wordClass != .noun then return found
-  -- "integer pair" is an `IntegerPair`, and not an integer that is called "pair". The longest name counts, wherever it comes from.
-  let last (found : Array (Reading × Bool)) : Nat := found.foldl (fun n (r, _) => max n r.stop.byteIdx) 0
-  let names ← named p
-  if names.isEmpty then return found
-  let words ← if canName then go wordClass.key #[] p 0 false else pure found
-  return if last (← named p false) > last words then names else found
-where
-  /-- Words that are the name of a structure, a class or an inductive type: see `Core/Concepts.lean`. The longest name counts. -/
-  named (p : String.Pos.Raw) (canName := canName) : ReadM (Array (Reading × Bool)) := do
-    let { parser, .. } ← read
-    let mut words : Array String := #[]
-    let mut parts : Array Syntax := #[]
-    let mut pos := p
-    let mut found : Option (Array Name × Array Syntax × String.Pos.Raw) := none
-    let namespaces := wordNamespaces parser.currNamespace parser.openDecls
-    for _ in [0:6] do
-      let word ← wordAt pos
-      if word.isEmpty then break
-      let atom ← atomTo pos (pos + word)
-      words := words.push (if words.isEmpty then word.decapitalize else word)
-      parts := parts.push atom.stx
-      pos := atom.stop
-      let decls := (namesOfWords parser.env namespaces words.toList).filter fun (_, isPlural) => isBase.all (· == isPlural)
-      unless decls.isEmpty do found := some (decls.map (·.1), parts, pos)
-    let some (decls, said, stop) := found | return #[]
-    let isType := decls.any fun decl => (conceptOfName? parser.env decl).any (·.sense == .type)
-    let node := said.push (mkNode dcNamed (decls.map (mkIdent ·)))
-    let plain := #[({ stx := mkNode dcNoun node, stop }, isType)]
-    if !canName then return plain
-    return plain ++ (← names stop).map fun called => ({ stx := mkNode dcNoun (node.push (mkNode dcNames called.stx.getArgs)), stop := called.stop }, isType)
-  go (key : String) (parts : Array Syntax) (p : String.Pos.Raw) (cost : Nat) (canName : Bool) :
-      ReadM (Array (Reading × Bool)) := do
-    let concepts := (← read).concepts
-    let mut found := #[]
-    let node := concepts.nodes.getD key {}
-    let done := node.done.filter fun (id, isPlural) =>
-      isBase.all (· == isPlural) || (concepts.byId[id]?).any fun c => c.singular == c.plural
-    if !done.isEmpty then
-      let isType := done.any fun (id, _) => (concepts.byId[id]?).any (·.sense == .type)
-      found := found.push ({ stx := mkNode (WordClass.kind wordClass) parts, stop := p, cost }, isType)
-    let word ← wordAt p
-    if !word.isEmpty then
-      for w in if parts.isEmpty && word.decapitalize != word then [word, word.decapitalize] else [word] do
-        let next := nextWord key w
-        if concepts.nodes.contains next then
-          let atom ← atomTo p (p + word)
-          found := found ++ (← go next (parts.push atom.stx) atom.stop cost canName)
-    if concepts.nodes.contains (nextSlot key) then
-      for value in ← slotValues p do
-        found := found ++
-          (← go (nextSlot key) (parts.push value.stx) value.stop (cost + value.cost) canName)
-    if canName && node.afterHead then
-      for named in ← names p do
-        let more ← go key (parts.push (mkNode dcNames named.stx.getArgs)) named.stop cost false
-        found := found ++ more.filter fun (r, _) => r.stop > named.stop
-    return found
-
-end
-
-/-- The nouns at `p` whose last words "of X" are left out, because the sentence said what `X` is:
-"S has an upper bound". -/
-private partial def nounOfSubject (p : String.Pos.Raw) : ReadM (Array Reading) :=
-  go WordClass.noun.key #[] p
-where
-  go (key : String) (parts : Array Syntax) (p : String.Pos.Raw) : ReadM (Array Reading) := do
-    let nodes := (← read).concepts.nodes
-    let mut found := #[]
-    for link in ["of", "for"] do
-      let whole := nextSlot (nextWord key link)
-      if (nodes[whole]?).any (!·.done.isEmpty) then
-        let slot := mkNode dcSlot #[mkIdent theSubject]
-        found := found.push { stx := mkNode dcNoun (parts ++ #[mkAtom link, slot]), stop := p }
-    let word ← wordAt p
-    if !word.isEmpty && nodes.contains (nextWord key word) then
-      let atom ← atomTo p (p + word)
-      found := found ++ (← go (nextWord key word) (parts.push atom.stx) atom.stop)
-    return found
-
 /-- Something is said of "A and B" here, and not of both one after another. -/
 private def hasBareAnd (stx : Syntax) : Bool :=
   (stx.find? fun s => s.isOfKind dcSlot && !s[0].isOfKind nullKind &&
@@ -681,9 +540,6 @@ private def unknownWords (p : String.Pos.Raw) : ReadM (Array Reading) := do
   if atoms.isEmpty then return #[]
   return #[{ stx := mkNode dcUnknown atoms, stop := pos, cost := unknownCost }]
 
-private def adjective (p : String.Pos.Raw) : ReadM (Array Reading) :=
-  return (← concept .adjective p).map (·.1)
-
 /-- Lean reads "the square of 3 = 9" with `3 = 9` in the slot. This is the square of `3`, and then `= 9`. -/
 private def relationOutOfSlot? (operation : Syntax) : Option Syntax := do
   let concept := operation[1]
@@ -693,35 +549,10 @@ private def relationOutOfSlot? (operation : Syntax) : Option Syntax := do
   let value := concept.setArgs (concept.getArgs.pop.push (slot.setArgs (slot.getArgs.pop.push left)))
   return slot.getArgs.back!.setArg 0 (operation.setArg 1 value)
 
-/-- An adjective in a list, which can have its own "not": "in A but not in B". -/
-private def adjectiveInList (p : String.Pos.Raw) : ReadM (Array Reading) := do
-  let some not_ ← words? p ["not"] | adjective p
-  return (← adjective not_.stop).map fun a => { a with stx := mkNode dvAdjectives #[not_.stx, a.stx] }
-
 private def hasSlot (stx : Syntax) : Bool := stx.getArgs.any (·.isOfKind dcSlot)
 
 /-- Words that say that an object can be any object of its kind, which `Let` means anyway. -/
 private def anyWords : Std.HashSet String := .ofList ["arbitrary", "given", "fixed", "certain", "particular"]
-
-/-- Adjectives before a noun, which have no slots: "closed, bounded". -/
-private partial def adjectivesBefore (p : String.Pos.Raw) (parts : Array Syntax := #[]) :
-    ReadM (Array Reading) := do
-  if anyWords.contains (← wordAt p) then
-    let word ← atomTo p (p + (← wordAt p))
-    return ← adjectivesBefore word.stop (parts.push word.stx)
-  let here : Reading := { stx := mkNullNode parts, stop := p, cost := parts.size }
-  let mut start := p
-  let mut separators := #[]
-  if !parts.isEmpty then
-    if let some comma ← sign? start "," then
-      separators := separators.push comma.stx; start := comma.stop
-    if let some and_ ← words? start ["and"] then
-      separators := separators ++ and_.stx.getArgs; start := and_.stop
-  let mut found := #[]
-  for a in ← adjective start do
-    if hasSlot a.stx then continue
-    found := found ++ (← adjectivesBefore a.stop (parts ++ separators |>.push a.stx))
-  return found.push here
 
 /-! ### Where "if", "for every" and "there exists" end -/
 
@@ -810,7 +641,207 @@ private def relations : List (List String × SyntaxNodeKind) := [
   (["provided", "that"], dpWhenever), (["provided"], dpWhenever), (["if"], dpWhenever),
   (["when"], dpWhenever), (["unless"], dpUnless)]
 
+-- What can be read in a slot is anything that can be read, so all of this is one recursion, and Lean compiles it in one piece.
+set_option maxHeartbeats 800000 in
 mutual
+
+/-- What can fill a slot: a formula, several, or a kind of object as in "set of integers". -/
+private partial def slotValues (p : String.Pos.Raw) : ReadM (Array Reading) := do
+  let objects ← theOperation p
+  let kinds := (← concept .noun p).filterMap fun (r, isType) =>
+    if isType then some { r with stx := mkNode dcSlot #[r.stx] } else none
+  let one := (← formulas p).map fun r =>
+    let isKind := kinds.any (·.stop == r.stop)
+    { r with stx := mkNode dcSlot #[r.stx], cost := r.cost + if isKind then 2 else 0 }
+  -- In "since 2 divides p, 2 = 1 or 2 = p" the number that 2 divides is `p`.
+  let several := (← listOf formulas ["and", "or"] p).filterMap fun r =>
+    if (r.stx.getArgs.extract 1 r.stx.getNumArgs).any isClaim then none
+    else some { r with stx := mkNode dcSlot r.stx.getArgs, cost := r.cost + 1 }
+  let mut paired := #[]
+  for (first, joiner) in [("both", "and"), ("either", "or"), ("neither", "nor")] do
+    if let some first ← words? p [first] then
+      paired := paired ++ (← listOf formulas [joiner] first.stop).map fun r =>
+        { r with stx := mkNode dcSlot (#[first.stx] ++ r.stx.getArgs) }
+  let introduced ← newObject p
+  -- "a set X" is no function `a` with two arguments.
+  let isArticle (s : Syntax) := s matches .ident _ _ `a _ || s matches .ident _ _ `an _
+  -- In "a finite set X" as well, also if nobody knows the word "finite".
+  let isBeforeWord (s : Syntax) := s.isOfKind ``Lean.Parser.Term.app && isArticle s[0] && s[1][0].isIdent && !looksLikeVariable s[1][0]
+  -- "even integers" is no function `even` of something called `integers`.
+  let words ← plainObjects p
+  let isOwn (r : Reading) := !words.any (r.stop ≤ ·.stop) && (r.stx.find? fun s => isBeforeWord s || (isArticle s && !introduced.isEmpty)).isNone
+  return kinds ++ (objects.map fun r => { r with stx := mkNode dcSlot #[r.stx] }) ++ introduced ++ (one ++ several ++ paired).filter isOwn
+
+/-- "a set X", "a finite set X" -/
+private partial def newObject (p : String.Pos.Raw) : ReadM (Array Reading) := do
+  let some article ← oneOf? p [["a"], ["an"]] | return #[]
+  let mut found := #[]
+  let adjectives := (← concept .adjective article.stop).map fun (r, _) => ({ r with stx := mkNullNode #[r.stx] } : Reading)
+  for before in adjectives.push { stx := noWords, stop := article.stop } do
+    for (noun, _) in ← concept .noun before.stop do
+      for xs in ← names noun.stop do
+        -- "a function from a set A to B, and C": only one name belongs to "a".
+        if xs.stx.getNumArgs == 1 && looksLikeVariable xs.stx[0] then
+          let new := mkNode dnpDescribed #[before.stx, mkNullNode #[noun.stx], xs.stx, noWords, noWords, noWords]
+          found := found.push { xs with stx := mkNode dcSlot #[mkNode objectInSlot #[new]], cost := before.cost + noun.cost }
+  return found
+
+/-- "the square of n" -/
+private partial def theOperation (p : String.Pos.Raw) : ReadM (Array Reading) := do
+  if let some their ← words? p ["their"] then return ← ofThem their
+  let some the ← words? p ["the"] | return #[]
+  let operations := (← concept .operation the.stop).map fun (r, _) => { r with
+    stx := mkNode `Distill.English.conceptTerm #[mkNullNode #[the.stx[0]], r.stx, noWords] }
+  let some set ← oneOf? the.stop [["set", "of", "all"], ["set", "of"]] | return operations
+  let saysMore (d : Syntax) := (d[0].getArgs ++ d[3].getArgs ++ d[4].getArgs ++ d[5].getArgs).size > 0
+  return operations ++ ((← described set.stop (named := false)).filter fun r => saysMore r.stx && r.stx[1].getNumArgs > 0).map fun r =>
+    { r with stx := mkNode setOfObjects #[mkNullNode (the.stx.getArgs ++ set.stx.getArgs), r.stx] }
+
+/-- "their sum" is the sum of the two objects that the sentence before was about. -/
+private partial def ofThem (their : Reading) : ReadM (Array Reading) := do
+  let nodes := (← read).concepts.nodes
+  let word ← wordAt their.stop
+  if word.isEmpty then return #[]
+  let key := nextSlot (nextWord (nextSlot (nextWord (nextWord WordClass.operation.key word) "of")) "and")
+  unless (nodes[key]?).any (!·.done.isEmpty) do return #[]
+  let atom ← atomTo their.stop (their.stop + word)
+  let slot (x : Name) := mkNode dcSlot #[mkIdentFrom atom.stx x]
+  let parts := #[atom.stx, mkAtomFrom atom.stx "of", slot theirFirst, mkAtomFrom atom.stx "and", slot theirSecond]
+  return #[{ atom with
+    stx := mkNode `Distill.English.conceptTerm #[mkNullNode #[their.stx[0]], mkNode dcOperation parts, noWords] }]
+
+/-- The concepts whose words are at `p`, and whether each can be the type of an object. -/
+private partial def concept (wordClass : WordClass) (p : String.Pos.Raw)
+    (canName : Bool := false) (isBase : Option Bool := none) : ReadM (Array (Reading × Bool)) := do
+  let found ← go wordClass.key #[] p 0 canName
+  if wordClass != .noun then return found
+  let found := found ++ (← setsOf p isBase)
+  -- "integer pair" is an `IntegerPair`, and not an integer that is called "pair". The longest name counts, wherever it comes from.
+  let last (found : Array (Reading × Bool)) : Nat := found.foldl (fun n (r, _) => max n r.stop.byteIdx) 0
+  let names ← named p
+  if names.isEmpty then return found
+  let words ← if canName then go wordClass.key #[] p 0 false else pure found
+  return if last (← named p false) > last words then names else found
+where
+  /-- Words that are the name of a structure, a class or an inductive type: see `Core/Concepts.lean`. The longest name counts. -/
+  named (p : String.Pos.Raw) (canName := canName) : ReadM (Array (Reading × Bool)) := do
+    let { parser, .. } ← read
+    let mut words : Array String := #[]
+    let mut parts : Array Syntax := #[]
+    let mut pos := p
+    let mut found : Option (Array Name × Array Syntax × String.Pos.Raw) := none
+    let namespaces := wordNamespaces parser.currNamespace parser.openDecls
+    for _ in [0:6] do
+      let word ← wordAt pos
+      if word.isEmpty then break
+      let atom ← atomTo pos (pos + word)
+      words := words.push (if words.isEmpty then word.decapitalize else word)
+      parts := parts.push atom.stx
+      pos := atom.stop
+      let decls := (namesOfWords parser.env namespaces words.toList).filter fun (_, isPlural) => isBase.all (· == isPlural)
+      unless decls.isEmpty do found := some (decls.map (·.1), parts, pos)
+    let some (decls, said, stop) := found | return #[]
+    let isType := decls.any fun decl => (conceptOfName? parser.env decl).any (·.sense == .type)
+    let node := said.push (mkNode dcNamed (decls.map (mkIdent ·)))
+    let plain := #[({ stx := mkNode dcNoun node, stop }, isType)]
+    if !canName then return plain
+    return plain ++ (← names stop).map fun called => ({ stx := mkNode dcNoun (node.push (mkNode dcNames called.stx.getArgs)), stop := called.stop }, isType)
+  go (key : String) (parts : Array Syntax) (p : String.Pos.Raw) (cost : Nat) (canName : Bool) :
+      ReadM (Array (Reading × Bool)) := do
+    let concepts := (← read).concepts
+    let mut found := #[]
+    let node := concepts.nodes.getD key {}
+    let done := node.done.filter fun (id, isPlural) =>
+      isBase.all (· == isPlural) || (concepts.byId[id]?).any fun c => c.singular == c.plural
+    if !done.isEmpty then
+      let isType := done.any fun (id, _) => (concepts.byId[id]?).any (·.sense == .type)
+      found := found.push ({ stx := mkNode (WordClass.kind wordClass) parts, stop := p, cost }, isType)
+    let word ← wordAt p
+    if !word.isEmpty then
+      for w in if parts.isEmpty && word.decapitalize != word then [word, word.decapitalize] else [word] do
+        let next := nextWord key w
+        if concepts.nodes.contains next then
+          let atom ← atomTo p (p + word)
+          found := found ++ (← go next (parts.push atom.stx) atom.stop cost canName)
+    if concepts.nodes.contains (nextSlot key) then
+      for value in ← slotValues p do
+        found := found ++
+          (← go (nextSlot key) (parts.push value.stx) value.stop (cost + value.cost) canName)
+    if canName && node.afterHead then
+      for named in ← names p do
+        let more ← go key (parts.push (mkNode dcNames named.stx.getArgs)) named.stop cost false
+        found := found ++ more.filter fun (r, _) => r.stop > named.stop
+    return found
+
+/-- The nouns at `p` whose last words "of X" are left out, because the sentence said what `X` is:
+"S has an upper bound". -/
+private partial def nounOfSubject (p : String.Pos.Raw) : ReadM (Array Reading) :=
+  go WordClass.noun.key #[] p
+where
+  go (key : String) (parts : Array Syntax) (p : String.Pos.Raw) : ReadM (Array Reading) := do
+    let nodes := (← read).concepts.nodes
+    let mut found := #[]
+    for link in ["of", "for"] do
+      let whole := nextSlot (nextWord key link)
+      if (nodes[whole]?).any (!·.done.isEmpty) then
+        let slot := mkNode dcSlot #[mkIdent theSubject]
+        found := found.push { stx := mkNode dcNoun (parts ++ #[mkAtom link, slot]), stop := p }
+    let word ← wordAt p
+    if !word.isEmpty && nodes.contains (nextWord key word) then
+      let atom ← atomTo p (p + word)
+      found := found ++ (← go (nextWord key word) (parts.push atom.stx) atom.stop)
+    return found
+
+private partial def adjective (p : String.Pos.Raw) : ReadM (Array Reading) :=
+  return (← concept .adjective p).map (·.1)
+
+/-- An adjective in a list, which can have its own "not": "in A but not in B". -/
+private partial def adjectiveInList (p : String.Pos.Raw) : ReadM (Array Reading) := do
+  let some not_ ← words? p ["not"] | adjective p
+  return (← adjective not_.stop).map fun a => { a with stx := mkNode dvAdjectives #[not_.stx, a.stx] }
+
+/-- Adjectives before a noun, which have no slots: "closed, bounded". -/
+private partial def adjectivesBefore (p : String.Pos.Raw) (parts : Array Syntax := #[]) :
+    ReadM (Array Reading) := do
+  if anyWords.contains (← wordAt p) then
+    let word ← atomTo p (p + (← wordAt p))
+    return ← adjectivesBefore word.stop (parts.push word.stx)
+  let here : Reading := { stx := mkNullNode parts, stop := p, cost := parts.size }
+  let mut start := p
+  let mut separators := #[]
+  if !parts.isEmpty then
+    if let some comma ← sign? start "," then
+      separators := separators.push comma.stx; start := comma.stop
+    if let some and_ ← words? start ["and"] then
+      separators := separators ++ and_.stx.getArgs; start := and_.stop
+  let mut found := #[]
+  for a in ← adjective start do
+    if hasSlot a.stx then continue
+    found := found ++ (← adjectivesBefore a.stop (parts ++ separators |>.push a.stx))
+  return found.push here
+
+/-- "even integers" and "primes": some of the objects of a type, where nothing else is said of them -/
+private partial def plainObjects (p : String.Pos.Raw) : ReadM (Array Reading) := do
+  let mut found := #[]
+  for adjectives in ← adjectivesBefore p do
+    for (noun, isType) in ← concept .noun adjectives.stop do
+      -- "integers" are a type by themselves, and "primes" are some of the numbers.
+      if (if isType then adjectives.stop > p else true) && !hasSlot noun.stx then found := found.push { noun with
+        stx := mkNode dnpDescribed #[adjectives.stx, mkNullNode #[noun.stx], noWords, noWords, noWords, noWords]
+        cost := adjectives.cost + noun.cost }
+  return found
+
+/-- "a set of even integers" is a subset of the set of all of them. -/
+private partial def setsOf (p : String.Pos.Raw) (isBase : Option Bool) : ReadM (Array (Reading × Bool)) := do
+  let mut found := #[]
+  for (word, isPlural) in [("set", false), ("sets", true)] do
+    unless isBase.all (· == isPlural) do continue
+    let some set ← words? p [word, "of"] | continue
+    for objects in ← plainObjects set.stop do
+      let atom (word : String) := mkAtomFrom set.stx word
+      let slot := mkNode dcSlot #[mkNode setOfObjects #[set.stx, objects.stx]]
+      found := found.push ({ objects with stx := mkNode dcNoun #[atom "subset", atom "of", slot] }, false)
+  return found
 
 /-- See the grammar at the top. `named` if it must name an object, as after "for every". -/
 private partial def described (p : String.Pos.Raw) (named : Bool)
@@ -1923,12 +1954,22 @@ def nounParser : Parser where
 for a list. -/
 private def descriptions (p : String.Pos.Raw) : ReadM (Array Reading) := do
   let found ← described p (named := false)
+  -- "Let X be the range of f" and "Let m be n^2" say what it is, and not of what kind. See `valueParser`.
+  if !(← theOperation p).isEmpty then return #[]
+  let found := found.filter fun r => (r.stx[0].getArgs ++ r.stx[1].getArgs ++ r.stx[4].getArgs ++ r.stx[5].getArgs).size > 0
   let gives (r : Reading) := r.stx[2].getNumArgs > 0 || (r.stx[1][0].getArgs.any (·.isOfKind dcNames))
   return found.filter fun r => !gives r || !found.any fun r' => !gives r' && r'.stop == r.stop
 
 /-- What comes after "Let X be a": "compact set", "finite subset of B", "function from A to B". -/
 def descriptionParser : Parser where
   fn := readWith "a description" `Distill.English.dnpDescription descriptions
+  info := { firstTokens := .unknown }
+
+/-- What an object is said to be, after "Let m be": "the range of f", "n^2". A word by itself, or several, is a kind of object. -/
+def valueParser : Parser where
+  fn := readWith "a value" dpProp fun p => do
+    let isWords (s : Syntax) := s.isIdent || s.isOfKind ``Lean.Parser.Term.app
+    return (← theOperation p) ++ (← formulas p).filter (!isWords ·.stx)
   info := { firstTokens := .unknown }
 
 /-- Names of variables such as "b" or "x and y", and no words. -/
@@ -2018,12 +2059,12 @@ def calculationParser : Parser where
   info := { firstTokens := .unknown }
 
 open PrettyPrinter in
-@[combinator_parenthesizer propositionParser, combinator_parenthesizer factsParser, combinator_parenthesizer inBracesParser, combinator_parenthesizer inSentenceParser, combinator_parenthesizer letterParser, combinator_parenthesizer barDividesParser, combinator_parenthesizer beforeBarParser, combinator_parenthesizer descriptionParser,
+@[combinator_parenthesizer propositionParser, combinator_parenthesizer factsParser, combinator_parenthesizer inBracesParser, combinator_parenthesizer inSentenceParser, combinator_parenthesizer letterParser, combinator_parenthesizer barDividesParser, combinator_parenthesizer beforeBarParser, combinator_parenthesizer descriptionParser, combinator_parenthesizer valueParser,
   combinator_parenthesizer objectsParser, combinator_parenthesizer formulaParser, combinator_parenthesizer definedFormulaParser, combinator_parenthesizer predicateParser, combinator_parenthesizer variablesParser, combinator_parenthesizer nounParser,
   combinator_parenthesizer calculationParser]
 def propositionParser.parenthesizer : Parenthesizer := Parenthesizer.visitToken
 open PrettyPrinter in
-@[combinator_formatter propositionParser, combinator_formatter factsParser, combinator_formatter inBracesParser, combinator_formatter inSentenceParser, combinator_formatter letterParser, combinator_formatter barDividesParser, combinator_formatter beforeBarParser, combinator_formatter descriptionParser,
+@[combinator_formatter propositionParser, combinator_formatter factsParser, combinator_formatter inBracesParser, combinator_formatter inSentenceParser, combinator_formatter letterParser, combinator_formatter barDividesParser, combinator_formatter beforeBarParser, combinator_formatter descriptionParser, combinator_formatter valueParser,
   combinator_formatter objectsParser, combinator_formatter formulaParser, combinator_formatter definedFormulaParser, combinator_formatter predicateParser, combinator_formatter variablesParser, combinator_formatter nounParser,
   combinator_formatter calculationParser]
 def propositionParser.formatter : Formatter := Formatter.visitAtom Name.anonymous

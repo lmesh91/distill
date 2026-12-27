@@ -61,6 +61,8 @@ def dpObjects : SyntaxNodeKind := `Distill.English.dpObjects
 def dpPrevious : SyntaxNodeKind := `Distill.English.dpPrevious
 /-- `[described]` in a slot: "a set X" in "subsets of a set X", which introduces `X` as well. See `introducedInSlots`. -/
 def objectInSlot : SyntaxNodeKind := `Distill.English.newInSlot
+/-- `[words, described]`: "the set of even integers" -/
+def setOfObjects : SyntaxNodeKind := `Distill.English.objectsAsSet
 /-- `[word, described, predicate]` -/
 def dpSaysOf : SyntaxNodeKind := `Distill.English.dpSaysOf
 

@@ -109,6 +109,7 @@ scoped wording (priority := low) Move.obtain "(Let|Write|Say) {claim}"
 scoped wording (priority := low) Move.obtain "(Let|Write|Say) {claim} (for|with) {described}"
 scoped wording (priority := high) Move.witness "(Take|Choose|Consider) {values}"
 scoped wording (priority := high + 1) Move.define "(Let|Set|Put|Define|Where) {values}"
+scoped wording (priority := low) Move.define "(Let|Take) {object} (be|denote) {itsValue}"
 scoped wording (priority := high) Move.witness
   "(For|As) a counterexample, ~ (let|take|consider|choose|set|suppose) {values}"
 scoped wording Move.witness "(This|The (statement|claim)) (fails|is (false|not true)|does not hold) (for|when|if) {values}"

@@ -138,6 +138,9 @@ scoped syntax:max (name := fnAppNoSpace) ident noWs "(" term,* ")" : term
 /-- `(g ∘ f)(a)` is `g ∘ f` applied to `a`, and `(k + 1)(k + 2)` is a product. The type of the first part
 says which. -/
 scoped syntax:max (name := juxtaposed) "(" term ")" noWs "(" term,+ ")" : term
+/-- `f⁻¹(B)` is the set of what `f` takes into `B`, and for numbers it is a product. The type says which. -/
+scoped syntax:max (name := inverseAt) atomic(ident noWs "⁻¹" noWs "(") term ")" : term
+@[inherit_doc inverseAt] scoped syntax:max (name := parenInverseAt) atomic("(" term ")" noWs "⁻¹" noWs "(") term ")" : term
 /-- `2k` and `2(k + 1)` are products, and `2k^2` is `2 * k^2`. -/
 scoped syntax:70 (name := numeralTimes) num noWs notFollowedBy(num) term:71 : term
 /-- The letter with `_` in `a_{n + 1}`, in a sentence. In Lean, that is a name, and the brace after it is a set. -/
@@ -159,6 +162,8 @@ is for other things. -/
 scoped syntax:50 (name := dividesBar) term:51 atomic(barDividesParser " | " notFollowedBy("|") term:51) : term
 /-- `A × B` in a sentence, which holds its sides more tightly than `∩` and `⊆` do. See `tokensOnPaper` in the grammar. -/
 scoped syntax:72 (name := timesOnPaper) term:73 atomic(inSentenceParser " \u0091 ") term:72 : term
+/-- `A ∖ B` in a sentence, with the sign of a textbook for `\`. See `tokensOnPaper`. -/
+scoped syntax:70 (name := minusOnPaper) term:71 atomic(inSentenceParser " \ue05c ") term:71 : term
 macro_rules
   | `(numeralTimes| $n:num$x:term) => `($n * $x)
 /-- `(ak)j` is a product, and `(k + 1)j^2` is `(k + 1) * j^2`. -/
@@ -914,7 +919,7 @@ scoped syntax (name := dsLetBe)
 /-- "Let f : ℤ → ℤ be the function given by f(n) = 2 * n + 1", also in a proof -/
 scoped syntax (name := functionPhrase)
   atomic(("Let " <|> &"Define " <|> (&"Consider " (&"the " &"function ")?)) ident " : " formulaParser
-    ((&"be " (&"the " <|> &"a ")? ((&"function " (&"with " <|> ((&"given " <|> &"defined ") &"by "))) <|> ((&"given " <|> &"defined ") &"by ")))
+    ((&"be " (&"the " <|> &"a ")? ((&"function " (&"with " <|> ((&"given " <|> &"defined ") &"by "))?) <|> ((&"given " <|> &"defined ") &"by ")))
       <|> ((&"given " <|> &"defined ") &"by ") <|> "by "))
   formulaParser (&"for " (&"all " <|> &"every " <|> &"each ") ident)? : distill_function
 scoped syntax (name := dsFunction) distill_function distillPeriod : distill_stmt_line
@@ -955,6 +960,8 @@ scoped syntax (name := dsThenBelow) atomic("Then " ":") distill_prop distillPeri
 declare_syntax_cat distill_let_part (behavior := both)
 /-- "A = {1, 2, 3}" -/
 scoped syntax (name := lpValue) atomic(ident " = ") formulaParser : distill_let_part
+/-- "m be n^2", "X be the range of f" -/
+scoped syntax (name := lpIs) (priority := low) atomic(ident &" be ") valueParser : distill_let_part
 /-- "A and B be sets" -/
 scoped syntax (name := lpBe) atomic(distill_var_list &" be ") (&"a " <|> &"an " <|> &"two " <|> &"three " <|> &"four ")? descriptionParser : distill_let_part
 /-- "f : A → B be a function" -/
