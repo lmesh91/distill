@@ -194,6 +194,9 @@ run_cmd do
       ("Let A be a set and let B ⊆ A be a nonempty set. Then A is nonempty.",
         "∀ {α : Type u_1} {A B : Set α}, (∃ x, x ∈ B) → B ⊆ A → ∃ x, x ∈ A"),
       ("Let A be a set of integers. For every set B ⊆ A, B ∩ A = B.", "∀ (A B : Set Int), B ⊆ A → B ∩ A = B"),
+      -- Nothing says of what "∅" is the empty set, so this is about sets of anything.
+      ("For every set B ⊆ ∅, B = ∅.", "∀ {α : Type u_1} (B : Set α), B ⊆ ∅ → B = ∅"),
+      ("B = ∅ for every set B ⊆ ∅.", "∀ {α : Type u_1} (B : Set α), B ⊆ ∅ → B = ∅"),
       ("Let A be a set of integers. For all sets B, C ⊆ A, B ∩ C ⊆ A.", "∀ (A B C : Set Int), B ⊆ A → C ⊆ A → B ∩ C ⊆ A"),
       ("For all sets A and B ⊆ A, A ∩ B = B.", "∀ {α : Type u_1} (A B : Set α), B ⊆ A → A ∩ B = B"),
       -- "Q if P" says the same as "if P, then Q".

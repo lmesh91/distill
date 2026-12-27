@@ -37,6 +37,12 @@ run_cmd below header do
   · Let x ∈ A ∩ B. Then x ∈ A and x ∈ B. Hence x ∈ B ∩ A.
   · Let x ∈ B ∩ A.
     exact ⟨hxBA.2, hxBA.1⟩"
+  checks "steps of Lean with a semicolon" "distill theorem t
+  Let n be an integer. If n = 2, then n^2 = 4.
+proof
+  Suppose n = 2.
+  have h1 : n ^ 2 = 4 := by subst n; rfl
+  exact h1"
   checks "bullets inside a bullet" "theorem t (P Q R : Prop) (h : P ∨ Q) (k : R) : (P ∨ Q) ∧ (Q ∨ P) := by
   constructor
   · Since P ∨ Q, P ∨ Q.

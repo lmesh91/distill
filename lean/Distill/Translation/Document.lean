@@ -395,7 +395,11 @@ def commandWordsOf (env : Environment) : Array String :=
 def TranslatedDocument.inspection (document : TranslatedDocument) : DocumentInspection :=
   let whole := assembleInspection (document.commands.map fun c => (c.translation, c.line))
     (document.commands.back?.map (·.state.env)) (document.commands.flatMap (·.notations))
-  let commandWords := (document.commands.back?.map fun c => commandWordsOf c.state.env).getD #[]
+  -- With `scoped` or `local`, a command is only one until the end of its section.
+  let isNew (c : TranslatedCommand) := c.stx.find? (fun s => s matches .atom _ "scoped" | .atom _ "local") |>.isSome
+  let ends := (document.commands.filter isNew ++ document.commands.back?.toArray).map (·.state.env)
+  let commandWords := ends.foldl (init := #[]) fun words env => (commandWordsOf env).foldl (init := words) fun words word =>
+    if words.contains word then words else words.push word
   { whole with accounting := document.accounting, commandWords : DocumentInspection }.withVerdict
 
 end Distill

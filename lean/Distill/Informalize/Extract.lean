@@ -172,21 +172,14 @@ def syntaxRpcSpan? (fm : FileMap) (stx : Syntax) : Option RpcSpan := do
     endChar := ep.column
   }
 
-/-- True if `stx` contains a sentence-level parse-recovery node (`Distill.English.dsbError`). -/
-private partial def syntaxHasParseError (stx : Syntax) : Bool :=
-  stx.getKind == `Distill.English.dsbError || stx.getArgs.any syntaxHasParseError
-
-/-- Clean source snippet of a syntax node, stripping leading/trailing blank and `--` comment lines. -/
-def syntaxSourceString (stx : Syntax) : String :=
-  let isSkip (ln : String) :=
-    let t := ln.trimAscii.toString
-    t.isEmpty || t.startsWith "--"
-  let lines := (stx.unsetTrailing.reprint.getD "").trimAscii.toString.splitOn "\n"
-    |>.dropWhile isSkip
-    |>.reverse
-    |>.dropWhile isSkip
-    |>.reverse
+/-- `text` without blank lines and lines of `-- …` at its beginning and end -/
+private def withoutEdges (text : String) : String :=
+  let isSkip (line : String) := line.trimAscii.isEmpty || line.trimAscii.startsWith "--"
+  let lines := text.trimAscii.toString.splitOn "\n" |>.dropWhile isSkip |>.reverse |>.dropWhile isSkip |>.reverse
   (String.intercalate "\n" lines).trimAscii.toString
+
+/-- The source of a syntax node, for one that has no place in a file. Lean does not print all that it has read: the `;` of `subst n; rfl` can be gone. -/
+def syntaxSourceString (stx : Syntax) : String := withoutEdges (stx.unsetTrailing.reprint.getD "")
 
 /-- Determine whether a tactic `Syntax` node is a Distill English tactic (`Distill.English.dt*`). -/
 def isEnglishTacticKind (k : Name) : Bool :=
@@ -194,27 +187,11 @@ def isEnglishTacticKind (k : Name) : Bool :=
   (s.startsWith "Distill.English.dt") ||
   s.startsWith "Distill.English.dsSentence"
 
-/-- Source snippet extracted directly from `fm.source` over `stx`'s canonical byte range
-so multi-line framed sentences and parse-error recovery nodes preserve the full authored text. -/
+/-- What the author wrote for `stx`: the text of the file, as it is. -/
 private def syntaxSourceStringWithFile (fm : FileMap) (stx : Syntax) : String :=
-  let hasEnglish := (stx.find? (isEnglishTacticKind ·.getKind)).isSome
-  if !hasEnglish && !syntaxHasParseError stx then
-    syntaxSourceString stx
-  else
-    match stx.getPos? (canonicalOnly := true), stx.getTailPos? (canonicalOnly := true) with
-    | some s, some e =>
-      if s < e then
-        let isSkip (ln : String) :=
-          let t := ln.trimAscii.toString
-          t.isEmpty || t.startsWith "--"
-        let lines := (String.Pos.Raw.extract fm.source s e).trimAscii.toString.splitOn "\n"
-          |>.dropWhile isSkip
-          |>.reverse
-          |>.dropWhile isSkip
-          |>.reverse
-        (String.intercalate "\n" lines).trimAscii.toString
-      else syntaxSourceString stx
-    | _, _ => syntaxSourceString stx
+  match stx.getPos? (canonicalOnly := true), stx.getTailPos? (canonicalOnly := true) with
+  | some s, some e => if s < e then withoutEdges (String.Pos.Raw.extract fm.source s e) else syntaxSourceString stx
+  | _, _ => syntaxSourceString stx
 
 /-- The text `raw` of an English step with its formulas marked. A step that has comments between its
 lines is left as plain text. -/

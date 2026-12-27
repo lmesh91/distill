@@ -23,4 +23,14 @@ macro "hint! " n:num : command => `(#eval $n)
 
 run_cmd expectWords ["conjecture", "hint!"] ["ident", "The", "by", "a", "Let"]
 
+-- What is only a command in a part of the file is one, too.
+run_cmd do
+  let source := "namespace Foo\nscoped syntax \"lookup \" term : command\nend Foo\ndef x := 1\n"
+  let cs := { Command.mkState (← getEnv) {} (Elab.async.set {} true) with infoState := { enabled := true } }
+  let input := Parser.mkInputContext source "words.lean"
+  let checked ← IO.processCommandsIncrementally input {} cs none
+  let document ← ({} : TranslatedDocument).update (CheckedCommand.allFrom input.fileMap checked.initialSnap)
+  for word in ["lookup", "theorem"] do
+    unless document.inspection.commandWords.contains word do throwError "'{word}' starts a command in a part of the file"
+
 end Distill.Tests.CommandWords

@@ -171,7 +171,10 @@ export function frameEnglish(lines: string[]): (EnglishLine | null)[] {
 function startsCommand(line: string, words: ReadonlySet<string>): boolean {
 	if (line.startsWith('@[')) return true;
 	const word = firstWord(line);
-	return LEAN_TOP_LEVEL_WORDS.has(word) || (/^[\p{L}#]/u.test(word) && words.has(word));
+	if (LEAN_TOP_LEVEL_WORDS.has(word)) return true;
+	if (/^[\p{L}#]/u.test(word)) return words.has(word);
+	// A sign such as `§` needs no space after it. These here mean something in text, too.
+	return [...words].some((w) => !/^[\p{L}#$?/|]/u.test(w) && line.startsWith(w));
 }
 
 /** Whether a line can start a comment of Lean. `---` is a line across the page in Markdown. */
