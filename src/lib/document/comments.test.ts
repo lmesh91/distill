@@ -150,6 +150,14 @@ for (const isRead of [true, false]) {
 		assert.ok(after(english).includes(english));
 	});
 
+	test(`text ends code that stands at the margin, ${when}`, () => {
+		const proof = 'theorem t : 1 = 1 := by\nrfl';
+		assert.equal(
+			after(`${proof}\n\n# Next\n\nThis is a remark.\n\n- item`),
+			at(`${proof}\n\n/- # Next -/\n\n-- This is a remark.\n\n/- - item -/`)
+		);
+	});
+
 	test(`code that is not over goes on below an empty line, ${when}`, () => {
 		for (const code of [
 			'theorem a : True :=\n\ntrivial',

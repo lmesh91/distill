@@ -367,3 +367,47 @@ test('what a document in English starts with comes before its commands and after
 	assert.equal(source('import Lean\n\n'), `import Distill\nimport Lean\n${open}\n`);
 	assert.equal(source('import Distill\nimport Lean\n\n'), `import Distill\nimport Lean\n${open}\n`);
 });
+
+test('what a comment or a string says adds no lines to a document', () => {
+	for (const source of [
+		'import Distill\n\n/-- Write\n  distill theorem foo\n-/\ndef x := 1',
+		'import Distill\n\ndef x := "\ndistill theorem foo"',
+		'import Distill\n\n/-\ndistill theorem foo\n-/'
+	])
+		for (const structuredFromLean of [true, false])
+			assert.equal(
+				serializeBlocks({
+					structuredFromLean,
+					blocks: [{ id: 'p', kind: 'prelude', rawLines: source.split('\n') }]
+				}),
+				source
+			);
+});
+
+test('what a document in English starts with comes after its imports, also if a theorem is new', () => {
+	const source = (head: string, structuredFromLean: boolean) =>
+		serializeBlocks({
+			structuredFromLean,
+			blocks: [
+				{
+					id: 'p',
+					kind: 'prelude',
+					rawLines: `${head}distill theorem q\n  1 = 1.`.split('\n')
+				}
+			]
+		}).split('distill theorem')[0];
+	for (const isRead of [true, false]) {
+		assert.equal(
+			source('module\n\npublic import Lean\n\n', isRead),
+			'module\nimport Distill\n\npublic import Lean\nopen Distill Distill.English\n\n'
+		);
+		assert.equal(
+			source('import DiscreteMath\n\n', isRead),
+			'import Distill\nimport DiscreteMath\nopen Distill Distill.English\n\n'
+		);
+	}
+	assert.equal(
+		source('import Distill\nopen Distill\n\n', true),
+		'import Distill\nopen Distill Distill.English\n\n'
+	);
+});

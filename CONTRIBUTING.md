@@ -16,12 +16,12 @@ The most serious mistake that Distill can make is a **sentence that says somethi
 
 Good places to begin:
 
-| What                                            | Where                                                                                                                  |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| What                                            | Where                                                                                                                 |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | A word for something, such as "disjoint"        | One line in `lean/Distill/Course.lean` or `lean/Distill/Library/Base.lean`: `distill adjective "disjoint from {B}" …` |
-| Another way to say a step of a proof            | One line in `lean/Distill/English/Wordings.lean`                                                                       |
-| A proof from a course that should be read as is | `lean/Tests/OrdinaryHomework.lean`                                                                                     |
-| What it cannot do yet                           | [Known issues](KNOWN_ISSUES.md), and [what will hold it back](docs/scaling/BOTTLENECKS.md)                             |
+| Another way to say a step of a proof            | One line in `lean/Distill/English/Wordings.lean`                                                                      |
+| A proof from a course that should be read as is | `lean/Tests/OrdinaryHomework.lean`                                                                                    |
+| What it cannot do yet                           | [Known issues](KNOWN_ISSUES.md), and [what will hold it back](docs/scaling/BOTTLENECKS.md)                            |
 
 A new word or wording also works the other way round, from Lean to English, or a test says so.
 

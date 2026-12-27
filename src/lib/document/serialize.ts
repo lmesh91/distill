@@ -307,10 +307,12 @@ export function parseTopLevelBlocks(
 			const isWrittenByHand = origins.slice(i, end).includes('signs');
 			if (text && !isWrittenByHand) {
 				pushProse(isTyped ? { lines: text } : { lines: text, rawLeanLines: raw });
-				above.passText();
+				// What is pasted is code with comments in it. A heading that was here already is text.
+				if (canBeWords(i)) above.passComment();
+				else above.passProse(text);
 			} else {
 				preludeBuf.push(...raw);
-				if (comment) above.passText();
+				if (comment) above.passComment();
 				else for (const line of raw) above.pass(line, false);
 			}
 			i = end;
@@ -333,7 +335,7 @@ export function endOf(blocks: DocBlock[], commandWords: readonly string[] = []):
 	const last = blocks.findLastIndex((b) => b.kind === 'declaration');
 	for (const block of blocks.slice(Math.max(0, last))) {
 		if (block.kind === 'prose') {
-			end.passText();
+			end.passProse(block.lines);
 			continue;
 		}
 		const lines = linesOfBlock(block).map((l) => l.text);
@@ -414,7 +416,10 @@ const hasOwnOpen = (lines: string[]): boolean =>
 const hasOwnImport = (lines: string[]): boolean =>
 	lines.some((l) => {
 		const t = l.trim();
-		return t.startsWith('import D') || (t.endsWith(' Distill') && !t.startsWith('open '));
+		return (
+			('import Distill'.startsWith(t) && t.length > 7) ||
+			(t.endsWith(' Distill') && !t.startsWith('open '))
+		);
 	});
 
 /** One line of the source, with what the document knows about it. */
@@ -482,10 +487,19 @@ function ownLinesOf(block: DocBlock): SourceLine[] {
 const generatedLines = (...texts: string[]): SourceLine[] =>
 	texts.map((text) => ({ text, offset: 0, isAdded: true }));
 
-/** Whether a line starts a declaration in English. */
-const startsInEnglish = ({ text }: SourceLine): boolean =>
-	text.trim().startsWith('distill ') &&
-	DECL_START_WORDS.has(firstWord(text.trim().slice(8).trimStart()));
+/** Whether one of these lines starts a declaration in English, and does not stand in a string or a comment. */
+function hasEnglish(lines: SourceLine[]): boolean {
+	const starts = (line: string) =>
+		line.trim().startsWith('distill ') &&
+		DECL_START_WORDS.has(firstWord(line.trim().slice(8).trimStart()));
+	if (!lines.some((l) => starts(l.text))) return false;
+	const end = new CodeEnd();
+	return lines.some(({ text }) => {
+		if (!end.isInside && starts(text)) return true;
+		end.pass(text, startsCommand(text, new Set()));
+		return false;
+	});
+}
 
 /** Add what a document in English starts with. Everything that is imported has to come before the first command. */
 function addOpening(
@@ -506,7 +520,7 @@ export function sourceLines(doc: BlockDocument): SourceLine[] {
 	const textOf = (ls: SourceLine[]) => ls.map((l) => l.text);
 	if (!doc.structuredFromLean) {
 		const out = doc.blocks.flatMap(linesOfBlock);
-		if (out.some(startsInEnglish)) {
+		if (hasEnglish(out)) {
 			const hasOpen = hasActiveDistillEnglishOpen(textOf(out)) || hasOwnOpen(textOf(out));
 			addOpening(out, {
 				needsImport: !out.some(isImport) && !hasOwnImport(textOf(out)),
@@ -519,9 +533,7 @@ export function sourceLines(doc: BlockDocument): SourceLine[] {
 
 	const decls = doc.blocks.filter((b): b is DeclBlock => b.kind === 'declaration');
 	// Lean has not read this one yet, and cannot without the lines.
-	const isNew = doc.blocks.some(
-		(b) => b.kind === 'prelude' && linesOfBlock(b).some(startsInEnglish)
-	);
+	const isNew = doc.blocks.some((b) => b.kind === 'prelude' && hasEnglish(linesOfBlock(b)));
 	const needsOpen =
 		isNew ||
 		decls.some(

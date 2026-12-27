@@ -45,9 +45,25 @@ export class CodeEnd {
 		return this.isApart && !this.goesOn && !this.string && this.comments === 0 && this.depth === 0;
 	}
 
-	/** Go past text, or a comment. */
-	passText(): void {
+	/** This line starts inside a string or a comment. */
+	get isInside(): boolean {
+		return this.string !== '' || this.comments > 0;
+	}
+
+	/** Go past a comment, which can stand anywhere in code. */
+	passComment(): void {
 		this.isText = true;
+	}
+
+	/** Go past text that somebody has written here as text, so the code above it is over. */
+	passText(): void {
+		Object.assign(this, { isText: true, isAtMargin: false, hasBody: false });
+	}
+
+	/** Go past a comment that is there already. A heading was written as text. */
+	passProse(lines: string[]): void {
+		if (this.isOver && IS_TEXT.test(lines[0] ?? '')) this.passText();
+		else this.passComment();
 	}
 
 	/** Go past a line of a declaration in English. Below `proof`, a line at the margin is no part of it. */
@@ -64,7 +80,7 @@ export class CodeEnd {
 
 	/** Go past a line of Lean. `isCommand`: it starts one. */
 	pass(line: string, isCommand: boolean): void {
-		const isInside = this.string !== '' || this.comments > 0;
+		const { isInside } = this;
 		if (line.trim() === '' && !isInside) {
 			this.isApart = true;
 			return;
