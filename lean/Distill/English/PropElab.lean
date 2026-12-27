@@ -174,8 +174,12 @@ private def withOtherLetters (meaning : Expr) : TermElabM Expr := do
     | .mdata _ e => letters e
     | _ => []
   let own := letters meaning
-  let other (x : Name) : Name :=
-    if !isTaken x || x.hasMacroScopes then x else ([`x, `y, `z, `w, `u, `v].find? fun y => !isTaken y && !own.contains y).getD x
+  let others := own.eraseDups.foldl (init := ([] : List (Name × Name))) fun others x =>
+    if !isTaken x || x.hasMacroScopes then others else
+      match [`x, `y, `z, `w, `u, `v].find? fun y => !isTaken y && !own.contains y && !others.any (·.2 == y) with
+      | some y => (x, y) :: others
+      | none => others
+  let other (x : Name) : Name := (others.lookup x).getD x
   let rec rename : Expr → Expr
     | .lam x t b i => .lam (other x) (rename t) (rename b) i
     | .forallE x t b i => .forallE (other x) (rename t) (rename b) i

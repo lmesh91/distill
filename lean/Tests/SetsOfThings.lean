@@ -204,6 +204,62 @@ distill theorem bc1
 proof
   Let x ∈ A \ B. Then x ∈ A and x ∉ B. Since x ∉ B, x ∈ Bᶜ. Hence x ∈ A ∩ Bᶜ.
 
+-- What supposes something, and what is about all cases, is about more than the last part.
+/-- error: Distill cannot see that this follows from what is known so far. Say which facts it follows from with 'since', or add a step before it -/
+#guard_msgs (error) in
+distill theorem r1
+  Let A and B be sets of integers. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B.
+  Case 1: x > 0. Then x ≥ 1. So x ∈ A and x ∉ B.
+  If x ≤ 0, then x ≥ 1. So x ∈ A and x ∉ B.
+
+/-- error: Distill cannot see that this follows from what is known so far. Say which facts it follows from with 'since', or add a step before it -/
+#guard_msgs (error) in
+distill theorem r2
+  Let A and B be sets of integers. Suppose that A = {0} or A = {1}. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B.
+  If A = {0}, then x = 0. So x ∈ A and x ∉ B. If A = {1}, then x = 0. So x ∈ A and x ∉ B.
+
+/-- error: the proof is complete before this sentence -/
+#guard_msgs (error) in
+distill theorem r3
+  Let A and B be sets of integers. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B.
+  Case 1: x > 0. Then x ∈ A and x ∉ B.
+  Case 2: x ≤ 0. Then x ∈ A and x ∉ B.
+  So, in both cases, x < 1.
+
+/-- error: the proof is complete before this sentence -/
+#guard_msgs (error) in
+distill theorem r4
+  Let A and B be sets of integers. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B.
+  Case 1: x > 0. Then x ∈ A and x ∉ B.
+  Case 2: x ≤ 0. Then x ∈ A and x ∉ B.
+  Therefore, x < 1.
+
+-- And so is what the whole proof is for.
+distill theorem r5
+  Let A and B be sets of integers. Then A \ B = {x ∈ ℤ | x ∈ A and x ∉ B}.
+proof
+  Let x ∈ A \ B. Then x ∈ A and x ∉ B.
+  For all x ∈ {x ∈ ℤ | x ∈ A and x ∉ B}, x ∈ A \ B. Hence A \ B = {x ∈ ℤ | x ∈ A and x ∉ B}.
+
+distill theorem r6
+  Let A and B be sets of integers. Then A \ B = {x ∈ ℤ | x ∈ A and x ∉ B}.
+proof
+  Let x ∈ A \ B. Then x ∈ A and x ∉ B. Hence A \ B = {x ∈ ℤ | x ∈ A and x ∉ B}.
+
+-- A name can be given after the end.
+distill theorem r7
+  Let A and B be sets of integers. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B. Then x ∈ A and x ∉ B. Let c = 2x. Then c = x + x. Hence x ∈ A.
+
 -- What is said after the end can be used by what is said next.
 distill theorem two steps after the end
   Let A and B be sets. Then A \ B ⊆ A ∩ Bᶜ.
