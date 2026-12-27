@@ -24,7 +24,7 @@ Lean decides what is correct, and not Distill or a language model: "Verified" me
 - **How far to trust it**: [what "Verified" means](docs/what-verified-means.md).
 - **What it cannot do yet**: [known issues](KNOWN_ISSUES.md). It is under development, so expect gaps.
 
-New to the code? Begin with [the constitution](CONSTITUTION.md) and [the architecture](docs/bidirectional/ARCHITECTURE.md). If you know an older version, read [what has changed](docs/merging-to-main.md).
+Want to help? [Here is how](CONTRIBUTING.md). New to the code? Begin with [the constitution](CONSTITUTION.md) and [the architecture](docs/bidirectional/ARCHITECTURE.md). If you know an older version, read [what has changed](docs/merging-to-main.md).
 
 ## Development
 
