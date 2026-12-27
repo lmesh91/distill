@@ -338,6 +338,11 @@ export function reconcileInspection(
 	if (!inspection || decls.length === 0) {
 		const next = cloneBlockDocument(doc);
 		if (inspection?.commandWords) next.commandWords = inspection.commandWords;
+		if (inspection && !next.structuredFromLean)
+			// Lean has answered, so a comment that somebody wrote as Lean has it is text now.
+			for (const b of next.blocks)
+				if (b.kind === 'prelude')
+					b.typedIn = b.typedIn?.map((origin) => (origin === 'signs' ? undefined : origin));
 		if (!next.structuredFromLean) return next;
 		const spans = computeBlockLineSpans(next);
 		next.blocks.forEach((b, bi) => {

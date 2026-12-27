@@ -5,6 +5,7 @@ import {
 	textOfComment,
 	writeComment
 } from './comments.ts';
+import { CodeEnd } from './codeEnd.ts';
 import { goesOnFrom, type Joined } from './pieces.ts';
 import {
 	anyAuthoredStep,
@@ -65,6 +66,22 @@ const LEAN_TOP_LEVEL_WORDS = new Set([
 	'deriving',
 	'mutual',
 	'in',
+	'private',
+	'public',
+	'meta',
+	'unsafe',
+	'partial',
+	'nonrec',
+	'module',
+	'export',
+	'include',
+	'omit',
+	'macro_rules',
+	'elab_rules',
+	'declare_syntax_cat',
+	'initialize',
+	'run_cmd',
+	'run_meta',
 	'#check',
 	'#eval',
 	'#print',
@@ -179,12 +196,24 @@ function startsCommand(line: string, words: ReadonlySet<string>): boolean {
 	return [...words].some((w) => !/^[\p{L}#$?/|]/u.test(w) && line.startsWith(w));
 }
 
+/** What `syntax "conjecture " …` in these lines makes a command, before Lean has said so */
+const wordsDefinedIn = (lines: string[]): string[] =>
+	lines.flatMap((l) => {
+		const word = /^\s*(?:(?:scoped|local)\s+)?(?:syntax|macro|elab)\b[^"]*"\s*([^"\s]+)/.exec(
+			l
+		)?.[1];
+		return word ? [word] : [];
+	});
+
+/** What a command of this document can start with, as far as Lean has said it, and as the code that Lean has not seen yet says it */
+export const commandWordsOf = (doc: BlockDocument): string[] => [
+	...(doc.commandWords ?? []),
+	...doc.blocks.flatMap((b) => (b.kind === 'prelude' ? wordsDefinedIn(b.rawLines) : []))
+];
+
 /** Whether a line can start a comment of Lean. `---` is a line across the page in Markdown. */
 const startsComment = (line: string): boolean =>
 	/^\s*\/-/.test(line) || (line.startsWith('--') && !/^-{3,}\s*$/.test(line));
-
-/** Commands that are over at the end of their line */
-const ONE_LINERS = new Set('import open namespace section end set_option universe'.split(' '));
 
 interface Cutting {
 	/** Which lines can be new words: `true` for all of them */
@@ -192,44 +221,21 @@ interface Cutting {
 	typedIn?: (LineOrigin | undefined)[];
 	/** See `BlockDocument.commandWords`. */
 	commandWords?: readonly string[];
-	/** What is above */
-	under?: Above;
+	/** The end of the code above */
+	above?: CodeEnd;
 }
-
-/** Text can start under other text, and where code has ended. Under `code`, a line can go on with it. */
-type Above = 'text' | 'end' | 'code';
 
 /**
  * Partition a Lean/Distill source file into top-level `DocBlock`s (theorems, prose, preamble, code).
  * `typedIn` says which view each line was typed in.
  *
  * Comments are prose, and so are words that are new in Document view. Nothing else is. What an author wrote in a file can be a command that Distill
- * does not know, and as prose it would be gone. And a line can go on with the code above it, so words can only start where that has ended: under an
- * empty line, a comment, a proof in English, or a command such as `open`.
+ * does not know, and as prose it would be gone. And a line can go on with the code above it, so words can only start where that has ended: see `CodeEnd`.
  */
-export const parseTopLevelBlocks = (lines: string[], cutting: Cutting = {}): DocBlock[] =>
-	cutIntoBlocks(lines, cutting).blocks;
-
-/** What the end of these blocks is for a line below them */
-export function endOf(blocks: DocBlock[]): Above {
-	const last = blocks.at(-1);
-	if (!last) return 'end';
-	if (last.kind === 'prose') return 'text';
-	if (last.kind === 'prelude') {
-		// What is typed at the end of a document can be a block of its own for each line.
-		const code = blocks.slice(blocks.findLastIndex((b) => b.kind !== 'prelude') + 1);
-		const lines = code.flatMap((b) => (b.kind === 'prelude' ? b.rawLines : []));
-		return cutIntoBlocks(lines, {}).end;
-	}
-	if (linesOfBlock(last).at(-1)?.text.trim() === '') return 'end';
-	const isInEnglish = last.kind === 'declaration' && last.headerLanguage === 'english';
-	return isInEnglish && last.rawHeaderLines.some((l) => l.trim() === 'proof') ? 'end' : 'code';
-}
-
-function cutIntoBlocks(
+export function parseTopLevelBlocks(
 	lines: string[],
-	{ isNewWords = false, typedIn = [], commandWords = [], under = 'end' }: Cutting
-): { blocks: DocBlock[]; end: Above } {
+	{ isNewWords = false, typedIn = [], commandWords = [], above = new CodeEnd() }: Cutting = {}
+): DocBlock[] {
 	const blocks: DocBlock[] = [];
 	let preludeBuf: string[] = [];
 	// The lines before `i` that are not in a block yet are the ones in `preludeBuf`.
@@ -249,7 +255,7 @@ function cutIntoBlocks(
 		blocks.push({ id: makeBlockId('prose'), kind: 'prose', ...prose });
 	};
 
-	const words = new Set(commandWords);
+	const words = new Set([...commandWords, ...wordsDefinedIn(lines)]);
 	const origins = [...typedIn];
 	/** Whether somebody types here, and has not pasted something */
 	const isTyping = Array.isArray(isNewWords)
@@ -261,11 +267,6 @@ function cutIntoBlocks(
 	const newLines = isNewWords ? lines.map((l, ln) => (canBeWords(ln) ? l : '')) : [];
 	const inBlock = linesInsideBlocks(newLines).map((is, ln) => is && canBeWords(ln));
 	const english = frameEnglish(lines);
-	/** Whether text can start on line `ln`, if the code above it is what is on the line before. */
-	const isOver = (ln: number): boolean =>
-		lines[ln].trim() === '' ||
-		ONE_LINERS.has(firstWord(lines[ln])) ||
-		['step', 'proof'].includes(english[ln]?.part ?? '');
 	const areWords = (ln: number): boolean =>
 		canBeWords(ln) &&
 		lines[ln].trim() !== '' &&
@@ -273,11 +274,10 @@ function cutIntoBlocks(
 		!startsCommand(lines[ln], words);
 	/** Whether a line goes on with the words above it. */
 	const goesOn = (ln: number): boolean => inBlock[ln] || areWords(ln);
-	let above = under;
 	let i = 0;
 	while (i < lines.length) {
 		// Under text, a line that is moved in goes on with it. Anywhere else, it is a part of some code.
-		const canStart = above === 'text' || (above === 'end' && leadingWhitespace(lines[i]) === '');
+		const canStart = above.isUnderText || (above.isOver && leadingWhitespace(lines[i]) === '');
 		// One more line of a comment that somebody writes as Lean has it
 		const isBegun =
 			lines[i] === '-' && origins[i - 1] === 'signs' && lines[i - 1]?.startsWith('--');
@@ -285,7 +285,7 @@ function cutIntoBlocks(
 			let end = i + 1;
 			while (end < lines.length && goesOn(end)) end++;
 			pushProse({ lines: lines.slice(i, end) });
-			above = 'text';
+			above.passText();
 			i = end;
 			continue;
 		}
@@ -306,22 +306,51 @@ function cutIntoBlocks(
 			const isWrittenByHand = origins.slice(i, end).includes('signs');
 			if (text && !isWrittenByHand) {
 				pushProse(isTyped ? { lines: text } : { lines: text, rawLeanLines: raw });
-				above = 'text';
+				above.passText();
 			} else {
 				preludeBuf.push(...raw);
-				above = comment ? 'end' : 'code';
+				if (comment) above.passText();
+				else for (const line of raw) above.pass(line, false);
 			}
 			i = end;
 			continue;
 		}
-		above = isOver(i) ? 'end' : 'code';
+		passLine(above, lines[i], english[i], words);
 		preludeBuf.push(lines[i]);
 		i++;
 	}
 
 	flushPrelude();
-	return { blocks, end: above };
+	return blocks;
 }
+
+/** The end of the code in these blocks, for a line below them */
+export function endOf(blocks: DocBlock[], commandWords: readonly string[] = []): CodeEnd {
+	const end = new CodeEnd();
+	const words = new Set(commandWords);
+	// Where a declaration starts, everything above it has ended.
+	const last = blocks.findLastIndex((b) => b.kind === 'declaration');
+	for (const block of blocks.slice(Math.max(0, last))) {
+		if (block.kind === 'prose') {
+			end.passText();
+			continue;
+		}
+		const lines = linesOfBlock(block).map((l) => l.text);
+		const english = frameEnglish(lines);
+		lines.forEach((line, i) => passLine(end, line, english[i], words));
+	}
+	return end;
+}
+
+const passLine = (
+	end: CodeEnd,
+	line: string,
+	english: EnglishLine | null,
+	words: ReadonlySet<string>
+) =>
+	english
+		? end.passEnglish(['proof', 'step'].includes(english.part))
+		: end.pass(line, startsCommand(line, words));
 
 /** Return `true` if `open Distill.English` is already active in the file's top-level lines. */
 export function hasActiveDistillEnglishOpen(lines: string[]): boolean {
@@ -452,6 +481,23 @@ function ownLinesOf(block: DocBlock): SourceLine[] {
 const generatedLines = (...texts: string[]): SourceLine[] =>
 	texts.map((text) => ({ text, offset: 0, isAdded: true }));
 
+/** Add what a document in English starts with. Everything that is imported has to come before the first command. */
+function addOpening(
+	lines: SourceLine[],
+	{ needsImport, needsOpen }: { needsImport: boolean; needsOpen: boolean }
+): void {
+	const isImport = (l: SourceLine) => l.text.trim().startsWith('import ');
+	const code = lines.findIndex((l) => startsCommand(l.text, new Set()) && !isImport(l));
+	const last = lines.slice(0, code < 0 ? lines.length : code).findLastIndex(isImport);
+	const open = needsOpen ? ['open Distill Distill.English'] : [];
+	if (last < 0) {
+		if (needsImport) lines.unshift(...generatedLines('import Distill', ...open, ''));
+		return;
+	}
+	lines.splice(last + 1, 0, ...generatedLines(...open));
+	if (needsImport) lines.unshift(...generatedLines('import Distill'));
+}
+
 /** The source of a document, line by line. */
 export function sourceLines(doc: BlockDocument): SourceLine[] {
 	const isImport = (l: SourceLine) => l.text.trim().startsWith('import Distill');
@@ -465,16 +511,11 @@ export function sourceLines(doc: BlockDocument): SourceLine[] {
 		);
 		if (hasDistill) {
 			const hasOpen = hasActiveDistillEnglishOpen(textOf(out)) || hasOwnOpen(textOf(out));
-			const importIdx = out.findIndex(isImport);
-			if (importIdx < 0) {
-				if (!hasOwnImport(textOf(out)))
-					out.unshift(
-						...(hasOpen
-							? generatedLines('import Distill', '')
-							: generatedLines('import Distill', 'open Distill Distill.English', ''))
-					);
-			} else if (!hasOpen)
-				out.splice(importIdx + 1, 0, ...generatedLines('open Distill Distill.English'));
+			addOpening(out, {
+				needsImport: !out.some(isImport) && !hasOwnImport(textOf(out)),
+				// Lean has not said what a library of the author's brings.
+				needsOpen: !hasOpen && (out.some(isImport) || !hasOwnImport(textOf(out)))
+			});
 		}
 		return out;
 	}
@@ -497,10 +538,10 @@ export function sourceLines(doc: BlockDocument): SourceLine[] {
 				text: `${leadingWhitespace(out[openIdx].text)}open Distill Distill.English`
 			};
 		else {
-			const impIdx = out.findIndex((l) => l.text.trim().startsWith('import '));
-			if (impIdx >= 0) out.splice(impIdx + 1, 0, ...generatedLines('open Distill Distill.English'));
-			else if ((out.length > 0 || decls.length > 0) && !hasOwnImport(textOf(out)))
-				out.unshift(...generatedLines('import Distill', 'open Distill Distill.English', ''));
+			const isNew = !out.some((l) => l.text.trim().startsWith('import '));
+			const isEmpty = out.length === 0 && decls.length === 0;
+			if (!isNew || (!isEmpty && !hasOwnImport(textOf(out))))
+				addOpening(out, { needsImport: isNew, needsOpen: true });
 		}
 	}
 	if (firstDeclIdx >= 0) out.push(...doc.blocks.slice(firstDeclIdx).flatMap(linesOfBlock));

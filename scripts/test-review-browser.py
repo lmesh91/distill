@@ -489,15 +489,22 @@ def check_two_tabs(page):
 
 def check_tabs_at_once(page):
     """Two tabs write versions of the same drafts at the same moments, into the real storage of the browser."""
-    script = "console.log(require('node:module').stripTypeScriptTypes(require('fs').readFileSync('src/lib/editor/drafts.ts','utf8')))"
-    module = subprocess.check_output(["node", "-e", script], cwd=ROOT, text=True, stderr=subprocess.DEVNULL)
+    def as_javascript(path: str) -> str:
+        script = f"console.log(require('node:module').stripTypeScriptTypes(require('fs').readFileSync('src/lib/{path}','utf8')))"
+        return subprocess.check_output(["node", "-e", script], cwd=ROOT, text=True, stderr=subprocess.DEVNULL)
+
+    def serve(path: str):
+        return lambda r: r.fulfill(content_type="text/javascript", body=as_javascript(path))
+
     context = page.context.browser.new_context()
-    context.route("**/drafts-under-test.js", lambda r: r.fulfill(content_type="text/javascript", body=module))
+    context.route("**/under-test/editor/drafts.js", serve("editor/drafts.ts"))
+    # What it needs itself
+    context.route("**/under-test/document/comments.ts", serve("document/comments.ts"))
     tabs = [context.new_page() for _ in range(2)]
     for tab in tabs:
         tab.goto(URL.rsplit("/", 1)[0] + "/robots.txt")
         tab.evaluate("""async () => {
-            const m = await import('/drafts-under-test.js');
+            const m = await import('/under-test/editor/drafts.js');
             window.store = m.createDrafts(() => localStorage, () => sessionStorage, 'two');
             window.keep = m.keepDraft;
         }""")

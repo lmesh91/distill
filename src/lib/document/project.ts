@@ -35,6 +35,7 @@ import {
 	placesInSource,
 	serializeBlocks,
 	sourceLines,
+	commandWordsOf,
 	endOf,
 	sourceOfProse
 } from './serialize.ts';
@@ -652,20 +653,41 @@ export function withTitle(
 }
 
 /** Execute a single typed `BlockOp` immutably, touching ONLY its target block. */
-export const applyBlockOp = (doc: BlockDocument, op: BlockOp): BlockDocument =>
-	settlePieces(settleWords(applyOp(doc, op), doc));
-
-/** Words that this edit has left alone are a comment from now on, and stay one. */
-function settleWords(next: BlockDocument, before: BlockDocument): BlockDocument {
-	const settled = (b: DocBlock): DocBlock[] => {
-		if (!before.blocks.includes(b)) return [b];
-		if (b.kind === 'prose' && !b.rawLeanLines) return [{ ...b, rawLeanLines: sourceOfProse(b) }];
-		if (b.kind !== 'prelude' || !b.typedIn?.includes('signs')) return [b];
-		const typedIn = b.typedIn.map((origin) => (origin === 'signs' ? undefined : origin));
-		return parseTopLevelBlocks(b.rawLines, { typedIn });
-	};
-	return next.structuredFromLean ? { ...next, blocks: next.blocks.flatMap(settled) } : next;
+export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
+	const next = applyOp(doc, op);
+	return settlePieces({
+		...next,
+		blocks: settleWords(next.blocks, (b) => doc.blocks.includes(b))
+	});
 }
+
+/**
+ * Words that an edit has left alone are a comment from now on, and stay one. Lines that were typed one under the other become one comment.
+ * What the view shows does not change by that.
+ */
+function settleWords(blocks: DocBlock[], isLeft: (b: ProseBlock) => boolean): DocBlock[] {
+	const isWords = (b: DocBlock): b is ProseBlock =>
+		b.kind === 'prose' && !b.rawLeanLines && isLeft(b);
+	if (!blocks.some(isWords)) return blocks;
+	const out: DocBlock[] = [];
+	for (const b of blocks) {
+		const above = out.at(-1);
+		if (!isWords(b)) out.push(b);
+		else if (above?.kind === 'prose' && isOurs(above))
+			out[out.length - 1] = settled({ ...above, lines: [...above.lines, ...b.lines] });
+		else out.push(settled(b));
+	}
+	return out;
+}
+
+const settled = (b: ProseBlock): ProseBlock => ({
+	...b,
+	rawLeanLines: sourceOfProse({ ...b, rawLeanLines: undefined })
+});
+
+/** Whether a comment is written as we write it, and not in a way that its author has chosen */
+const isOurs = (b: ProseBlock): boolean =>
+	!b.rawLeanLines || b.rawLeanLines.join('\n') === settled(b).rawLeanLines!.join('\n');
 
 function applyOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 	const mapBlock = (id: string, fn: (b: DocBlock) => DocBlock): BlockDocument => ({
@@ -1102,11 +1124,17 @@ function reconstructRangePreservingUntouched(
 	const midEnd = Math.min(newLines.length, Math.max(editStart, editEnd + deltaLines));
 	const edited = newLines.slice(editStart, midEnd);
 	const before = edited.map((l, k) => lineBefore(prevProj, editStart + k, deltaLines, l));
-	// What is left of a line of text after a deletion that starts in it is still a part of that text.
+	// What is left of a line of text after a deletion that starts or ends in it is still a part of that text.
+	const isText = (o?: ViewLineOwner) => o?.kind === 'prose';
 	const first = fromLine - editStart;
-	const cut = prevProj.owners[fromLine];
-	if (cut?.kind === 'prose' && edited[first] && edited[first][0] === prevProj.lines[fromLine][0])
-		before[first] ??= cut;
+	const top = prevProj.owners[fromLine];
+	if (isText(top) && edited[first] && edited[first][0] === prevProj.lines[fromLine][0])
+		before[first] ??= top;
+	const last = toLineExcl + deltaLines - 1 - editStart;
+	const bottom = prevProj.owners[toLineExcl - 1];
+	const rest = edited[last];
+	if (rest && isText(bottom) && prevProj.lines[toLineExcl - 1].endsWith(rest))
+		before[last] = bottom;
 	const editedLines: TypedLines = {
 		lines: edited,
 		typedIn: before.map((o) => (o?.kind === 'prelude' ? o.typedIn : prevProj.view)),
@@ -1447,13 +1475,16 @@ function opFor(
 			last
 		);
 	/** What is typed under `above`, as blocks */
-	const newBlocks = (lines: string[], above: DocBlock[], lineAbove?: string) =>
-		parseTopLevelBlocks(lines, {
+	const newBlocks = (lines: string[], blocks: DocBlock[], lineAbove?: string) => {
+		const above = endOf(blocks, commandWordsOf(doc));
+		if (lineAbove?.trim() === '') above.pass('', false);
+		return parseTopLevelBlocks(lines, {
 			isNewWords: view === 'english',
 			typedIn: lines.map(() => view),
-			commandWords: doc.commandWords,
-			under: lineAbove?.trim() === '' ? 'end' : endOf(above)
+			commandWords: commandWordsOf(doc),
+			above
 		});
+	};
 	/** What takes the place of a block of prose under `above` when some of its lines change in Document view */
 	const editedProse = (prose: ProseBlock, above: DocBlock[]): DocBlock[] => {
 		const { slice } = sliceOwnedRange(
@@ -1493,7 +1524,15 @@ function opFor(
 	if (!doc.structuredFromLean) {
 		// The view does not show all of the source, such as the signs around a comment, so only the lines
 		// that changed come from the view.
-		const parsed: BlockDocument = { structuredFromLean: true, blocks: unstructuredBlocks(doc) };
+		const touched = new Set(
+			prevProj.owners.slice(fromLine, Math.max(toLineExcl, fromLine + 1)).map((o) => o.blockIdx)
+		);
+		const parsed: BlockDocument = {
+			structuredFromLean: true,
+			blocks: unstructuredBlocks(doc).map((b, i) =>
+				b.kind === 'prose' && !b.rawLeanLines && !touched.has(i) ? settled(b) : b
+			)
+		};
 		const prose = isWithinProse ? parsed.blocks[proseIdx] : undefined;
 		let blocks: DocBlock[];
 		if (prose?.kind === 'prose')
@@ -1507,7 +1546,7 @@ function opFor(
 			blocks = parseTopLevelBlocks(source.lines, {
 				isNewWords: view === 'english' && source.isNew,
 				typedIn: source.typedIn,
-				commandWords: doc.commandWords
+				commandWords: commandWordsOf(doc)
 			});
 		}
 		const written = blocks.flatMap(linesOfBlock);
@@ -1528,8 +1567,8 @@ function opFor(
 			blocks: parseTopLevelBlocks(slice.lines, {
 				isNewWords: view === 'english' && slice.isNew,
 				typedIn: slice.typedIn,
-				commandWords: doc.commandWords,
-				under: endOf(doc.blocks.slice(0, first))
+				commandWords: commandWordsOf(doc),
+				above: endOf(doc.blocks.slice(0, first), commandWordsOf(doc))
 			})
 		};
 	};

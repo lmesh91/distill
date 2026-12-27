@@ -355,16 +355,16 @@ test('Block operations touch only target block, preserve untouched blocks byte-i
 	);
 });
 
-test('Architecture guard: no regex classification of Lean source outside serialize.ts and comments.ts', () => {
+test('Architecture guard: no regex classification of Lean source outside serialize.ts, comments.ts and codeEnd.ts', () => {
 	const here = path.dirname(fileURLToPath(import.meta.url));
 	const docDir = here;
 	const livePreviewPath = path.resolve(here, '../editor/livePreview.ts');
 
-	// 1. No regex literals at all in src/lib/document/*.ts except serialize.ts, comments.ts (the only one that knows how a comment is written) and *.test.ts
+	// 1. No regex literals at all in src/lib/document/*.ts except serialize.ts, comments.ts (the only one that knows how a comment is written), codeEnd.ts (the only one that knows whether code has ended) and *.test.ts
 	const regexLiteralRe = /(^|[^\w$)\]'"`])\/(?![/*])(?:\\.|[^/\\\n])+\/[gimsuy]*/;
 	for (const entry of fs.readdirSync(docDir)) {
 		if (!entry.endsWith('.ts') || entry.endsWith('.test.ts')) continue;
-		if (entry === 'serialize.ts' || entry === 'comments.ts') continue;
+		if (['serialize.ts', 'comments.ts', 'codeEnd.ts'].includes(entry)) continue;
 		const full = path.join(docDir, entry);
 		const lines = fs.readFileSync(full, 'utf8').split('\n');
 		for (let i = 0; i < lines.length; i++) {

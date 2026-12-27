@@ -349,3 +349,21 @@ test('several edits in turns between the views keep what none of them touches', 
 			doc = checkEdit(doc, r.pick(['lean', 'english']), r, `seed ${seed}.${k}`);
 	}
 });
+
+test('what a document in English starts with comes before its commands and after all imports', () => {
+	const source = (head: string) =>
+		serializeBlocks({
+			structuredFromLean: false,
+			blocks: [
+				{
+					id: 'p',
+					kind: 'prelude',
+					rawLines: `${head}distill theorem q\n  1 = 1.`.split('\n')
+				}
+			]
+		}).split('distill theorem')[0];
+	const open = 'open Distill Distill.English\n';
+	assert.equal(source(''), `import Distill\n${open}\n`);
+	assert.equal(source('import Lean\n\n'), `import Distill\nimport Lean\n${open}\n`);
+	assert.equal(source('import Distill\nimport Lean\n\n'), `import Distill\nimport Lean\n${open}\n`);
+});

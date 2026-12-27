@@ -138,10 +138,46 @@ for (const isRead of [true, false]) {
 		assert.equal(type('\nimport Lean', 0, '# My homework'), '/- # My homework -/\nimport Lean');
 	});
 
+	test(`a comment changes nothing for the code below it, ${when}`, () => {
+		for (const code of [
+			'structure S where\n  a : Nat\n  /- c -/\n  b : Nat',
+			'theorem t : True ∧ True := by\n  constructor\n  /- first -/\n  · trivial\n  · trivial',
+			'def f : Nat → Nat\n| 0 => 1\n-- mid\n| _ => 2',
+			'theorem t : 1 = 1 := by\n-- idea\n  rfl'
+		])
+			assert.equal(after(code), at(code));
+		const english = 'distill theorem q\n  1 = 1.\nproof\n  /- idea -/\n  Clearly, 1 = 1.';
+		assert.ok(after(english).includes(english));
+	});
+
+	test(`code that is not over goes on below an empty line, ${when}`, () => {
+		for (const code of [
+			'theorem a : True :=\n\ntrivial',
+			'def x := (1,\n\n2)',
+			'def u := "a\n\nPrints it"',
+			'open Nat (add\nsub)',
+			'syntax "conj " str : command\n\nconj "a"'
+		])
+			assert.equal(after(code), at(code));
+	});
+
+	test(`a comment that is typed with its signs has them once, ${when}`, () => {
+		for (const comment of ['-- a', '/- a -/', '/-! # A -/'])
+			assert.equal(after(`${comment}\n\nNext one`), at(`${comment}\n\n-- Next one`));
+		assert.equal(
+			after('@[simp]\n-- why\ntheorem t : True := trivial'),
+			at('@[simp]\n-- why\ntheorem t : True := trivial')
+		);
+	});
+
 	test(`a block of code is text, whatever is in it, ${when}`, () => {
 		const code = '```lean\ntheorem a : True := trivial\n\nend\n```';
 		assert.equal(after(code), at(`/-\n${code}\n-/`));
-		assert.equal(after(`Look:\n${code}\nSo.`), at(`-- Look:\n/-\n${code}\n-/\n-- So.`));
+		// Lines that somebody types one under the other are one comment, once Lean has read the file.
+		assert.equal(
+			after(`Look:\n${code}\nSo.`),
+			at(isRead ? `/-\nLook:\n${code}\n-/\n-- So.` : `-- Look:\n/-\n${code}\n-/\n-- So.`)
+		);
 		const formula = '$$\nx\n= y\n$$';
 		assert.equal(after(formula), at(`/-\n${formula}\n-/`));
 		assert.equal(
@@ -160,6 +196,19 @@ for (const isRead of [true, false]) {
 		assert.equal(form('/-!\n# one\ntwo\n-/', 0, '!'), '/-!\n# one!\ntwo\n-/');
 	});
 }
+
+test('what is left of a comment after a deletion over its start is still one', () => {
+	for (const isRead of [true, false]) {
+		const doc = documentOf('def y := 1\n-- old: theorem foo : False := sorry', isRead);
+		const op = mapViewChangeToOp(doc, 'english', projectView(doc, 'english'), {
+			fromLine: 0,
+			toLineExclusive: 2,
+			replacementLines: ['theorem foo : False := sorry'],
+			fullText: 'theorem foo : False := sorry'
+		});
+		assert.equal(serializeBlocks(applyBlockOp(doc, op!)), '-- theorem foo : False := sorry');
+	}
+});
 
 test('a deletion over the end of a comment leaves the comment', () => {
 	for (const isRead of [true, false]) {
