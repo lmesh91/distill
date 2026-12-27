@@ -7,14 +7,16 @@
 import { execFileSync } from 'node:child_process';
 import { cp, mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { programOnPath } from '../../src/lib/program.ts';
 import { confineProgram, PLUGIN } from '../shell/lean.ts';
 import { buildConfine } from './build-confine.ts';
 
 const project = resolve(import.meta.dirname, '../../lean');
 const out = resolve(import.meta.dirname, '../dist/lean');
 
+const lakeProgram = programOnPath('lake');
 const lake = (...args: string[]) =>
-	execFileSync('lake', args, {
+	execFileSync(lakeProgram, args, {
 		cwd: project,
 		encoding: 'utf8',
 		stdio: ['ignore', 'pipe', 'inherit']

@@ -838,80 +838,92 @@ def replace_line(page, view: str, line: int, text: str):
     page.keyboard.insert_text(text)
 
 
+def check_compact_theorem(page, lean, name):
+    source = HEADER + lean + "\n"
+    load(page, source)
+    assert badge(page) == "✓ Verified", f"it does not check: {ty.state(page) if hasattr(ty, 'state') else badge(page)}"
+    for view in ["document", "split", "code"]:
+        show(page, view)
+        assert ty.source_of(page) == source, "looking at it changes it"
+    show(page, "code")
+    assert "\n".join(ty.editor_state(page, "code")["lines"]) == source, "Code view does not show it as it is"
+    show(page, "document")
+    lines = ty.editor_state(page, "document")["lines"]
+    # Every proof is shown.
+    for i, line in enumerate(lines):
+        if line.strip() == "proof":
+            assert i + 1 < len(lines) and lines[i + 1].strip(), f"an empty proof: {lines}"
+
+    shown = name.replace("_", " ")
+    at = next(i for i, l in enumerate(lines) if l.startswith(f"distill theorem {shown}"))
+    ty.put_cursor(page, "document", at)
+    page.keyboard.press("End")
+    page.keyboard.type("x")
+    settle(page)
+    after = ty.source_of(page)
+    wanted = source.replace(f"theorem {name} ", f"theorem {name}x ")
+    if name == "used":
+        wanted = source.replace("theorem used ", "@[distill_name usedx] theorem used ")
+    # Lines that are aligned with the start of the proof move with it.
+    assert [l.lstrip() for l in after.split("\n")] == [l.lstrip() for l in wanted.split("\n")], (
+        f"another title gives\n{after}"
+    )
+    assert badge(page) == "✓ Verified", f"another title gives {badge(page)}"
+    page.keyboard.press("Control+z")
+    settle(page)
+    assert ty.source_of(page) == source, "undo does not give it back"
+
+
+def check_compact_proof(page, lean, which, sentence, wanted):
+    load(page, HEADER + lean + "\n")
+    show(page, "document")
+    lines = ty.editor_state(page, "document")["lines"]
+    starts = [i for i, line in enumerate(lines) if line.strip() == "proof"]
+    if lean.count("\n") == 1 and "example" in lean:
+        # The proof of the second one: what comes before it is another theorem.
+        starts, which = starts[1:], 0
+    proof = [i for i in range(starts[0] + 1, len(lines)) if lines[i].strip()]
+    at = proof[which]
+    indent = lines[at][: len(lines[at]) - len(lines[at].lstrip())]
+    replace_line(page, "document", at, indent + sentence)
+    settle(page)
+    after = ty.source_of(page)
+    assert after == HEADER + wanted + "\n", f"{sentence!r} over {lines[at]!r} gives\n{after}"
+    # A sentence inside a block of Lean is kept, but it cannot be read there yet: see ARCHITECTURE.md.
+    # And a proof can be over before the Lean that was there.
+    is_nested = "cases n with" in lean or "/- first -/" in lean
+    assert is_nested or badge(page) == "✓ Verified", f"{sentence!r} gives {badge(page)}:\n{after}"
+
+
+def check_example(page, lean, claim, other, wanted):
+    load(page, HEADER + lean + "\n")
+    show(page, "document")
+    lines = ty.editor_state(page, "document")["lines"]
+    at = next((i for i, line in enumerate(lines) if line.strip() == claim), None)
+    assert at is not None, f"the claim is not shown: {lines}"
+    replace_line(page, "document", at, "  " + other)
+    settle(page)
+    after = ty.source_of(page)
+    assert after == HEADER + wanted + "\n", f"{other!r} gives\n{after}"
+    assert badge(page) == "✓ Verified", f"{other!r} gives {badge(page)}:\n{after}"
+
+
 def check_compact(page):
     """A header, a proof, a comment and another theorem on one line: an edit of one keeps the others."""
     failed = []
     for lean, name in COMPACT:
-        source = HEADER + lean + "\n"
         try:
-            load(page, source)
-            assert badge(page) == "✓ Verified", f"it does not check: {ty.state(page) if hasattr(ty, 'state') else badge(page)}"
-            for view in ["document", "split", "code"]:
-                show(page, view)
-                assert ty.source_of(page) == source, "looking at it changes it"
-            show(page, "code")
-            assert "\n".join(ty.editor_state(page, "code")["lines"]) == source, "Code view does not show it as it is"
-            show(page, "document")
-            lines = ty.editor_state(page, "document")["lines"]
-            # Every proof is shown.
-            for i, line in enumerate(lines):
-                if line.strip() == "proof":
-                    assert i + 1 < len(lines) and lines[i + 1].strip(), f"an empty proof: {lines}"
-
-            shown = name.replace("_", " ")
-            at = next(i for i, l in enumerate(lines) if l.startswith(f"distill theorem {shown}"))
-            ty.put_cursor(page, "document", at)
-            page.keyboard.press("End")
-            page.keyboard.type("x")
-            settle(page)
-            after = ty.source_of(page)
-            wanted = source.replace(f"theorem {name} ", f"theorem {name}x ")
-            if name == "used":
-                wanted = source.replace("theorem used ", "@[distill_name usedx] theorem used ")
-            # Lines that are aligned with the start of the proof move with it.
-            assert [l.lstrip() for l in after.split("\n")] == [l.lstrip() for l in wanted.split("\n")], (
-                f"another title gives\n{after}"
-            )
-            assert badge(page) == "✓ Verified", f"another title gives {badge(page)}"
-            page.keyboard.press("Control+z")
-            settle(page)
-            assert ty.source_of(page) == source, "undo does not give it back"
+            check_compact_theorem(page, lean, name)
         except AssertionError as e:
             failed.append(f"{lean!r}: {e}")
     for lean, which, sentence, wanted in COMPACT_PROOFS:
         try:
-            load(page, HEADER + lean + "\n")
-            show(page, "document")
-            lines = ty.editor_state(page, "document")["lines"]
-            starts = [i for i, line in enumerate(lines) if line.strip() == "proof"]
-            if lean.count("\n") == 1 and "example" in lean:
-                # The proof of the second one: what comes before it is another theorem.
-                starts, which = starts[1:], 0
-            proof = [i for i in range(starts[0] + 1, len(lines)) if lines[i].strip()]
-            at = proof[which]
-            indent = lines[at][: len(lines[at]) - len(lines[at].lstrip())]
-            replace_line(page, "document", at, indent + sentence)
-            settle(page)
-            after = ty.source_of(page)
-            assert after == HEADER + wanted + "\n", f"{sentence!r} over {lines[at]!r} gives\n{after}"
-            # A sentence inside a block of Lean is kept, but it cannot be read there yet: see ARCHITECTURE.md.
-            # And a proof can be over before the Lean that was there.
-            is_nested = "cases n with" in lean or "/- first -/" in lean
-            assert is_nested or badge(page) == "✓ Verified", f"{sentence!r} gives {badge(page)}:\n{after}"
+            check_compact_proof(page, lean, which, sentence, wanted)
         except AssertionError as e:
             failed.append(f"{lean!r}: {e}")
     for lean, claim, other, wanted in EXAMPLES:
         try:
-            load(page, HEADER + lean + "\n")
-            show(page, "document")
-            lines = ty.editor_state(page, "document")["lines"]
-            at = next((i for i, line in enumerate(lines) if line.strip() == claim), None)
-            assert at is not None, f"the claim is not shown: {lines}"
-            replace_line(page, "document", at, "  " + other)
-            settle(page)
-            after = ty.source_of(page)
-            assert after == HEADER + wanted + "\n", f"{other!r} gives\n{after}"
-            assert badge(page) == "✓ Verified", f"{other!r} gives {badge(page)}:\n{after}"
+            check_example(page, lean, claim, other, wanted)
         except AssertionError as e:
             failed.append(f"{lean!r}: {e}")
     assert not failed, "\n".join(failed)
@@ -927,41 +939,45 @@ DETAILS = [
 ]
 
 
+def check_details_of(page, lean):
+    source = HEADER + lean + "\n"
+    load(page, source)
+    show(page, "document")
+    lines = ty.editor_state(page, "document")["lines"]
+    at = lines.index("proof") - 1
+    # Spaces say nothing, wherever they are, so nothing changes.
+    for place, key in [("End", "Space"), ("Home", "Space")]:
+        ty.put_cursor(page, "document", at)
+        page.keyboard.press(place)
+        page.keyboard.press(key)
+        settle(page)
+        assert ty.source_of(page) == source, f"a space makes it\n{ty.source_of(page)}"
+    page.keyboard.press("Backspace")
+    settle(page)
+    # The same claim in other words is English now, and the rest stays.
+    claim = lines[at].strip()
+    replace_line(page, "document", at, "  " + claim.removeprefix("Then ") if claim.startswith("Then ") else "  Then " + claim)
+    settle(page)
+    after = ty.source_of(page)
+    assert "distill theorem" in after and badge(page) == "✓ Verified", f"{badge(page)}:\n{after}"
+    for part in ["simp", "/-- Author documentation. -/", "/-- 𝒜 -/", "{n : Nat}", "(myProof : P)", "(hyp : n = 0)", "open Nat in"]:
+        if part in lean:
+            assert part in after, f"'{part}' is gone:\n{after}"
+    assert not any("distill_signature" in l or "/--" in l for l in ty.editor_state(page, "document")["lines"]), "Document view shows it"
+    # Again, now that it is in English, and with another title.
+    ty.put_cursor(page, "document", next(i for i, l in enumerate(ty.editor_state(page, "document")["lines"]) if l.startswith("distill theorem")))
+    page.keyboard.press("End")
+    page.keyboard.type(" too")
+    settle(page)
+    assert badge(page) == "✓ Verified", f"another title gives {badge(page)}:\n{ty.source_of(page)}"
+
+
 def check_lean_details(page):
     """English does not say what is implicit or documented. An edit of it does not take that away."""
     failed = []
     for lean in DETAILS:
-        source = HEADER + lean + "\n"
         try:
-            load(page, source)
-            show(page, "document")
-            lines = ty.editor_state(page, "document")["lines"]
-            at = lines.index("proof") - 1
-            # Spaces say nothing, wherever they are, so nothing changes.
-            for place, key in [("End", "Space"), ("Home", "Space")]:
-                ty.put_cursor(page, "document", at)
-                page.keyboard.press(place)
-                page.keyboard.press(key)
-                settle(page)
-                assert ty.source_of(page) == source, f"a space makes it\n{ty.source_of(page)}"
-            page.keyboard.press("Backspace")
-            settle(page)
-            # The same claim in other words is English now, and the rest stays.
-            claim = lines[at].strip()
-            replace_line(page, "document", at, "  " + claim.removeprefix("Then ") if claim.startswith("Then ") else "  Then " + claim)
-            settle(page)
-            after = ty.source_of(page)
-            assert "distill theorem" in after and badge(page) == "✓ Verified", f"{badge(page)}:\n{after}"
-            for part in ["simp", "/-- Author documentation. -/", "/-- 𝒜 -/", "{n : Nat}", "(myProof : P)", "(hyp : n = 0)", "open Nat in"]:
-                if part in lean:
-                    assert part in after, f"'{part}' is gone:\n{after}"
-            assert not any("distill_signature" in l or "/--" in l for l in ty.editor_state(page, "document")["lines"]), "Document view shows it"
-            # Again, now that it is in English, and with another title.
-            ty.put_cursor(page, "document", next(i for i, l in enumerate(ty.editor_state(page, "document")["lines"]) if l.startswith("distill theorem")))
-            page.keyboard.press("End")
-            page.keyboard.type(" too")
-            settle(page)
-            assert badge(page) == "✓ Verified", f"another title gives {badge(page)}:\n{ty.source_of(page)}"
+            check_details_of(page, lean)
         except AssertionError as e:
             failed.append(f"{lean!r}: {e}")
     assert not failed, "\n".join(failed)
@@ -1029,7 +1045,6 @@ def check_still_to_show(page):
     page.keyboard.press("Backspace")
     page.wait_for_function("() => !document.querySelector('.still-to-show')", timeout=1000)
     card.wait_for(timeout=15000)
-    page.screenshot(path="/tmp/still-to-show.png")
     card.get_by_role("button", name="Close").click()
     ty.type_text(page, ".")
     time.sleep(5)

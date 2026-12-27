@@ -38,6 +38,8 @@ open Lean Parser
     if isOurs attr.ref then IO.println s!"attribute {name}"
 `;
 
+const sorted = (words: readonly string[]) => [...words].sort((a, b) => a.localeCompare(b));
+
 test('every command and attribute of Distill has been looked at, and this version of Lean', () => {
 	const { stdout, stderr } = spawnSync(
 		join(parts, 'toolchain/bin', process.platform === 'win32' ? 'lean.exe' : 'lean'),
@@ -52,15 +54,17 @@ test('every command and attribute of Distill has been looked at, and this versio
 		stdout
 			.split(/\r?\n/)
 			.filter((line) => line.startsWith(`${kind} `))
-			.map((line) => line.slice(kind.length + 1))
-			.sort();
+			.map((line) => line.slice(kind.length + 1));
 	assert.deepEqual(said('version'), [reviewed.lean], stdout + stderr);
-	assert.deepEqual(said('command'), [...reviewed.commands].sort());
-	assert.deepEqual(said('scoped'), [...reviewed.scopedCommands].sort());
+	assert.deepEqual(sorted(said('command')), sorted(reviewed.commands));
+	assert.deepEqual(sorted(said('scoped')), sorted(reviewed.scopedCommands));
 	// First all that there are, whatever `canRunPrograms` makes of them, and then what it does make of them.
 	const attributes = said('attribute');
 	const { namingAttributes, runningAttributes } = reviewed;
-	assert.deepEqual(attributes, [...namingAttributes, ...runningAttributes].sort());
+	assert.deepEqual(sorted(attributes), sorted([...namingAttributes, ...runningAttributes]));
 	const noticed = attributes.filter((name) => canRunPrograms(`@[${name} x] def f := 1`));
-	assert.deepEqual(noticed, [...reviewed.namingAttributes, ...reviewed.runningAttributes].sort());
+	assert.deepEqual(
+		sorted(noticed),
+		sorted([...reviewed.namingAttributes, ...reviewed.runningAttributes])
+	);
 });

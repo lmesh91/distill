@@ -512,7 +512,7 @@ def run_definitions(page):
     assert not re.search(r":=|@\[|=>", "\n".join(lines)), "\n".join(lines)
     page.wait_for_function("() => window.__distill.getToolbarStatus() === 'Verified'", timeout=15000)
     source = source_of(page)
-    assert not re.search(r"^def |@\[", source, re.M), f"not all definitions became English:\n{source}"
+    assert not re.search(r"(?:^def )|@\[", source, re.M), f"not all definitions became English:\n{source}"
 
 
 LATEX = r"""\begin{theorem}[Two subsets]\label{two}

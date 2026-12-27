@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export PATH="$HOME/.elan/bin:$PATH" DISTILL_E2E=1
-if [ -n "${CODESPACE_NAME:-}" ]; then
+if [[ -n "${CODESPACE_NAME:-}" ]]; then
 	export DISTILL_HOST="$CODESPACE_NAME-4173.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-app.github.dev}"
 	address=https://$DISTILL_HOST
 fi

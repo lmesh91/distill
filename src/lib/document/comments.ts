@@ -169,7 +169,7 @@ export function linesInsideBlocks(lines: string[]): boolean[] {
 		const fence = /^ {0,3}(`{3,}|~{3,})([^`]*)$/.exec(line)?.[1];
 		if (fence) {
 			isEnd = (l) => {
-				const closing = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(l)?.[1];
+				const closing = /^ {0,3}(`{3,}|~{3,})$/.exec(l.trimEnd())?.[1];
 				return closing !== undefined && closing[0] === fence[0] && closing.length >= fence.length;
 			};
 		} else if (opensFormula(line)) isEnd = closesFormula;

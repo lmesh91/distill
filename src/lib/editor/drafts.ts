@@ -249,24 +249,22 @@ export const BLANK_HINTS = ['Type `/` on an empty line', 'Everything else is tex
 export function titleOf(source: string): string {
 	const lines = source.split('\n');
 	for (const line of withoutComments(lines)) {
-		const named = /^\s*(?:distill\s+)?(?:theorem|lemma|def|structure|inductive)\s+(.+?)\s*$/.exec(
-			line
+		const named = /^(?:distill\s+)?(?:theorem|lemma|def|structure|inductive)\s+(\S.*)$/.exec(
+			line.trim()
 		)?.[1];
 		if (named)
 			return named
-				.split(/\s*(?:[({:[]|:=)/)[0]
+				.split(/[({:[]/)[0]
 				.trim()
 				.slice(0, 60);
 	}
 	// Text between proofs is a comment for Lean, and can be a heading. What is in a block of code there is an example.
 	let isExample = false;
 	const prose = lines
-		.map((l) =>
-			l
-				.trim()
-				.replace(/^(?:\/-[!-]?|--)\s*/, '')
-				.replace(/\s*-\/$/, '')
-		)
+		.map((l) => {
+			const text = l.trim().replace(/^(?:\/-[!-]?|--)\s*/, '');
+			return text.endsWith('-/') ? text.slice(0, -2).trimEnd() : text;
+		})
 		.filter((l) => {
 			if (l.startsWith('```')) isExample = !isExample;
 			return !isExample && !l.startsWith('```');

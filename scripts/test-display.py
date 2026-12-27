@@ -728,7 +728,10 @@ def check_file(page, path: Path, is_quick: bool) -> list[str]:
 
 def main() -> int:
     is_quick = "--quick" in sys.argv
-    files = [Path(a) for a in sys.argv[1:] if not a.startswith("--")] or sorted(GALLERY.glob("*.lean"))
+    names = {a for a in sys.argv[1:] if not a.startswith("--")}
+    files = [p for p in ROOT.glob("**/*.lean") if ".lake" not in p.parts and p.name in {Path(n).name for n in names}] if names else sorted(GALLERY.glob("*.lean"))
+    if names and not files:
+        sys.exit(f"There is no {', '.join(sorted(names))} in this repository.")
     problems = []
     with running_servers("display") as url, suite.sync_playwright() as p:
         browser = suite.launch_browser(p)

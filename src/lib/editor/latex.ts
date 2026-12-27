@@ -25,7 +25,7 @@ export function isLatex(text: string): boolean {
 	// A line of Lean, and not one that begins with "open sets" or "lemma 3:"
 	const isLean =
 		/`\(/.test(text) ||
-		/^\s*((import|open|namespace) [A-Z]|(theorem|lemma|def|abbrev|structure|instance)( [\p{L}_][^\s:]*)? *([({[].*)?(:|where\b)|example\s*[({[:]|(macro|syntax|elab|notation)\b.*=>|#\w+|distill (theorem|lemma|def|example)\b|[|`])/mu.test(
+		/^[^\S\n]*((import|open|namespace) [A-Z]|(theorem|lemma|def|abbrev|structure|instance)( [\p{L}_][^\s:]*)? *([({[].*)?(:|where\b)|example\s*[({[:]|(macro|syntax|elab|notation)\b.*=>|#\w+|distill (theorem|lemma|def|example)\b|[|`])/mu.test(
 			text
 		);
 	if (/\\begin\{\w+\*?\}/.test(text)) return !(isLean && text.includes(':='));
@@ -137,7 +137,7 @@ function body(source: string, isComment = false): string[] {
 			lines.push(...paragraphs(source.slice(from, match.index), isComment));
 			const items = inner.replace(/^\s*\[[^\]]*\]/, '').split(/\\item(?![A-Za-z])/);
 			for (const item of items.slice(1)) {
-				const [, mark, text] = /^\s*(?:\[([^\]]*)\])?([\s\S]*)$/.exec(item)!;
+				const [, mark, text] = /^(?:\[([^\]]*)\])?([\s\S]*)$/.exec(item.trimStart())!;
 				const [first = '', ...others] = body(text, isComment);
 				lines.push(
 					`${mark === undefined ? '-' : inline(mark)} ${first}`,
@@ -213,8 +213,8 @@ export function fromLatex(
 			plain(between);
 			hasStatement = false;
 		}
-		const [, option, inner] = /^\s*(?:\[([^\]]*)\])?([\s\S]*)$/.exec(
-			text.slice(match.index + open.length, end.from)
+		const [, option, inner] = /^(?:\[([^\]]*)\])?([\s\S]*)$/.exec(
+			text.slice(match.index + open.length, end.from).trimStart()
 		)!;
 		const lines = indented(body(inner));
 		if (isStatement) {

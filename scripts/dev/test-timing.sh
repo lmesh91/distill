@@ -22,5 +22,5 @@ line() { printf '%s\t%s\t%s\t%s\tjob\t%s\tabc\t%s\n' $((end - $1)) $((end - $2))
 } > .dev/timing.tsv
 found=$(scripts/dev/timing.sh 2 | grep -v '(not committed)' | cut -f1-3 | tail -2)
 expected=$'3.5 min\t1.5 min\t5.0 min\n1.0 min\t0.0 min\t0.0 min'
-[ "$found" = "$expected" ] || { printf 'Expected:\n%s\nFound:\n%s\n' "$expected" "$found"; exit 1; }
+[[ "$found" = "$expected" ]] || { printf 'Expected:\n%s\nFound:\n%s\n' "$expected" "$found"; exit 1; }
 echo "timing.sh counts every minute once."

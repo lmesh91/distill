@@ -5,7 +5,10 @@ const largest = 200_000;
 
 /** Where an error was made: the first lines of its stack, without its message */
 const place = ({ stack = '', message }: Error) =>
-	(stack.replace(message, '').match(/^\s+at .*$/gm) ?? [])
+	stack
+		.replace(message, '')
+		.split('\n')
+		.filter((line) => /^\s/.test(line) && line.trimStart().startsWith('at '))
 		.slice(0, 3)
 		.map((line) => line.trim())
 		.join(' ');

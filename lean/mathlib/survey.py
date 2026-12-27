@@ -30,6 +30,7 @@ AREAS = ["Data/Set", "Order", "Logic", "Data/Nat", "Algebra/Group", "Topology", 
 TIMEOUT = 600
 # In GB. One file can take this much, and running out of memory ends more than the survey.
 MEMORY = 4
+CGROUPS = pathlib.Path("/sys/fs/cgroup")
 
 
 def modules(area):
@@ -43,8 +44,10 @@ def available_memory():
     def fields(path):
         return {k.rstrip(":"): v for k, v, *_ in (l.split() for l in path.read_text().splitlines())}
     left = [int(fields(pathlib.Path("/proc/meminfo"))["MemAvailable"]) * 1024]
-    group = pathlib.Path("/sys/fs/cgroup" + pathlib.Path("/proc/self/cgroup").read_text().strip().split(":")[-1])
-    for group in [group, *group.parents]:
+    # The group that this process is in, and the ones around it. In a container, the first one that can be seen is not the first one that there is.
+    own = str(os.getpid())
+    groups = next((p.parent for p in CGROUPS.rglob("cgroup.procs") if own in p.read_text().split()), CGROUPS)
+    for group in [groups, *groups.parents]:
         limit = group / "memory.max"
         if limit.exists() and (most := limit.read_text().strip()) != "max":
             # The kernel takes the files that it caches back when memory is needed.

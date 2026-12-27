@@ -516,7 +516,7 @@ function openBrackets(text: string): number {
 	let open = 0;
 	for (const c of text) {
 		if (c === '(') open++;
-		if (c === ')' && --open < 0) return NaN;
+		if (c === ')' && --open < 0) return Number.NaN;
 	}
 	return open;
 }

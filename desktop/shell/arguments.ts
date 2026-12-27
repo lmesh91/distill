@@ -20,6 +20,6 @@ export function fileFrom(values: string[], folder: string, own = 1): string | un
 	const end = rest.indexOf('--');
 	const isFile = (value: string, index: number) =>
 		value !== '' && ((end >= 0 && index > end) || !value.startsWith('-'));
-	const last = rest.filter(isFile).at(-1);
+	const last = rest.filter((value, index) => isFile(value, index)).at(-1);
 	return last === undefined ? undefined : resolve(folder, pathOf(last));
 }

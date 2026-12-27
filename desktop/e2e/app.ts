@@ -22,6 +22,7 @@ import { join, resolve } from 'node:path';
 import { after, test, type TestContext } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
+import { programOnPath } from '../../src/lib/program.ts';
 import type { Bridge } from '../shell/bridge.ts';
 
 const desktop = resolve(import.meta.dirname, '..');
@@ -112,7 +113,8 @@ async function start(
 async function crash(child: ChildProcess) {
 	if (child.exitCode !== null || child.signalCode !== null) return;
 	const ended = new Promise((resolve) => child.once('exit', resolve));
-	if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F']);
+	if (process.platform === 'win32')
+		spawnSync(programOnPath('taskkill'), ['/PID', String(child.pid), '/T', '/F']);
 	else child.kill('SIGKILL');
 	await ended;
 }
@@ -829,7 +831,7 @@ test('files on a drive that hangs hold up neither the drafts nor the end of the 
 		await openFile(first.app, first.page, path);
 		// Reading a pipe that nobody writes to hangs.
 		await rm(path);
-		assert.equal(spawnSync('mkfifo', [path]).status, 0);
+		assert.equal(spawnSync(programOnPath('mkfifo'), [path]).status, 0);
 	}
 	await notice(first.page, 'cannot be read now. Your text is kept as a draft.');
 	await first.page.locator('.english-editor .cm-content').click();
@@ -1513,7 +1515,7 @@ test('a page that was taken over cannot start many Leans or break the program', 
 	if (!isLinux) return;
 	// Whatever was started by then has ended, too.
 	const running = () => {
-		const { stdout } = spawnSync('ps', ['-eo', 'args'], { encoding: 'utf8' });
+		const { stdout } = spawnSync(programOnPath('ps'), ['-eo', 'args'], { encoding: 'utf8' });
 		return stdout
 			.split('\n')
 			.filter((line) => line.includes('--server') && line.includes(leanFolder));
@@ -1631,7 +1633,7 @@ test('the page can only reach what it is given, and the app asks nothing of the 
 			.flatMap(([name, value]) =>
 				typeof value === 'object' ? Object.keys(value).map((key) => `${name}.${key}`) : name
 			)
-			.sort()
+			.sort((a, b) => a.localeCompare(b))
 	}));
 	assert.deepEqual(seen, {
 		require: 'undefined',
@@ -1658,7 +1660,7 @@ test('the page can only reach what it is given, and the app asks nothing of the 
 	});
 	const url = page.url();
 	await page.evaluate(() => {
-		window.open('https://example.com');
+		window.open('https://example.com', '_blank', 'noopener');
 		location.href = 'https://example.com';
 	});
 	await setTimeout(500);

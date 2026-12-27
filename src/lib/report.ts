@@ -38,8 +38,11 @@ export interface Lines {
 const COMMAND =
 	/^\s*(?:distill \w|@\[|#\w|(?:private|protected|noncomputable|partial|unsafe|scoped|local|nonrec|public|meta|open|end|namespace|section|variable|universe|set_option|import|export|include|omit|theorem|lemma|def|abbrev|axiom|example|structure|inductive|coinductive|class|instance|opaque|notation|infix\w*|prefix|postfix|macro\w*|syntax|elab\w*|attribute|initialize|simproc|run_\w+|mutual|alias|deriving instance)\b)/;
 /** Of these, what can be a part of something else: `open Nat in …` in a proof, and a private field of a structure */
-const PART =
-	/^\s*(?:(?:open|set_option)\b.*\bin\b(?!\s+(?:theorem|lemma|def|example|instance|abbrev)\b)|(?:private|protected)\s+(?!.*\b(?:theorem|lemma|def|abbrev|structure|inductive|class|instance|axiom|opaque)\b))/;
+const isPart = (line: string) =>
+	(/^\s*(?:open|set_option)\b/.test(line) &&
+		/\bin\b(?!\s+(?:theorem|lemma|def|example|instance|abbrev)\b)/.test(line)) ||
+	(/^\s*(?:private|protected)\s/.test(line) &&
+		!/\b(?:theorem|lemma|def|abbrev|structure|inductive|class|instance|axiom|opaque)\b/.test(line));
 /** What is around theorems, and nothing that a report could be about */
 const SETS_UP =
 	/^\s*(?:import|open|export|section|namespace|end|variable|universe|set_option|module|public section)\b/;
@@ -64,8 +67,11 @@ function read(source: string): Read {
 	);
 	// `/-- … -/` says something about what comes below it, and only a field or a constructor makes it a part of what is above.
 	const isAbove = lines.map(() => false);
-	for (let i = 0; i < lines.length; i++) {
-		if (!isCode[i] || !/^\s*\/--/.test(lines[i])) continue;
+	for (let i = 0; i < lines.length;) {
+		if (!isCode[i] || !/^\s*\/--/.test(lines[i])) {
+			i++;
+			continue;
+		}
 		let end = i;
 		while (end < lines.length - 1 && !lines[end].includes('-/')) end++;
 		// A theorem can begin on the line where it ends.
@@ -75,11 +81,11 @@ function read(source: string): Read {
 		const below = isAlone ? end + 1 : end;
 		isAbove.fill(true, i, below);
 		if (!isOfPart) isCode.fill(false, i, below);
-		i = end;
+		i = end + 1;
 	}
 	const begins = (i: number) => {
 		const line = lines[i].replace(/^.*-\/\s*/, '');
-		return isCode[i] && !isAbove[i] && COMMAND.test(line) && !PART.test(line);
+		return isCode[i] && !isAbove[i] && COMMAND.test(line) && !isPart(line);
 	};
 	return { lines, isCode, isEmpty, begins };
 }
@@ -101,7 +107,7 @@ function linesAbout(
 	const isSentence = (i: number) =>
 		known !== undefined &&
 		/^\s*distill /.test(lines[known.start]) &&
-		!/^\s*(?:distill|#|@\[)|\b\S+\s*:(?!\s*$)|:=/.test(lines[i]);
+		!/(?:^\s*(?:distill|#|@\[))|(?:\b\S+\s*:(?!\s*$))|(?::=)/.test(lines[i]);
 	const isOther = (i: number) => begins(i) && !isSentence(i);
 	const isTop = (i: number) => i === 0 || !isInside(i - 1) || (known && i === known.start);
 	// `@[simp]` is about the line below it.

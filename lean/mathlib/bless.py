@@ -7,19 +7,27 @@ Every `explain … in` gets a `#guard_msgs in` with its English above it. A test
 reason than its wording is reported and left as it is.
 """
 import json
+import pathlib
 import re
 import subprocess
 import sys
 
-for path in sys.argv[1:]:
-    original = source = open(path).read()
+TESTS = sorted(pathlib.Path(__file__).resolve().parent.glob("DistillMathlibTests/*.lean"))
+wanted = {pathlib.Path(name).name for name in sys.argv[1:]}
+if unknown := wanted - {path.name for path in TESTS}:
+    sys.exit(f"There is no {', '.join(sorted(unknown))} in DistillMathlibTests.")
+
+for path in TESTS:
+    if path.name not in wanted:
+        continue
+    original = source = path.read_text()
     # Without the old expectations, so that Lean reports every message.
     source = re.sub(r"(?:/-- info:(?:(?!-/).)*-/\n)?#guard_msgs(?: \([^)]*\))? in\n(?=explain)", "", source, flags=re.S)
-    open(path, "w").write(source)
+    path.write_text(source)
     run = subprocess.run(["lake", "env", "lean", "--json", path], capture_output=True, text=True)
     messages = [json.loads(line) for line in run.stdout.splitlines() if line.startswith("{")]
     if not any(m["severity"] == "information" for m in messages):
-        open(path, "w").write(original)
+        path.write_text(original)
         sys.exit(f"{path} says nothing, so it is left as it was: {run.stdout[:300]}")
     lines = source.split("\n")
     starts = [i for i, line in enumerate(lines) if line.startswith("explain")]
@@ -30,4 +38,4 @@ for path in sys.argv[1:]:
         said = [m["data"] for m in messages if m["severity"] == "information" and start < m["pos"]["line"] <= end]
         if len(said) == 1:
             lines[start:start] = f"/-- info: {said[0].rstrip()} -/\n#guard_msgs (info, drop warning) in".split("\n")
-    open(path, "w").write("\n".join(lines))
+    path.write_text("\n".join(lines))

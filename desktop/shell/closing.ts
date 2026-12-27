@@ -70,7 +70,7 @@ export async function mayClose(options: ClosingOptions): Promise<boolean> {
 		if (isGivenUp[what]) return undefined;
 		const settled = new AbortController();
 		const { promise: result, resolve, reject } = Promise.withResolvers<T>();
-		const run = () => start().then(resolve, reject);
+		const run = () => void start().then(resolve, reject);
 		run();
 		// Whoever waits for it hears of an error, and if nobody does any more, it is none.
 		result.catch(() => {}).finally(() => settled.abort());

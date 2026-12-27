@@ -134,7 +134,9 @@ export function codeDefinition(header: string[]): { binders: string } | null {
 	const isCode =
 		/^(?:distill )?(?:inductive|structure)\b/.test(lines[0] ?? '') ||
 		lines.some((l) => l.includes(':=') || l.startsWith('|'));
-	return isCode ? { binders: /\s((?:[([{:]|where\b).*)$/.exec(lines[0])?.[1] ?? '' } : null;
+	if (!isCode) return null;
+	const at = (lines[0] ?? '').search(/\s(?:[([{:]|where\b)/);
+	return { binders: at < 0 ? '' : lines[0].slice(at + 1) };
 }
 
 /** The title in an English header: "upper bound" in `distill def upper bound`. */

@@ -87,7 +87,7 @@ def readable(form: str) -> str:
     # `!(a|b)` only keeps the parser from another reading, and `~` is where an adverb such as "clearly" can be.
     form = re.sub(r"!\([^()]*\)", "", form)
     form = re.sub(r"\s+", " ", form.replace("~", " "))
-    return re.sub(r"\s+([,.:])", r"\1", form).strip()
+    return re.sub(r" ([,.:])", r"\1", form).strip()
 
 
 def examples() -> dict[str, str]:
