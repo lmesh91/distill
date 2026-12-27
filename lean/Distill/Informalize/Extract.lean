@@ -187,11 +187,30 @@ def isEnglishTacticKind (k : Name) : Bool :=
   (s.startsWith "Distill.English.dt") ||
   s.startsWith "Distill.English.dsSentence"
 
-/-- What the author wrote for `stx`: the text of the file, as it is. -/
+/-- True if `stx` contains a sentence-level parse-recovery node (`Distill.English.dsbError`). -/
+private partial def syntaxHasParseError (stx : Syntax) : Bool :=
+  stx.getKind == `Distill.English.dsbError || stx.getArgs.any syntaxHasParseError
+
+/-- Whether every word of `stx` is what stands at its place in the file `source`. What Distill writes for a sentence has the place of the sentence, or a
+place in a text of its own, and `proof` is read as `by`. -/
+private partial def isAllWritten (source : String) : Syntax → Bool
+  | .atom info word => stands info word
+  | .ident info word .. => stands info word.toString
+  | .node _ _ args => args.all (isAllWritten source)
+  | .missing => false
+where
+  stands (info : SourceInfo) (word : String) : Bool := match info with
+    | .original leading start _ stop => leading.str == source && String.Pos.Raw.extract source start stop == word.trimAscii.toString
+    | _ => false
+
+/-- The source of `stx`, as it is in the file if that is what it is. It is empty for Lean that cannot be printed, which only holds other steps. -/
 private def syntaxSourceStringWithFile (fm : FileMap) (stx : Syntax) : String :=
+  let printed := syntaxSourceString stx
+  let isEnglish := (stx.find? (isEnglishTacticKind ·.getKind)).isSome || syntaxHasParseError stx
+  if !isEnglish && (printed.isEmpty || !isAllWritten fm.source stx) then printed else
   match stx.getPos? (canonicalOnly := true), stx.getTailPos? (canonicalOnly := true) with
-  | some s, some e => if s < e then withoutEdges (String.Pos.Raw.extract fm.source s e) else syntaxSourceString stx
-  | _, _ => syntaxSourceString stx
+  | some s, some e => if s < e then withoutEdges (String.Pos.Raw.extract fm.source s e) else printed
+  | _, _ => printed
 
 /-- The text `raw` of an English step with its formulas marked. A step that has comments between its
 lines is left as plain text. -/

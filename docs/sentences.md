@@ -101,8 +101,8 @@ proof
 
 Everything outside of a declaration that no command starts is a comment, written in Markdown: headings, **bold** and _italic_ words, lists, quotations, links, `code`, blocks of code, and formulas in LaTeX between `$` or `$$`. The Document shows it as rich text, and the signs come back where the cursor is. Code view shows it as it is written.
 
-- In the file, plain text is `-- …`, line by line. Text with a heading, a list, code or a formula of its own is `/-! … -/`. A comment that you wrote yourself keeps its form.
-- Lean says what a command can start with, so commands that you have made with `syntax` or `macro` are no text. To write a comment that starts with such a word, put `-- ` before it.
+- In the file, plain text is `-- …`, line by line. Text with a heading, a list, code or a formula of its own is `/- … -/`. Lean reads neither, so text can stand anywhere, also above the imports. A comment that you wrote yourself keeps its form.
+- Lean says what a command can start with, so commands that you have made with `syntax` or `macro` are no text. To write a comment that starts with such a word, put `-- ` before it. A comment stays one, whatever you change in it. Under a declaration in Lean, leave an empty line first, since a line right below can still be a part of it.
 - A formula in a comment is LaTeX, so `\inf` stays as it is there. In sentences and in proofs, it becomes the symbol.
 - Comments inside of a proof are shown as they are written.
 

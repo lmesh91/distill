@@ -430,7 +430,7 @@ def run_tests():
                 timeout=30000,
             )
             after_paste_doc = page.evaluate("() => window.__distill.getHybridSource()")
-            assert "/-! # Inserted Section -/" in after_paste_doc, f"Pasted prose not wrapped: {after_paste_doc}"
+            assert "/- # Inserted Section -/" in after_paste_doc, f"Pasted prose not wrapped: {after_paste_doc}"
             assert UNTOUCHED_PROSE in after_paste_doc, "Prose 1 mutated on middle paste (Document)!"
             assert UNTOUCHED_DECL_1 in after_paste_doc, "Decl 1 mutated on middle paste (Document)!"
             assert UNTOUCHED_DECL_2 in after_paste_doc, "Decl 2 mutated on middle paste (Document)!"

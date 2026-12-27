@@ -221,11 +221,14 @@ def check_comments(page):
     typed = {
         "We show that $\\inf A \\in B$ is *small*.": "-- We show that $\\inf A \\in B$ is *small*.",
         "defining things takes time": "-- defining things takes time",
-        "# Sets": "/-! # Sets -/",
+        "# Sets": "/- # Sets -/",
         # Enter goes on with the list, and ends it when an item is empty.
-        "- one\ntwo\n\nEnd.": "/-!\n- one\n- two\n\nEnd.\n-/",
-        "```\ntheorem x : False\n```": "/-!\n```\ntheorem x : False\n```\n-/",
+        "- one\ntwo\n\nEnd.": "/-\n- one\n- two\n-/\n\n-- End.",
+        "```\ntheorem x : False\n```": "/-\n```\ntheorem x : False\n```\n-/",
         "-- by hand": "-- by hand",
+        # Code goes on, and is no text.
+        "def one : Nat :=\n1": "def one : Nat :=\n1",
+        "| a | b |\n---|---|\n1 | 2 |": "/-\n| a | b |\n| ---|---|\n| 1 | 2 |\n-/",
         "/- by hand -/": "/- by hand -/",
         'conjecture "it holds"': 'conjecture "it holds"',
         "Words.\ntheorem x : True := trivial": "-- Words.\ntheorem x : True := trivial",
@@ -248,9 +251,38 @@ def check_comments(page):
             source = ty.source_of(page)
             assert f"\n{comment}\n{end}" in source, f"{text!r}, {'with' if pause else 'without'} a pause:\n{source}"
             assert source.startswith(top + syntax) and source.endswith(end), source
-            if comment.startswith(("--", "/-")):
+            if comment.startswith(("--", "/-", "def")):
                 assert badge(page) == "✓ Verified", f"{text!r}: {badge(page)} {title(page)}"
         print(f"[PASS] typed outside of a declaration: {text.splitlines()[0]}")
+
+    # A title can stand above the imports, and an old piece of code in a comment stays one.
+    load(page, f"import Distill\n{end}")
+    show(page, "document")
+    ty.put_cursor(page, "document", 0)
+    page.keyboard.press("Home")
+    page.keyboard.press("Enter")
+    page.keyboard.press("ArrowUp")
+    ty.type_text(page, "# My homework")
+    settle(page)
+    assert ty.source_of(page).startswith("/- # My homework -/\nimport Distill\n"), ty.source_of(page)
+    assert badge(page) == "✓ Verified", badge(page)
+    load(page, f"{top}-- def old := 1\n{end}")
+    show(page, "document")
+    ty.put_cursor(page, "document", 3)
+    ty.type_text(page, "2")
+    settle(page)
+    assert "-- def old := 12\n" in ty.source_of(page), ty.source_of(page)
+    print("[PASS] a title above the imports, and code in a comment")
+
+    load(page, f"{top}\n{end}")
+    show(page, "document")
+    ty.put_cursor(page, "document", 3)
+    ty.type_text(page, "/")
+    page.get_by_role("option", name="Theorem").wait_for(timeout=5000)
+    page.keyboard.press("Enter")
+    settle(page)
+    assert "distill theorem" in ty.source_of(page) and "-- /" not in ty.source_of(page), ty.source_of(page)
+    print("[PASS] / opens the menu")
 
     comment = "-- **Bold**, $x \\in A$ and `code`"
     load(page, f"{top}{comment}\n{end}")

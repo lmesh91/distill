@@ -63,6 +63,8 @@ const LEAN_TOP_LEVEL_WORDS = new Set([
 	'proof',
 	'where',
 	'deriving',
+	'mutual',
+	'in',
 	'#check',
 	'#eval',
 	'#print',
@@ -213,7 +215,12 @@ export function endOf(blocks: DocBlock[]): Above {
 	const last = blocks.at(-1);
 	if (!last) return 'end';
 	if (last.kind === 'prose') return 'text';
-	if (last.kind === 'prelude') return cutIntoBlocks(last.rawLines, {}).end;
+	if (last.kind === 'prelude') {
+		// What is typed at the end of a document can be a block of its own for each line.
+		const code = blocks.slice(blocks.findLastIndex((b) => b.kind !== 'prelude') + 1);
+		const lines = code.flatMap((b) => (b.kind === 'prelude' ? b.rawLines : []));
+		return cutIntoBlocks(lines, {}).end;
+	}
 	if (linesOfBlock(last).at(-1)?.text.trim() === '') return 'end';
 	const isInEnglish = last.kind === 'declaration' && last.headerLanguage === 'english';
 	return isInEnglish && last.rawHeaderLines.some((l) => l.trim() === 'proof') ? 'end' : 'code';

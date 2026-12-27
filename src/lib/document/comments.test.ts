@@ -105,6 +105,10 @@ for (const isRead of [true, false]) {
 			assert.equal(after(code), at(code));
 			assert.equal(type('def x := 1\n', 1, `\n${code}\n`), `def x := 1\n\n${code}\n`);
 		}
+		assert.equal(
+			type('def x := 1\n', 1, '\n/-! # A\n\ntext\n-/'),
+			'def x := 1\n\n/-! # A\n\ntext\n-/'
+		);
 		assert.equal(after('open Nat\nWords.'), at('open Nat\n-- Words.'));
 		for (const comment of [
 			'/- a\nopen Nat',

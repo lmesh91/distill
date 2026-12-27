@@ -569,7 +569,7 @@ theorem zero_add_peano (a : peano) : a ⊞ peano.zero = a := by
                 timeout=35000,
             )
             lean_prose = page.evaluate("() => window.__distill.getLeanText()")
-            assert "/-!\n# Chapter 1: Set Basics\nWe study **intersection** of sets $A \\cap B$ below.\n-/" in lean_prose, f"Expected prose stored as Lean doc comment: {lean_prose}"
+            assert "/-\n# Chapter 1: Set Basics\nWe study **intersection** of sets $A \\cap B$ below.\n-/" in lean_prose, f"Expected prose stored as Lean doc comment: {lean_prose}"
             assert "-- Remark: keep the left conjunct." in lean_prose, f"Expected Remark emitted as Lean comment: {lean_prose}"
             h1_cnt = page.locator(".english-editor .cm-distill-prose-h1").count()
             assert h1_cnt >= 1, "Expected Markdown heading rendered with .cm-distill-prose-h1 in Document view"
