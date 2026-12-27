@@ -32,7 +32,21 @@ A document cannot use another one of the same person. The words and theorems of 
 
 ## 5. The page of the sandbox
 
-`src/lib/components/Sandbox.svelte` has 2,050 lines: the bar, menus, dialogs, three views, files, and the connection to Lean. The site and the desktop app both use it, so everything that is added for one can break the other. It should be taken apart when something is added next, along those lines.
+`src/lib/components/Sandbox.svelte` had 2,050 lines: the bar, menus, dialogs, three views, files, and the connection to Lean. The site and the desktop app both use it, so everything that is added for one can break the other.
+
+**Done so far (26 December):** the menu for files, the notices, the samples and the messages of Lean have files of their own. What is left there is what connects them.
+
+## 6. A statement and a proof have two grammars
+
+A proof is read with wordings, one line for each way to say something, and each makes one of about 20 moves. The lines above "Then" in a statement have about 15 syntax rules of their own, with their own translation. "Let m be n^2" had to be added to both. So a sentence can be read in a proof and not in a statement, or the other way round.
+
+**What to do:** read the lines of a statement as the moves of a proof (introduce, name a value, suppose), and make binders of those. What only a statement can say, such as "Let R be the relation on ℤ defined by …", becomes a wording, too, and works in proofs then.
+
+## 7. What is code, and what is text
+
+In the document, words between the declarations are comments and code is code, and nothing marks which is which. The first rules looked at each line by itself, and three reviews in a row found code that had become a comment.
+
+**Done (26 December):** the place decides, and one small reader (`codeEnd.ts`) says whether the code above has ended. Every file of Lean in this repository is pasted and typed as a test, and none of its code may get lost.
 
 ## What is no bottleneck now
 
