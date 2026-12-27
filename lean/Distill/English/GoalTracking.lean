@@ -63,7 +63,6 @@ def recordGoalClosed (g : MVarId) : TacticM Unit := do
     lastClosedGoal? := some g
     afterClosed? := none
     isPartOver := false
-    closedCount := st.closedCount + 1
     pendingSubgoals := stillPending
     closedSubgoalTypes := closed
   }

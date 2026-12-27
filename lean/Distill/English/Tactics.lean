@@ -81,6 +81,30 @@ private partial def isPlain (claim : Expr) : Bool :=
     | (``Or, _) | (``Iff, _) => false
     | _ => true
 
+/-- Whether what is known at the goal `last` is known for all of the proof of `root`: on the way there, the proof only introduces what `root` itself is
+about, says what follows, and names what exists. This reads the proof, so it does not matter which sentence or step of Lean has made it. A case, a
+supposition for a contradiction, "without loss of generality" and whatever is not known here are parts of a proof. -/
+private partial def isWholeProof (root last : MVarId) : MetaM Bool := go (.mvar root)
+where
+  go (e : Expr) : MetaM Bool := do
+    match e.consumeMData with
+    | .mvar g =>
+      if g == last then return true
+      if let some value ← getExprMVarAssignment? g then return ← go value
+      if let some later ← getDelayedMVarAssignment? g then return ← go (.mvar later.mvarIdPending)
+      return false
+    | .lam _ _ body _ | .letE _ _ _ body _ => go body
+    | e@(.app ..) =>
+      match e.getAppFn.consumeMData with
+      | .const c _ =>
+        let isStep := [``id, ``Eq.mpr, ``Exists.elim, ``And.elim].contains c
+        let hasOneCase := match (← getEnv).find? (if c.isStr && c.getString! == "casesOn" then c.getPrefix else .anonymous) with
+          | some (.inductInfo info) => info.ctors.length == 1
+          | _ => false
+        if isStep || hasOneCase then e.getAppArgs.anyM go else return false
+      | f => go f
+    | _ => return false
+
 /-- The claims that a sentence makes, in its first clause -/
 private def claimsOf (env : Environment) (body : Syntax) : Array Syntax := match readMove? env (clauseOf env (mainClause body)) with
   | some (.claim claims ..) => claims
@@ -100,7 +124,9 @@ private def inClosedPart (sentence body : Syntax) (run : TacticM Unit) : TacticM
   if gt.isPartOver then return .ok false
   let env ← getEnv
   let goals ← getGoals
-  let isAlone := goals.isEmpty && gt.closedCount == 1
+  -- What was supposed for a contradiction is not true.
+  if (← withReducible (whnf (← instantiateMVars was.type))).isConstOf ``False then return ← leave
+  let isAlone ← pure goals.isEmpty <&&> (gt.rootGoal?.elim (return false) (isWholeProof · closed))
   -- After the last part, a new line can be the conclusion from all of them.
   if !isAlone && (!canStay env body || (goals.isEmpty && startsLine (← getFileMap).source sentence)) then return ← leave
   let some g := gt.afterClosed? | return .ok false
@@ -114,25 +140,27 @@ private def inClosedPart (sentence body : Syntax) (run : TacticM Unit) : TacticM
       let isGoal (g : MVarId) : TacticM Bool := do
         if ((← getMCtx).findDecl? g).isNone then return false
         withoutModifyingState <| g.withContext do
+          -- A goal that is closed is none to read a sentence for.
+          setGoals [(← mkFreshExprSyntheticOpaqueMVar (mkConst ``True)).mvarId!]
           try isDefEq (← elabDistillProp claim) (← g.getType) catch _ => pure false
       if ← (goals.head?.toArray ++ gt.generalGoals ++ gt.rootGoal?.toArray).anyM isGoal then return true
       let isPlainHere ← withoutModifyingState <| g.withContext do
+        setGoals [g]
         try return isPlain (← instantiateMVars (← elabDistillProp claim)) catch _ => pure true
       return !isPlainHere
-    if ← (claimsOf env body).anyM isAboutMore then return ← leave
+    if ← (claimsOf env body).anyM isAboutMore then return ← if goals.isEmpty then leave else return .ok false
   let saved ← saveState
   try
     setGoals [g]
     modifyGoalTracking fun gt => { gt with suppressTacticRecording := true }
     run
     if (← Core.getMessageLog).hasErrors then throwError "this cannot be read"
-    let count := gt.closedCount
     let isLeft := !(← getGoals).isEmpty
     if let next :: _ ← getGoals then modifyGoalTracking fun gt => { gt with afterClosed? := some next }
     setGoals goals
     -- What was closed again is the same part.
     modifyGoalTracking fun now => { now with
-      suppressTacticRecording := false, closedCount := count
+      suppressTacticRecording := false, lastClosedGoal? := gt.lastClosedGoal?
       afterClosed? := if isLeft then now.afterClosed? else now.afterClosed? <|> some g }
     return .ok true
   catch e =>

@@ -413,6 +413,86 @@ proof
   So x ∈ A \ B.
 
 
+-- Whether a proof has parts is read from the proof, so it does not matter how they were made or closed.
+/--
+error: the proof is complete before this sentence
+-/
+#guard_msgs (error) in
+distill theorem the end after a case that is clear
+  Let A and B be sets of integers. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B.
+  Case 1: x > 0. This is clear.
+  Case 2: x ≤ 0. Then x ∈ A and x ∉ B.
+  Hence x < 1.
+
+/--
+error: the proof is complete before this, and 'n ≤ 2' does not follow from it in one step
+-/
+#guard_msgs (error) in
+distill theorem the refuted assumption
+  Let n be an integer. Suppose that n > 3. Then n > 2.
+proof
+  Suppose for contradiction that n ≤ 2. Then n < 3. This is a contradiction.
+  So n ≤ 2.
+
+/--
+error: the proof is complete before this, and 'n < 3' does not follow from it in one step
+-/
+#guard_msgs (error) in
+distill theorem what followed from the refuted assumption
+  Let n be an integer. Suppose that n > 3. Then n > 2.
+proof
+  Suppose for contradiction that n ≤ 2. Then n < 3, a contradiction. Thus n < 3.
+
+/--
+error: the proof is complete before this sentence
+-/
+#guard_msgs (error) in
+distill theorem one more after the whole claim
+  Let A and B be sets of integers. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B.
+  Case 1: x > 0. Then x ∈ A and x ∉ B.
+  Case 2: x ≤ 0. Then x ∈ A and x ∉ B. Hence A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}. So x < 1.
+
+/--
+error: the proof is complete before this sentence
+-/
+#guard_msgs (error) in
+distill theorem the loss of generality
+  Let A and B be sets of integers. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B. Without loss of generality, suppose that x > 0. Then x ∈ A and x ∉ B.
+  Hence x > 0.
+
+/--
+error: the proof is complete before this sentence
+-/
+#guard_msgs (error) in
+distill theorem the end after a split in Lean
+  Let A and B be sets of integers. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B.
+  by_cases h : x > 0
+  · Then x ∈ A and x ∉ B.
+  Then x ∈ A and x ∉ B.
+  Hence x < 1.
+
+distill theorem the goal after a contradiction
+  Let n be an integer. Suppose that n > 3. Then n > 2.
+proof
+  Suppose for contradiction that n ≤ 2. Then n < 3. This is a contradiction.
+  Hence n > 2.
+
+distill theorem names and ifs after the end
+  Let A and B be sets of even integers. Then A ∩ B ⊆ {n ∈ ℤ | n ∈ B and n ∈ A}.
+proof
+  Let x ∈ A ∩ B. Then x ∈ {n ∈ ℤ | n is even}. So x = 2k for some integer k. Then x ∈ B and x ∈ A.
+  So x ∈ B.
+  If x > 3, then x > 2. Hence x ∈ {n ∈ ℤ | n ∈ B and n ∈ A}.
+
+
 /-! And their Lean checks, also with a sentence after the end. -/
 
 private def header := "open Distill Distill.Set Distill.English
