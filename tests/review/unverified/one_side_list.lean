@@ -1,4 +1,4 @@
-import Distill.Course
+import Distill
 open Distill Distill.Set Distill.English
 distill theorem c1
   Let S be a set of integers. If k and m ∈ S implies 1 ∈ S, then S = ∅ or 1 ∈ S.
