@@ -97,7 +97,40 @@ run_cmd
       ("Let x be an integer. Then every integer divides itself.",
         "∀ (x y : Int), y ∣ y"),
       ("Let m and n be integers. If m and n have the same parity, then m + n is even.",
-        "∀ (m n : Int), (Even m ↔ Even n) → Even (m + n)")
+        "∀ (m n : Int), (Even m ↔ Even n) → Even (m + n)"),
+      -- What a review found
+      ("Let P be the set of primes. Then 2 ∈ P.",
+        "∀ {P : Set Nat}, P = {x | Prime x} → 2 ∈ P"),
+      ("Let P be the set of all primes. Then 2 ∈ P.",
+        "∀ {P : Set Nat}, P = {x | Prime x} → 2 ∈ P"),
+      ("Let P be the set of prime numbers. Then 2 ∈ P.",
+        "∀ {P : Set Nat}, P = {x | Prime x} → 2 ∈ P"),
+      ("Let P be the set of even numbers. Then 2 ∈ P.",
+        "∀ {P : Set Int}, P = {x | Even x} → 2 ∈ P"),
+      ("Let P be the set of odd primes. Then 2 ∉ P.",
+        "∀ {P : Set Nat}, P = {x | Prime x ∧ Odd ↑x} → ¬2 ∈ P"),
+      ("For every integer x, the set of integers greater than x is nonempty.",
+        "∀ (x : Int), ∃ y, y ∈ {y | y > x}"),
+      ("Let x be an integer and let A be a set of integers. Then A is nonempty.",
+        "∀ (x : Int) (A : Set Int), ∃ y, y ∈ A"),
+      ("Let prime and even be integers. Then the sum of prime and even is even.",
+        "∀ (prime even : Int), Even (prime + even)"),
+      ("Let prime and even be integers. Then the square of prime is even.",
+        "∀ (prime even : Int), Even (prime * prime)"),
+      ("Let itself be an integer and n be an integer. Then n divides itself.",
+        "error: 'itself' is a word and no name. Use a letter"),
+      ("Let A be a set of sets of sets of sets of sets of sets of sets of sets of sets of sets of sets of integers. Then A = A.",
+        "∀ (A : Set (Set (Set (Set (Set (Set (Set (Set (Set (Set (Set Int))))))))))), A = A"),
+      ("Let A be a set of nonempty sets of integers. Then A = A.",
+        "∀ {A : Set (Set Int)}, A ⊆ {x | ∃ y, y ∈ x} → A = A"),
+      ("Let X be a set of integers and let A be a set of nonempty subsets of X. Then A = A.",
+        "∀ (X : Set Int) {A : Set (Set Int)}, A ⊆ {x | x ⊆ X ∧ ∃ y, y ∈ x} → A = A"),
+      ("Let X be a set and let A be a subset of X. Then A ∪ Aᶜ = X.",
+        "asked: 'Aᶜ' is everything that is not in 'A', and not only what is in 'X'. Write 'X \\ A' for that"),
+      ("If A ⊆ B, then Bᶜ ⊆ Aᶜ.",
+        "∀ (α : Type u_1) (A B : Set α), A ⊆ B → Bᶜ ⊆ Aᶜ"),
+      ("Let n be an integer and let m be n. Then m = n.",
+        "error: 'n' is an object, and no kind of object. '=' gives it another name, as in 'Let x = n'")
     ] do
     let found ← understood said
     unless found == wanted do Lean.logError m!"“{said}” is\n{found}\nand not\n{wanted}"
@@ -139,6 +172,37 @@ distill theorem false after the first half
 proof
   Let x ∈ A \ B. Then x ∈ A and x ∉ B. So x ∈ B.
   Conversely, let x ∈ A ∩ Bᶜ. Then x ∈ A and x ∉ B. So x ∈ A \ B.
+
+-- "Case 2" and "Conversely" end the part before, with everything that was said in it.
+/-- error: nothing above says what 'c' is -/
+#guard_msgs (error) in
+distill theorem ha2
+  Let A and B be sets of integers. Suppose that A = {0} or A = {1}. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B.
+  Case 1: A = {0}. Then x = 0. Let c = x. Then x ∈ A and x ∉ B.
+  Case 2: A = {1}. Then c = 0 and x = 0. Then x ∈ A and x ∉ B.
+
+/-- error: nothing above says what 'k' is -/
+#guard_msgs (error) in
+distill theorem fa1
+  {n ∈ ℤ | n is even and n > 3} = {n ∈ ℤ | n > 3 and n is even}.
+proof
+  Let x ∈ {n ∈ ℤ | n is even and n > 3}. Then x is even and x > 3. Then x = 2k for some integer k. So x > 3 and x is even.
+  Conversely, let x ∈ {n ∈ ℤ | n > 3 and n is even}. Then x > 3 and x is even. Then x + 7 = 2k + 7. So x is even and x > 3.
+
+-- What comes after the end of Case 1 is about Case 1.
+distill theorem ha3
+  Let A and B be sets of integers. Suppose that A = {0} or A = {1}. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B.
+  Case 1: A = {0}. Then x = 0. Then x ∈ A and x ∉ B. So A = {0}. Hence x = 0.
+  Case 2: A = {1}. Then x = 1. Then x ∈ A and x ∉ B.
+
+distill theorem bc1
+  Let A, B and C be sets. Then A \ B ⊆ A ∩ Bᶜ.
+proof
+  Let x ∈ A \ B. Then x ∈ A and x ∉ B. Since x ∉ B, x ∈ Bᶜ. Hence x ∈ A ∩ Bᶜ.
 
 -- What is said after the end can be used by what is said next.
 distill theorem two steps after the end

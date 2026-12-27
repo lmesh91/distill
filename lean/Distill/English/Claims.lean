@@ -65,30 +65,10 @@ private def nameLongProof (claim : Expr) (said : String) : Sum String String →
 /-- `claim` is known to what is said from here on, though the goal is closed. See `afterClosed?`. -/
 private def keepAfterClosed (g : MVarId) (claim pf : Expr) : TacticM Unit := do
   let next ← g.withContext do
-    let next ← mkFreshExprSyntheticOpaqueMVar (mkConst ``True)
+    let next ← mkFreshExprSyntheticOpaqueMVar (← g.getType)
     let (_, next) ← (← next.mvarId!.assert (← mkPropHypName claim) claim pf).intro1P
     return next
   modifyGoalTracking fun gt => { gt with afterClosed? := some next }
-
-/-- Read `prop` as one more claim behind a goal that was closed in other words. If it can be read there and does not follow, that is an
-error. -/
-private def claimAfterClosed (prop : Syntax) (reason : ResolvedReason) : TacticM Bool := do
-  let some g := (← getGoalTracking).afterClosed? | return false
-  if ((← getMCtx).findDecl? g).isNone then return false
-  let goals ← getGoals
-  let saved ← saveState
-  let claim? ← g.withContext do
-    try
-      setGoals [g]
-      let claim ← elabDistillProp prop
-      if claim.hasSorry || claim.hasExprMVar then pure none else pure (some claim)
-    catch _ => pure none
-  let some claim := claim? | saved.restore; return false
-  g.withContext do
-    let res ← proveClaimWithAudit claim #[] reason
-    keepAfterClosed g claim res.pf
-  setGoals goals
-  return true
 
 partial def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : TacticM Unit := do
   let g ← getMainGoal
@@ -138,6 +118,7 @@ private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReas
     TacticM Unit := do
   let term ← distillPropToTerm propStx
   let claimType ← instantiateMVars (← Tactic.elabTermEnsuringType term (mkSort Level.zero))
+  if claimType.hasSorry then throwErrorAt propStx "the proof is complete before this sentence"
   -- "By induction, n < 2^n for every n" says what the whole proof was about.
   let gt ← getGoalTracking
   for g in gt.rootGoal?.toArray ++ gt.generalGoals do
@@ -193,7 +174,7 @@ private def isGeneralGoal (claim : Expr) : TacticM Bool := do
 partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
     (reason : ResolvedReason) (allowPostClose : Bool := false) : TacticM Unit := do
   let tryVerifyInLastClosed : TacticM Bool := do
-    if !allowPostClose then return false
+    if !allowPostClose || (← getGoalTracking).isPartOver then return false
     let some closedG ← (return (← getGoalTracking).lastClosedGoal?) | return false
     let savedCoreMsgs := (← getThe Core.State).messages
     let ok ← closedG.withContext do
@@ -212,7 +193,7 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
         setGoals savedG; return ok
       catch _ => return false
     modifyThe Core.State fun st => { st with messages := savedCoreMsgs }
-    return ← pure ok <||> claimAfterClosed propStx reason
+    return ok
   if (← getGoals).isEmpty then
     if allowPostClose && factStxs.isEmpty then
       if ← tryVerifyInLastClosed then

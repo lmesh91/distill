@@ -58,7 +58,50 @@ private def introduceOnlyForGranted (body : Syntax) : TacticM Unit := do
   let given := namesGivenBy (← getEnv) body
   introLeadingAmbientBinders body fun x => !given.contains x && (body.find? (·.getId == x)).isSome
 
+/-- Whether a sentence begins another part of a proof: "Case 2", "Conversely", "Let x ∈ A", "Suppose P", "We show that P". -/
+private def opensPart (env : Environment) (body : Syntax) : Bool :=
+  let headers := [``ddCaseHeader, ``ddPart, ``ddInductionCase, ``ddOtherwise, ``ddToShow]
+  let inner := unwrapChoice body (some ``dsbPrefixed)
+  (inner.isOfKind ``dsbPrefixed && inner[0].getArgs.any fun d => headers.contains (unwrapChoice d).getKind) ||
+  match readMove? env (clauseOf env (mainClause body)) with
+  | some (.claim ..) | some (.calculate ..) | some (.obtain ..) | some (.define ..) | some (.apply ..) | some (.contradiction ..) => false
+  | _ => true
+
+/-- The writer goes on in a part of the proof that is complete already, since the goal was said in other words. What was introduced there is known to
+nothing else, so where a sentence stands says what it is about, and not where it could be read. Returns whether that was so, or what is wrong with
+the sentence there. The Lean of the proof has ended before it, so none is recorded. -/
+private def inClosedPart (body : Syntax) (run : TacticM Unit) : TacticM (Except Exception Bool) := do
+  let gt ← getGoalTracking
+  let (some g, some closed) := (gt.afterClosed?, gt.lastClosedGoal?) | return .ok false
+  let mctx ← getMCtx
+  let (some _, some was) := (mctx.findDecl? g, mctx.findDecl? closed) | return .ok false
+  if gt.isPartOver || (← g.isAssigned) then return .ok false
+  let goals ← getGoals
+  if let some next := goals.head? then
+    let known := (← next.getDecl).lctx
+    if was.lctx.all fun d => d.isImplementationDetail || known.contains d.fvarId then return .ok false
+    -- "Then Q", which is the next goal itself
+    if let some (.claim #[claim] ..) := readMove? (← getEnv) (clauseOf (← getEnv) (mainClause body)) then
+      let isNext ← withoutModifyingState <| next.withContext do
+        try isDefEq (← elabDistillProp claim) (← next.getType) catch _ => pure false
+      if isNext then return .ok false
+  let saved ← saveState
+  try
+    setGoals [g]
+    modifyGoalTracking fun gt => { gt with suppressTacticRecording := true }
+    run
+    if (← Core.getMessageLog).hasErrors then throwError "this cannot be read"
+    if let next :: _ ← getGoals then modifyGoalTracking fun gt => { gt with afterClosed? := some next }
+    setGoals goals
+    modifyGoalTracking fun gt => { gt with suppressTacticRecording := false }
+    return .ok true
+  catch e =>
+    saved.restore
+    return .error e
+
 private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats <| forAuthor do
+  let there ← inClosedPart body (withCurrHeartbeats (withRef refStx (elabSentBody body)))
+  if there matches .ok true then return
   let untouched ← saveState
   let goalBefore? := (← getGoals).head?
   introduceForSentence body
@@ -85,6 +128,9 @@ private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCu
         return
       catch _ => failed.restore (restoreInfo := true)
     if e matches .error .. then if ← withRef refStx (againForGranted body (elabSentBody body)) then return
+    let e := if let .error there := there then there else e
+    let isAfterEnd := (← e.toMessageData.toString).toLower.startsWith "no goals"
+    let e := if isAfterEnd then .error refStx "the proof is complete before this sentence" else e
     logStepErrorAt (partOf refStx e.getRef) e.toMessageData
     recoverAfterSentenceError body
 where
@@ -361,9 +407,11 @@ private partial def elabSentenceWithSteps (sentence : Syntax) (steps : Array Syn
   around (fun a => { a with isInProof := true, kindsInGoal := kinds.toArray, knownBefore := known }) do
   beginSentence
   if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then
+    modifyGoalTracking fun gt => { gt with isPartOver := true }
     return ← elabSentenceWithSteps stx[0] stx[1].getArgs
   let sent := stx[0]
   let body := if sent.isOfKind ``dsSentence then sent[0] else sent
+  if opensPart (← getEnv) body then modifyGoalTracking fun gt => { gt with isPartOver := true }
   -- A block header with nothing under it yet (`Case P holds.`) is an unfinished block, unless the
   -- sentence also means something on its own: `We show that P.` names the goal.
   let env ← getEnv

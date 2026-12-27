@@ -124,6 +124,7 @@ private structure Memo where
   propositions : Std.HashMap (Nat × Nat) (Array Reading) := {}
   lists : Std.HashMap (Nat × Nat) (Array Reading) := {}
   simple : Std.HashMap (Nat × Nat) (Array Reading) := {}
+  nouns : Std.HashMap (Nat × Nat × Bool × Option Bool) (Array (Reading × Bool)) := {}
   /-- What is wrong with the sentence, if it cannot be read past this place. -/
   problem? : Option (String.Pos.Raw × String) := none
 
@@ -667,9 +668,11 @@ private partial def slotValues (p : String.Pos.Raw) : ReadM (Array Reading) := d
   let isArticle (s : Syntax) := s matches .ident _ _ `a _ || s matches .ident _ _ `an _
   -- In "a finite set X" as well, also if nobody knows the word "finite".
   let isBeforeWord (s : Syntax) := s.isOfKind ``Lean.Parser.Term.app && isArticle s[0] && s[1][0].isIdent && !looksLikeVariable s[1][0]
-  -- "even integers" is no function `even` of something called `integers`.
+  -- "even integers" is no function `even` of something called `integers`. Only one word can be a name: `even`, if the author has an object with it.
   let words ← plainObjects p
-  let isOwn (r : Reading) := !words.any (r.stop ≤ ·.stop) && (r.stx.find? fun s => isBeforeWord s || (isArticle s && !introduced.isEmpty)).isNone
+  let isWords (r : Reading) := r.stx.isOfKind ``Lean.Parser.Term.app && words.any (r.stop ≤ ·.stop)
+  let one := one.map fun r => if words.any (·.stop == r.stop) then { r with cost := r.cost + 2 } else r
+  let isOwn (r : Reading) := !(r.stx.getArgs.any fun a => isWords { r with stx := a }) && (r.stx.find? fun s => isBeforeWord s || (isArticle s && !introduced.isEmpty)).isNone
   return kinds ++ (objects.map fun r => { r with stx := mkNode dcSlot #[r.stx] }) ++ introduced ++ (one ++ several ++ paired).filter isOwn
 
 /-- "a set X", "a finite set X" -/
@@ -693,8 +696,9 @@ private partial def theOperation (p : String.Pos.Raw) : ReadM (Array Reading) :=
   let operations := (← concept .operation the.stop).map fun (r, _) => { r with
     stx := mkNode `Distill.English.conceptTerm #[mkNullNode #[the.stx[0]], r.stx, noWords] }
   let some set ← oneOf? the.stop [["set", "of", "all"], ["set", "of"]] | return operations
-  let saysMore (d : Syntax) := (d[0].getArgs ++ d[3].getArgs ++ d[4].getArgs ++ d[5].getArgs).size > 0
-  return operations ++ ((← described set.stop (named := false)).filter fun r => saysMore r.stx && r.stx[1].getNumArgs > 0).map fun r =>
+  let saysMore (d : Syntax) := (listItems d[2] ++ d[3].getArgs ++ d[4].getArgs ++ d[5].getArgs).size > 0
+  let objects := (← plainObjects set.stop) ++ (← described set.stop (named := false)).filter fun r => saysMore r.stx && r.stx[1].getNumArgs > 0
+  return operations ++ objects.map fun r =>
     { r with stx := mkNode setOfObjects #[mkNullNode (the.stx.getArgs ++ set.stx.getArgs), r.stx] }
 
 /-- "their sum" is the sum of the two objects that the sentence before was about. -/
@@ -713,8 +717,16 @@ private partial def ofThem (their : Reading) : ReadM (Array Reading) := do
 /-- The concepts whose words are at `p`, and whether each can be the type of an object. -/
 private partial def concept (wordClass : WordClass) (p : String.Pos.Raw)
     (canName : Bool := false) (isBase : Option Bool := none) : ReadM (Array (Reading × Bool)) := do
+  if wordClass != .noun then return ← go wordClass.key #[] p 0 canName
+  -- "sets of sets of integers" asks for the same words again and again.
+  let key := (p.byteIdx, (← read).limit.byteIdx, canName, isBase)
+  if let some known := (← get).nouns[key]? then return known
+  let found ← nouns
+  modify fun m => { m with nouns := m.nouns.insert key found }
+  return found
+where
+  nouns : ReadM (Array (Reading × Bool)) := do
   let found ← go wordClass.key #[] p 0 canName
-  if wordClass != .noun then return found
   let found := found ++ (← setsOf p isBase)
   -- "integer pair" is an `IntegerPair`, and not an integer that is called "pair". The longest name counts, wherever it comes from.
   let last (found : Array (Reading × Bool)) : Nat := found.foldl (fun n (r, _) => max n r.stop.byteIdx) 0
@@ -722,7 +734,6 @@ private partial def concept (wordClass : WordClass) (p : String.Pos.Raw)
   if names.isEmpty then return found
   let words ← if canName then go wordClass.key #[] p 0 false else pure found
   return if last (← named p false) > last words then names else found
-where
   /-- Words that are the name of a structure, a class or an inductive type: see `Core/Concepts.lean`. The longest name counts. -/
   named (p : String.Pos.Raw) (canName := canName) : ReadM (Array (Reading × Bool)) := do
     let { parser, .. } ← read
@@ -826,7 +837,7 @@ private partial def plainObjects (p : String.Pos.Raw) : ReadM (Array Reading) :=
   for adjectives in ← adjectivesBefore p do
     for (noun, isType) in ← concept .noun adjectives.stop do
       -- "integers" are a type by themselves, and "primes" are some of the numbers.
-      if (if isType then adjectives.stop > p else true) && !hasSlot noun.stx then found := found.push { noun with
+      if adjectives.stop > p || !(isType || hasSlot noun.stx) then found := found.push { noun with
         stx := mkNode dnpDescribed #[adjectives.stx, mkNullNode #[noun.stx], noWords, noWords, noWords, noWords]
         cost := adjectives.cost + noun.cost }
   return found

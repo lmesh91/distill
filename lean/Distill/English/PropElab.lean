@@ -162,10 +162,36 @@ private def unknownWords (env : Environment) (node : Syntax) (isNoun : Bool) : S
     let hint := if isOfCourse then ". Write 'import Distill.Course' instead of 'import Distill' at the top, or define it" else hint
     s!"'{words}' is not {what} that is known here{hint}"
 
+/-- The meaning of a word has letters of its own: the `x` of `∃ x, x ∈ A` for "nonempty". They are no names for the reader, so they are others where the
+author has used them. -/
+private def withOtherLetters (meaning : Expr) : TermElabM Expr := do
+  let { introduced, .. } ← getAround
+  let lctx ← getLCtx
+  let isTaken (x : Name) : Bool := lctx.usesUserName x || introduced.contains x
+  let rec letters : Expr → List Name
+    | .lam x t b _ | .forallE x t b _ => x :: letters t ++ letters b
+    | .app f a => letters f ++ letters a
+    | .mdata _ e => letters e
+    | _ => []
+  let own := letters meaning
+  let other (x : Name) : Name :=
+    if !isTaken x || x.hasMacroScopes then x else ([`x, `y, `z, `w, `u, `v].find? fun y => !isTaken y && !own.contains y).getD x
+  let rec rename : Expr → Expr
+    | .lam x t b i => .lam (other x) (rename t) (rename b) i
+    | .forallE x t b i => .forallE (other x) (rename t) (rename b) i
+    | .app f a => .app (rename f) (rename a)
+    | .mdata d e => .mdata d (rename e)
+    | e => e
+  -- The names of what the word is about stay: they say which slot is which.
+  let rec body : Expr → Expr
+    | .lam x t b i => .lam x t (body b) i
+    | e => rename e
+  return if own.any isTaken then body meaning else meaning
+
 /-- One concept, applied to subjects and to one filler for each slot. -/
 private def applyConcept (c : Concept) (subjects fillers : Array Syntax) : TermElabM Expr := do
   let levels ← c.levelParams.mapM fun _ => mkFreshLevelMVar
-  let value := c.value.instantiateLevelParams c.levelParams levels
+  let value := (← withOtherLetters c.value).instantiateLevelParams c.levelParams levels
   let (args, infos, _) ← forallMetaTelescope (← inferType value)
   let names ← args.mapM fun a => return (← a.mvarId!.getDecl).userName
   let form := if (c.singular.filter (· matches .slot _)).size == fillers.size then c.singular else c.plural
@@ -361,6 +387,9 @@ where
 
 @[term_elab Distill.English.conceptType] def elabConceptType : Term.TermElab := fun stx _ => do
   if stx[0].isOfKind dcUnknown then
+    let word := (wordsOf stx[0]).toName
+    if (← getLCtx).usesUserName word || (← getAround).introduced.contains word then
+      throwErrorAt stx[0] "'{word}' is an object, and no kind of object. '=' gives it another name, as in 'Let x = {word}'"
     throwErrorAt stx[0] "{unknownWords (← getEnv) stx[0] (isNoun := true)}"
   if stx.getNumArgs == 1 then return ← elabConcept stx[0] #[]
   let written ← Term.elabType stx[1]

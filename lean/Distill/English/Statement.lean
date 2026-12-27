@@ -508,7 +508,9 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
   for (line, d?) in introductions do
     if let some d := d? then
       let before := usedNames
-      for x in d.names do unless usedNames.contains x.getId do usedNames := usedNames.push x.getId
+      for x in d.names do
+        if x.getId == `itself then throwErrorAt x "'itself' is a word and no name. Use a letter"
+        unless usedNames.contains x.getId do usedNames := usedNames.push x.getId
       let xs := d.names
       if let some c := d.structure? then
         for x in xs do
@@ -1291,9 +1293,25 @@ where
   again (x : Name) (_ : Expr) (i : BinderInfo) : Option Name :=
     if i.isInstImplicit || x.hasMacroScopes || !known.contains x || !isWritten x then none else some x
 
+/-- For a subset `A` of a set `X`, a reader can take `Aᶜ` for what is in `X` and not in `A`. It is everything that is not in `A`. -/
+private def warnOfComplement (statement : Syntax) (type : Expr) : CommandElabM Unit := do
+  let found? ← liftTermElabM <| forallTelescope type fun xs claim => do
+    let facts ← xs.mapM (inferType ·)
+    facts.findSomeM? fun fact => do
+      unless fact.isAppOfArity ``HasSubset.Subset 4 do return none
+      let (a, x) := (fact.appFn!.appArg!, fact.appArg!)
+      unless a.isFVar && x.isFVar do return none
+      let hasComplementOf (s : Expr) := (facts.push claim).any fun e => (e.find? fun e => e.isAppOfArity `Distill.Compl 2 && e.appArg! == s).isSome
+      -- "If A ⊆ B, then Bᶜ ⊆ Aᶜ" is not about what is in `B`.
+      unless hasComplementOf a && !hasComplementOf x do return none
+      return some (← a.fvarId!.getUserName, ← x.fvarId!.getUserName)
+  if let some (a, x) := found? then
+    logWarningAt statement m!"'{a}ᶜ' is everything that is not in '{a}', and not only what is in '{x}'. Write '{x} \\ {a}' for that"
+
 /-- What Lean understood has to be what a reader understands. The names in the sentences are the only thing that both
 have, so each of them has to stand for one thing. -/
 def checkNames (statement : Syntax) (type : Expr) : CommandElabM Unit := do
+  warnOfComplement statement type
   let mentions (x : Name) (stx : Syntax) := (stx.find? fun | .ident _ _ y _ => y.eraseMacroScopes == x | _ => false).isSome
   -- In "Every nonempty set is nonempty", both letters are Distill's.
   let some x := takenTwice? [] (mentions · statement) type | return
