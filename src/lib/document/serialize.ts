@@ -193,7 +193,13 @@ export const mayHaveOtherWords = (doc: BlockDocument, pasted: string[]): boolean
  */
 export function parseTopLevelBlocks(
 	lines: string[],
-	{ isNewWords = false, typedIn = [], commandWords = [], above = new CodeEnd(), hasOtherWords = false }: Cutting = {}
+	{
+		isNewWords = false,
+		typedIn = [],
+		commandWords = [],
+		above = new CodeEnd(),
+		hasOtherWords = false
+	}: Cutting = {}
 ): DocBlock[] {
 	const blocks: DocBlock[] = [];
 	let preludeBuf: string[] = [];
