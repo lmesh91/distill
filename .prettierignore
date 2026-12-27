@@ -7,3 +7,9 @@ bun.lockb
 
 # Miscellaneous
 /static/
+
+# Written by programs
+docs/mathlib/
+docs/scaling/coverage.md
+lake-manifest.json
+/tests/lib/framingGroundTruth.json

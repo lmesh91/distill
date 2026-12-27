@@ -1,4 +1,13 @@
-import { endOf, environmentAt, formula, FORMULAS, LOOKS, Reader, UNSEEN } from './latexFormula.ts';
+import {
+	endOf,
+	environmentAt,
+	formula,
+	FORMULAS,
+	keptApart,
+	LOOKS,
+	Reader,
+	UNSEEN
+} from './latexFormula.ts';
 
 /**
  * Text that was copied from a LaTeX file, as Distill reads it. Markup goes away and commands become signs, and what is left says
@@ -54,8 +63,8 @@ const inMarkdown = (command: string, text: string) =>
 			: text;
 
 /** Text with formulas in it, without line structure. As a `comment`, it is Markdown, and its formulas stay LaTeX. */
-function inline(source: string, isComment = false): string {
-	const reader = new Reader(source);
+function inline(source: string, kept: ReadonlySet<string>, isComment = false): string {
+	const reader = new Reader(source, kept);
 	const rest = () => source.slice(reader.at);
 	let out = '';
 	while (!reader.isDone) {
@@ -65,30 +74,30 @@ function inline(source: string, isComment = false): string {
 		const place = environmentAt(source, start, PLACES);
 		const [math, ...inner] = MATH.exec(rest()) ?? [];
 		if (formulas) {
-			const tex = formulas.inner.replace(/^\s*\{\d*\}/, '');
-			out += ` ${isComment ? displayed(tex) : formula(tex)} `;
+			const tex = formulas.inner;
+			out += ` ${isComment ? displayed(tex) : formula(tex, kept)} `;
 			reader.at = formulas.to;
 		} else if (place) {
-			out += ` ${inline(place.inner, isComment)} `;
+			out += ` ${inline(place.inner, kept, isComment)} `;
 			reader.at = place.to;
 		} else if (math !== undefined) {
 			const i = inner.findIndex((x) => x !== undefined);
 			// The first two are on a line of their own.
 			const sign = i < 2 ? '$$' : '$';
-			const text = isComment ? `${sign}${inner[i].trim()}${sign}` : formula(inner[i]);
+			const text = isComment ? `${sign}${inner[i].trim()}${sign}` : formula(inner[i], kept);
 			out += i < 2 ? ` ${text} ` : text;
 			reader.at += math.length;
 		} else if (c === '\\') {
 			const name = reader.command();
 			const command = name.replace(/\*$/, '');
-			if (name === '\\') {
+			if (command === '\\') {
 				reader.option();
 				out += ' ';
 			} else if (/^[,;:! \n]$/.test(name)) out += ' ';
 			else if (/^[{}%&#_$]$/.test(name))
 				out += isComment && /[#_$]/.test(name) ? `\\${name}` : name;
 			else if (STYLES.has(command)) {
-				const text = inline(reader.argument() ?? '', isComment);
+				const text = inline(reader.argument() ?? '', kept, isComment);
 				out += isComment ? inMarkdown(command, text) : text;
 			} else if (UNSEEN.has(command)) {
 				reader.option();
@@ -97,7 +106,7 @@ function inline(source: string, isComment = false): string {
 			else if (/^l?dots$/.test(command)) out += '...';
 			else out += source.slice(start, reader.skipArguments());
 		} else if (c === '{' && reader.argument() !== undefined)
-			out += inline(source.slice(start + 1, reader.at - 1), isComment);
+			out += inline(source.slice(start + 1, reader.at - 1), kept, isComment);
 		else if (/^(``|'')/.test(rest())) {
 			out += '"';
 			reader.at += 2;
@@ -110,11 +119,11 @@ function inline(source: string, isComment = false): string {
 }
 
 /** Lines of text, one for each paragraph. */
-function paragraphs(source: string, isComment = false): string[] {
+function paragraphs(source: string, kept: ReadonlySet<string>, isComment = false): string[] {
 	return source
 		.split(/\n[ \t]*\n/)
 		.map((part) =>
-			inline(part, isComment)
+			inline(part, kept, isComment)
 				.replace(/[ \t\n]+/g, ' ')
 				.replace(/ ([.,;:?!])(?=\s|$)/g, '$1')
 				.replace(/([([]) | (?=[)\]])/g, '$1')
@@ -124,7 +133,7 @@ function paragraphs(source: string, isComment = false): string[] {
 }
 
 /** The body of a statement or a proof: paragraphs, and lists with a line for each item. */
-function body(source: string, isComment = false): string[] {
+function body(source: string, kept: ReadonlySet<string>, isComment = false): string[] {
 	const lines: string[] = [];
 	let from = 0;
 	const environment = /\\begin\{(\w+)\*?\}/g;
@@ -134,27 +143,34 @@ function body(source: string, isComment = false): string[] {
 		if (end === undefined) continue;
 		const inner = source.slice(match.index + open.length, end.from);
 		if (LISTS.has(name)) {
-			lines.push(...paragraphs(source.slice(from, match.index), isComment));
+			lines.push(...paragraphs(source.slice(from, match.index), kept, isComment));
 			const items = inner.replace(/^\s*\[[^\]]*\]/, '').split(/\\item(?![A-Za-z])/);
 			for (const item of items.slice(1)) {
 				const [, mark, text] = /^(?:\[([^\]]*)\])?([\s\S]*)$/.exec(item.trimStart())!;
-				const [first = '', ...others] = body(text, isComment);
+				const [first = '', ...others] = body(text, kept, isComment);
 				lines.push(
-					`${mark === undefined ? '-' : inline(mark)} ${first}`,
+					`${mark === undefined ? '-' : inline(mark, kept)} ${first}`,
 					...others.map((l) => `  ${l}`)
 				);
 			}
 			from = environment.lastIndex = end.to;
 		}
 	}
-	return [...lines, ...paragraphs(source.slice(from), isComment)];
+	return [...lines, ...paragraphs(source.slice(from), kept, isComment)];
 }
+
+/** A proof without the box at its end. Anywhere else, `\Box` is a sign with a meaning. */
+const withoutEnd = (proof: string) =>
+	proof.replace(
+		/(?:\\(?:Box|(?:black)?square)(?![A-Za-z])|\$\s*\\(?:Box|(?:black)?square)\s*\$)\s*$/,
+		''
+	);
 
 const indented = (lines: string[]) => lines.map((line) => `  ${line}`);
 
 /** A title as Distill has it: words, without the signs that could end it. */
 const titleOf = (option: string) =>
-	inline(option)
+	inline(option, new Set())
 		.replace(/[^\p{L}\p{N}' -]/gu, ' ')
 		.replace(/\s+/g, ' ')
 		.trim();
@@ -174,6 +190,7 @@ export function fromLatex(
 		.replace(/\\end\{document\}[\s\S]*$/, '')
 		// Nobody sees a comment on the page, and in Distill `%` is none. An empty line after it is one.
 		.replace(/(?<!\\)%.*(\n(?!\s*\n))?/g, '');
+	const kept = keptApart(source);
 	const titles = new Set<string>();
 	const newTitle = (given: string | undefined, kind: string) => {
 		const wanted = given === undefined ? '' : titleOf(given);
@@ -191,6 +208,7 @@ export function fromLatex(
 		const signOf = (subs: string) => (isOutside ? `${'#'.repeat(1 + subs.length / 3)} ` : '');
 		const lines = body(
 			part.replace(heading, (_, subs, title) => `\n\n${signOf(subs)}${title}\n\n`),
+			kept,
 			isOutside
 		);
 		const isItem = (line = '') => /^(?:- | )/.test(line);
@@ -209,14 +227,14 @@ export function fromLatex(
 		const end = endOf(text, match.index + open.length, name);
 		if (end === undefined) continue;
 		const between = text.slice(from, match.index);
-		if (body(between).length > 0) {
+		if (body(between, kept).length > 0) {
 			plain(between);
 			hasStatement = false;
 		}
 		const [, option, inner] = /^(?:\[([^\]]*)\])?([\s\S]*)$/.exec(
 			text.slice(match.index + open.length, end.from).trimStart()
 		)!;
-		const lines = indented(body(inner));
+		const lines = indented(body(isStatement ? inner : withoutEnd(inner), kept));
 		if (isStatement) {
 			const kind = DEFINITIONS.has(name) ? 'definition' : 'theorem';
 			const keyword = kind === 'definition' ? 'distill def' : 'distill theorem';

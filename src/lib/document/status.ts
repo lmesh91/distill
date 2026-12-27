@@ -43,6 +43,12 @@ export interface DocumentStatusResult {
 }
 
 /**
+ * What a page may say of a document. Only `computeDocumentStatus` makes one, so no page has a rule of its own for what is verified: Lean's list of
+ * problems does not say it, since `sorry` is a warning and an axiom is nothing at all.
+ */
+export type Verdict = Pick<DocumentStatusResult, 'toolbarStatus' | 'hasErrors' | 'hybridVerified'>;
+
+/**
  * What is not checked and what Lean says nothing about, as notes for the list of problems: the reader
  * has to learn why a document without errors is not verified.
  */

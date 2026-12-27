@@ -10,6 +10,7 @@
 		drafts,
 		draftsAre,
 		isLeanAccepted,
+		differsIn = [],
 		detail,
 		ontoggle,
 		onnew,
@@ -32,6 +33,8 @@
 		draftsAre: string;
 		/** Whether Lean has accepted what Code view shows. */
 		isLeanAccepted: boolean;
+		/** The theorems that Code view states in another way than the document */
+		differsIn?: string[];
 		detail: StepDetail;
 		ontoggle: () => void;
 		onnew: () => void;
@@ -96,9 +99,11 @@
 			{/if}
 			<button type="button" onclick={onexport}>
 				Export as Lean<small
-					>What Code view shows, for other Lean projects{isLeanAccepted
-						? ''
-						: '. Lean has not accepted it yet'}</small
+					>What Code view shows, for other Lean projects{differsIn.length > 0
+						? `. It does not say the same as your document in ${differsIn.join(', ')}`
+						: isLeanAccepted
+							? ''
+							: '. Lean has not accepted it yet'}</small
 				>
 			</button>
 			<button

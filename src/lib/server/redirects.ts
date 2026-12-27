@@ -1,5 +1,5 @@
 /**
- * turns a user-supplied redirect target into a path on this site, or returns `fallback` 
+ * turns a user-supplied redirect target into a path on this site, or returns `fallback`
  * if it is missing or points to another site.
  * this stops links like `/sign-in?redirect_url=https://bad.example` from sending
  * signed-in users off-site

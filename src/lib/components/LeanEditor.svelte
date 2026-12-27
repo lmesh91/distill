@@ -121,6 +121,9 @@
 				: (mappedDiagnostics ?? [])
 			: localDiagnostics
 	);
+	const isSaidOtherwise = $derived(
+		Boolean(leanViewDisagreements?.different.length || leanViewDisagreements?.unknown.length)
+	);
 	const errorCount = $derived(activeDiagnostics.filter((d) => d.severity === 1).length);
 	const warningCount = $derived(activeDiagnostics.filter((d) => d.severity === 2).length);
 
@@ -497,7 +500,7 @@
 		return true;
 	}
 
-	// parent-driven updates use the same Lean session
+	// A text from the page around this editor. If nobody else speaks with Lean, Lean has to hear of it here.
 	$effect(() => {
 		const nextValue = value;
 		const nextLocked = lockedLines;
@@ -512,6 +515,7 @@
 			} finally {
 				suppressLspEmit = false;
 			}
+			if (!onuseredit) runtime?.update(nextValue);
 		}
 	});
 
@@ -553,6 +557,20 @@
 	<div class="title-bar">
 		<div class="title-left">
 			<h2 id={`${id}-title`}>Lean editor</h2>
+			<!-- This is about what is said, and has nothing to do with how many warnings there are. -->
+			{#if leanViewDisagreements?.different.length}
+				<span
+					class="diag-pill has-error"
+					title={`Lean accepts what is here, but it does not say the same as the document: ${leanViewDisagreements.different.join(', ')}`}
+					>Not the same theorem</span
+				>
+			{:else if leanViewDisagreements?.unknown.length}
+				<span
+					class="diag-pill has-warning"
+					title={`Lean accepts what is here, but Distill cannot tell whether it says the same as the document: ${leanViewDisagreements.unknown.join(', ')}`}
+					>Not compared</span
+				>
+			{/if}
 			{#if errorCount > 0 || warningCount > 0}
 				<button
 					type="button"
@@ -570,19 +588,7 @@
 					{/if}
 				</button>
 			{:else if leanViewStatus !== undefined}
-				{#if leanViewStatus === 'verified' && leanViewDisagreements?.different.length}
-					<span
-						class="diag-pill has-error"
-						title={`Lean accepts what is here, but it does not say the same as the document: ${leanViewDisagreements.different.join(', ')}`}
-						>Not the same theorem</span
-					>
-				{:else if leanViewStatus === 'verified' && leanViewDisagreements?.unknown.length}
-					<span
-						class="diag-pill has-warning"
-						title={`Lean accepts what is here, but Distill cannot tell whether it says the same as the document: ${leanViewDisagreements.unknown.join(', ')}`}
-						>Not compared</span
-					>
-				{:else if leanViewStatus === 'verified'}
+				{#if leanViewStatus === 'verified' && !isSaidOtherwise}
 					<span
 						class="status-pill ok"
 						title={`Lean accepts what is here by itself${leanViewDisagreements ? ', and it states the same theorems as the document' : ''}. The badge at the top says whether the proof that you wrote is right.`}
@@ -594,7 +600,7 @@
 					>
 				{:else if leanViewStatus === 'checking'}
 					<span class="status-pill">Checking…</span>
-				{:else}
+				{:else if !isSaidOtherwise}
 					<span class="status-pill" title="Generated Lean document has not been verified yet"
 						>Unchecked</span
 					>

@@ -19,6 +19,7 @@ listen(CHANNELS.stay, () => (askedToClose = undefined));
 ipcRenderer.send(CHANNELS.begun);
 
 const bridge: Bridge = {
+	isTested: Boolean(process.env.DISTILL_DATA),
 	startLean(onmessage) {
 		// The port belongs to this page. When the page goes, also in a reload, it closes, and its Lean ends.
 		const { port1, port2 } = new MessageChannel();

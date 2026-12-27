@@ -29,6 +29,8 @@ int _dowildcard = 0;
 
 /* What `confine` itself ends with if it could not do its work. */
 #define NOT_RUN 125
+/* How many processes can run in the container at the same time */
+#define PROCESSES 64
 #define NAME L"com.loganmesh.distill.lean"
 
 static void fail(const wchar_t *what, DWORD error) {
@@ -173,7 +175,9 @@ static HANDLE create_job(SIZE_T memory) {
 	HANDLE job = CreateJobObjectW(NULL, NULL);
 	need(job != NULL, L"There is no job");
 	JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = { 0 };
-	limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+	limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+	/* Lean has one process for each document and one that starts them. A document that starts more and more of them gets no further. */
+	limits.BasicLimitInformation.ActiveProcessLimit = PROCESSES;
 	if (memory) {
 		limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_MEMORY;
 		limits.JobMemoryLimit = memory;

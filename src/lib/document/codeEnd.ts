@@ -100,8 +100,8 @@ export class CodeEnd {
 		this.isText = false;
 	}
 
-	/** The code of a line, without its comments and the space around it */
-	private read(line: string): { code: string; isDoc: boolean } {
+	/** The code of a line, without its comments, the text of its strings and the space around it */
+	read(line: string): { code: string; isDoc: boolean } {
 		let code = '';
 		let isDoc = false;
 		for (let i = 0; i < line.length;) {
@@ -111,6 +111,7 @@ export class CodeEnd {
 				if (!sign) break;
 				this.comments += sign[0] === '/-' ? 1 : -1;
 				i += sign.index + 2;
+				if (this.comments === 0) code += ' ';
 				if (this.comments === 0 && this.isInDoc) [isDoc, this.isInDoc] = [true, false];
 			} else if (this.string) {
 				const end =
@@ -145,4 +146,13 @@ export class CodeEnd {
 		return { code: code.trim(), isDoc };
 	}
 	private isInDoc = false;
+}
+
+/**
+ * What Lean reads as code in each line: no comments, and nothing of what strings say. Whoever looks for a command, an import or a setting
+ * looks here, and never at the text itself: `-- this uses Distill` is no import.
+ */
+export function codeOf(lines: string[]): string[] {
+	const reader = new CodeEnd();
+	return lines.map((line) => reader.read(line).code);
 }

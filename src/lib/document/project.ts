@@ -36,6 +36,7 @@ import {
 	serializeBlocks,
 	sourceLines,
 	commandWordsOf,
+	mayHaveOtherWords,
 	endOf,
 	sourceOfProse
 } from './serialize.ts';
@@ -1474,6 +1475,11 @@ function opFor(
 			first,
 			last
 		);
+	/** What can be a command here */
+	const vocabulary = {
+		commandWords: commandWordsOf(doc),
+		hasOtherWords: view === 'english' && mayHaveOtherWords(doc, newLines)
+	};
 	/** What is typed under `above`, as blocks */
 	const newBlocks = (lines: string[], blocks: DocBlock[], lineAbove?: string) => {
 		const above = endOf(blocks, commandWordsOf(doc));
@@ -1481,7 +1487,7 @@ function opFor(
 		return parseTopLevelBlocks(lines, {
 			isNewWords: view === 'english',
 			typedIn: lines.map(() => view),
-			commandWords: commandWordsOf(doc),
+			...vocabulary,
 			above
 		});
 	};
@@ -1546,7 +1552,7 @@ function opFor(
 			blocks = parseTopLevelBlocks(source.lines, {
 				isNewWords: view === 'english' && source.isNew,
 				typedIn: source.typedIn,
-				commandWords: commandWordsOf(doc)
+				...vocabulary
 			});
 		}
 		const written = blocks.flatMap(linesOfBlock);
@@ -1567,7 +1573,7 @@ function opFor(
 			blocks: parseTopLevelBlocks(slice.lines, {
 				isNewWords: view === 'english' && slice.isNew,
 				typedIn: slice.typedIn,
-				commandWords: commandWordsOf(doc),
+				...vocabulary,
 				above: endOf(doc.blocks.slice(0, first), commandWordsOf(doc))
 			})
 		};

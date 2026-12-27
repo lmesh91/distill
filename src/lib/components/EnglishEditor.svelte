@@ -28,20 +28,19 @@
 	import '$lib/styles/livePreview.css';
 	import '$lib/styles/editorDiagnostics.css';
 	import '$lib/styles/comments.css';
+	import type { Verdict } from '$lib/document/status';
 	import { outline, setOutlines, shownAgain, type ProofOutline } from '$lib/editor/outline';
 	import { insertMenu } from '$lib/editor/insertMenu';
 	import { atomHover } from '$lib/editor/atomHover';
 
 	let {
 		code = '',
-		status = 'Ready',
-		hasErrors = false,
+		verdict,
 		readonly = false,
 		previewMeta = { lineSteps: new Map() },
 		highlightedLines = [],
 		diagnostics = [],
 		outlines = [],
-		showHeader = true,
 		placeholderText = 'Write a theorem and proof in English (e.g. "distill theorem ...")…',
 		suggestionsFor,
 		onuseredit,
@@ -53,15 +52,14 @@
 		onredo
 	}: {
 		code?: string;
-		status?: string;
-		hasErrors?: boolean;
+		/** Shown in a bar above the document. Without one, there is no bar. */
+		verdict?: Verdict;
 		readonly?: boolean;
 		previewMeta?: LivePreviewMeta;
 		highlightedLines?: number[];
 		diagnostics?: Diagnostic[];
 		/** The parts of each proof that can be folded. */
 		outlines?: ProofOutline[];
-		showHeader?: boolean;
 		placeholderText?: string;
 		/** What the author can write instead, with places in this view. */
 		suggestionsFor?: (diagnostic: Diagnostic) => Promise<Suggestion[]>;
@@ -462,22 +460,12 @@
 </script>
 
 <section class="english-editor" class:readonly aria-label="Distill English document editor">
-	{#if showHeader}
+	{#if verdict}
 		<div class="chrome-header">
 			<div class="header-left">
 				<span class="title">Document</span>
-				<span
-					class="status-pill"
-					class:err={hasErrors}
-					class:ok={!hasErrors && status === 'Verified'}
-				>
-					{#if hasErrors}
-						Needs fix
-					{:else if status === 'Verified'}
-						✓ Verified
-					{:else}
-						{status}
-					{/if}
+				<span class="status-pill" class:err={verdict.hasErrors} class:ok={verdict.hybridVerified}>
+					{verdict.hybridVerified ? '✓ Verified' : verdict.toolbarStatus}
 				</span>
 			</div>
 			{#if readonly}

@@ -6,8 +6,11 @@ import { delimiter, isAbsolute, join } from 'node:path';
  * first: what lies in a folder of documents must not run because it is called `git`.
  */
 export function programOnPath(name: string): string {
+	if (isAbsolute(name)) return name;
 	const file = process.platform === 'win32' ? `${name}.exe` : name;
-	for (const folder of (process.env.PATH ?? '').split(delimiter)) {
+	for (const entry of (process.env.PATH ?? '').split(delimiter)) {
+		// Windows allows quotes around a folder.
+		const folder = entry.replace(/^"(.*)"$/, '$1');
 		if (!isAbsolute(folder)) continue;
 		const path = join(folder, file);
 		try {

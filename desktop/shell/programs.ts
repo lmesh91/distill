@@ -111,13 +111,27 @@ export function canRunPrograms(text: string): boolean {
 		if (!showing.has(command)) return true;
 	for (const [, option] of text.matchAll(/set_option\s+([^\s]+)/g))
 		if (!describingOptions.test(option)) return true;
-	// `@[simp, ext high]` and `attribute [simp] name`. What is in parentheses belongs to the attribute before it.
-	for (const [, list] of text.matchAll(/(?:@|\battribute\s*)\[([^\]]*)\]?/g))
-		for (const item of list.split(',')) {
-			const names = [...item.matchAll(/^[\s←-]*(?:(?:local|scoped)\s+)?([\p{L}_][\w]*)/gu)];
-			if (names.length > 0 && !describing.has(names[0][1])) return true;
-		}
+	for (const { 0: start, index } of text.matchAll(/@\[|\battribute\b\s*(?:\[|\/-|--)/g))
+		if (!start.endsWith('[') || !onlyDescribes(text.slice(index + start.length))) return true;
 	return false;
+}
+
+/**
+ * Whether the list of attributes that `rest` begins with has nothing in it but attributes from `describing`: `simp, ext high]`. Whatever is not
+ * as simple as that counts as something else, such as a comment, a list that nobody closes, or `(attr := …)`, which
+ * gives attributes to something else. A text cannot hide behind the way it is written then.
+ */
+function onlyDescribes(rest: string): boolean {
+	const string = String.raw`"(?:[^"\\]|\\.)*"`;
+	const argument = String.raw`(?:${string}|(?!--|/-)[^[\]"«»(),]|\((?:${string}|(?!--|/-|attr\b)[^[\]"«»()])*\))*`;
+	const item = String.raw`[\s←-]*(?:(?:local|scoped)\s+)?([\p{L}_][\p{L}\p{N}_.!?']*)(?![\p{L}\p{N}_.!?'])${argument}`;
+	const next = new RegExp(`^${item}([,\\]])`, 'su');
+	for (let left = rest; ;) {
+		const found = next.exec(left);
+		if (!found || !describing.has(found[1])) return false;
+		if (found[2] === ']') return true;
+		left = left.slice(found[0].length);
+	}
 }
 
 /** A line that begins something: neither empty nor indented. */

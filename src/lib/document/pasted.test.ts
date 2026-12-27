@@ -10,6 +10,7 @@ import {
 	serializeBlocks,
 	type BlockDocument
 } from './hybridDocument.ts';
+import { COMMAND_WORDS } from '../lean/commandWords.ts';
 
 const lean = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../lean');
 const files = ['Tests', 'Distill/Library', 'Distill/English', 'Distill/Core', 'Survey']
@@ -18,14 +19,6 @@ const files = ['Tests', 'Distill/Library', 'Distill/English', 'Distill/Core', 'S
 	.flatMap((folder) =>
 		fs.readdirSync(folder).flatMap((f) => (f.endsWith('.lean') ? [path.join(folder, f)] : []))
 	);
-
-/** What Lean says that a command can start with */
-const commandWords = (
-	'run_cmd run_meta run_elab builtin_initialize initialize register_option elab_rules macro_rules declare_syntax_cat ' +
-	'simproc dsimproc omit include seal unseal opaque wording lean_form reprove prefer_lean unlock_limits ' +
-	'#check #eval #print #guard_msgs #guard #reduce #synth proof_method distill_in_full tactic_extension ' +
-	'binder_predicate recommended_spelling deriving public meta nonrec #exit tactic_internals'
-).split(' ');
 
 /** The code of a file without its comments. This does not use what is tested here. */
 function codeOf(source: string): string {
@@ -65,7 +58,8 @@ function codeOf(source: string): string {
 
 const empty = (isRead: boolean): BlockDocument => ({
 	structuredFromLean: isRead,
-	commandWords,
+	// Before its first answer, Lean has not said what it knows.
+	...(isRead && { commandWords: COMMAND_WORDS }),
 	blocks: [{ id: 'pre', kind: 'prelude', rawLines: [''] }]
 });
 
@@ -104,4 +98,55 @@ test('a file of Lean that is typed line by line keeps all of its code', () => {
 		});
 		assert.equal(codeOf(serializeBlocks(doc)), codeOf(source), path.relative(lean, file));
 	}
+});
+
+test('what is pasted is the same document before and after Lean has answered', () => {
+	const pastes = [
+		'theorem ok : True := trivial\n#guard 1 = 2',
+		'theorem ok : True := trivial\n\nrun_cmd logInfo "a"',
+		'#guard 1 = 2\n\nSome words.',
+		'# Sets\n\nSome words.\n\nexample : True := trivial\nderiving instance BEq for Foo',
+		'Some words, and\nmore of them.'
+	];
+	for (const text of pastes)
+		assert.equal(
+			serializeBlocks(added(empty(false), text)),
+			serializeBlocks(added(empty(true), text)),
+			text
+		);
+});
+
+test('what could be a command of a library stays code until Lean says what it is', () => {
+	const file = 'import Mathlib\n\ntheorem ok : True := trivial\n\n#find _ + _\n\nalias a := b';
+	assert.ok(serializeBlocks(added(empty(false), file)).endsWith(file));
+});
+
+test('a string of several lines is no comment', () => {
+	const file = 'def s := "\n-- a\n/- b\n"\n\ntheorem ok : True := trivial';
+	for (const isRead of [true, false]) {
+		const doc = added(empty(isRead), file);
+		assert.ok(serializeBlocks(doc).endsWith(file));
+		assert.ok(projectView(doc, 'english').text.includes(file.slice(0, 20)));
+	}
+});
+
+test('only an import is an import', () => {
+	const theorem = 'distill theorem t\n  Then 1 = 1.\nproof\n  Then 1 = 1.';
+	for (const above of [
+		'-- This uses Distill',
+		'/-\nimport Distill\nopen Distill.English\n-/',
+		'-- import Distill\n-- open Distill.English',
+		'/- see Distill -/'
+	])
+		for (const isRead of [true, false]) {
+			const source = serializeBlocks(added(empty(isRead), `${above}\n\n${theorem}`));
+			const lines = source.split('\n');
+			assert.ok(lines.includes('import Distill'), source);
+			assert.ok(codeOf(source).startsWith('distill theorem') && source.includes(above), source);
+			assert.ok(lines.includes('open Distill Distill.English'), source);
+		}
+	const own = 'import Distill -- all of Distill\nopen Distill Distill.English /- a -/';
+	assert.ok(
+		serializeBlocks(added(empty(false), `${own}\n\n${theorem}`)).endsWith(`${own}\n\n${theorem}`)
+	);
 });

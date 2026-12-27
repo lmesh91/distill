@@ -10,7 +10,13 @@ test('the setting goes below the imports, and taking it back gives the same text
 		'',
 		'import Distill\n',
 		'import Distill\nopen Distill Distill.English\n\n',
-		'-- My homework\nimport Distill\n\nopen Distill\n\n-- Exercise 1\n'
+		'-- My homework\nimport Distill\n\nopen Distill\n\n-- Exercise 1\n',
+		'/-\nMy homework\n-/\nimport Distill\nopen Distill\n\n',
+		'/- a -/ import Distill\n',
+		'import Distill /- a\nb -/\nopen Distill\n',
+		'import Distill\nopen Distill\n  Distill.English\n',
+		'import Distill\n/- set_option a b\nimport Lean -/\n',
+		'import Distill\nopen Distill\nopen Nat in\n'
 	]) {
 		const source = header + proof;
 		assert.equal(stepDetail(source), 'usual');
@@ -20,7 +26,7 @@ test('the setting goes below the imports, and taking it back gives the same text
 			learning.split('\n').filter((line) => line !== option),
 			source.split('\n')
 		);
-		assert.ok(learning.indexOf(option) > learning.lastIndexOf('import'));
+		assert.ok(learning.indexOf(option) > learning.lastIndexOf('import Distill'));
 		assert.ok(learning.indexOf(option) < learning.indexOf('distill theorem'));
 		assert.equal(withStepDetail(learning, 'usual'), source);
 	}

@@ -66,6 +66,13 @@ export function createTabDesk(
 ): Desk {
 	/** What was opened in this tab, by the name that the page has for it. */
 	const opened = new Map<string, OpenDocument>();
+	/** Where the drafts of each of them are. Who is signed in can change, and what is open still belongs to who began it. */
+	const homes = new Map<string, Drafts>();
+	const homeOf = (id: string) => homes.get(id) ?? kept();
+	const place = (id: string, document: OpenDocument) => {
+		opened.set(id, document);
+		homes.set(id, kept());
+	};
 	const notes = new Map<string, Notes>();
 	/** What the page shows. */
 	let open = { id: '', source: '', isSample: false };
@@ -117,7 +124,7 @@ export function createTabDesk(
 	function keep(id: string, source: string, isSample: boolean) {
 		const document = opened.get(id);
 		if (!document) return;
-		const result = keepDraft(kept(), document, source, { isSample });
+		const result = keepDraft(homeOf(id), document, source, { isSample });
 		if (result.problem) unkept.set(id, { source, isSample, problem: result.problem });
 		else unkept.delete(id);
 		opened.set(id, result.document);
@@ -143,11 +150,12 @@ export function createTabDesk(
 	/** Another tab wrote a newer version of what is open here. */
 	function hear(event: StorageEvent) {
 		const document = opened.get(open.id);
-		const draft = kept().written(event);
+		const home = homeOf(open.id);
+		const draft = home.written(event);
 		if (!document || draft?.id !== document.draftId || draft.revision === document.known?.revision)
 			return;
 		// Both tabs wrote at the same moment, and this version is the one that gets a draft of its own.
-		if (document.known && kept().hasToGo(document.draftId, document.known.revision)) return save();
+		if (document.known && home.hasToGo(document.draftId, document.known.revision)) return save();
 		notes.set(open.id, { ...notes.get(open.id), elsewhere: { draft, isSeparate: false } });
 		say();
 	}
@@ -160,7 +168,7 @@ export function createTabDesk(
 		)?.[0];
 		const id = before ?? crypto.randomUUID();
 		const { fileName, crlf, details, versionOf } = draft;
-		opened.set(id, {
+		place(id, {
 			draftId: draft.id,
 			fileName,
 			crlf,
@@ -208,7 +216,7 @@ export function createTabDesk(
 		},
 		begin(source) {
 			const id = crypto.randomUUID();
-			opened.set(id, { draftId: crypto.randomUUID(), saved: source, isOwn: true });
+			place(id, { draftId: crypto.randomUUID(), saved: source, isOwn: true });
 			return { id, source, isOwn: true };
 		},
 		put(id, source, isSample) {
@@ -259,7 +267,7 @@ export function createTabDesk(
 			if (revision === `unkept ${id}`) {
 				unkept.delete(id);
 				const document = opened.get(id);
-				if (document?.known) kept().remove(document.draftId, document.known.revision);
+				if (document?.known) homeOf(id).remove(document.draftId, document.known.revision);
 			} else kept().remove(id, revision);
 			const note = notes.get(open.id);
 			if (note?.elsewhere?.draft.id === id) notes.set(open.id, { restored: note.restored });
@@ -276,7 +284,7 @@ export function createTabDesk(
 				if (number !== latestFile) return undefined;
 				const { source, crlf, details } = readText(text);
 				const id = crypto.randomUUID();
-				opened.set(id, {
+				place(id, {
 					draftId: crypto.randomUUID(),
 					fileName: name,
 					crlf,

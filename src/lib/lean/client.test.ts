@@ -461,3 +461,44 @@ test('another connection goes on with higher versions, and says what to try when
 	assert.equal(statuses.at(-1), 'Disconnected. Try again.');
 	client.dispose();
 });
+
+test('when the check of Code view has failed, asking for it again says so', () => {
+	const sent: { id?: number; method: string }[] = [];
+	const states: string[] = [];
+	const socket = {
+		readyState: WebSocket.OPEN,
+		send: (data: string) => sent.push(JSON.parse(data)),
+		close: () => {}
+	} as unknown as WebSocket;
+	const client = connectLean(socket, 'import Distill', {
+		onstatus: () => {},
+		ondiagnostics: () => {},
+		oninspection: () => {},
+		onleanviewstatus: (status) => states.push(status)
+	});
+	const receive = (message: unknown) =>
+		socket.onmessage?.call(socket, new MessageEvent('message', { data: JSON.stringify(message) }));
+	socket.onopen?.call(socket, new Event('open'));
+	receive({ id: 0, result: {} });
+	const fail = () => {
+		const { id } = sent.findLast(({ method }) => method === '$/lean/rpc/connect')!;
+		receive({ id, error: { code: -1, message: 'no' } });
+	};
+	fail();
+	client.verifyLeanView('example : True := trivial');
+	const textDocument = { uri: 'file:///LeanView.lean', version: 1 };
+	receive({ method: '$/lean/fileProgress', params: { textDocument, processing: [] } });
+	fail();
+	assert.equal(states.at(-1), 'idle');
+	// The author changes the text and takes that back.
+	client.verifyLeanView('example : True := trivial');
+	fail();
+	assert.equal(states.at(-1), 'idle');
+	assert.equal(sent.filter(({ method }) => method === '$/lean/rpc/connect').length, 3);
+	receive({ method: '$/lean/fileProgress', params: { textDocument, processing: [{ kind: 1 }] } });
+	assert.equal(states.at(-1), 'checking');
+	// A program in it has ended Lean.
+	receive({ method: '$/lean/fileProgress', params: { textDocument, processing: [{ kind: 2 }] } });
+	assert.equal(states.at(-1), 'idle');
+	client.dispose();
+});

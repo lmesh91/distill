@@ -22,6 +22,7 @@
 		toggleStepExpanded,
 		type BlockDocument
 	} from '$lib/document/hybridDocument';
+	import { computeDocumentStatus } from '$lib/document/status';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
 	import { createProofChecker, type ProofCheckState } from '$lib/levels/proofCheck';
 	import { formatDuration, levelScore, type LevelScore } from '$lib/levels/score';
@@ -61,10 +62,20 @@
 		)
 	);
 
-	const errorCount = $derived(leanDiagnostics.filter((d) => d.severity === 1).length);
-	const hasErrors = $derived(errorCount > 0);
-	const docStatus = $derived(
-		hasErrors ? 'Needs fix' : status === 'Done' || status === 'Ready' ? 'Verified' : status
+	/** The text that Lean's last answer is about */
+	let inspectedCode = $state<string | null>(null);
+	const verdict = $derived(
+		computeDocumentStatus({
+			leanDiagnostics,
+			leanViewDiagnostics: [],
+			leanStatus: status,
+			leanViewStatus: 'idle',
+			structuredFromLean: hybrid.structuredFromLean,
+			inspection,
+			inspectionIsCurrent: inspectedCode === code,
+			hybridSource: code,
+			lastEditAt: 0
+		})
 	);
 
 	function handleToggleExpand(stepId: string, line: number) {
@@ -196,6 +207,7 @@
 		status = 'Connecting…';
 		leanDiagnostics = [];
 		inspection = null;
+		inspectedCode = null;
 		goalTracker.edited();
 		hoveredHybridLine = null;
 		checker.cancel();
@@ -206,6 +218,11 @@
 
 	// starts the level over from its starter code
 	function retry() {
+		// What Lean and the checker have said was about the proof that goes away now.
+		checker.cancel();
+		leanDiagnostics = [];
+		inspection = null;
+		inspectedCode = null;
 		code = data.level.starterCode;
 		hybrid = createUnstructuredDocument(data.level.starterCode);
 		leanEditor?.goTo(0, 0);
@@ -368,6 +385,7 @@
 				}}
 				oninspection={(nextInspection) => {
 					inspection = nextInspection;
+					inspectedCode = code;
 					if (nextInspection) {
 						hybrid = reconcileInspection(hybrid, nextInspection, leanDiagnostics);
 						goalTracker.refresh();
@@ -410,8 +428,7 @@
 	{#snippet translation()}
 		<EnglishEditor
 			code={englishProj.text}
-			status={docStatus}
-			{hasErrors}
+			{verdict}
 			readonly={true}
 			{previewMeta}
 			highlightedLines={highlightedEnglishLines}

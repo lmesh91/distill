@@ -199,7 +199,9 @@ export function startSession(
 			},
 			limits
 		);
-		if (isOver || !started) return started?.stop();
+		if (isOver) return started?.stop();
+		// What keeps Lean apart can be gone since it was found.
+		if (!started) return end(reasons.broken);
 		server = started;
 		if (started.pid !== undefined) void watchMemory(started.pid);
 		sayState();

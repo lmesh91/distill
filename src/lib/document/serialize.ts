@@ -5,8 +5,9 @@ import {
 	textOfComment,
 	writeComment
 } from './comments.ts';
+import { COMMAND_WORDS } from '../lean/commandWords.ts';
 import { headerOf } from '../lean/header.ts';
-import { CodeEnd } from './codeEnd.ts';
+import { CodeEnd, codeOf } from './codeEnd.ts';
 import { goesOnFrom, type Joined } from './pieces.ts';
 import {
 	anyAuthoredStep,
@@ -26,68 +27,8 @@ import {
 export const sourceOfProse = (block: ProseBlock): string[] =>
 	block.rawLeanLines ?? writeComment(block.lines);
 
-/** What a command can start with, for as long as Lean has not said it (`BlockDocument.commandWords`) */
-const LEAN_TOP_LEVEL_WORDS = new Set([
-	'import',
-	'open',
-	'namespace',
-	'end',
-	'section',
-	'variable',
-	'universe',
-	'set_option',
-	'attribute',
-	'theorem',
-	'lemma',
-	'example',
-	'def',
-	'noncomputable',
-	'protected',
-	'abbrev',
-	'inductive',
-	'structure',
-	'class',
-	'instance',
-	'axiom',
-	'opaque',
-	'syntax',
-	'macro',
-	'elab',
-	'infix',
-	'infixl',
-	'infixr',
-	'prefix',
-	'postfix',
-	'notation',
-	'scoped',
-	'local',
-	'distill',
-	'proof',
-	'where',
-	'deriving',
-	'mutual',
-	'in',
-	'private',
-	'public',
-	'meta',
-	'unsafe',
-	'partial',
-	'nonrec',
-	'module',
-	'export',
-	'include',
-	'omit',
-	'macro_rules',
-	'elab_rules',
-	'declare_syntax_cat',
-	'initialize',
-	'run_cmd',
-	'run_meta',
-	'#check',
-	'#eval',
-	'#print',
-	'#reduce'
-]);
+/** What a command can start with. A document can have more of them, which Lean says (`BlockDocument.commandWords`). */
+const KNOWN_WORDS: ReadonlySet<string> = new Set(COMMAND_WORDS);
 const DECL_START_WORDS = new Set([
 	'distill',
 	'theorem',
@@ -193,7 +134,7 @@ export function frameEnglish(lines: string[]): (EnglishLine | null)[] {
 function startsCommand(line: string, words: ReadonlySet<string>): boolean {
 	if (line.startsWith('@[')) return true;
 	const word = firstWord(line);
-	if (LEAN_TOP_LEVEL_WORDS.has(word)) return true;
+	if (KNOWN_WORDS.has(word)) return true;
 	if (/^[\p{L}#]/u.test(word)) return words.has(word);
 	// A sign such as `§` needs no space after it. These here mean something in text, too.
 	return [...words].some((w) => !/^[\p{L}#$?/|]/u.test(w) && line.startsWith(w));
@@ -218,6 +159,9 @@ export const commandWordsOf = (doc: BlockDocument): string[] => [
 const startsComment = (line: string): boolean =>
 	/^\s*\/-/.test(line) || (line.startsWith('--') && !/^-{3,}\s*$/.test(line));
 
+/** A word that a library could have made a command: `alias`, `#find`, `run_all`. Text begins with a capital letter, or a sign. */
+const COULD_BE_COMMAND = /^(?:#\p{L}|[\p{Ll}_])/u;
+
 interface Cutting {
 	/** Which lines can be new words: `true` for all of them */
 	isNewWords?: boolean | boolean[];
@@ -226,7 +170,19 @@ interface Cutting {
 	commandWords?: readonly string[];
 	/** The end of the code above */
 	above?: CodeEnd;
+	/** See `mayHaveOtherWords`. */
+	hasOtherWords?: boolean;
 }
+
+/**
+ * Whether the document can have commands that nobody here knows yet: it imports a library, and Lean has not said what that brings. What is pasted
+ * stays code then where it could be such a command. As text, it would be gone, and whether it is must not depend on how fast Lean answers.
+ */
+export const mayHaveOtherWords = (doc: BlockDocument, pasted: string[]): boolean =>
+	doc.commandWords === undefined &&
+	[pasted, sourceLines(doc).map((l) => l.text)].some((lines) =>
+		headerOf(lines.join('\n')).imports.some((name) => !/^Distill\b/.test(name))
+	);
 
 /**
  * Partition a Lean/Distill source file into top-level `DocBlock`s (theorems, prose, preamble, code).
@@ -237,7 +193,7 @@ interface Cutting {
  */
 export function parseTopLevelBlocks(
 	lines: string[],
-	{ isNewWords = false, typedIn = [], commandWords = [], above = new CodeEnd() }: Cutting = {}
+	{ isNewWords = false, typedIn = [], commandWords = [], above = new CodeEnd(), hasOtherWords = false }: Cutting = {}
 ): DocBlock[] {
 	const blocks: DocBlock[] = [];
 	let preludeBuf: string[] = [];
@@ -274,7 +230,8 @@ export function parseTopLevelBlocks(
 		canBeWords(ln) &&
 		lines[ln].trim() !== '' &&
 		!startsComment(lines[ln]) &&
-		!startsCommand(lines[ln], words);
+		!startsCommand(lines[ln], words) &&
+		(isTyping || !hasOtherWords || !COULD_BE_COMMAND.test(lines[ln]));
 	/** Whether a line goes on with the words above it. */
 	const goesOn = (ln: number): boolean => inBlock[ln] || areWords(ln);
 	let i = 0;
@@ -292,7 +249,8 @@ export function parseTopLevelBlocks(
 			i = end;
 			continue;
 		}
-		if (startsComment(lines[i])) {
+		// In a string of several lines, `--` is no comment.
+		if (startsComment(lines[i]) && !above.isInside) {
 			const comment = commentAt(lines, i);
 			// Text that somebody is typing is no part of the comment above it, and neither is a comment that somebody writes there.
 			const stateOf = (ln: number) =>
@@ -358,32 +316,8 @@ const passLine = (
 		: end.pass(line, startsCommand(line, words));
 
 /** Return `true` if `open Distill.English` is already active in the file's top-level lines. */
-export function hasActiveDistillEnglishOpen(lines: string[]): boolean {
-	let inBlock = false;
-	for (const raw of lines) {
-		let line = raw;
-		if (inBlock) {
-			const e = line.indexOf('-/');
-			if (e < 0) continue;
-			line = line.slice(e + 2);
-			inBlock = false;
-		}
-		for (let s = line.indexOf('/-'); s >= 0; s = line.indexOf('/-')) {
-			const e = line.indexOf('-/', s + 2);
-			if (e < 0) {
-				line = line.slice(0, s);
-				inBlock = true;
-				break;
-			}
-			line = line.slice(0, s) + line.slice(e + 2);
-		}
-		const c = line.indexOf('--');
-		if (c >= 0) line = line.slice(0, c);
-		const t = line.trim();
-		if (t.startsWith('open ') && t.split(/\s+/).includes('Distill.English')) return true;
-	}
-	return false;
-}
+export const hasActiveDistillEnglishOpen = (lines: string[]): boolean =>
+	codeOf(lines).some((l) => /^open\s/.test(l) && l.split(/\s+/).includes('Distill.English'));
 
 const ENGLISH = 'Distill.English';
 
@@ -403,9 +337,9 @@ function isAlmostEnglish(word: string): boolean {
  * moment. While somebody edits it, no second one is added. `open Distill.Set` is not such a line.
  */
 const hasOwnOpen = (lines: string[]): boolean =>
-	lines.some((l) => {
-		const words = l.trim().split(/\s+/);
-		if (words[0] === 'import' || l.trim().startsWith('--')) return false;
+	codeOf(lines).some((l) => {
+		const words = l.split(/\s+/);
+		if (words[0] === 'import') return false;
 		const last = words[words.length - 1];
 		const isBegun = words[0] === 'open' && words.indexOf('Distill') < words.length - 1;
 		return (
@@ -416,8 +350,7 @@ const hasOwnOpen = (lines: string[]): boolean =>
 
 /** The same for `import Distill`. */
 const hasOwnImport = (lines: string[]): boolean =>
-	lines.some((l) => {
-		const t = l.trim();
+	codeOf(lines).some((t) => {
 		return (
 			('import Distill'.startsWith(t) && t.length > 7) ||
 			(t.endsWith(' Distill') && !t.startsWith('open '))
@@ -508,9 +441,9 @@ function addOpening(
 	lines: SourceLine[],
 	{ needsImport, needsOpen }: { needsImport: boolean; needsOpen: boolean }
 ): void {
-	const { start, end, hasImports } = headerOf(lines.map((l) => l.text).join('\n'));
+	const { start, end, imports } = headerOf(lines.map((l) => l.text).join('\n'));
 	const open = needsOpen ? ['open Distill Distill.English'] : [];
-	if (hasImports) {
+	if (imports.length > 0) {
 		lines.splice(end, 0, ...generatedLines(...open));
 		if (needsImport) lines.splice(start, 0, ...generatedLines('import Distill'));
 	} else if (needsImport) lines.splice(start, 0, ...generatedLines('import Distill', ...open, ''));
@@ -518,16 +451,17 @@ function addOpening(
 
 /** The source of a document, line by line. */
 export function sourceLines(doc: BlockDocument): SourceLine[] {
-	const isImport = (l: SourceLine) => l.text.trim().startsWith('import Distill');
 	const textOf = (ls: SourceLine[]) => ls.map((l) => l.text);
+	const importsOf = (ls: SourceLine[]) => headerOf(textOf(ls).join('\n')).imports;
+	const hasDistill = (ls: SourceLine[]) => importsOf(ls).some((name) => /^Distill\b/.test(name));
 	if (!doc.structuredFromLean) {
 		const out = doc.blocks.flatMap(linesOfBlock);
 		if (hasEnglish(out)) {
 			const hasOpen = hasActiveDistillEnglishOpen(textOf(out)) || hasOwnOpen(textOf(out));
 			addOpening(out, {
-				needsImport: !out.some(isImport) && !hasOwnImport(textOf(out)),
+				needsImport: !hasDistill(out) && !hasOwnImport(textOf(out)),
 				// Lean has not said what a library of the author's brings.
-				needsOpen: !hasOpen && (out.some(isImport) || !hasOwnImport(textOf(out)))
+				needsOpen: !hasOpen && (hasDistill(out) || !hasOwnImport(textOf(out)))
 			});
 		}
 		return out;
@@ -555,10 +489,9 @@ export function sourceLines(doc: BlockDocument): SourceLine[] {
 				text: `${leadingWhitespace(out[openIdx].text)}open Distill Distill.English`
 			};
 		else {
-			const { hasImports } = headerOf(textOf(out).join('\n'));
+			const hasImports = importsOf(out).length > 0;
 			const isEmpty = out.length === 0 && decls.length === 0;
-			const needsImport =
-				(isNew || !hasImports) && !out.some(isImport) && !hasOwnImport(textOf(out));
+			const needsImport = (isNew || !hasImports) && !hasDistill(out) && !hasOwnImport(textOf(out));
 			if (hasImports || (!isEmpty && needsImport))
 				addOpening(out, { needsImport, needsOpen: true });
 		}
@@ -792,10 +725,15 @@ export function frameFallbackDecls(lines: string[]): FallbackDeclFrame[] {
 
 /** Where the lines end that say what a file imports, opens and sets, above its first declaration. */
 export function headerEnd(lines: string[]): number {
-	let end = 0;
-	for (const [i, line] of lines.entries()) {
-		if (/^(import|open|set_option) /.test(line)) end = i + 1;
-		else if (line.trim() !== '' && !line.startsWith('--')) break;
+	const { end: start } = headerOf(lines.join('\n'));
+	const code = codeOf(lines);
+	let end = start;
+	for (let i = start; i < lines.length; i++) {
+		// `open Nat in` and `set_option … in` are for the next command, and belong to it.
+		if (/\bin$/.test(code[i])) break;
+		const goesOn = i > start && end === i && /^\s/.test(lines[i]);
+		if (/^(open|set_option)\s/.test(code[i]) || (goesOn && code[i] !== '')) end = i + 1;
+		else if (code[i] !== '') break;
 	}
 	return end;
 }

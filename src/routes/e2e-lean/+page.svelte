@@ -3,4 +3,4 @@
 	import Sandbox from '$lib/components/Sandbox.svelte';
 </script>
 
-<Sandbox account={page.url.searchParams.get('account')} />
+<Sandbox account={page.url.searchParams.get('account')} isTested />

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fromLatex, isLatex, pastedText } from './latex.ts';
+import { LOOKS, SAME, SIGNS } from './latexFormula.ts';
 
 const tex = String.raw;
 
@@ -181,4 +182,74 @@ So **this** holds.`
 	);
 	// In a proof, it is what Distill reads.
 	assert.equal(pastedText('Let $x \\in A$.', '  '), 'Let x ∈ A.');
+});
+
+// Lean checks what comes out of the reader, and knows nothing of what got lost before. So this is about every sign, and not about examples.
+const LETTERS = ['mathbb{R}', 'mathbf{R}', 'mathcal{R}', 'mathscr{R}', 'mathrm{R}', 'text{R}'];
+const COMMANDS = [
+	...Object.keys(SIGNS),
+	'wp',
+	'|',
+	'sqrt{2}',
+	'Box',
+	'square',
+	'foo',
+	...LETTERS
+].map((name) => `\\${name}`);
+const areSame = (a: string, b: string) => {
+	const name = (c: string) => c.replace(/^\\/, '');
+	return a === b || SAME.some((names) => names.includes(name(a)) && names.includes(name(b)));
+};
+
+test('what looks different on the page stays different', () => {
+	const TOKENS = [...COMMANDS, '*', 'x', '2', '|', '<', '>', ':', '+', '='];
+	const isLetter = (c: string) => c !== '\\foo' && !Object.keys(SIGNS).some((n) => `\\${n}` === c);
+	for (const a of TOKENS)
+		for (const b of TOKENS) {
+			if (areSame(a, b)) continue;
+			// Both in one text, as in "\\phi = \\varphi"
+			const [left, right] = fromLatex(`$${a} 1$ @ $${b} 1$`).split(' @ ');
+			assert.notEqual(left.trim(), right?.trim(), `${a} and ${b}`);
+			if (isLetter(a) && isLetter(b)) assert.notEqual(left, right);
+		}
+});
+
+test('nothing goes away that can be seen on the page', () => {
+	const places = [
+		(s: string) => `$P ${s} Q$`,
+		(s: string) => `$${s} P \\iff P$`,
+		(s: string) => `$P ${s}$`,
+		(s: string) => `$x_{${s} 1}$`,
+		(s: string) => `\\begin{equation}{2}${s} 0=0\\end{equation}`,
+		(s: string) => `\\begin{align*}a &= ${s} b\\end{align*}`
+	];
+	for (const place of places) {
+		const without = fromLatex(place(''));
+		for (const c of COMMANDS) assert.notEqual(fromLatex(place(c)), without, place(c));
+		for (const c of ['2', '*', "'", '!', '\\alpha*2', '{2}'])
+			assert.notEqual(fromLatex(place(c)), without, place(c));
+	}
+	for (const c of LOOKS)
+		if (!/^(left|right|big|middle|qed)/i.test(c))
+			assert.equal(fromLatex(`$P \\${c} Q$`).replace(/\s+/g, ' '), 'P Q', c);
+});
+
+test('what a text gives a new meaning is not read with the old one', () => {
+	assert.equal(
+		fromLatex(tex`\renewcommand{\subset}{\subseteq} $A \subset B$`)
+			.split('} ')
+			.at(-1),
+		tex`A \subset B`
+	);
+	assert.match(fromLatex(tex`$a \cdot b = a \ast b$`), /a\s+\* b = a \\ast b/);
+	assert.match(fromLatex(tex`\begin{align*}a \cdot b\end{align*}`), /a\s+\* b/);
+	assert.match(fromLatex(tex`$a \cdot b = a * b$`), /\\cdot/);
+});
+
+test('a box is only the end of a proof', () => {
+	const proof = (end: string) =>
+		fromLatex(tex`\begin{lemma}[a]P\end{lemma}\begin{proof}Clear. ${end}\end{proof}`);
+	for (const end of ['', tex`\qed`, tex`$\square$`, tex`\blacksquare`, tex`$\Box$ `])
+		assert.equal(proof(end), 'distill theorem a\n  P\nproof\n  Clear.');
+	assert.match(proof(tex`$\Box P$`), /\\Box P/);
 });

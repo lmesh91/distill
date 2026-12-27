@@ -90,6 +90,8 @@ type Ask<Values extends unknown[], T> = (page: PageNow, ...values: Values) => Pr
 
 /** All that the page can ask of the program around it. `preload.ts` puts it in `window.distill`. */
 export interface Bridge {
+	/** Whether the app was started with a folder for its data, as the tests do. */
+	isTested: boolean;
 	startLean(onmessage: (message: ToPage) => void): { send(message: FromPage): void; stop(): void };
 	/** Everything about the author's documents. `documents.ts` is behind it, and knows more than the page. */
 	desk: {

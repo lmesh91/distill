@@ -445,11 +445,10 @@ export function connectLean(
 			return;
 		}
 		if (leanViewOpened && leanViewCode === nextLeanText) {
-			// Already checked, but the page may have reset its state since: report the result again.
-			if (leanViewCheckedVersion === leanViewVersion) {
-				sayLeanViewDiagnostics(leanViewDiags);
-				inspectLeanViewAfterCheck();
-			}
+			// The page may have reset its state since, so it hears the result again, whatever that is.
+			sayLeanViewDiagnostics(leanViewDiags);
+			leanViewCheckedVersion = -1;
+			sayLeanViewProgress();
 			return;
 		}
 		leanViewCode = nextLeanText;
@@ -705,8 +704,10 @@ export function connectLean(
 		}
 	}
 	function sayLeanViewProgress() {
-		if (progressIn(leanViewProcessing, leanViewDiags, leanViewCode ?? '') !== 'done')
-			sayLeanViewStatus('checking');
+		const progress = progressIn(leanViewProcessing, leanViewDiags, leanViewCode ?? '');
+		// Lean gave up on it, so nothing more is to come.
+		if (progress === 'ended') sayLeanViewStatus('idle');
+		else if (progress === 'going on') sayLeanViewStatus('checking');
 		else if (leanViewCheckedVersion !== leanViewVersion) inspectLeanViewAfterCheck();
 	}
 

@@ -68,10 +68,13 @@
 	/** Drafts belong to the account that is signed in, if any. */
 	let {
 		account = null,
+		isTested = false,
 		barStart,
 		barEnd
 	}: {
 		account?: string | null;
+		/** Whether a test asks this page what it knows. */
+		isTested?: boolean;
 		/** What a page without a bar of its own puts first in this one, such as the logo. */
 		barStart?: Snippet;
 		/** The same for the end of the bar. */
@@ -172,11 +175,9 @@
 			lastEditAt
 		})
 	);
-	const docHasErrors = $derived(statusSummary.docHasErrors);
 	const awaitingInitialInspection = $derived(
 		statusSummary.awaitingInitialInspection && !isHeld && !isSlow
 	);
-	const docStatus = $derived(statusSummary.docStatus);
 	const errorCount = $derived(statusSummary.errorCount);
 	const hasErrors = $derived(statusSummary.hasErrors && !isHeld);
 	const toolbarStatus = $derived(isHeld ? 'Not checked' : statusSummary.toolbarStatus);
@@ -693,6 +694,10 @@
 			showFileMenu = false;
 			const name = fileName ?? fileNameOf(titleOf(hybridSource));
 			await desk.export(name.replace(/(\.lean)?$/, '-exported.lean'), leanProj.text);
+			// Whoever has the file sees nothing of this page.
+			const different = statusSummary.disagreements?.different ?? [];
+			if (different.length > 0)
+				fileNote = `The exported Lean does not say the same as your document in ${different.join(', ')}. Please report this as a problem in the File menu.`;
 		});
 
 	const inWords = (notice: DeskNotice): Notice =>
@@ -848,8 +853,9 @@
 		untrack(() => leanViewCheck.show(leanText, isReady));
 	});
 
-	// Expose read-only inspection / undo hook for automated browser verification
+	// For the browser tests. Nobody else gets it.
 	onMount(() => {
+		if (!isTested && !platform.isTested) return;
 		(window as unknown as Record<string, unknown>).__distill = {
 			getHybridSource: () => serializeBlocks(history.present),
 			getBlocks: () => history.present.blocks,
@@ -951,6 +957,7 @@
 				drafts={recentDrafts}
 				draftsAre={desk.keeper.where}
 				isLeanAccepted={statusSummary.leanViewVerified}
+				differsIn={statusSummary.disagreements?.different}
 				{detail}
 				ontoggle={toggleFileMenu}
 				onnew={newDocument}
@@ -1162,14 +1169,11 @@
 					<EnglishEditor
 						bind:this={englishEditor}
 						code={englishProj.text}
-						status={docStatus}
-						hasErrors={docHasErrors}
 						{previewMeta}
 						highlightedLines={highlightedEnglishLines}
 						diagnostics={mappedEnglishDiagnostics}
 						{outlines}
 						{suggestionsFor}
-						showHeader={false}
 						onuseredit={handleEnglishUserEdit}
 						onlocked={() => (isLockedShown = true)}
 						oncursor={handleEnglishCursor}

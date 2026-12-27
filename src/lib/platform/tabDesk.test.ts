@@ -414,3 +414,34 @@ test('the server can make one while it renders the page', () => {
 	const files = { choose: async () => undefined, download: () => {} };
 	assert.equal(createTabDesk(() => 'guest', files).hasFiles, false);
 });
+
+test('what somebody began stays theirs when somebody else signs in', () => {
+	const storage = new Memory();
+	const window = Object.assign(new EventTarget(), {
+		localStorage: storage,
+		sessionStorage: new Memory()
+	});
+	const document = new EventTarget();
+	let owner = 'ada';
+	const files = { choose: async () => undefined, download: () => {} };
+	const desk = createTabDesk(
+		() => owner,
+		files,
+		() => ({ window, document }) as unknown as Tab
+	);
+	const { id } = desk.begin('');
+	desk.put(id, 'of Ada', false);
+	owner = 'ben';
+	desk.put(id, 'of Ada, and more', false);
+	desk.keep();
+	const drafts = [...storage.items.keys()];
+	assert.equal(drafts.length, 1);
+	assert.match(drafts[0], /:ada:/);
+	assert.deepEqual(desk.list(), []);
+	const own = desk.begin('');
+	desk.put(own.id, 'of Ben', false);
+	desk.keep();
+	assert.equal([...storage.items.keys()].filter((key) => key.includes(':ben:')).length, 1);
+	owner = 'ada';
+	assert.equal(JSON.stringify([...storage.items]).match(/of Ada, and more/g)?.length, 2);
+});

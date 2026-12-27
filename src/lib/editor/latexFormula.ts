@@ -4,10 +4,17 @@
  * It is first taken apart into pieces: only then is it known what stands next to a fraction, a root or an index, and so where
  * parentheses belong that the page does without. A command that is not known here stays as it is, so the author sees it, and
  * Distill says that it cannot read it. That is better than a guess: `\mathbf{x}` is not `x`.
+ *
+ * Lean only checks what comes out of here, so nothing may get lost on the way. Two rules see to that, and `latex.test.ts` tries them with
+ * every command that is known here:
+ *
+ * - Only what nobody sees on the page goes away (`LOOKS`, `UNSEEN`).
+ * - What looks different on the page stays different. Signs that mean the same, such as `\le` and `\leq`, are in `SAME`. If a text uses two
+ *   others that would become one here, such as `\cdot` and `\ast`, one of them stays a command (`keptApart`).
  */
 
 /** Signs that Distill has a key for are written with it: `2 * k`, `A \ B`, `a | b`. */
-const SIGNS: Record<string, string> = {
+export const SIGNS: Record<string, string> = {
 	in: '∈',
 	notin: '∉',
 	ni: '∋',
@@ -135,11 +142,68 @@ const NUMBERS: Record<string, string> = { N: 'ℕ', Z: 'ℤ', Q: 'ℚ', R: 'ℝ'
 export const LOOKS = new Set(
 	(
 		'quad qquad displaystyle textstyle noindent medskip bigskip smallskip qedhere qed centering left right big Big ' +
-		'bigg Bigg bigl bigr Bigl Bigr limits nolimits middle newpage clearpage hfill par newline square blacksquare Box maketitle'
+		'bigg Bigg bigl bigr Bigl Bigr limits nolimits middle newpage clearpage hfill par newline maketitle'
 	).split(' ')
 );
 /** Commands with an argument that nobody reads on the page. */
 export const UNSEEN = new Set('label vspace hspace index usepackage documentclass'.split(' '));
+
+/** Commands with the same meaning. They look alike, or the longer one of two arrows is only there for more space. */
+export const SAME = [
+	'emptyset varnothing',
+	'setminus smallsetminus backslash',
+	'lt <',
+	'gt >',
+	'le leq leqslant',
+	'ge geq geqslant',
+	'ne neq',
+	'mid vert lvert rvert |',
+	'to rightarrow longrightarrow',
+	'mapsto longmapsto',
+	'Rightarrow implies Longrightarrow',
+	'Leftarrow impliedby',
+	'Leftrightarrow Longleftrightarrow iff',
+	'neg lnot',
+	'wedge land',
+	'vee lor',
+	'colon :',
+	'dots ldots cdots',
+	"prime '",
+	'ast *'
+].map((names) => names.split(' '));
+
+/** Commands that become the same letter or sign here, and are another one on the page. The first one is the usual one. */
+const ALIKE: RegExp[][] = [
+	[/\\cdot(?![A-Za-z])/g, /\\ast(?![A-Za-z])|\*/g],
+	[/\\varepsilon(?![A-Za-z])/g, /\\epsilon(?![A-Za-z])/g],
+	[/\\varphi(?![A-Za-z])/g, /\\phi(?![A-Za-z])/g],
+	[/\\mathcal(?![A-Za-z])/g, /\\mathscr(?![A-Za-z])/g],
+	[/\\(?:mathbb|Bbb)(?![A-Za-z])/g, /\\mathbf(?![A-Za-z])/g]
+];
+
+/**
+ * The commands that have to stay as they are in the formulas of `source`: the ones that it gives a meaning of its own, and those that would become the
+ * same sign as another one in it.
+ */
+export function keptApart(source: string): ReadonlySet<string> {
+	const kept = new Set<string>();
+	const define =
+		/\\(?:(?:re|provide)?newcommand|DeclareMathOperator|DeclareRobustCommand|def|let|gdef|edef)\*?\s*\{?\s*\\([A-Za-z]+)/g;
+	for (const [, name] of source.matchAll(define)) kept.add(name);
+	// The star of `align*` or `\\*` is no sign.
+	const signs = source.replace(
+		/\\(?:begin|end)\{\w+\*\}|\\\\\*|\\(?:[A-Za-z]*(?:section|chapter|paragraph|space)|operatorname)\*/g,
+		' '
+	);
+	for (const [usual, other] of ALIKE) {
+		const [here, there] = [signs.match(usual), signs.match(other)];
+		if (!here || !there) continue;
+		// `*` is the sign that Distill has for a product, so there it is the other one that stays.
+		const apart = there.includes('*') ? here : there;
+		for (const command of apart) kept.add(command.slice(1));
+	}
+	return kept;
+}
 
 /** Where the environment that began before `at` ends. */
 export function endOf(source: string, at: number, name: string) {
@@ -155,8 +219,13 @@ export function endOf(source: string, at: number, name: string) {
 
 /** The inner text and the end of the environment that begins at `at`, if it is one of `names`. */
 export function environmentAt(source: string, at: number, names?: Set<string>) {
-	const [open, name] = /^\\begin\{(\w+)\*?\}/.exec(source.slice(at)) ?? [];
-	if (open === undefined || (names && !names.has(name))) return undefined;
+	const [begin, name] = /^\\begin\{(\w+)\*?\}/.exec(source.slice(at)) ?? [];
+	if (begin === undefined || (names && !names.has(name))) return undefined;
+	// Only `alignat` says how many columns it has. After anything else, `{2}` is a 2.
+	const columns = /^alignat$|^alignedat$/.test(name)
+		? /^\s*\{\d+\}/.exec(source.slice(at + begin.length))?.[0]
+		: undefined;
+	const open = begin + (columns ?? '');
 	const end = endOf(source, at + open.length, name);
 	return end && { inner: source.slice(at + open.length, end.from), to: end.to };
 }
@@ -174,9 +243,12 @@ const ARGUMENTS: Record<string, number> = {
 
 export class Reader {
 	readonly text: string;
+	/** See `keptApart`. */
+	readonly kept: ReadonlySet<string>;
 	at = 0;
-	constructor(text: string) {
+	constructor(text: string, kept: ReadonlySet<string>) {
 		this.text = text;
+		this.kept = kept;
 	}
 
 	get isDone() {
@@ -230,8 +302,12 @@ export class Reader {
 		this.at += whole.length;
 		return inner;
 	}
+	/** The name of a command. A star after it is only a part of it where LaTeX says so: `\alpha*2` is a product. */
 	command(): string {
-		const [name] = /^\\(?:[A-Za-z]+\*?|[\s\S]?)/.exec(this.text.slice(this.at))!;
+		const [name] =
+			/^\\(?:(?:[A-Za-z]*(?:section|chapter|paragraph|operatorname|[hv]space)|\\)\*|[A-Za-z]+|[\s\S]?)/.exec(
+				this.text.slice(this.at)
+			)!;
 		this.at += name.length;
 		return name.slice(1);
 	}
@@ -290,8 +366,9 @@ function pieceOf(command: string, reader: Reader): Piece | undefined {
 	/** The formula in the argument */
 	const part = () => {
 		const inner = reader.argument();
-		return inner === undefined ? undefined : formula(inner).trim();
+		return inner === undefined ? undefined : formula(inner, reader.kept).trim();
 	};
+	if (reader.kept.has(command)) return undefined;
 	if (Object.hasOwn(SIGNS, command)) {
 		const sign = SIGNS[command];
 		// The space after a command only ends its name.
@@ -349,8 +426,8 @@ function pieceOf(command: string, reader: Reader): Piece | undefined {
 	return undefined;
 }
 
-function piecesOf(source: string): Piece[] {
-	const reader = new Reader(source);
+function piecesOf(source: string, kept: ReadonlySet<string>): Piece[] {
+	const reader = new Reader(source, kept);
 	const pieces: Piece[] = [];
 	const push = (text: string, kind: Piece['kind']) => pieces.push({ text, kind });
 	/** What an exponent, an index or a prime belongs to */
@@ -368,7 +445,7 @@ function piecesOf(source: string): Piece[] {
 		const c = String.fromCodePoint(source.codePointAt(start)!);
 		const environment = environmentAt(source, start);
 		if (environment) {
-			if (environmentAt(source, start, FORMULAS)) pieces.push(...piecesOf(environment.inner));
+			if (environmentAt(source, start, FORMULAS)) pieces.push(...piecesOf(environment.inner, kept));
 			else push(source.slice(start, environment.to), 'unknown');
 			reader.at = environment.to;
 		} else if (c === '^' || c === '_') {
@@ -378,7 +455,7 @@ function piecesOf(source: string): Piece[] {
 				push(c, 'unknown');
 				continue;
 			}
-			const inner = formula(raw).trim();
+			const inner = formula(raw, kept).trim();
 			const piece = base();
 			const isPlain = /^[\p{L}\p{N}]$|^\d+$/u.test(inner);
 			piece.end = isPlain ? c : undefined;
@@ -394,7 +471,7 @@ function piecesOf(source: string): Piece[] {
 			const inner = reader.argument();
 			if (inner === undefined) reader.at++;
 			if (inner === undefined) push(c, 'unknown');
-			else pieces.push(...piecesOf(inner));
+			else pieces.push(...piecesOf(inner, kept));
 		} else if (c === '~' || c === '&') {
 			reader.at++;
 			push(' ', 'space');
@@ -405,7 +482,7 @@ function piecesOf(source: string): Piece[] {
 		} else {
 			const name = reader.command();
 			const command = name.replace(/\*$/, '');
-			if (name === '\\') {
+			if (command === '\\') {
 				const [space] = /^\s*\[-?[\d.]+\s*(ex|em|pt|cm|mm|in)\]/.exec(source.slice(reader.at)) ?? [
 					''
 				];
@@ -419,7 +496,8 @@ function piecesOf(source: string): Piece[] {
 				reader.at += dot.length;
 				push(' ', 'space');
 			} else if (/^[{}%&#_$]$/.test(name)) push(name, kindOf(name));
-			else if (TEXTS.has(command)) {
+			else if (TEXTS.has(command) && !/^\s*\{\p{L}\}/u.test(source.slice(reader.at))) {
+				// Words. One letter is none: "R" in upright letters is another one than R.
 				const inner = reader.argument();
 				push(inner?.replace(/[$~]/g, ' ') ?? rest.slice(0, name.length + 1), 'name');
 			} else if (UNSEEN.has(command)) {
@@ -439,9 +517,9 @@ function piecesOf(source: string): Piece[] {
 	return pieces;
 }
 
-/** A formula in LaTeX, with parentheses and spaces where the page can do without. */
-export function formula(source: string): string {
-	const pieces = piecesOf(source);
+/** A formula in LaTeX, with parentheses and spaces where the page can do without. `kept`: see `keptApart` */
+export function formula(source: string, kept: ReadonlySet<string>): string {
+	const pieces = piecesOf(source, kept);
 	const neighbor = (i: number, step: 1 | -1) => {
 		do i += step;
 		while (pieces[i]?.text === ' ');

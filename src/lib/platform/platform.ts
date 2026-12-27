@@ -155,6 +155,8 @@ export interface Platform {
 	guard?: Guard;
 	/** `owner` says whose drafts they are. */
 	createDesk(owner: () => string): Desk;
+	/** Whether a test asks the page what it knows (`window.__distill`). */
+	isTested?: boolean;
 	/** Calls `run` for each command, until the function that it returns is called. */
 	onCommand?(run: (command: Command) => void): () => void;
 }
