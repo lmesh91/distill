@@ -1259,20 +1259,14 @@ def withBound {α : Type} (names : Array Name) (read : TermElabM α) : TermElabM
 
 /-- What becomes of the letters in an implication that nothing says anything of. -/
 inductive NewLetters where
-  /-- They are left as they are. What is around this says what they are, or it is a mistake. -/
-  | open
   /-- "If n is even, then n^2 is even" is claimed, so it is about every `n`. -/
   | claimed
   /-- "x ∈ A implies x ∈ B" is assumed. See `isAboutEvery`. -/
   | assumed
-  /-- This is a part of what is assumed or denied, where "for every" would be another sentence. They are there once for the whole sentence. -/
+  /-- They are there once for the whole sentence, and what is around this says what they are, or it is a mistake. That is so for every part of a sentence
+  that is not one of the others. -/
   | fixed
   deriving BEq, Inhabited
-
-/-- What becomes of them in a part that is claimed if the whole is -/
-def NewLetters.ofPart (letters : NewLetters) : NewLetters := match letters with
-  | .open | .claimed => .open
-  | .assumed | .fixed => .fixed
 
 /-- Whether `p`, which is assumed, is an implication about every `x`, as "x ∈ A implies x ∈ B". That is the one that has it on
 both sides: "(x ∈ A implies x ∈ B) implies A = B" says nothing about an `x`, and "0 ∈ S implies k ∈ S" is about one `k`.
@@ -1396,7 +1390,7 @@ partial def propToTermHere (p : Syntax) (general : NewLetters) : TermElabM Term 
   let implication (condition claim : Syntax) : TermElabM Term := do
     -- "If f : A → B is injective and g : B → C is injective, then …": each part can say what kind of object something is, for all that comes
     -- after it, so this is "if …, then if …, then …".
-    if general.ofPart == .open && (saysWhatKind? condition).isSome then
+    if general == .claimed && (saysWhatKind? condition).isSome then
       let (before, condition') := introducedInSlots condition
       unless before.isEmpty do
         return ← propToTerm (before.foldr (fun d rest => mkForEvery #[d] rest) (mkIfThen condition' claim)) general
@@ -1413,13 +1407,13 @@ partial def propToTermHere (p : Syntax) (general : NewLetters) : TermElabM Term 
     if let some (names, phrase) ← saysWhatKindHere? condition then
       -- "If n is an integer, then …" is about every integer, unless `n` is known already. Where it is assumed, both sides have to be about it, as in
       -- `isAboutEvery`.
-      unless general.ofPart == .open || names.all fun x => (freeNames claim).contains x.getId do
+      unless general == .claimed || names.all fun x => (freeNames claim).contains x.getId do
         return ← liftMacroM (implies (← propToTerm condition .fixed) (← propToTerm claim .fixed))
       let every ← forEvery (← describe phrase (some names)) (← withBound (names.map (·.getId)) (propToTerm claim general))
-      let known ← try liftMacroM (implies (← propToTerm condition .fixed) (← propToTerm claim general.ofPart)) catch _ => propToTerm claim general.ofPart
+      let known ← try liftMacroM (implies (← propToTerm condition .fixed) (← propToTerm claim .fixed)) catch _ => propToTerm claim .fixed
       return term (mkNode ``ifNewTerm #[mkNullNode names, every, known])
     let every ← if general == .assumed then isAboutEvery p else pure #[]
-    let ofClaim := if general == .claimed then .open else general
+    let ofClaim := if general == .claimed then .fixed else general
     let t ← withBound every do
       liftMacroM (implies (← propToTerm condition (if ← isAboutItsOwn condition claim then .assumed else .fixed)) (← propToTerm claim ofClaim))
     return if general == .claimed then term (mkNode ``generalTerm #[t]) else aboutEvery every t
@@ -1468,7 +1462,7 @@ partial def propToTermHere (p : Syntax) (general : NewLetters) : TermElabM Term 
     items.pop.foldrM (init := items.back!) join
   | kind => match Claim.of p with
     | .implies condition claim => implication condition claim
-    | .unless claim exception => `(¬ $(← propToTerm exception .fixed) → $(← propToTerm claim general.ofPart))
+    | .unless claim exception => `(¬ $(← propToTerm exception .fixed) → $(← propToTerm claim .fixed))
     | .iff left right => do
       let shared := (← lettersLeft left).filter (← lettersLeft right).contains
       -- "Suppose that x ∈ A if and only if x ∈ B" is about one `x` on both sides.
@@ -1560,7 +1554,7 @@ partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term :
         else if words.contains "unique" || words.contains "exactly" then thereIsOne d
         else thereIs d
       liftMacroM (conjunction ps)
-    | ``dvSatisfies => propToTerm predicate[1] .open
+    | ``dvSatisfies => propToTerm predicate[1] .fixed
     | ``dvAdjectives =>
       let adjectives := listItems predicate[1]
       let isOr := predicate[1].getArgs.any fun s => s.isOfKind nullKind && hasWord s ["or"]
@@ -1582,7 +1576,7 @@ partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term :
       let condition := predicate[1][5]
       let isShared := subjects.size > 1 && isGrammarNode condition[1]
       let predicate := if isShared then predicate.setArg 1 (predicate[1].setArg 5 mkNullNode) else predicate
-      let shared ← if isShared then pure #[← propToTerm condition[1] .open] else pure #[]
+      let shared ← if isShared then pure #[← propToTerm condition[1] .fixed] else pure #[]
       let ps ← subjects.flatMapM fun (s : Term) => do
         -- "n is an even integer" is about the object that `n` stands for.
         let x := mkIdentFrom s.raw (← mkFreshUserName `x)
@@ -1801,7 +1795,7 @@ where distillFormulaToTerm (p : Syntax) (unsaid : NewLetters) : TermElabM Term :
 syntax (name := englishTerm) "distill_english% " inBracesParser : term
 
 @[term_elab englishTerm] def elabEnglishTerm : Term.TermElab := fun stx type? => do
-  Term.elabTerm (← distillPropToTerm stx[1] (unsaid := .open)) (type? <|> some (mkSort .zero))
+  Term.elabTerm (← distillPropToTerm stx[1] (unsaid := .fixed)) (type? <|> some (mkSort .zero))
 
 /-- Elaborate a proposition in the current tactic context. -/
 def elabDistillProp (stx : Syntax) : TacticM Expr := withMainContext do
@@ -1827,7 +1821,7 @@ def chooseReading (p : Syntax) : TermElabM Syntax := do
   return p
 
 /-- The names in a proposition that nothing in context has, in the order in which they occur. -/
-def unknownNames (p : Syntax) : TermElabM (Array Name) := do unknownIn (← distillPropToTerm p (unsaid := .open))
+def unknownNames (p : Syntax) : TermElabM (Array Name) := do unknownIn (← distillPropToTerm p (unsaid := .fixed))
 where unknownIn (body : Term) : TermElabM (Array Name) :=
   withoutModifyingState do
     try

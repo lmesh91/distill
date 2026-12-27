@@ -151,7 +151,7 @@ private def relationLines (known : Array Name) (line : Syntax) : CommandElabM (A
   let object := mkNode ``dnpDescribed
     #[mkNullNode, mkNullNode, mkNullNode #[R], mkNullNode #[mkAtom ":", ← `($(⟨type⟩) → $(⟨type⟩) → Prop)], mkNullNode, mkNullNode]
   let related ← `($(⟨R'⟩) $(⟨x⟩) $(⟨y⟩))
-  let condition ← stmtPropToTerm condition (unsaid := .open)
+  let condition ← stmtPropToTerm condition (unsaid := .fixed)
   return #[(mkNode ``dsLet #[mkAtom "Let ", object, mkAtom "."]).raw,
     (mkNode ``dsSuppose #[mkAtom "Suppose ", mkNullNode, ← `(∀ $(⟨x⟩):ident $(⟨y⟩):ident, $related ↔ $condition), mkAtom "."]).raw]
 
@@ -561,7 +561,7 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
       let facts ← if !listed.any hasReadings then pure listed else
         runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders known fun _ => chooseFacts listed
       for item in ← facts.flatMapM (oneForEach known) do
-        let itemTerm ← propAfter known item (unsaid := if ← sharesNames known allLines line item then .open else .assumed)
+        let itemTerm ← propAfter known item (unsaid := if ← sharesNames known allLines line item then .fixed else .assumed)
         for x in ← firstMentioned binders itemTerm do
           usedNames := usedNames.push x
           mentioned := mentioned.push x
@@ -578,7 +578,7 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
     if !members.contains x.getId && (mentioned.contains x.getId || !introduced.contains x.getId) then
       throwErrorAt x "nothing before this says what kind of object '{x.getId}' is, and here that would be a part of the claim. Say it first, as in \"Let {x.getId} be an integer.\""
   let shares ← sharesNames binders allLines (conclusion?.getD .missing) claim
-  let claim ← propAfter binders claim (unsaid := if shares then .open else .claimed)
+  let claim ← propAfter binders claim (unsaid := if shares then .fixed else .claimed)
   for x in ← firstMentioned binders claim do binders := binders.push (← `(bracketedBinder| {$(mkIdent x) : _}))
   return (binders, some claim)
 where

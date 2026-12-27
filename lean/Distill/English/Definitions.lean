@@ -222,7 +222,7 @@ private def readDefinition? (body : Syntax) (binders : Array Binder) : CommandEl
   -- The full stop comes last.
   let said := body[body.getNumArgs - 2]
   let proposition : CommandElabM Term := runTermElabM fun _ => Term.withAutoBoundImplicit <|
-    Term.elabBinders binders fun _ => distillPropToTerm said (unsaid := .open)
+    Term.elabBinders binders fun _ => distillPropToTerm said (unsaid := .fixed)
   let prop ← `(Prop)
   if body.isOfKind ``ddbSay then
     return some { form? := some (none, formOf params words), binders, type? := prop, value := .inl (← proposition) }
