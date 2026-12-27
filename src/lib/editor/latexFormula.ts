@@ -231,10 +231,30 @@ export function withNames(source: string): { text: string; own: Set<string> } {
 	const define =
 		/\\(?:((?:re|provide)?newcommand|providecommand|DeclareRobustCommand|DeclareMathOperator|g?def)\*?\s*(?:\{\s*\\([A-Za-z]+)\s*\}|\\([A-Za-z]+))|let\s*\\([A-Za-z]+)\s*=?\s*(\\[A-Za-z]+))/g;
 	const nameIn = ([, , braced, bare, copy]: RegExpMatchArray) => braced ?? bare ?? copy;
-	const defined = new Set([...source.matchAll(define)].map(nameIn));
-	/** How many braces are open at `seen` */
+	/** How often each name is defined */
+	const defined = new Map<string, number>();
+	for (const found of source.matchAll(define))
+		defined.set(nameIn(found), (defined.get(nameIn(found)) ?? 0) + 1);
+	// What is defined in a group, an environment or a formula is over with it. A document is none.
+	const groups =
+		/\\(begin|end)(?:group\b|\{(?!document)\w+\*?\})|\\[\s\S]|([{}])|(\$\$?|\\[()[\]])/g;
 	let depth = 0;
-	let seen = 0;
+	let isInFormula = false;
+	const passGroupsTo = (at: number) => {
+		for (let sign = groups.exec(source); sign; sign = groups.exec(source)) {
+			if (sign.index >= at) {
+				groups.lastIndex = sign.index;
+				return;
+			}
+			const [whole, environment, brace, dollar] = sign;
+			if (environment === 'begin' || brace === '{') depth++;
+			else if (environment === 'end' || brace === '}') depth--;
+			else if (dollar) isInFormula = !isInFormula;
+			else if (whole === '\\(' || whole === '\\[') isInFormula = true;
+			else if (whole === '\\)' || whole === '\\]') isInFormula = false;
+		}
+		groups.lastIndex = source.length;
+	};
 	let text = '';
 	let from = 0;
 	for (let found = define.exec(source); found; found = define.exec(source)) {
@@ -250,10 +270,7 @@ export function withNames(source: string): { text: string; own: Set<string> } {
 			else reader.at = start;
 		}
 		if (kind === 'DeclareMathOperator') meaning = `\\operatorname{${meaning}}`;
-		for (; seen < found.index; seen++)
-			if (source[seen] === '\\') seen++;
-			else if (source[seen] === '{') depth++;
-			else if (source[seen] === '}') depth--;
+		passGroupsTo(found.index);
 		const [isOne, command] = ONE_SIGN.exec(meaning) ?? [];
 		const isKnown =
 			command === undefined ||
@@ -263,11 +280,11 @@ export function withNames(source: string): { text: string; own: Set<string> } {
 		// Only `\let` takes a meaning as it is at its place. The others look it up where they are used, and it can be another one there.
 		const isSettled =
 			kind === undefined || command === undefined || command === name || !defined.has(command);
+		// Nor does it say anything if the name has a meaning already.
+		const isNew = kind !== 'providecommand' || !Object.hasOwn(SIGNS, name);
+		const isOnlyOne = defined.get(name) === 1 && depth === 0 && !isInFormula;
 		text += named(source.slice(from, found.index));
-		signs.delete(name);
-		own.delete(name);
-		// What is defined inside of braces is over with them.
-		if (isOne && isKnown && isSettled && depth === 0)
+		if (isOne && isKnown && isSettled && isNew && isOnlyOne)
 			signs.set(name, (command !== undefined && signs.get(command)) || meaning);
 		else {
 			own.add(name);

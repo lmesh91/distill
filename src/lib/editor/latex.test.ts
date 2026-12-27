@@ -257,9 +257,23 @@ test('what a text gives a new meaning is not read with the old one', () => {
 		// What a name stands for can be another thing where it is used.
 		[
 			tex`\newcommand{\x}{\alpha}\newcommand{\y}{\x}\renewcommand{\x}{\beta} $\y$`,
-			tex`\newcommand{\y}{\x} \y`
+			tex`\newcommand{\x}{\alpha}\newcommand{\y}{\x}\renewcommand{\x}{\beta} \y`
 		],
 		[tex`{\renewcommand{\phi}{\psi} $\phi$} $\phi$`, tex`\renewcommand{\phi}{\psi} \phi \phi`],
+		[
+			tex`\newcommand{\K}{\mathbb{R}}\providecommand{\K}{\mathbb{Q}} $\K$`,
+			tex`\newcommand{\K}{\mathbb{R}}\providecommand{\K}{\mathbb{Q}} \K`
+		],
+		[tex`\providecommand{\phi}{\psi} $\phi$`, tex`\providecommand{\phi}{\psi} \phi`],
+		[
+			tex`\begin{center}\renewcommand{\phi}{\psi}\end{center} $\phi$`,
+			tex`\renewcommand{\phi}{\psi} \phi`
+		],
+		[tex`$\def\phi{\psi}\phi$ $\phi$`, tex`\def\phi{\psi}\phi \phi`],
+		[
+			tex`Costs 5\$. \newcommand{\R}{\mathbb{R}} \begin{proof}$\R$\end{proof}`,
+			'Costs 5$.\n\nproof\n  ℝ'
+		],
 		// A name for how the page looks is a sign if the text says so.
 		[tex`\def\big{B} $a \big = 1$`, tex`\def\big{B} a \big = 1`],
 		// With arguments, it stays, and so does one that says something of itself.
