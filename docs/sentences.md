@@ -109,6 +109,9 @@ Everything outside of a declaration that no command starts is a comment, written
 ## Statements
 
 - `Let x ∈ A.`, `Let n be an integer.`, `Let A, B, and C be sets.`, `Let f : ℤ → ℤ be given by f(n) = 2n + 1.`
+- `Let m be n^2.`, `Let X be the range of f.` give a name to a value. So does `Let m = n^2.`
+- `Let A be a set of even integers.`, `Let A be the set of all integers n such that n is even.`
+- With `import Distill.Course`: `f(X)` and `f⁻¹(Y)` are the image and the preimage of a set, and `Aᶜ` is everything that is not in `A`.
 - `Suppose that P.`, `Suppose P and Q.`
 - `Then P.`, or only `P.` The last sentence is what the theorem says.
 
