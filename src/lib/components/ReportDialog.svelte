@@ -1,7 +1,15 @@
 <script lang="ts">
 	// Shows what a report says before anything leaves this page. GitHub opens only when the person asks for it.
 	import { onMount } from 'svelte';
-	import { asText, EMPTY_FORM, formFor, KINDS, type Kind, type Report } from '$lib/report';
+	import {
+		asText,
+		EMPTY_FORM,
+		formFor,
+		KINDS,
+		withMore,
+		type Kind,
+		type Report
+	} from '$lib/report';
 
 	let { report, onclose }: { report: Report; onclose: () => void } = $props();
 
@@ -14,6 +22,16 @@
 	// svelte-ignore state_referenced_locally
 	let kind = $state<Kind>(report.kind);
 	let copied = $state('');
+
+	// svelte-ignore state_referenced_locally
+	let around = $state.raw({ above: report.above ?? [], below: report.below ?? [] });
+	const hasMore = (lines: string[]) => lines.some((line) => line.trim() !== '');
+	function addLine(side: 'above' | 'below') {
+		const more = withMore({ ...now, ...around }, side);
+		text = more.text;
+		around = { above: more.above ?? [], below: more.below ?? [] };
+		isChanged();
+	}
 
 	const now = $derived<Report>({ text, said, kind });
 	const form = $derived(formFor(now, version));
@@ -49,6 +67,15 @@
 		What you wrote
 		<textarea bind:value={text} oninput={isChanged} rows="8" spellcheck="false"></textarea>
 	</label>
+	<div class="more">
+		<span>Something is missing?</span>
+		<button type="button" disabled={!hasMore(around.above)} onclick={() => addLine('above')}
+			>Add the line above</button
+		>
+		<button type="button" disabled={!hasMore(around.below)} onclick={() => addLine('below')}
+			>Add the line below</button
+		>
+	</div>
 	<label>
 		What Distill said, and what you expected
 		<textarea bind:value={said} oninput={isChanged} rows="3"></textarea>
@@ -123,6 +150,27 @@
 		font-family: var(--font-mono);
 		font-size: 0.8rem;
 		resize: vertical;
+	}
+	.more {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px 10px;
+		margin: -4px 0 12px;
+		color: var(--color-text-muted);
+	}
+	.more button {
+		padding: 3px 9px;
+		border: 1px solid var(--color-border-subtle);
+		border-radius: 5px;
+		background: transparent;
+		color: var(--color-text);
+		font: inherit;
+		cursor: pointer;
+	}
+	.more button:disabled {
+		opacity: 0.5;
+		cursor: default;
 	}
 	.actions {
 		display: flex;

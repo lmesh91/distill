@@ -20,11 +20,14 @@ export const KINDS = [
 export type Kind = (typeof KINDS)[number];
 
 export interface Report {
-	/** What the person wrote: the theorem that it is about, and nothing else of the document */
+	/** What the person wrote. It begins with what is certain to belong to the theorem that this is about. */
 	text: string;
 	/** What Distill said */
 	said: string;
 	kind: Kind;
+	/** The lines of the document around it, which the person can add one by one */
+	above?: string[];
+	below?: string[];
 }
 
 /** The lines `[start, end)` of something in the document, counted from 0 */
@@ -42,36 +45,17 @@ export const declarationsOf = (doc: BlockDocument): Lines[] =>
 		? computeBlockLineSpans(doc).filter((_, i) => doc.blocks[i].kind === 'declaration')
 		: [];
 
-const MODIFIERS = String.raw`(?:(?:private|protected|noncomputable|partial|unsafe|scoped|local|nonrec|public|meta)\s+)*`;
-const DECLARES =
-	'theorem|lemma|def|abbrev|axiom|structure|inductive|coinductive|class|opaque|notation|infix[lr]?|prefix|postfix|macro(?:_rules)?|syntax|elab(?:_rules)?|alias|initialize|simproc|irreducible_def';
-/**
- * A line that begins a command of its own. A sentence can begin with "open sets" or "example", and a field of a structure can be private, so the word
- * alone does not say it.
- */
-const COMMAND = new RegExp(
-	String.raw`^\s*(?:` +
-		[
-			String.raw`distill \w|@\[|#\w`,
-			String.raw`${MODIFIERS}(?:${DECLARES})\s+(?:\S+\s*$|.*(?::|=>|\bwhere\b|\bby\b|[({[]))`,
-			String.raw`${MODIFIERS}(?:instance|example)\s*(?:$|[:({[]|\S+\s*[:({[])`,
-			String.raw`(?:open|export|import|namespace)\s+(?:scoped\s+)?[A-Z(]`,
-			String.raw`(?:public\s+)?(?:section|end|mutual)(?:\s+[\w'.]*\w)?\s*$`,
-			String.raw`variable\s*[({[]|attribute\s*\[|set_option\s+\S+\.\S|deriving\s+instance\b|run_cmd\b`,
-			String.raw`(?:universe|include|omit)\s+[\w ]+$`
-		].join('|') +
-		')'
-);
-/** At the margin, a word that declares something is enough, since the rest of the line can be wrong. */
-const AT_MARGIN = new RegExp(`^${MODIFIERS}(?:${DECLARES}|instance|example)\\b`);
-/** What belongs to the lines above it although it stands at the margin */
-const GOES_ON =
-	/^(?:proof\b|where\b|\||termination_by\b|decreasing_by\b|deriving\b|by\b|:=|[)\]}⟩]|[-·•*]\s|\d+\.\s)/;
+/** Words that begin a command. In Lean they are reserved, and an English sentence only has one at the start of a line if the line above goes on in it. */
+const COMMAND =
+	/^\s*(?:distill \w|@\[|#\w|(?:private|protected|noncomputable|partial|unsafe|scoped|local|nonrec|public|meta|open|end|namespace|section|variable|universe|set_option|import|export|include|omit|theorem|lemma|def|abbrev|axiom|example|structure|inductive|coinductive|class|instance|opaque|notation|infix\w*|prefix|postfix|macro\w*|syntax|elab\w*|attribute|initialize|simproc|run_\w+|mutual|alias|deriving instance)\b)/;
+/** Of these, what can be a part of something else: `open Nat in …` in a proof, and a private field of a structure */
+const PART =
+	/^\s*(?:(?:open|set_option)\b.*\bin\b|(?:private|protected)\s+(?!.*\b(?:theorem|lemma|def|abbrev|structure|inductive|class|instance|axiom|opaque)\b))/;
 /** What is around theorems, and nothing that a report could be about */
 const SETS_UP =
 	/^\s*(?:import|open|export|section|namespace|end|variable|universe|set_option|module|public section)\b/;
-const isRemark = (line: string) => /^\s*--/.test(line);
 const isAttribute = (line: string) => /^\s*@\[[^\]]*\]\s*$/.test(line);
+const indentOf = (line: string) => /^\s*/.exec(line)![0].length;
 
 /** The lines of a document, with what kind each of them is */
 interface Read {
@@ -79,121 +63,109 @@ interface Read {
 	/** Not empty, and no comment */
 	isCode: boolean[];
 	isEmpty: boolean[];
-	/** A line of `/-- … -/`, which says something about what comes below it */
-	isAbove: boolean[];
 	begins: (i: number) => boolean;
 }
 
 function read(source: string): Read {
 	const lines = source.split('\n');
 	const code = withoutComments(lines);
-	const isCode = lines.map(
-		(line, i) => code[i].trim() !== '' && code[i] === line && !isRemark(line)
-	);
 	const isEmpty = lines.map((line) => line.trim() === '');
+	const isCode = lines.map(
+		(line, i) => code[i].trim() !== '' && code[i] === line && !/^\s*--/.test(line)
+	);
+	// `/-- … -/` says something about what comes below it, and only a field or a constructor makes it a part of what is above.
 	const isAbove = lines.map(() => false);
 	for (let i = 0; i < lines.length; i++) {
 		if (!isCode[i] || !/^\s*\/--/.test(lines[i])) continue;
 		let end = i;
 		while (end < lines.length - 1 && !lines[end].includes('-/')) end++;
-		const isAlone = !/-\/\s*\S/.test(lines[end]);
-		isAbove.fill(true, i, isAlone ? end + 1 : end);
+		// A theorem can begin on the line where it ends.
+		const isAlone = /-\/\s*$/.test(lines[end]);
+		const isOfPart = isAlone && /^\s+(?:\||[\w']+\s*:)/.test(lines[end + 1] ?? '');
+		const below = isAlone ? end + 1 : end;
+		isAbove.fill(true, i, below);
+		if (!isOfPart) isCode.fill(false, i, below);
 		i = end;
 	}
-	const begins = (i: number): boolean => {
-		const line = lines[i];
-		if (isAbove[i]) {
-			if (isAbove[i - 1] && !/^\s*\/--/.test(line)) return false;
-			let below = i;
-			while (below < lines.length && (isAbove[below] || isEmpty[below])) below++;
-			// Above a field, it is a part of the structure.
-			return below === lines.length || begins(below);
-		}
-		if (!isCode[i]) return false;
-		if (!/^\s/.test(line)) return COMMAND.test(line) || AT_MARGIN.test(line);
-		// `open Nat in`, in a proof
-		return COMMAND.test(line) && !/\bin\s*$/.test(line);
+	const begins = (i: number) => {
+		const line = lines[i].replace(/^.*-\/\s*/, '');
+		return isCode[i] && !isAbove[i] && COMMAND.test(line) && !PART.test(line);
 	};
-	return { lines, isCode, isEmpty, isAbove, begins };
+	return { lines, isCode, isEmpty, begins };
 }
 
 /**
- * The theorem that line `at` is in. It begins where Lean says, or else at the word that begins it. It ends at the first thing that is not a part of
- * it. What Lean has read as one is only the most that this can be: with an indented command below a theorem, that has both of them.
+ * The lines that a report about line `at` begins with. What belongs to a theorem cannot always be told: anybody can add commands to Lean, Lean takes
+ * an indented one below a theorem for a part of it, and what is not finished is not read at all. So these are only the lines that are certain, the
+ * paragraph that the theorem begins with and the one of `at`, and the person adds others.
  */
-function pieceAt(document: Read, at: number, declarations: Lines[]): Lines {
-	const { lines, isCode, isEmpty, isAbove, begins } = document;
-	/** A comment in a proof is indented as the proof is. */
-	const isInside = (i: number) => isEmpty[i] || isCode[i] || /^\s+--/.test(lines[i]);
+function linesAbout(
+	{ lines, isCode, isEmpty, begins }: Read,
+	at: number,
+	declarations: Lines[]
+): Lines {
 	const known = declarations.find(({ start, end }) => start <= at && at < end);
-	let start = known?.start ?? at;
-	// What an author writes above a theorem can be about anything, so it stays out.
-	const below = (i: number, end: number) => {
-		while (i < end - 1 && (isAbove[i] || !isCode[i])) i++;
-		return i;
-	};
+	const isInWords = (i: number) => /^\s*distill /.test(lines[i]);
+	let start = at;
 	if (known) {
-		start = below(start, known.end);
+		start = known.start;
+		// What an author writes above a theorem can be about anything.
+		while (start < known.end - 1 && !isCode[start]) start++;
 		at = Math.max(at, start);
 	} else {
 		if (!isCode[at]) return { start: at, end: at };
-		while (!begins(start) && start > 0 && isInside(start - 1)) start--;
-		// There is nothing that it could be a part of.
-		if (!begins(start)) start = at;
-		start = below(start, lines.length);
-		at = Math.max(at, start);
-		while (start > 0 && isCode[start - 1] && isAttribute(lines[start - 1])) start--;
+		while (!begins(start) && start > 0 && isCode[start - 1]) start--;
+		// Without a word that begins something, it is what stands at the margin of these lines.
+		if (!begins(start)) {
+			const top = start;
+			for (start = at; start > top && indentOf(lines[start]) > indentOf(lines[top]);) start--;
+		}
+		while (start > 0 && isAttribute(lines[start - 1])) start--;
 	}
 	const endOf = (start: number): number => {
 		let head = start;
 		while (isAttribute(lines[head]) && head < lines.length - 1) head++;
-		const isInWords = /^\s*distill /.test(lines[head]);
-		let isIndented = false;
+		const isWords = isInWords(head);
 		for (let i = head + 1; i < (known?.end ?? lines.length); i++) {
-			if (begins(i)) return i;
-			if (known) continue;
-			if ((isEmpty[i] && i > at) || !isInside(i)) return i;
-			if (isEmpty[i]) continue;
-			if (/^\s/.test(lines[i])) isIndented = true;
-			else if ((isIndented || !isInWords) && !GOES_ON.test(lines[i])) return i;
+			// Lean has read all of these lines as sentences. Only below an empty line, there is something else if it looks like it.
+			if (begins(i) && !(isWords && known && !isEmpty[i - 1] && !isInWords(i))) return i;
+			if (known && isWords) continue;
+			if (isEmpty[i] ? i > at : !known && !isCode[i]) return i;
+			if (!known && !isWords && isCode[i] && indentOf(lines[i]) <= indentOf(lines[head])) return i;
 		}
 		return known?.end ?? lines.length;
 	};
 	for (;;) {
 		const end = endOf(start);
-		if (at < end || end <= start) return { start, end };
-		start = below(end, lines.length);
-		at = Math.max(at, start);
+		if (at < end || end <= start) return trimmed(isCode, { start, end });
+		start = end;
+		while (start < at && !isCode[start]) start++;
 	}
 }
 
-/** The text of what line `at` is in, without the empty lines and the comments at its end, which can be about something else */
-function textAt(document: Read, at: number, declarations: Lines[]): string {
-	const { start, end: below } = pieceAt(document, at, declarations);
-	let end = below;
-	while (end > start && !document.isCode[end - 1]) end--;
-	return document.lines.slice(start, end).join('\n').trimEnd();
+/** Without the empty lines and the comments at the end, which can be about something else */
+function trimmed(isCode: boolean[], { start, end }: Lines): Lines {
+	while (end > start && !isCode[end - 1]) end--;
+	return { start, end };
 }
 
-/** The theorem or definition that `line` is in, or the one above it, without the rest of the document */
-export function declarationAt(source: string, line: number, declarations: Lines[]): string {
-	const document = read(source);
+/** What a problem at `line` is about: what stands there, or above it if that is empty */
+function atProblem(document: Read, line: number, declarations: Lines[]): Lines {
 	let at = Math.min(Math.max(line, 0), document.lines.length - 1);
 	while (at > 0 && !document.isCode[at]) at--;
-	return textAt(document, at, declarations);
+	return linesAbout(document, at, declarations);
 }
 
 /** The theorem at `line`. If there is none, it is the next one, or else the last one. */
-function theoremNear(source: string, line: number, declarations: Lines[]): string {
-	const document = read(source);
+function theoremNear(document: Read, line: number, declarations: Lines[]): Lines {
 	const { lines, isCode, begins } = document;
 	const isIn = declarations.some(({ start, end }) => start <= line && line < end);
 	const isAbout = (i: number) => isCode[i] && !(begins(i) && SETS_UP.test(lines[i]));
 	// Something that Lean has not read yet is still what the person looks at.
-	if (isIn || isAbout(line)) return textAt(document, line, declarations);
+	if (isIn || isAbout(line)) return linesAbout(document, line, declarations);
 	const all = lines.map((_, i) => i).filter(isAbout);
 	const near = all.find((i) => i > line) ?? all.at(-1);
-	return near === undefined ? '' : textAt(document, near, declarations);
+	return near === undefined ? { start: 0, end: 0 } : linesAbout(document, near, declarations);
 }
 
 /**
@@ -207,30 +179,52 @@ export function reportAbout(
 	status: string,
 	declarations: Lines[]
 ): Report {
+	const document = read(source);
+	const report = ({ start, end }: Lines, said: string, kind: Kind): Report => ({
+		text: document.lines.slice(start, end).join('\n').trimEnd(),
+		said,
+		kind,
+		above: document.lines.slice(0, start),
+		below: document.lines.slice(end)
+	});
 	const [first] = problems
 		// What an `#eval` prints is no problem.
 		.filter(({ severity }) => severity <= 2)
 		.toSorted((a, b) => a.severity - b.severity || a.range.start.line - b.range.start.line);
 	if (!first)
-		return {
-			text: theoremNear(source, cursor, declarations),
-			said: status,
-			kind: status === 'Verified' ? 'Something wrong is accepted' : KINDS[3]
-		};
+		return report(
+			theoremNear(document, cursor, declarations),
+			status,
+			status === 'Verified' ? 'Something wrong is accepted' : KINDS[3]
+		);
 	const { line } = first.range.start;
-	const text = declarationAt(source, line, declarations);
+	const found = atProblem(document, line, declarations);
 	// Of a theorem in words, everything above "proof" only has to be read.
-	const above = source.split('\n').slice(0, line + 1);
-	const isStatement =
-		text.startsWith('distill ') &&
-		above.findLastIndex((l) => /^\s*distill /.test(l)) >
-			above.findLastIndex((l) => /^\s*proof\b/.test(l));
+	const above = document.lines.slice(found.start, line + 1);
+	const isStatement = /^\s*distill /.test(above[0]) && !above.some((l) => /^\s*proof\b/.test(l));
 	const isUnread =
 		isStatement || /cannot be read|is not known here|is not a kind of object/.test(first.message);
+	return report(
+		found,
+		first.message.trim(),
+		isUnread ? 'A sentence is not read' : 'A step that is fine is not accepted'
+	);
+}
+
+/** The report with the next line that is not empty, from above or from below it */
+export function withMore(report: Report, side: 'above' | 'below'): Report {
+	const { text, above = [], below = [] } = report;
+	if (side === 'above') {
+		const at = above.findLastIndex((line) => line.trim() !== '');
+		if (at < 0) return report;
+		return { ...report, text: [...above.slice(at), text].join('\n'), above: above.slice(0, at) };
+	}
+	const at = below.findIndex((line) => line.trim() !== '');
+	if (at < 0) return report;
 	return {
-		text,
-		said: first.message.trim(),
-		kind: isUnread ? 'A sentence is not read' : 'A step that is fine is not accepted'
+		...report,
+		text: [text, ...below.slice(0, at + 1)].join('\n'),
+		below: below.slice(at + 1)
 	};
 }
 

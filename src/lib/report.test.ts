@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import type { BlockDocument, DeclBlock } from './document/types.ts';
-import { declarationAt, declarationsOf, formFor, KINDS, reportAbout } from './report.ts';
+import { declarationsOf, formFor, KINDS, reportAbout, withMore, type Lines } from './report.ts';
+
+/** What a report about a problem at this line begins with */
+const declarationAt = (source: string, line: number, read: Lines[]) =>
+	reportAbout(source, [problem(line, 'x')], 0, '', read).text;
 
 const SOURCE = `import Distill.Course
 open Distill Distill.English
@@ -183,7 +187,7 @@ test('what Lean has not read yet is not replaced by the theorem beside it', () =
 	assert.equal(about(5, []), 'theorem mine : 2 = 2 := by\n  rfl');
 });
 
-test('without Lean, a theorem ends at the margin, and an empty line does not cut it', () => {
+test('without Lean, a theorem ends at the margin', () => {
 	const mine = 'theorem mine 1 = 2 := by\n  rfl';
 	for (const next of [
 		'/-- Bob: other homework -/\ntheorem o : 1 = 1 := rfl',
@@ -199,8 +203,6 @@ test('without Lean, a theorem ends at the margin, and an empty line does not cut
 			'theorem a : 1 = 1 := rfl'
 		);
 	}
-	const long = 'theorem mine : 1 = 1 := by\n  have h : 1 = 1 := rfl\n\n  bad';
-	assert.equal(declarationAt(`${long}\n\n  worse`, 3, []), long);
 	// An error at the end of the document is about what is above it.
 	assert.equal(declarationAt(`${mine}\n-- Bob\n`, 3, []), mine);
 });
@@ -225,9 +227,15 @@ test('a sentence or a field is no command, whatever word it begins with', () => 
 		const { length } = mine.split('\n');
 		for (const read of [[], [{ start: 0, end: length + 1 }]])
 			for (let line = 0; line < length; line++)
-				if (!/^\s*(?:\/?--|open to)/.test(mine.split('\n')[line]))
-					assert.equal(declarationAt(`${mine}\n\n${other}`, line, read), mine, `${line}: ${mine}`);
-		assert.equal(reportAbout(`${mine}\n\n${other}`, [], 2, 'Checking…', []).text, mine);
+				if (!/^\s*(?:\/?--|open to)/.test(mine.split('\n')[line])) {
+					const text = declarationAt(`${mine}\n\n${other}`, line, read);
+					if (read.length > 0) assert.equal(text, mine, `${line}: ${mine}`);
+					// Of what Lean has not read, only some lines are certain. The line that this is about is one of them.
+					assert.ok(
+						mine.includes(text) && text.includes(mine.split('\n')[line]),
+						`${line}: ${text}`
+					);
+				}
 	}
 	// At the margin below an indented line, this could be anybody's own command if Lean has not read it.
 	const mixed = 'distill theorem mine\n  We look at the\nopen sets and more.\nproof\n  Bad.';
@@ -245,6 +253,53 @@ test('a sentence or a field is no command, whatever word it begins with', () => 
 			declarationAt(`theorem mine : 1 = 2 := by\n  rfl\n\n  ${next}`, 0, [{ start: 0, end: 5 }]),
 			'theorem mine : 1 = 2 := by\n  rfl'
 		);
+});
+
+test('whatever comes below a theorem, a report does not begin with it', () => {
+	const mine = 'theorem mine : 1 = 2 := by\n  rfl';
+	const others = [
+		'structure Secret extends Inhabited Nat',
+		'variable\n    (secret : Nat)',
+		'local attribute [simp] secret',
+		'private theorem secret p',
+		'lemma secret n = n',
+		'conjecture secret : p',
+		'Bob secret homework',
+		'- Bob secret',
+		'| Bob | secret |',
+		'/-- Bob\n  secret -/ theorem o : 1 = 1 := rfl',
+		'/-- Bob secret -/\n  -- note\n  theorem o : 1 = 1 := rfl'
+	];
+	for (const other of others)
+		for (const margin of ['  ', '']) {
+			const source = `${mine}\n\n${margin}${other}`;
+			for (const read of [[], [{ start: 0, end: source.split('\n').length }]])
+				assert.equal(declarationAt(source, 0, read), mine, other);
+			// Nor with what comes above it, if Lean cannot read it.
+			for (const broken of ['theorem mine n = m', 'conjecture mine : p'])
+				assert.equal(
+					declarationAt(
+						`section\n${margin}theorem secret : 1 = 1 := by\n${margin}  rfl\n\n${margin}${broken}\nend`,
+						4,
+						[]
+					),
+					`${margin}${broken}`
+				);
+		}
+});
+
+test('the person can add the lines around it', () => {
+	const source = 'theorem a : p := by\n  one\n\n  two\n\n\ntheorem b : q := r';
+	let report = reportAbout(source, [problem(3, 'x')], 0, '', []);
+	assert.equal(report.text, '  two');
+	report = withMore(report, 'above');
+	assert.equal(report.text, '  one\n\n  two');
+	report = withMore(report, 'above');
+	assert.equal(report.text, 'theorem a : p := by\n  one\n\n  two');
+	assert.equal(withMore(report, 'above'), report);
+	report = withMore(report, 'below');
+	assert.equal(report.text, source);
+	assert.equal(withMore(report, 'below'), report);
 });
 
 test('errors come before warnings, and the first one counts', () => {
