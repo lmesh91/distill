@@ -134,16 +134,28 @@ private def elabFiller (stx : Syntax) (type : Expr) : TermElabM Expr :=
 Distill's. -/
 def ownLetters : Array Name := #[`α, `β, `γ, `ι, `τ]
 
+/-- Whether an object of this type is an element of `x`, a set of these, or a set of sets -/
+private def isOfSets (x : Expr) : Expr → Bool
+  | .app (.const (.str _ "Set") _) part => isOfSets x part
+  | type => type == x
+
 /-- What the sets here are sets of, when nobody says it. Sets of one theorem are parts of one whole, as in every book. That says nothing about the
-`A` and `B` of a function `f : A → B`, so only the type that Distill has introduced for this is meant. -/
-private def ambientType? (type : Expr) : TermElabM (Option Expr) := do
+`A` and `B` of a function `f : A → B`, so only the type that Distill has introduced for this is meant. And if a relation is on it, it is for that
+relation: "Let R be a relation. If x = x for some x, …" is not about something that `R` is about. -/
+private def ambientType? (type : Expr) (forSets := true) : TermElabM (Option Expr) := do
   if !type.isSort || type.isProp then return none
   let { introduced, .. } ← getAround
   for d in ← getLCtx do
     let x := d.userName.eraseMacroScopes
     if d.isImplementationDetail || !ownLetters.contains x || introduced.contains x then continue
     let t ← whnf (← instantiateMVars d.type)
-    if t.isSort && !t.isProp then if ← isDefEq type t then return some d.toExpr
+    unless t.isSort && !t.isProp do continue
+    if forSets then
+      let isTaken ← (← getLCtx).decls.toArray.filterMap id |>.anyM fun other => do
+        let type ← instantiateMVars other.type
+        return !other.isImplementationDetail && type.isForall && type.containsFVar d.fvarId && !(← isProp type)
+      if isTaken then continue
+    if ← isDefEq type t then return some d.toExpr
   return none
 
 /-- Whether an object of this type is an element of `x`, or a set of such. Of anything else, such as a function or a relation, nobody would think that
@@ -204,11 +216,6 @@ private def withOtherLetters (meaning : Expr) : TermElabM Expr := do
     | e => rename e
   return if own.any isTaken then body meaning else meaning
 
-/-- Whether an object of this type is an element of `x`, a set of these, or a set of sets -/
-private def isOfSets (x : Expr) : Expr → Bool
-  | .app (.const (.str _ "Set") _) part => isOfSets x part
-  | type => type == x
-
 /-- Whether `type` is one of relations -/
 private def goesToProp (type : Expr) : MetaM Bool := forallTelescopeReducing type fun _ to => return to.isProp
 
@@ -249,15 +256,12 @@ private def applyConcept (c : Concept) (subjects fillers : Array Syntax) : TermE
       if made.isForall && !(← goesToProp made) then
         throwError "this does not say from where to where the function goes. Say it, as in 'function from A to B'"
       let isAboutSets := isOfSets a made
-      let some x ← ambientType? (← instantiateMVars (← inferType a)) | do
+      let some x ← ambientType? (← instantiateMVars (← inferType a)) (forSets := isAboutSets) | do
         if isAboutSets then continue
         throwError "this does not say what '{c.words}' is about. Say it, as in 'relation on A'"
       -- "Let R be a relation" is about one on any set. Beside anything else that is there, it does not say what it has to do with that.
       if !isAboutSets then
-        let { isInProof, .. } ← getAround
-        let isUsed ← (← getLCtx).decls.toArray.filterMap id |>.anyM fun d => do
-          let type ← instantiateMVars d.type
-          return !d.isImplementationDetail && (isOfSets x type || isInProof && type.containsFVar x.fvarId!)
+        let isUsed ← (← getLCtx).decls.toArray.filterMap id |>.anyM fun d => return !d.isImplementationDetail && (← instantiateMVars d.type).containsFVar x.fvarId!
         if isUsed then throwError "this does not say what '{c.words}' is about. Say it, as in 'relation on A'"
       a.mvarId!.assign x
   instantiateMVars (mkAppN value args).headBeta
@@ -994,7 +998,10 @@ private partial def elabGeneral (body : Syntax) : TermElabM Expr := do
       -- "If A ⊆ C, then A ∪ B ⊆ C" does not say what these are sets of, so it is about sets of anything.
       -- The author can have used `α` for something else.
       let { introduced, .. } ← getAround
-      let letter := (ownLetters.find? fun x => !introduced.contains x && (body.find? fun s => s.isIdent && s.getId.eraseMacroScopes == x).isNone).getD `τ
+      -- Lean starts again with a letter that this has asked for. Then it is there, and is the one.
+      let own := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
+      let lctx := own.foldl (fun lctx x => lctx.erase x.fvarId!) (← getLCtx)
+      let letter := (ownLetters.find? fun x => !introduced.contains x && !lctx.usesUserName x && (body.find? fun s => s.isIdent && s.getId.eraseMacroScopes == x).isNone).getD `τ
       let e ← forAnyType letter e
       let xs := ((← read).autoBoundImplicitContext.map (·.boundVariables.toArray)).getD #[]
       -- The type that `forAnyType` has added last is what the others are elements of.

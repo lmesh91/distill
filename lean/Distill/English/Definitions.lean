@@ -36,6 +36,9 @@ partial def madeAt (place : Syntax) (stx : Syntax) : Syntax :=
   | .ident _ raw name resolved => .ident info raw name resolved
   | .missing => .missing
 
+private partial def declaredIn (s : Syntax) : Array Name :=
+  if s.isOfKind ``Lean.Parser.Command.declId then #[s[0].getId.eraseMacroScopes] else s.getArgs.flatMap declaredIn
+
 /-- Elaborate a declaration, and add nothing if Lean's kernel refuses it, as it does if something in it is not known. Otherwise it stays where it is
 found by its name, with a hole in it, and then whatever shows or uses it panics. -/
 private def elabWhole (declaration : Syntax) : CommandElabM Unit := do
@@ -48,9 +51,14 @@ private def elabWhole (declaration : Syntax) : CommandElabM Unit := do
     let said := (← get).messages.toList
     let isRefused (m : Message) : BaseIO Bool := return m.severity == .error && (← m.data.toString).startsWith "(kernel)"
     let others ← said.filterM fun m => return !(← isRefused m)
-    if others.length < said.length then setEnv before
+    -- With a hole in its type or its value, it is refused without a word if something in it is an error already.
+    let now ← getEnv
+    let within ← getCurrNamespace
+    let isUnfinished := (declaredIn declaration).any fun x => (now.find? (within ++ x)).any fun c =>
+      !before.contains c.name && (c.type.hasExprMVar || c.value?.any (·.hasExprMVar))
+    if others.length < said.length || isUnfinished then setEnv before
     modify ({ · with messages := others.foldl (·.add ·) messages })
-    if others.length < said.length && !others.any (·.severity == .error) then
+    if (others.length < said.length || isUnfinished) && !others.any (·.severity == .error) then
       logErrorAt declaration "this does not say what kind of objects it is about"
 
 /-- Parse and elaborate a generated Lean command string, attributing parse errors to `stx`. -/

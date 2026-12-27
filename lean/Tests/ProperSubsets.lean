@@ -83,6 +83,15 @@ run_cmd
         "error: this does not say what 'relation' is about. Say it, as in 'relation on A'"),
       ("Let R be a relation. Suppose that x = y for all x and y such that x R y. Then every relation is symmetric.",
         "error: this does not say what 'relation' is about, and there is more than one thing here that it could be. Say it, as in 'relation on A'"),
+      -- The type of a relation is its own, whatever word or letter comes after it. The first one was accepted, and is false for one on the empty set.
+      ("Let R be a relation. Suppose that x R x for all x. If X is nonempty for some X, then there is x such that x R x.",
+        "error: this does not say what the sets in it are sets of. Say it, as in 'a set A of integers'"),
+      ("Let R be a relation. If A ⊆ B, then A = B.",
+        "∀ {α : Type u_1} {R : α → α → Prop} (β : Type u_2) (A B : Set β), A ⊆ B → A = B"),
+      ("Let R be a relation. If a = b, then b = a.",
+        "∀ {α : Type u_1} {R : α → α → Prop} (β : Type u_2) (a b : β), a = b → b = a"),
+      ("Let R be a relation. If x R y, then y R x.", "∀ {α : Type u_1} {R : α → α → Prop} (x y : α), R x y → R y x"),
+      ("Let R, S and T be relations. Then R = S.", "∀ {α : Type u_1} {R S : α → α → Prop} {T : α → α → Prop}, R = S"),
       ("Let R and S be relations. Then R = S.", "∀ {α : Type u_1} {R S : α → α → Prop}, R = S"),
       ("Let F be a set of sets and let A ∈ F. Then A = A.", "∀ {α : Type u_1} (F : Set (Set α)) {A : Set α}, A ∈ F → A = A"),
       ("Let A and B be sets and let x be an element of α. If x ∈ A ∩ B, then x ∈ A.",
@@ -158,15 +167,22 @@ run_cmd
 /-! A definition that is not finished is not there, so nothing that shows it can panic. -/
 
 run_cmd
-  for says in ["every relation is reflexive", "every set is empty", "every function is injective"] do
-    let .ok stx := Parser.runParserCategory (← getEnv) `command s!"distill def tiny\n  Let f : A → B be a function. We say that f is tiny if {says}.\n"
-      | throwError "it cannot be read"
+  for says in ["Let f : A → B be a function. We say that f is tiny if every relation is reflexive.",
+      "Let f : A → B be a function. We say that f is tiny if every set is empty.",
+      "Let f : A → B be a function. We say that f is tiny if every function is injective.",
+      "Let R be a relation. We say that R is tiny if every set is empty.",
+      "Let R be a relation. We say that R is tiny if every relation is equal to R.",
+      "A tiny is a set A with a relation R such that for all x ∈ A, x R x."] do
+    -- What cannot be read to its end has an error, and the part before it is elaborated, as in a document.
+    let scope := (← get).scopes.head!
+    let (stx, _, unread) := Parser.parseCommand (Parser.mkInputContext s!"distill def tiny\n  {says}\n" "<test>")
+      { env := ← getEnv, options := scope.opts, currNamespace := scope.currNamespace, openDecls := scope.openDecls } {} {}
     let saved ← get
     modify ({ · with messages := {} })
     withScope (fun sc => { sc with opts := Elab.async.set sc.opts true }) <| elabCommand stx
     let (env, messages) := (← getEnv, (← get).messages)
     set saved
-    unless messages.hasErrors do logError m!"'{says}' says nothing about its sets, and is accepted"
+    unless messages.hasErrors || unread.hasErrors do logError m!"'{says}' says nothing about its sets, and is accepted"
     for m in messages.toList do
       if (← m.data.toString).startsWith "(kernel)" then logError m!"'{says}' shows its author {m.data}"
     if let some c := env.find? `Distill.Tests.ProperSubsets.tiny then

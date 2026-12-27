@@ -504,7 +504,7 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
   -- Sets of one theorem are parts of one whole. Of a relation and anything else, nobody would think so.
   let nouns := allLines.flatMap (openNouns env)
   if nouns.size > 1 then if let some (noun, isSet) := (nouns.extract 1 nouns.size).find? (!·.2) <|> (if nouns.any (!·.2) then nouns[1]? else none) then
-    throwErrorAt noun "this does not say what '{wordsOf noun}' is about, and there is more than one thing here that it could be. Say it, as in '{if isSet then "set of integers" else s!"{wordsOf noun} on A"}'"
+    throwErrorAt noun "this does not say what '{wordsOf noun}' is about, and there is more than one thing here that it could be. Say it, as in '{if isSet then "set of integers" else if ["relation", "operation"].any fun word => ((wordsOf noun).splitOn word).length > 1 then s!"{wordsOf noun} on A" else s!"{wordsOf noun} of A"}'"
   let claim? := conclusion?.map fun line => if line.isOfKind ``dsThen then line[1] else line[0]
   if introductions.any isAboutSets || claim?.any (isAboutEveryOpenType env ·) || areSetsOfOneType then
     let introduced := (← getAround).introduced ++ introductions.flatMap fun (_, d?) => (d?.map (·.names.map (·.getId))).getD #[]
@@ -534,8 +534,12 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
       else
         let type ← d.type?.getDM `(_)
         let isExplicit := explicitBinders || (d.type?.isSome && !d.isOpenType)
-        binders := binders.push (←
-          if isExplicit then `(bracketedBinder| ($xs* : $type)) else `(bracketedBinder| {$xs* : $type}))
+        let bind (xs : Array Ident) (type : Term) := if isExplicit then `(bracketedBinder| ($xs* : $type)) else `(bracketedBinder| {$xs* : $type})
+        -- "Let R and S be relations" is about two on one set, and "Let R be a relation and let S be a relation" does not say so.
+        if h : d.isOpenType ∧ xs.size > 1 ∧ !(openNouns env type).all (·.2) then
+          binders := binders.push (← bind #[xs[0]] type)
+          binders := binders.push (← bind (xs.extract 1 xs.size) ⟨mkNode ``typeOfTerm #[xs[0]]⟩)
+        else binders := binders.push (← bind xs type)
       for fact in d.conditions do
         let h := freshHypName (deriveHypBaseFromSyntax fact) usedNames
         usedNames := usedNames.push h
