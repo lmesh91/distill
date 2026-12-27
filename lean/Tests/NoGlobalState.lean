@@ -12,6 +12,8 @@ namespace Distill.Tests.NoGlobalState
 /-- Explicit allowlist for any global mutable reference in `Distill.*`.
 Any entry MUST include a written justification. -/
 def allowedMutableRefs : Array (Name × String) := #[
+  (`Distill.English.SaidFacts.used,
+    "A field, not a global: each calculation notes in its own which of its facts it has used."),
   (`Distill.Informalize.known,
     "A cache by the identity of Lean's own objects (`ptrEq`): it can only give back what the same question about the same objects has given \
      before. Without it, each key at the end of a proof would try all steps above it again."),
@@ -63,7 +65,8 @@ private partial def isMutableRefReturnType (e : Expr) : Bool :=
   let mut offenders : Array (Name × String) := #[]
   for (name, ci) in env.constants.map₁.toList do
     -- A private name begins with `_private` and its file.
-    if (privateToUserName name).getRoot == `Distill then
+    -- The function that sets one up (`initFn`) stands beside the reference, which counts.
+    if (privateToUserName name).getRoot == `Distill && !name.components.any (·.toString.startsWith "initFn") then
       scanned := scanned + 1
       if isMutableRefReturnType ci.type then
         let allowed := allowedMutableRefs.any fun (an, just) => an == privateToUserName name && !just.trimAscii.toString.isEmpty
@@ -71,7 +74,8 @@ private partial def isMutableRefReturnType (e : Expr) : Bool :=
           offenders := offenders.push (name, toString ci.type)
   for (name, ci) in env.constants.map₂.toList do
     -- A private name begins with `_private` and its file.
-    if (privateToUserName name).getRoot == `Distill then
+    -- The function that sets one up (`initFn`) stands beside the reference, which counts.
+    if (privateToUserName name).getRoot == `Distill && !name.components.any (·.toString.startsWith "initFn") then
       scanned := scanned + 1
       if isMutableRefReturnType ci.type then
         let allowed := allowedMutableRefs.any fun (an, just) => an == privateToUserName name && !just.trimAscii.toString.isEmpty
