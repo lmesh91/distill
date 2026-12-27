@@ -93,18 +93,18 @@ unsafe def importDistill (modules : Array Name := #[`Distill]) : IO Environment 
   enableInitializersExecution
   importModules (modules.map ({ module := · })) {} (loadExts := true)
 
-/-- The environment for `paths`, to be given to `checkFile`. If all of them import the same, it has that already. A second environment takes long, and
-2 GB, since the files of the first one are already where Lean wants to have those of the second. -/
-unsafe def importFor (paths : List System.FilePath) : IO Environment := do
-  let importsOf (path : System.FilePath) : IO (Array Name) := do
-    let source ← try IO.FS.readFile path catch _ => return #[]
-    let (header, _, _) ← Parser.parseHeader (Parser.mkInputContext source path.toString)
-    return (HeaderSyntax.imports header).map (·.module) |>.filter (![`Init, `Distill].contains ·)
-  let first ← (paths.head?.mapM importsOf)
-  let same ← paths.allM fun path => return some (← importsOf path) == first
+/-- What the file at `path` imports besides what every file has, in the order of the names. Nothing if it cannot be read. -/
+def importsOf (path : System.FilePath) : IO (Array Name) := do
+  let source ← try IO.FS.readFile path catch _ => return #[]
+  let (header, _, _) ← Parser.parseHeader (Parser.mkInputContext source path.toString)
+  let modules := (HeaderSyntax.imports header).map (·.module) |>.filter (![`Init, `Distill].contains ·)
+  return (modules.qsort Name.lt).toList.eraseDups.toArray
+
+/-- The environment for files that import `modules`, to be given to `checkFile`. It has all of these at once: a second environment takes long, and 2 GB,
+since the files of the first one are already where Lean wants to have those of the second. -/
+unsafe def importFor (modules : Array Name) : IO Environment := do
   -- What cannot be imported is said of the file that asks for it.
-  if same then try return ← importDistill (#[`Distill] ++ first.getD #[]) catch _ => pure ()
-  importDistill
+  try importDistill (#[`Distill] ++ modules) catch _ => importDistill
 
 /-- The module of `env` that the file at `path` is the source of. -/
 private def importedModule? (env : Environment) (path : System.FilePath) : IO (Option Name) := do

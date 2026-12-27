@@ -66,7 +66,30 @@ proof
   · Suppose x ∈ A ∩ B. Then x ∈ B ∩ A.
   · Suppose x ∈ B ∩ A. Then x ∈ A ∩ B.
 
+/-- Only one side has `k`, so there is one of it: with S = {0} and k = 0, `1 ∈ S` would not follow from every `k`. -/
+distill theorem one side
+  Let S be a set of integers. Suppose 0 ∈ S implies k ∈ S. Then S = S.
+proof
+  Proof omitted.
+
+example (k : Int) : (0 ∈ S → k ∈ S) → S = S := one_side S k
+
+/-- "For every m > 0" is what both directions are about, too. -/
+distill theorem directions with a condition
+  Let n be an integer. Then for every integer m > 0, m = n if and only if n = m.
+proof
+  We show both directions.
+  · Suppose m = n. Then n = m.
+  · Suppose n = m. Then m = n.
+
 /-! ## One of two letters may stay the same -/
+
+/-- error: is this about every 'x' and every 'P', or does one of them stay the same? Say it, as in 'for all x and P, …', or introduce the one that stays the same before. -/
+#guard_msgs in
+distill theorem proposition
+  Let A be a set. If x ∈ A implies P, then A = ∅.
+proof
+  Proof omitted.
 
 /-- error: is this about every 'n' and every 'k', or does one of them stay the same? Say it, as in 'for all n and k, …', or introduce the one that stays the same before. -/
 #guard_msgs in

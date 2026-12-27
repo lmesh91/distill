@@ -75,7 +75,7 @@ run_cmd do
       [q, "Then 1 / (q ^ 2 - 2) = 1 / (q ^ 2 - 2)."], [x, "Then (1 : ℚ) / (x ^ 2 + 1) > 0."], [x, "Suppose that x > 1.", "Then (1 : ℚ) / (x - 1) > 0."],
       [x, "Then (1 : ℚ) / (2 * x + 1) = 1 / (2 * x + 1)."], ["For every positive integer n, (1 : ℚ) / n - 1 / (n + 1) = 1 / (n * (n + 1))."],
       ["Let a and b be integers such that a * b ≠ 0.", "Then (1 : ℚ) / a + 1 / b = (a + b) / (a * b)."],
-      ["Let A = {x ∈ ℚ | x ≠ 0 and 1 / x > 0}.", "Then A = A."], [q, "Suppose that q ≠ 0.", "Then q ^ (-1 : ℤ) = 1 / q."],
+      [q, "Suppose that q > 0.", "Then 1 / (q + 1 / q) > 0."], ["Let A = {x ∈ ℚ | x ≠ 0 and 1 / x > 0}.", "Then A = A."], [q, "Suppose that q ≠ 0.", "Then q ^ (-1 : ℤ) = 1 / q."],
       -- Whoever writes the type knows it.
       [n, "Then (n : Nat) - (n + 1) = 0."], ["Then 5 - 2 = 3 and 6 / 2 = 3."]] do
     let asked ← questionsOf lines

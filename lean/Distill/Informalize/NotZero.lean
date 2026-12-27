@@ -197,6 +197,10 @@ private partial def isPositive? (known : Array (Expr × Rat × Bool)) (e : Expr)
   | (``HMul.hMul, #[_, _, _, _, a, b]) =>
     if let some p ← isPositive? known a then if let some q ← isPositive? known b then return some (p && q)
     itself
+  | (``HDiv.hDiv, #[t, _, _, _, a, b]) =>
+    if numberKind? t == some .fractions then if let some p ← isPositive? known a then if let some true ← isPositive? known b then return some p
+    itself
+  | (``Inv.inv, #[t, _, a]) => if numberKind? t == some .fractions then isPositive? known a else itself
   | (``HPow.hPow, #[_, _, _, _, a, _]) =>
     if let some true ← isPositive? known a then return some true
     itself
@@ -208,7 +212,10 @@ partial def isNotZero (e : Expr) : MetaM Bool := do
   if isCalculation e then return (worth? e).any (·.lean != 0)
   if let some true ← isPositive? (← bounds) e then return true
   match e.getAppFnArgs with
-  | (``HMul.hMul, #[_, _, _, _, a, b]) | (``HDiv.hDiv, #[_, _, _, _, a, b]) => if (← isNotZero a) && (← isNotZero b) then return true
+  | (``HMul.hMul, #[_, _, _, _, a, b]) => if (← isNotZero a) && (← isNotZero b) then return true
+  | (``HDiv.hDiv, #[t, _, _, _, a, b]) =>
+    -- Among whole numbers, `1 / 2` is 0.
+    if numberKind? t == some .fractions then if (← isNotZero a) && (← isNotZero b) then return true
   | (``HPow.hPow, #[_, _, _, _, a, _]) | (``Neg.neg, #[_, _, a]) | (``Inv.inv, #[_, _, a]) => if ← isNotZero a then return true
   | _ => pure ()
   if let some p := quadratic? e then if let some x := p.x? then if x != e then

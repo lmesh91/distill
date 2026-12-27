@@ -46,7 +46,7 @@ This is the way to ask without the editor, for a script, for CI, or for an agent
 
 Lines and columns count from 1, and a column is a character. An offer is a sentence that Distill can read and that may have been meant: to accept it, put its `newText` in its place. A warning does not keep a file from being verified by itself, and `reasons` says what does.
 
-The files do not have to import `Distill`. What a file does import has to be built, and Lean has to find it: run `lake exe distill` in a project that has the file's imports. Give it files with the same imports in one call: they are imported once, so homework takes about a second and 0.2 GB before its proofs are checked. Files with other imports than the rest take a few seconds and up to 2 GB more.
+The files do not have to import `Distill`. What a file does import has to be built, and Lean has to find it: run `lake exe distill` in a project that has the file's imports. Give it files with the same imports in one call: they are imported once, so homework takes about a second and 0.2 GB before its proofs are checked. Each time the imports change from one file to the next, another process checks the files from there on.
 
 ## How it works
 

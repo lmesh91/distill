@@ -1014,7 +1014,10 @@ private partial def elabGeneral (body : Syntax) (assumed? : Option (Array Name) 
       -- The type that `forAnyType` has added last is what the others are elements of.
       let types ← xs.filterM fun x => return (← x.fvarId!.getUserName).eraseMacroScopes == letter
       if let some letters := assumed? then
-        let new ← (xs.filter (!types.contains ·)).filterM fun x => return !(← whnf (← inferType x)).isSort
+        -- `P` in "x ∈ A implies P" counts, and what `x` is an element of does not.
+        let new ← (xs.filter (!types.contains ·)).filterM fun x => return match ← whnf (← inferType x) with
+          | .sort u => u.isZero
+          | _ => true
         let new ← new.mapM fun x => return (← x.fvarId!.getUserName).eraseMacroScopes
         if new.size > 1 || !new.all letters.contains then
           let forAll := s!"for all {" and ".intercalate (new.toList.map toString)}"
@@ -1264,12 +1267,8 @@ inductive NewLetters where
   | assumed
   deriving BEq, Inhabited
 
-/-- Whether `x` is in an implication inside of `p`, so that it may be about every `x` there. -/
-private def isInAnImplication (p : Syntax) (x : Name) : Bool :=
-  (p.find? fun q => (Claim.of q matches .implies .. | .iff .. | .unless ..) && (freeNames q).contains x).isSome
-
-/-- Whether `p`, which is assumed, is an implication about every `x`, as "x ∈ A implies x ∈ B". That is the smallest one that has every `x`:
-"(x ∈ A implies x ∈ B) implies A = B" says nothing about an `x`.
+/-- Whether `p`, which is assumed, is an implication about every `x`, as "x ∈ A implies x ∈ B". That is the one that has it on
+both sides: "(x ∈ A implies x ∈ B) implies A = B" says nothing about an `x`, and "0 ∈ S implies k ∈ S" is about one `k`.
 
 With two letters, one of them may be meant to stay the same, as `k` in "n ∈ S implies n > k", and somebody who reads it takes it for that. So the
 author has to say it. "Whenever" does not say it either: "n > k whenever n ∈ S". Which letters nobody has introduced is only known when Lean has read
@@ -1278,8 +1277,7 @@ def isAboutEvery (p : Syntax) : TermElabM (Array Name) := do
   let (left, right) ← match Claim.of p with
     | .implies left right | .iff left right => pure (left, right)
     | _ => return #[]
-  return (← lettersLeft p).filter fun x =>
-    (freeNames left).contains x && (freeNames right).contains x || !isInAnImplication left x && !isInAnImplication right x
+  return (← lettersLeft p).filter fun x => (freeNames left).contains x && (freeNames right).contains x
 
 private def aboutEvery (letters : Array Name) (t : Term) : Term :=
   if letters.isEmpty then t else ⟨mkNode ``generalTerm #[t, mkNullNode (letters.map (mkIdent ·))]⟩

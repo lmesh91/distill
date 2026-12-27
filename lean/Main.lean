@@ -111,12 +111,27 @@ def Verdict.show (v : Verdict) : String := Id.run do
   if v.verified then return "\n".intercalate (lines.push s!"{v.file}: verified").toList
   return "\n".intercalate (lines.push s!"{v.file}: NOT verified" ++ v.reasons.map ("  " ++ ·)).toList
 
-unsafe def verify (paths : List String) (asJson : Bool) : IO UInt32 := do
-  let env ← importFor (paths.map System.FilePath.mk)
-  let imported ← IO.mkRef ({} : Imported)
+/-- `paths` in their order, with those together that come one after another and import the same. -/
+def groupsOf (paths : List String) : IO (List (Array Name × List String)) := do
+  let imports ← paths.mapM fun (path : String) => return (← importsOf (System.FilePath.mk path), path)
+  return (imports.splitBy (·.1 == ·.1)).filterMap fun group => return ((← group.head?).1, group.map (·.2))
+
+/-- Run this program for each of `groups`. Lean never gives back what it has imported, and a process does. -/
+def runEach (arguments : List String) (groups : List (List String)) (before : String → IO Unit := fun _ => pure ()) : IO UInt32 := do
+  let mut code : UInt32 := 0
+  for paths in groups do
+    if let [path] := paths then before path
+    (← IO.getStdout).flush
+    let result ← (← IO.Process.spawn { cmd := (← IO.appPath).toString, args := (arguments ++ paths).toArray }).wait
+    if result > 2 then IO.eprintln s!"{", ".intercalate paths}: could not be checked: the process ended with {result}"
+    code := max code (min 2 result)
+  return code
+
+unsafe def verify (modules : Array Name) (paths : List String) (asJson : Bool) : IO UInt32 := do
+  let env ← importFor modules
   let mut code : UInt32 := 0
   for path in paths do
-    let file ← try checkFile env path (some imported) catch e =>
+    let file ← try checkFile env path catch e =>
       IO.eprintln s!"{path}: could not be checked: {e}"
       code := 2
       continue
@@ -138,15 +153,19 @@ unsafe def main (args : List String) : IO UInt32 := do
     if paths.isEmpty || !(flags matches [] | ["--json"]) then
       IO.eprintln usage
       return 2
-    return ← verify paths (flags == ["--json"])
+    match ← groupsOf paths with
+    | [(modules, paths)] => return ← verify modules paths (flags == ["--json"])
+    | groups => return ← runEach ("verify" :: flags) (groups.map (·.2))
   if paths.isEmpty || !(flags matches [] | ["--json"] | ["--check"]) then
     IO.eprintln usage
     return 2
-  let env ← importFor (paths.map System.FilePath.mk)
-  let imported ← IO.mkRef ({} : Imported)
+  let (modules, paths) ← match ← groupsOf paths with
+    | [group] => pure group
+    | groups => return ← runEach flags (groups.map (·.2)) fun path => if flags.isEmpty then IO.println s!"-- {path}\n" else pure ()
+  let env ← importFor modules
   let mut failed := false
   for path in paths do
-    let file ← try checkFile env path (some imported) catch e =>
+    let file ← try checkFile env path catch e =>
       IO.eprintln s!"{e}"
       failed := true
       continue

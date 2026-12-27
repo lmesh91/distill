@@ -65,6 +65,9 @@ private def usesOf (info : ConstantInfo) : Array Name :=
 private def isExampleSyntax (stx : Syntax) : Bool :=
   stx.isOfKind ``Parser.Command.declaration && stx[1].isOfKind ``Parser.Command.example
 
+/-- Whether there is an example in `stx`, and not only one that a macro will write. -/
+private partial def hasExample (stx : Syntax) : Bool := !stx.isQuot && (isExampleSyntax stx || stx.getArgs.any hasExample)
+
 /-- Whether Lean itself deals with the example in this command, so that whatever the kernel says of it is in the messages. An example leaves nothing
 that could be given to the kernel once more, and a command of the author's own can keep a message for itself. -/
 private partial def isPlainExample (env : Environment) (stx : Syntax) : Bool :=
@@ -188,7 +191,7 @@ def CommandFacts.of (state : Command.State) (stx : Syntax) (line : Nat) (hasErro
         | none => !added.isEmpty
       unless isThere do
         wrong := wrong.push (unknown ((name?.map (s!"{·}")).getD "a declaration") "Lean did not add it")
-  if (!seen.examples.isEmpty || (stx.find? isExampleSyntax).isSome) && !isPlainExample env stx then
+  if (!seen.examples.isEmpty || hasExample stx) && !isPlainExample env stx then
     wrong := wrong.push (unknown "an example" "it is inside of another command, and that may not show what Lean says of it")
   let added := added.filterMap fun n => return (n, usesOf (← env.constants.find? n))
   return { line, hasErrors, doubt?, added, examples := seen.examples, unknown := wrong, hasUnnamed := seen.declared.contains none }
