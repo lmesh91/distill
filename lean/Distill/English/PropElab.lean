@@ -151,10 +151,11 @@ private def ambientType? (type : Expr) (forSets := true) : TermElabM (Option Exp
     let t ← whnf (← instantiateMVars d.type)
     unless t.isSort && !t.isProp do continue
     if forSets then
-      let isTaken ← (← getLCtx).decls.toArray.filterMap id |>.anyM fun other => do
-        let type ← instantiateMVars other.type
-        return !other.isImplementationDetail && type.isForall && type.containsFVar d.fvarId && !(← isProp type)
-      if isTaken then continue
+      let types ← (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail) |>.mapM fun other => instantiateMVars other.type
+      -- With sets of it there, too, somebody has said that the relation is about their elements.
+      let hasSets := types.any fun type => type.isApp && isOfSets d.toExpr type
+      let isTaken ← types.anyM fun type => return type.isForall && type.containsFVar d.fvarId && !(← isProp type)
+      if isTaken && !hasSets then continue
     if ← isDefEq type t then return some d.toExpr
   return none
 
