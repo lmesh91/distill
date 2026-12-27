@@ -499,7 +499,12 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
   -- All sets in a statement are sets of the same type, unless it says something else.
   let env ← getEnv
   let isAboutSets : Syntax × Option Described → Bool
-    | (_, d?) => d?.any (·.isOpenType)
+    -- "a set of sets"
+    | (_, d?) => d?.any fun d => d.isOpenType || d.type?.any fun type => (type.raw.find? (·.isOfKind dcNoun)).any fun noun => noun.getArgs.any fun part => !(openNouns env part).isEmpty
+  -- Sets of one theorem are parts of one whole. Of a relation and anything else, nobody would think so.
+  let nouns := allLines.flatMap (openNouns env)
+  if nouns.size > 1 then if let some (noun, isSet) := (nouns.extract 1 nouns.size).find? (!·.2) <|> (if nouns.any (!·.2) then nouns[1]? else none) then
+    throwErrorAt noun "this does not say what '{wordsOf noun}' is about, and there is more than one thing here that it could be. Say it, as in '{if isSet then "set of integers" else s!"{wordsOf noun} on A"}'"
   let claim? := conclusion?.map fun line => if line.isOfKind ``dsThen then line[1] else line[0]
   if introductions.any isAboutSets || claim?.any (isAboutEveryOpenType env ·) || areSetsOfOneType then
     let introduced := (← getAround).introduced ++ introductions.flatMap fun (_, d?) => (d?.map (·.names.map (·.getId))).getD #[]
@@ -832,11 +837,16 @@ def forAuthor (act : CommandElabM Unit) : CommandElabM Unit := do
   modify ({ · with messages := before ++ said })
   if error?.isSome then throwAbortCommand
 
+private partial def namesWritten : Syntax → Array Name
+  | .ident _ _ x _ => #[x.eraseMacroScopes]
+  | s => s.getArgs.flatMap namesWritten
+
 /-- Read a statement as on paper: `ak` is a product if `a` and `k` are numbers. -/
 def onPaper (act : CommandElabM α) : CommandElabM α := do
   let ref ← getRef
   let statement := statementOf ref
-  let given := namesGiven ref
+  -- What comes from `variable` has been named by the author, too.
+  let given := namesGiven ref ++ (← getScope).varDecls.flatMap fun b => namesWritten b
   -- "Let x be an element of α" says that `α` is what the sets are made of. In `f : α → β` it is a set of the author's.
   let rec isWritten (x : Name) : Syntax → Bool
     | .ident _ _ y _ => y.eraseMacroScopes == x

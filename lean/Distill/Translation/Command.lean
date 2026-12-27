@@ -126,18 +126,24 @@ private def wordsAndCommas (raw : String) : Array String := Id.run do
     if c == ',' && braces == 0 && brackets == 0 then found := found.push ","
   return found
 
-/-- What the author has written in a formula, without the English in it -/
-private partial def leavesOf : Syntax → Array String
+/-- What the author has written in a formula, without the English in it. Some formulas on paper belong to the grammar of sentences, such as `2xy`. They
+have no words of their own. -/
+private partial def leavesOf (stx : Syntax) : Array String := match stx with
   | .ident _ raw x _ => #[raw.toString, toString x.eraseMacroScopes]
   | .atom _ s => #[s]
-  | .node _ kind args => if kind.toString.startsWith "Distill.English." then #[] else args.flatMap leavesOf
+  | .node _ kind args =>
+    let isWord (s : Syntax) := s.isAtom && s.getAtomVal.trimAscii.toString.length > 1 && s.getAtomVal.trimAscii.all Char.isAlpha
+    if kind.toString.startsWith "Distill.English." && (stx.find? isWord).isSome then #[] else args.flatMap leavesOf
   | .missing => #[]
 
 /-- Whether `stx` has every word and every comma of its text. If not, it has been made of a sentence: "x, y ∈ A" is not the formula `x ∈ A`, and "the
 union of A and B is A ∪ B" is not `A ∪ B = A ∪ B`. -/
 private def saysAllOf (stx : Syntax) (raw : String) : Bool :=
   let parts := wordsAndCommas raw
-  parts.isEmpty || (let leaves := leavesOf stx; parts.all fun part => leaves.any fun leaf => (leaf.splitOn part).length > 1)
+  parts.isEmpty || (let leaves := leavesOf stx; parts.all fun part =>
+    leaves.any (fun leaf => (leaf.splitOn part).length > 1) ||
+      -- `ab` is a product.
+      part != "," && part.toList.all fun c => leaves.contains c.toString)
 
 /-- Extract maximal non-overlapping elaborated term/prop math spans from an `InfoTree`, rendering
 each expression to LaTeX directly from Lean's elaborated `Expr` and the active notation registry.

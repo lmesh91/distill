@@ -77,7 +77,14 @@ run_cmd
       ("Let f : A → B be a function. Let R be a relation. Then R = R.",
         "∀ {A : Sort u_1} {B : Sort u_2} {α : Type u_3} (f : A → B) {R : α → α → Prop}, R = R"),
       ("Let A be a set. If R is a reflexive relation, then R is reflexive.",
+        "error: this does not say what 'relation' is about, and there is more than one thing here that it could be. Say it, as in 'relation on A'"),
+      -- The same in the other order, and with another relation. With one set for all of them, both were accepted, and are false.
+      ("Let R be a relation and let X be a set. Suppose that x ∈ X for every x. Suppose that x = y for all x, y ∈ X. Then R is symmetric.",
         "error: this does not say what 'relation' is about. Say it, as in 'relation on A'"),
+      ("Let R be a relation. Suppose that x = y for all x and y such that x R y. Then every relation is symmetric.",
+        "error: this does not say what 'relation' is about, and there is more than one thing here that it could be. Say it, as in 'relation on A'"),
+      ("Let R and S be relations. Then R = S.", "∀ {α : Type u_1} {R S : α → α → Prop}, R = S"),
+      ("Let F be a set of sets and let A ∈ F. Then A = A.", "∀ {α : Type u_1} (F : Set (Set α)) {A : Set α}, A ∈ F → A = A"),
       ("Let A and B be sets and let x be an element of α. If x ∈ A ∩ B, then x ∈ A.",
         "∀ {α : Type u_1} {A B : Set α} (x : α), x ∈ A ∩ B → x ∈ A"),
       ("Let f : A → B. Suppose that g ∘ f is injective. Then f is injective.",
@@ -88,6 +95,17 @@ run_cmd
         "∀ {A : Sort u_1} {B : Sort u_2} (f : A → B), Function.Injective f → f = f")] do
     let is ← understood said
     unless is == wanted do logError m!"{said}\nis read as{indentD is}\nand not as{indentD wanted}"
+
+-- What comes from `variable` has been named by the author, so Distill does not take it for its own.
+section
+variable {α : Type} [Subsingleton α]
+distill theorem of any sets
+  Let X and Y be sets. Then X ∩ Y ⊆ X.
+proof
+  Let x ∈ X ∩ Y. Then x ∈ X.
+/-- info: Distill.Tests.ProperSubsets.of_any_sets.{u_1} {β : Type u_1} {X Y : Set β} : X ∩ Y ⊆ X -/
+#guard_msgs in #check of_any_sets
+end
 
 distill theorem a proper subset leaves something out
   Let A and B be sets. If A is a proper subset of B, then there is x ∈ B such that x ∉ A.
@@ -136,5 +154,22 @@ run_cmd
       ("Let A be a set, let B be a set and let x ∈ A. Then A ⊆ B.", "Then A ⊆ B.", "'We show that A ⊆ B. Let y ∈ A. …', up to 'y ∈ B'")] do
     let is ← errorOf statement argument
     if is == "none" || (is.splitOn wanted).length < 2 && wanted != "" then logError m!"{statement}\nsays{indentD is}\nand not{indentD wanted}"
+
+/-! A definition that is not finished is not there, so nothing that shows it can panic. -/
+
+run_cmd
+  for says in ["every relation is reflexive", "every set is empty", "every function is injective"] do
+    let .ok stx := Parser.runParserCategory (← getEnv) `command s!"distill def tiny\n  Let f : A → B be a function. We say that f is tiny if {says}.\n"
+      | throwError "it cannot be read"
+    let saved ← get
+    modify ({ · with messages := {} })
+    withScope (fun sc => { sc with opts := Elab.async.set sc.opts true }) <| elabCommand stx
+    let (env, messages) := (← getEnv, (← get).messages)
+    set saved
+    unless messages.hasErrors do logError m!"'{says}' says nothing about its sets, and is accepted"
+    for m in messages.toList do
+      if (← m.data.toString).startsWith "(kernel)" then logError m!"'{says}' shows its author {m.data}"
+    if let some c := env.find? `Distill.Tests.ProperSubsets.tiny then
+      if c.value?.any (·.hasExprMVar) || c.type.hasExprMVar then logError m!"'{says}' leaves a definition with a hole"
 
 end Distill.Tests.ProperSubsets

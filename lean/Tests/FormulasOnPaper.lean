@@ -76,6 +76,11 @@ run_cmd
       ("Let n be an integer. Then the square of (n + 1) is (n + 1)^2.", ["n", "(n + 1)", "(n + 1)^2"]),
       ("Let n be an integer. Then n ∈ {m ∈ ℤ | m is even and m > 0}.", ["n", "n ∈ {m ∈ ℤ | m is even and m > 0}"]),
       ("Let a, b and n be integers. If a ≡ b (mod n), then b ≡ a (mod n).", ["a", "b", "n", "a ≡ b (mod n)", "b ≡ a (mod n)"]),
+      -- `2xy` and `max(m, n)` belong to the grammar of sentences, and have no words of it.
+      ("Let x and y be integers. Then x^2 + y^2 ≥ 2xy.", ["x", "y", "x^2 + y^2 ≥ 2xy"]),
+      ("Let a and b be integers. Then (a + b)^2 = a^2 + 2ab + b^2.", ["a", "b", "(a + b)^2 = a^2 + 2ab + b^2"]),
+      ("Let m and n be integers. Then max(m, n) ≥ m.", ["m", "n", "max(m, n) ≥ m"]),
+      ("Let n be an integer. If (n is even) and (n > 1), then n = n.", ["n", "n", "(n > 1)", "n = n"]),
       ("Let f : A → B be a function. Then f(x) = f(y) for all x, y ∈ A.", ["f", "A → B", "f(x) = f(y)", "x", "y", "A"])] do
     let found ← inspect s!"open Distill Distill.Set Distill.English\ndistill theorem t\n  {said}\nproof\n  Proof omitted."
     let is := found.mathSpans.toList.map (·.raw)

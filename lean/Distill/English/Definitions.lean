@@ -36,11 +36,28 @@ partial def madeAt (place : Syntax) (stx : Syntax) : Syntax :=
   | .ident _ raw name resolved => .ident info raw name resolved
   | .missing => .missing
 
+/-- Elaborate a declaration, and add nothing if Lean's kernel refuses it, as it does if something in it is not known. Otherwise it stays where it is
+found by its name, with a hole in it, and then whatever shows or uses it panics. -/
+private def elabWhole (declaration : Syntax) : CommandElabM Unit := do
+  let before ← getEnv
+  let messages := (← get).messages
+  modify ({ · with messages := {} })
+  -- In another thread, the kernel would say it when this is over.
+  try withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) <| elabCommand declaration
+  finally
+    let said := (← get).messages.toList
+    let isRefused (m : Message) : BaseIO Bool := return m.severity == .error && (← m.data.toString).startsWith "(kernel)"
+    let others ← said.filterM fun m => return !(← isRefused m)
+    if others.length < said.length then setEnv before
+    modify ({ · with messages := others.foldl (·.add ·) messages })
+    if others.length < said.length && !others.any (·.severity == .error) then
+      logErrorAt declaration "this does not say what kind of objects it is about"
+
 /-- Parse and elaborate a generated Lean command string, attributing parse errors to `stx`. -/
 def elabCommandString (stx : Syntax) (src : String) : CommandElabM Unit := do
   match Parser.runParserCategory (← getEnv) `command src with
   | .error err => throwErrorAt stx "failed to elaborate generated Lean command `{src}`: {err}"
-  | .ok made => elabCommand (madeAt stx made)
+  | .ok made => elabWhole (madeAt stx made)
 
 /-- Elaborate inline notation and LaTeX clauses attached to a `distill def`/`structure`/`inductive`
 declaration, registering them in `notationRegistryExt` and returning the corresponding Lean
@@ -321,7 +338,7 @@ def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onP
     | some type, .inr cases => `(command| $mods:declModifiers def $id:ident $binders* : $type $cases:matchAlt*)
     | none, .inr cases => `(command| $mods:declModifiers def $id:ident $binders* $cases:matchAlt*)
   let before ← getEnv
-  elabCommand cmd
+  elabWhole cmd
   let some info := (← getEnv).find? fullName | return
   checkSymbols stx (info.value?.getD info.type)
   -- "if n = 4 * k for some integer k and n > 0": this can be another `n`.

@@ -204,6 +204,11 @@ private def withOtherLetters (meaning : Expr) : TermElabM Expr := do
     | e => rename e
   return if own.any isTaken then body meaning else meaning
 
+/-- Whether an object of this type is an element of `x`, a set of these, or a set of sets -/
+private def isOfSets (x : Expr) : Expr → Bool
+  | .app (.const (.str _ "Set") _) part => isOfSets x part
+  | type => type == x
+
 /-- Whether `type` is one of relations -/
 private def goesToProp (type : Expr) : MetaM Bool := forallTelescopeReducing type fun _ to => return to.isProp
 
@@ -239,16 +244,22 @@ private def applyConcept (c : Concept) (subjects fillers : Array Syntax) : TermE
       else if fitting.size > 1 && type.getAppFn.isMVar == false then
         throwError "'{c.words}' can be about {MessageData.orList (fitting.toList.map fun d => m!"{d.toExpr}")}. Say which"
     else if c.sense == .type then
+      unless (← instantiateMVars (← inferType a)).isSort do continue
       let made := (← instantiateMVars (mkAppN value args)).headBeta
       if made.isForall && !(← goesToProp made) then
         throwError "this does not say from where to where the function goes. Say it, as in 'function from A to B'"
-      if let some x ← ambientType? (← instantiateMVars (← inferType a)) then
-        if isElementOrSetOf a made then a.mvarId!.assign x
-        else
-          -- "Let R be a relation" is about one on any set. Beside the sets of a theorem, it does not say which of them it is about.
-          let isUsed ← (← getLCtx).decls.toArray.filterMap id |>.anyM fun d => return !d.isImplementationDetail && isElementOrSetOf x (← instantiateMVars d.type)
-          if isUsed then throwError "this does not say what '{c.words}' is about. Say it, as in 'relation on A'"
-          a.mvarId!.assign x
+      let isAboutSets := isOfSets a made
+      let some x ← ambientType? (← instantiateMVars (← inferType a)) | do
+        if isAboutSets then continue
+        throwError "this does not say what '{c.words}' is about. Say it, as in 'relation on A'"
+      -- "Let R be a relation" is about one on any set. Beside anything else that is there, it does not say what it has to do with that.
+      if !isAboutSets then
+        let { isInProof, .. } ← getAround
+        let isUsed ← (← getLCtx).decls.toArray.filterMap id |>.anyM fun d => do
+          let type ← instantiateMVars d.type
+          return !d.isImplementationDetail && (isOfSets x type || isInProof && type.containsFVar x.fvarId!)
+        if isUsed then throwError "this does not say what '{c.words}' is about. Say it, as in 'relation on A'"
+      a.mvarId!.assign x
   instantiateMVars (mkAppN value args).headBeta
 
 /-- What fills a slot: `[2, 3]` in "divisible by 2 and 3", and whether it is joined with "or". -/
@@ -916,13 +927,9 @@ private partial def untypedObject? (e : Expr) : Option Name :=
 "if g ∘ f is injective for some g". To take a set that is there would make the theorem one about fewer functions, or a false one. So it counts for
 every object of `e`, whatever has introduced it. -/
 private def functionWithout? (m : MVarId) (xs : Array Expr) (e : Expr) : MetaM (Option MessageData) := do
-  -- An element, a set, or a set of sets
-  let rec isOfSets : Expr → Bool
-    | .app (.const (.str _ "Set") _) part => isOfSets part
-    | type => type == .mvar m
   let isOpen (type : Expr) : MetaM Bool := do
     let type ← instantiateMVars type
-    return (type.findMVar? (· == m)).isSome && !isOfSets type && !(← isProp type)
+    return (type.findMVar? (· == m)).isSome && !isOfSets (.mvar m) type && !(← isProp type)
   let message (x : Name) (type : Expr) (isFree : Bool) : MetaM MessageData := do
     let x := x.eraseMacroScopes
     unless (← whnf (← instantiateMVars type)).isForall do return m!"this does not say what kind of object '{x}' is. Say it where '{x}' is introduced"
@@ -1855,6 +1862,14 @@ def factsAboutSome? (p : Syntax) : Option (Array Syntax × Array Name) := do
   let objects ← described[0]?
   guard <| isOnlyNames objects
   return (extractFactList claim, (ObjectPhrase.of objects).names.map (·.getId.eraseMacroScopes))
+
+/-- The words for a kind of object in `p` that leave open what it is made of, such as "set" and "relation", each of them once, and whether it is a set -/
+def openNouns (env : Environment) (p : Syntax) : Array (Syntax × Bool) := Id.run do
+  let mut found := #[]
+  for s in p.topDown (firstChoiceOnly := true) do
+    unless s.isOfKind dcNoun && (conceptsOf env s).any fun c => c.sense == .type && c.isOpen do continue
+    unless found.any fun (other, _) => other.getPos? == s.getPos? do found := found.push (s, isSetNoun env s)
+  return found
 
 /-- Whether a sentence is about sets without saying what they are sets of: "for every set A, …", or `inside` of it, as in "if for all sets A, …". Then it
 is not known yet, since what comes after "there is a set A" can say it: "such that n ∈ A". -/
