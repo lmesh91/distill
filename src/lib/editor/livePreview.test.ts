@@ -269,3 +269,88 @@ test('formulas are set as Lean typesets them, and words are found where Lean say
 	assert.deepEqual(found('  Suppose that n is odd.', 5), [], 'not while the line says other words');
 	setActiveMathSpans([]);
 });
+
+test('the parts of one formula are typeset as one, with everything between them', () => {
+	/** The formulas of a line in which Lean has read these parts */
+	const formulasOf = (line: string, parts: [raw: string, latex: string][]) => {
+		let at = 0;
+		const spans = parts.map(([raw, latex]) => {
+			const startCol = line.indexOf(raw, at);
+			assert.ok(startCol >= 0, raw);
+			at = startCol + raw.length;
+			return { startLine: 0, endLine: 0, startCol, endCol: at, raw, latex };
+		});
+		setActiveMathSpans(spans);
+		return getMathSpansForLine(1, line, 1).map(({ from, to, raw, latex }) => {
+			assert.equal(line.slice(from, to), raw);
+			// The same for KaTeX, and which of them depends on the notation that Lean has sent.
+			const same = latex?.replaceAll('≤', '\\le').replaceAll('∈', '\\in');
+			return [raw, same?.replace(/\s+/g, ' ')];
+		});
+	};
+	const [a, b, k] = ['a', 'b', 'k'].map((x): [string, string] => [x, x]);
+	const cases: [line: string, parts: [string, string][], wanted: string[][]][] = [
+		[
+			'Then k + 1 < 2^k + 1 ≤ 2^k + 2^k = 2^(k + 1).',
+			[
+				['k + 1 < 2^k + 1', 'k + 1 < 2^{k} + 1'],
+				['2^k + 2^k', '2^{k} + 2^{k}'],
+				['2^(k + 1)', '2^{k + 1}']
+			],
+			[
+				[
+					'k + 1 < 2^k + 1 ≤ 2^k + 2^k = 2^(k + 1)',
+					'k + 1 < 2^{k} + 1 \\le 2^{k} + 2^{k} = 2^{k + 1}'
+				]
+			]
+		],
+		[
+			'So n = 4(5m + 1). So 4 divides n.',
+			[
+				['n', 'n'],
+				['5m + 1', '5m + 1'],
+				['n', 'n']
+			],
+			[
+				['n = 4(5m + 1)', 'n = 4( 5m + 1 )'],
+				['n', 'n']
+			]
+		],
+		['When 0 = k = 0 + 1.', [['0 = k', '0 = k']], [['0 = k = 0 + 1', '0 = k = 0 + 1']]],
+		[
+			'Let a, b ∈ ℤ and b.',
+			[a, b, ['ℤ', '\\mathbb{Z}'], b],
+			[
+				['a', 'a'],
+				['b ∈ ℤ', 'b \\in \\mathbb{Z}'],
+				['b', 'b']
+			]
+		],
+		// Lean's own LaTeX of a part has no brackets around it.
+		['Then a - (a + b) is.', [a, ['(a + b)', 'a + b']], [['a - (a + b)', 'a - (a + b)']]],
+		// Brackets of the sentence stay in the sentence.
+		['It is odd (since a = b = k) here.', [['a = b', 'a = b'], k], [['a = b = k', 'a = b = k']]],
+		[
+			'We take a (and b) = k.',
+			[a, b, k],
+			[
+				['a', 'a'],
+				['b', 'b'],
+				['k', 'k']
+			]
+		],
+		// Words, commas and full stops are between two formulas.
+		[
+			'If a, b. 2 k = 3.5',
+			[a, b, k],
+			[
+				['a', 'a'],
+				['b', 'b'],
+				['k', 'k']
+			]
+		]
+	];
+	for (const [line, parts, wanted] of cases)
+		assert.deepEqual(formulasOf(line, parts), wanted, line);
+	setActiveMathSpans([]);
+});

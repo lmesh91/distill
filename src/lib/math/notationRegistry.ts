@@ -503,6 +503,74 @@ function formulasIn(parts: TextPart[]): Array<{ raw: string; latex?: string }> {
 	});
 }
 
+const SIGN = '[=<>≤≥≠≡∈∉⊆⊊∪∩×+-]';
+/** What can stand between two parts of one formula: a sign, with numbers and brackets around it */
+const JOINS = new RegExp(String.raw`^[\s\d()]*${SIGN}[\s\d()]*(?:${SIGN}[\s\d()]*)*$`);
+/** The end of a formula after its last part, as in `n = 0 + 1` */
+const REST = new RegExp(String.raw`^(?:\)|\s*${SIGN}\s*\d+(?![\w(]|\.\d))*`);
+
+/** How many brackets stay open, or `NaN` if one closes that was not opened */
+function openBrackets(text: string): number {
+	let open = 0;
+	for (const c of text) {
+		if (c === '(') open++;
+		if (c === ')' && --open < 0) return NaN;
+	}
+	return open;
+}
+
+/** The LaTeX of a part inside of a larger formula. `(a + b)` by itself needs no brackets on paper, and in `c - (a + b)` it does. */
+function latexInside({ raw, latex = unicodeToLatex(raw) }: LineFormula): string {
+	const isBracketed = raw.startsWith('(') && openBrackets(raw.slice(1, -1)) === 0;
+	return isBracketed && !/^(?:\\left)?\(.*\)$/.test(latex) ? `(${latex})` : latex;
+}
+
+/**
+ * Lean reads `a = b = c` link by link, and in `x, y ∈ A` each letter by itself, so it tells the parts of these formulas and not the whole.
+ * Parts with nothing but signs, numbers and brackets between them are one formula.
+ */
+function joinParts(lineText: string, parts: LineFormula[]): LineFormula[] {
+	const out: LineFormula[] = [];
+	for (let i = 0; i < parts.length;) {
+		let end = i + 1;
+		while (end < parts.length && JOINS.test(lineText.slice(parts[end - 1].to, parts[end].from)))
+			end++;
+		const run = parts.slice(i, end);
+		i = end;
+		// `4(a + b) = 4a + 4b` begins before its first part.
+		const before = /\d*\($/.exec(lineText.slice(out.at(-1)?.to ?? 0, run[0].from))?.[0] ?? '';
+		const from = run[0].from - before.length;
+		const to = run[run.length - 1].to;
+		const rest = REST.exec(lineText.slice(to))![0];
+		// A sentence can be in brackets, too.
+		const ways = [
+			[run[0].from, to + rest.length],
+			[from, to + rest.length],
+			[run[0].from, to],
+			[from, to]
+		];
+		const way = ways.find(([a, b]) => openBrackets(lineText.slice(a, b)) === 0);
+		if (!way || (run.length === 1 && way[0] === run[0].from && way[1] === to)) {
+			out.push(...run);
+			continue;
+		}
+		const latex: string[] = [];
+		let at = way[0];
+		for (const part of run) {
+			latex.push(unicodeToLatex(lineText.slice(at, part.from)), latexInside(part));
+			at = part.to;
+		}
+		latex.push(unicodeToLatex(lineText.slice(at, way[1])));
+		out.push({
+			from: way[0],
+			to: way[1],
+			raw: lineText.slice(way[0], way[1]),
+			latex: latex.filter(Boolean).join(' ')
+		});
+	}
+	return out;
+}
+
 /** Return all active Lean-reported math spans intersecting a 1-based source line. */
 export function getMathSpansForLine(
 	line1Based: number,
@@ -589,7 +657,7 @@ export function getMathSpansForLine(
 		if (!isPlaceholder(sp.raw) && isFree(sp.from, sp.to)) verified.push(sp);
 	}
 	verified.sort((a, b) => a.from - b.from);
-	return verified;
+	return joinParts(lineText, verified);
 }
 
 /** A line as the document shows it: words, and the formulas that Lean or the notation tells apart. */
