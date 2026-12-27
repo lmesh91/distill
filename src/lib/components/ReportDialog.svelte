@@ -35,7 +35,7 @@
 		// What is sent has to be seen.
 		await tick();
 		box?.scrollTo({ top: side === 'above' ? 0 : box.scrollHeight });
-		if (!hasMore(around[side])) box?.focus();
+		if (!hasMore(around[side])) box?.focus({ preventScroll: true });
 	}
 
 	const now = $derived<Report>({ text, said, kind });

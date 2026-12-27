@@ -327,6 +327,29 @@ test('a problem at what stands above a theorem is about that theorem', () => {
 			assert.equal(declarationAt(source, line, read), mine, `${line}`);
 });
 
+test('a comment at the end of a theorem is not about the next one', () => {
+	const other = 'theorem secret : 1 = 1 := by\n  rfl';
+	for (const [mine, wanted] of [
+		['theorem mine : 1 = 1 := by\n  rfl\n  -- todo', 'theorem mine : 1 = 1 := by\n  rfl'],
+		['theorem mine : 1 = 1 := by\n  rfl\n  /- a\n  b -/', 'theorem mine : 1 = 1 := by\n  rfl'],
+		[
+			'distill theorem mine\n  Then 1 = 1.\nproof\n  Clearly.\n  -- todo',
+			'distill theorem mine\n  Then 1 = 1.\nproof\n  Clearly.'
+		]
+	]) {
+		const end = mine.split('\n').length;
+		for (const read of [[], [{ start: 0, end }]]) {
+			assert.equal(declarationAt(`${mine}\n\n${other}`, end - 1, read), wanted);
+			assert.equal(reportAbout(`${mine}\n\n${other}`, [], end - 1, '', read).text, wanted);
+		}
+	}
+	assert.equal(declarationAt(`theorem a : p := q\n\n/-- d -/\n\n${other}`, 2, []), other);
+	assert.equal(
+		declarationAt(`theorem a : p := by\n  rfl\n  open Nat in theorem secret : p := q`, 0, []),
+		'theorem a : p := by\n  rfl'
+	);
+});
+
 test('the person can add the lines around it', () => {
 	const source = 'theorem a : p := by\n  one\n\n  two\n\n\ntheorem b : q := r';
 	let report = reportAbout(source, [problem(3, 'x')], 0, '', []);

@@ -50,7 +50,7 @@ const COMMAND =
 	/^\s*(?:distill \w|@\[|#\w|(?:private|protected|noncomputable|partial|unsafe|scoped|local|nonrec|public|meta|open|end|namespace|section|variable|universe|set_option|import|export|include|omit|theorem|lemma|def|abbrev|axiom|example|structure|inductive|coinductive|class|instance|opaque|notation|infix\w*|prefix|postfix|macro\w*|syntax|elab\w*|attribute|initialize|simproc|run_\w+|mutual|alias|deriving instance)\b)/;
 /** Of these, what can be a part of something else: `open Nat in …` in a proof, and a private field of a structure */
 const PART =
-	/^\s*(?:(?:open|set_option)\b.*\bin\b|(?:private|protected)\s+(?!.*\b(?:theorem|lemma|def|abbrev|structure|inductive|class|instance|axiom|opaque)\b))/;
+	/^\s*(?:(?:open|set_option)\b.*\bin\b(?!\s+(?:theorem|lemma|def|example|instance|abbrev)\b)|(?:private|protected)\s+(?!.*\b(?:theorem|lemma|def|abbrev|structure|inductive|class|instance|axiom|opaque)\b))/;
 /** What is around theorems, and nothing that a report could be about */
 const SETS_UP =
 	/^\s*(?:import|open|export|section|namespace|end|variable|universe|set_option|module|public section)\b/;
@@ -147,18 +147,22 @@ function trimmed(isCode: boolean[], { start, end }: Lines): Lines {
 function codeFor({ lines, isCode, isEmpty }: Read, line: number): number {
 	const at = Math.min(Math.max(line, 0), lines.length - 1);
 	if (isCode[at]) return at;
-	const down = isCode.indexOf(true, at);
+	// A comment is about what is directly below it, and `/-- … -/` is so with an empty line between, too.
+	let isDoc = false;
+	for (let i = at; i >= 0 && !isCode[i] && !isEmpty[i]; i--) isDoc ||= /^\s*\/--/.test(lines[i]);
+	let down = at;
+	while (down < lines.length && !isCode[down] && (isDoc || !isEmpty[down])) down++;
 	const up = isCode.lastIndexOf(true, at);
-	return (isEmpty[at] && up >= 0) || down < 0 ? Math.max(up, 0) : down;
+	return isCode[down] || up < 0 ? Math.min(down, lines.length - 1) : up;
 }
 
 /** The theorem at `line`. If there is none, it is the next one, or else the last one. */
 function theoremNear(document: Read, line: number, declarations: Lines[]): Lines {
-	const { lines, isCode, begins } = document;
+	const { lines, isCode, isEmpty, begins } = document;
 	const isAbout = (i: number) => isCode[i] && !(begins(i) && SETS_UP.test(lines[i]));
 	// Something that Lean has not read yet is still what the person looks at.
 	const isIn = declarations.some(({ start, end }) => start <= line && line < end);
-	const at = isIn || (line > 0 && isCode[line - 1]) ? codeFor(document, line) : line;
+	const at = isIn || !isEmpty[line] || isCode[line - 1] ? codeFor(document, line) : line;
 	if (isAbout(at)) return linesAbout(document, at, declarations);
 	const all = lines.map((_, i) => i).filter(isAbout);
 	const near = all.find((i) => i > line) ?? all.at(-1);
