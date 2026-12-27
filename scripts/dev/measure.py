@@ -4,7 +4,7 @@
     python3 scripts/dev/measure.py [--json FILE] [THEOREMS ...]
 
 The documents have the theorems of `lean/Tests/OrdinaryHomework.lean`, as often as it takes. Each time is the middle one of several, from the edit to the
-answer that the page draws. It also says which part of that is Lean's check, how much is sent, and how much memory the document's process has to itself.
+answer that the page draws. It also says which part of that is Lean's check, how much is sent, and how much memory each document needs for itself.
 """
 import importlib.util
 import json
@@ -40,7 +40,7 @@ def document(theorems: int) -> str:
 
 
 def memory(pid: int) -> dict:
-    """In MB, of the process that has the document: all that it uses, and what no other process shares with it."""
+    """In MB, of the process that has the document: all that it uses, and what of that is not a file, which every other document would need again."""
     found = {"own": 0, "all": 0}
     for path in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
         try:
@@ -49,7 +49,7 @@ def memory(pid: int) -> dict:
             fields = dict(re.findall(r"^(\w+):\s+(\d+) kB", (path.parent / "smaps_rollup").read_text(), re.M))
         except OSError:
             continue
-        own = (int(fields["Private_Clean"]) + int(fields["Private_Dirty"])) // 1024
+        own = int(fields["Anonymous"]) // 1024
         if own > found["own"]:
             found = {"own": own, "all": int(fields["Rss"]) // 1024}
     return found
