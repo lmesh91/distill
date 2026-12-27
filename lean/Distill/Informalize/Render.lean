@@ -104,6 +104,12 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
   let isShown (v : Expr) : Bool :=
     objects.any (fun d => (namedConst? d.type).isNone && d.type.containsFVar v.fvarId!) ||
     decls.any (quantifiesOver v ·.type) || quantifiesOver v body
+  -- "Let A be a set" is about elements that nothing else is said about. If `α` is a group, or a function goes from it, this is "a set of elements of α",
+  -- as whoever reads the sentence decides it, too (`ambientType?`).
+  let rec isOfElements (v : Expr) : Expr → Bool
+    | .app (.const (.str _ "Set") _) part => isOfElements v part
+    | type => type == v
+  let isForSets (v : Expr) : Bool := objects.all fun d => !d.type.containsFVar v.fvarId! || isOfElements v d.type
   -- "Let A be a set" says `A : Set α`, so say it only of a type that means the same.
   let saysSameType (ty : Expr) : Bool :=
     -- "a homomorphism" does not say between what.
@@ -113,7 +119,7 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
     | some arg => match typeVars.find? (arg == .fvar ·.fvarId) with
       | none => false
       -- With α and β, "a set" could be about either.
-      | some v => typeVars.size == 1 && (v.userName.eraseMacroScopes == `α || !isShown arg)
+      | some v => typeVars.size == 1 && isForSets arg && (v.userName.eraseMacroScopes == `α || !isShown arg)
   -- "Let G be a group" is about a type and its instance.
   let structures ← decls.filterMapM fun d => do
     let some said ← conceptOf? d.type [.ofType] | return none

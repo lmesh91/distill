@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { declarationsOf } from './document/declarations.ts';
 import type { BlockDocument, DeclBlock } from './document/types.ts';
-import { declarationsOf, formFor, KINDS, reportAbout, withMore, type Lines } from './report.ts';
+import { formFor, KINDS, reportAbout, withMore, type Lines } from './report.ts';
 
 /** What a report about a problem at this line begins with */
 const declarationAt = (source: string, line: number, read: Lines[]) =>

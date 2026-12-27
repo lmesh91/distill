@@ -1,6 +1,4 @@
 import { withoutComments } from './document/comments.ts';
-import { computeBlockLineSpans } from './document/serialize.ts';
-import type { BlockDocument } from './document/types.ts';
 
 // A report about a sentence or a proof, for the form at `.github/ISSUE_TEMPLATE/sentence.yml`. Nothing is sent from here: the person sees the text,
 // can change it, and opens the form with it.
@@ -35,15 +33,6 @@ export interface Lines {
 	start: number;
 	end: number;
 }
-
-/**
- * The theorems and definitions of a document that Lean has read. Only Lean knows where they end: a line that is moved in can be a command of its own,
- * and a comment can have others in it.
- */
-export const declarationsOf = (doc: BlockDocument): Lines[] =>
-	doc.structuredFromLean
-		? computeBlockLineSpans(doc).filter((_, i) => doc.blocks[i].kind === 'declaration')
-		: [];
 
 /** Words that begin a command. In Lean they are reserved, and an English sentence only has one at the start of a line if the line above goes on in it. */
 const COMMAND =

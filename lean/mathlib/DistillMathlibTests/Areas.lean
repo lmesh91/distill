@@ -6,7 +6,7 @@ open Distill.English
 
 /-- info: distill theorem ub mono
   Let α be a partially ordered set.
-  Let A and B be sets.
+  Let A and B be sets of elements of α.
   Let b be an element of α.
   Suppose that A ⊆ B and b is an upper bound of B.
   Then b is an upper bound of A.
