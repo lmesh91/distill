@@ -599,7 +599,7 @@ test('text that cannot be kept is not lost without a word, neither at once nor w
 	// The drafts from before are all there.
 	const later = await start(t, 'blocked');
 	await later.page.getByRole('button', { name: 'File ▾' }).click();
-	await later.page.locator('.draft', { hasText: 'Untitled' }).first().waitFor();
+	await later.page.locator('.draft', { hasText: 'old work' }).first().waitFor();
 	await later.page.keyboard.press('Escape');
 	// Whoever does not want the text can leave without it.
 	await blockDrafts('blocked');
