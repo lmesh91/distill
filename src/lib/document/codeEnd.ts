@@ -57,7 +57,8 @@ export class CodeEnd {
 			goesOn: false,
 			isApart: isInProof,
 			hasBody: true,
-			isText: false
+			isText: false,
+			isAtMargin: false
 		});
 	}
 
