@@ -266,6 +266,153 @@ distill theorem two steps after the end
 proof
   Let x ∈ A \ B. Then x ∈ A and x ∉ B. So x ∈ Bᶜ. So x ∈ A ∪ B. Hence x ∈ A ∩ Bᶜ.
 
+-- Every one of these says something wrong in a part that is complete, or about all parts at once.
+/--
+error: Distill cannot see that this follows from what is known so far. Say which facts it follows from with 'since', or add a step before it
+-/
+#guard_msgs (error) in
+distill theorem an implication with another arrow
+  Let A and B be sets of integers. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B.
+  Case 1: x > 0. Then x ≥ 1. So x ∈ A and x ∉ B.
+  We have x ≤ 0 -> x ≥ 1. So x ∈ A and x ∉ B.
+
+/--
+error: the proof is complete before this sentence
+-/
+#guard_msgs (error) in
+distill theorem the end after Otherwise
+  Let A and B be sets of integers. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B.
+  If x > 0, then x ∈ A and x ∉ B. Otherwise x < 1. So x ∈ A and x ∉ B.
+  Hence x < 1.
+
+/--
+error: the proof is complete before this sentence
+-/
+#guard_msgs (error) in
+distill theorem the end after indented cases
+  Let A and B be sets of integers. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B.
+  Case 1: x > 0.
+    Then x ∈ A and x ∉ B.
+  Case 2: x ≤ 0.
+    Then x ∈ A and x ∉ B.
+  Therefore, x ≤ 0.
+
+/--
+error: the proof is complete before this, and 'A = {1}' does not follow from it in one step
+-/
+#guard_msgs (error) in
+distill theorem a supposition as the end
+  Let A and B be sets of integers. Suppose that A = {0} or A = {1}. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B.
+  Case 1: A = {0}. Then x ∈ A and x ∉ B.
+  Case 2: A = {1}. Then x ∈ A and x ∉ B.
+  Therefore, A = {1}.
+
+/--
+error: Distill cannot see that this follows from what is known so far. Say which facts it follows from with 'since', or add a step before it
+-/
+#guard_msgs (error) in
+distill theorem always
+  Let A and B be sets of integers. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B.
+  Case 1: x > 0. Then x ∈ A and x ∉ B. We always have x > 0.
+  Case 2: x ≤ 0. Then x ∈ A and x ∉ B.
+
+/--
+error: Distill cannot see that this follows from what is known so far. Say which facts it follows from with 'since', or add a step before it
+-/
+#guard_msgs (error) in
+distill theorem the other if
+  Let A and B be sets of integers. Suppose that A = {0} or A = {1}. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B.
+  If A = {0}, then x = 0. So x ∈ A and x ∉ B. If A = {1}, then x = 0. So x ∈ A and x ∉ B.
+
+/--
+error: Distill cannot see that this follows from what is known so far. Say which facts it follows from with 'since', or add a step before it
+-/
+#guard_msgs (error) in
+distill theorem a wrong if
+  Let A and B be sets. Then A \ B ⊆ A ∩ Bᶜ.
+proof
+  Let x ∈ A \ B. Then x ∈ A and x ∉ B. If x ∈ A, then x ∈ B.
+
+/--
+error: Distill cannot see that this follows from what is known so far. Say which facts it follows from with 'since', or add a step before it
+-/
+#guard_msgs (error) in
+distill theorem a wrong claim
+  Let A and B be sets. Then A \ B ⊆ A ∩ Bᶜ.
+proof
+  Let x ∈ A \ B. Then x ∈ A and x ∉ B. Then x ∈ B. Hence x ∈ A.
+
+/--
+error: it is not given that 'x ∈ B', so with this the proof is only about a special case. What is known is that 'x ∈ A \ B', and that 'x ∈ A' and 'x ∉ B'. To look at one case after another, write "Case 1: 'x ∈ B'."
+---
+error: Distill cannot see that this follows from what is known so far. Say which facts it follows from with 'since', or add a step before it
+-/
+#guard_msgs (error) in
+distill theorem a wrong supposition
+  Let A and B be sets. Then A \ B ⊆ A ∩ Bᶜ.
+proof
+  Let x ∈ A \ B. Then x ∈ A and x ∉ B. Suppose that x ∈ B. Then 1 = 2.
+
+-- In a proof with one part, everything that follows is about it.
+distill theorem by the definition after the end
+  Let A and B be sets. Then A \ B ⊆ A ∩ Bᶜ.
+proof
+  Let x ∈ A \ B. Then x ∈ A and x ∉ B. By the definition of complement, x ∈ Bᶜ. Hence x ∈ A ∩ Bᶜ.
+
+distill theorem by definition after the end
+  Let A and B be sets. Then A \ B ⊆ A ∩ Bᶜ.
+proof
+  Let x ∈ A \ B. Then x ∈ A and x ∉ B. By definition, x ∈ Bᶜ. Hence x ∈ A ∩ Bᶜ.
+
+distill theorem ifs after the end
+  Let A and B be sets of integers. Then A \ B ⊆ {n ∈ ℤ | n ∈ A and n ∉ B}.
+proof
+  Let x ∈ A \ B. If x > 0, then x ≥ 1. So x ∈ A and x ∉ B. If x ≤ 0, then x < 1. So x ∈ A and x ∉ B.
+
+distill theorem an equivalence after the end
+  Let A and B be sets. Then A \ B ⊆ A ∩ Bᶜ.
+proof
+  Let x ∈ A \ B. Then x ∈ A and x ∉ B. Now x ∉ B if and only if x ∈ Bᶜ. So x ∈ A ∩ Bᶜ.
+
+distill theorem an or after the end
+  Let A and B be sets. Then A \ B ⊆ A ∩ Bᶜ.
+proof
+  Let x ∈ A \ B. Then x ∈ A and x ∉ B. So x ∈ Bᶜ or x ∈ B. But x ∉ B. So x ∈ A ∩ Bᶜ.
+
+distill theorem every y after the end
+  Let A and B be sets. Then A \ B ⊆ A ∩ Bᶜ.
+proof
+  Let x ∈ A \ B. Then x ∈ A and x ∉ B. For every y ∈ B, y ≠ x. So x ∈ A ∩ Bᶜ.
+
+distill theorem lines after the end
+  Let A and B be sets. Then A \ B ⊆ A ∩ Bᶜ.
+proof
+  Let x ∈ A \ B. Then x ∈ A and x ∉ B.
+  So x ∈ Bᶜ.
+  Hence x ∈ A ∩ Bᶜ.
+
+distill theorem lines after both ends
+  Let A and B be sets. Then A \ B = A ∩ Bᶜ.
+proof
+  Let x ∈ A \ B. Then x ∈ A and x ∉ B.
+  So x ∈ Bᶜ.
+  Hence x ∈ A ∩ Bᶜ.
+  Conversely, let x ∈ A ∩ Bᶜ. Then x ∈ A and x ∉ B.
+  So x ∈ A \ B.
+
+
 /-! And their Lean checks, also with a sentence after the end. -/
 
 private def header := "open Distill Distill.Set Distill.English

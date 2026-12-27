@@ -60,49 +60,80 @@ private def introduceOnlyForGranted (body : Syntax) : TacticM Unit := do
 
 /-- Whether a sentence can be about the part of the proof that the sentence before it has completed: a plain claim, what it follows from, a calculation
 or a name for something. Every other sentence can begin the next part or be about the whole: "Case 2", "Conversely", "Let x ∈ A", "If A = {1}, then …",
-"So, in both cases, …", "For every x, …". This says what may stay, and not what has to leave, so a sentence of a new kind leaves. -/
+"So, in both cases, …". This says what may stay, and not what has to leave, so a sentence of a new kind leaves. What the claim says is `isPlain`. -/
 private def canStay (env : Environment) (body : Syntax) : Bool :=
   let inner := unwrapChoice body (some ``dsbPrefixed)
   let isHeader (d : Syntax) := ![``ddAdverb, ``ddByReason, ``ddByDefinition, ``ddAlgebra, ``ddLetting].contains (unwrapChoice d).getKind
   let supposes (s : Syntax) := [dpIf, dpImplies, dpWhenever, dpUnless, dpIff, dpForEvery, dpOr, dpSaysOf, dpNeither, dpPrevious].contains s.getKind ||
     (s.isOfKind dpFor && Claim.of s matches .forEvery ..)
-  !(inner.isOfKind ``dsbPrefixed && inner[0].getArgs.any isHeader) && (body.find? supposes).isNone &&
-  !hasWord body ["case", "cases", "way", "either", "→", "∀", "↔", "∨", "⇒", "⇔"] &&
+  !(inner.isOfKind ``dsbPrefixed && inner[0].getArgs.any isHeader) && (body.find? supposes).isNone && !hasWord body ["case", "cases", "way", "always", "either"] &&
   match readMove? env (clauseOf env (mainClause body)) with
-  | some (.claim ..) | some (.calculate ..) | some (.obtain ..) | some (.define ..) => true
+  | some (.claim ..) | some (.calculate ..) | some (.obtain ..) | some (.define ..) | some (.apply ..) => true
   | _ => false
 
-/-- The writer goes on in a part of the proof that is complete already, since the goal was said in other words. What was introduced there is known to
-nothing else, so where a sentence stands says what it is about, and not where it could be read. Returns whether that was so, or what is wrong with
-the sentence there. The Lean of the proof has ended before it, so none is recorded. -/
+/-- What Lean has understood supposes nothing and leaves nothing open, however it is written: no `→`, `∀`, `∨` or `↔`. -/
+private partial def isPlain (claim : Expr) : Bool :=
+  match claim.consumeMData with
+  | .forallE .. => false
+  | e => match e.getAppFnArgs with
+    | (``And, #[p, q]) => isPlain p && isPlain q
+    | (``Exists, #[_, p]) => isPlain p.getLambdaBody
+    | (``Or, _) | (``Iff, _) => false
+    | _ => true
+
+/-- The claims that a sentence makes, in its first clause -/
+private def claimsOf (env : Environment) (body : Syntax) : Array Syntax := match readMove? env (clauseOf env (mainClause body)) with
+  | some (.claim claims ..) => claims
+  | some (.apply _ claim _) => #[claim]
+  | _ => #[]
+
+/-- The writer goes on in a part of the proof that is complete already, since the goal was said in other words. If the proof has no other part, everything
+that follows is about it. Otherwise, what was introduced there is known to nothing else, and where a sentence stands says what it is about, and not where
+it could be read. Returns whether that was so, or what is wrong with the sentence there. The Lean of the proof has ended before it, so none is recorded. -/
 private def inClosedPart (sentence body : Syntax) (run : TacticM Unit) : TacticM (Except Exception Bool) := do
   let gt ← getGoalTracking
-  let (some g, some closed) := (gt.afterClosed?, gt.lastClosedGoal?) | return .ok false
-  let mctx ← getMCtx
-  let (some _, some was) := (mctx.findDecl? g, mctx.findDecl? closed) | return .ok false
-  if gt.isPartOver || (← g.isAssigned) then return .ok false
+  let some closed := gt.lastClosedGoal? | return .ok false
+  let some was := (← getMCtx).findDecl? closed | return .ok false
+  let leave : TacticM (Except Exception Bool) := do
+    modifyGoalTracking fun gt => { gt with isPartOver := true }
+    return .ok false
+  if gt.isPartOver then return .ok false
+  let env ← getEnv
   let goals ← getGoals
-  if let some next := goals.head? then
-    let known := (← next.getDecl).lctx
-    if was.lctx.all fun d => d.isImplementationDetail || known.contains d.fvarId then return .ok false
+  let isAlone := goals.isEmpty && gt.closedCount == 1
+  -- After the last part, a new line can be the conclusion from all of them.
+  if !isAlone && (!canStay env body || (goals.isEmpty && startsLine (← getFileMap).source sentence)) then return ← leave
+  let some g := gt.afterClosed? | return .ok false
+  if ((← getMCtx).findDecl? g).isNone || (← g.isAssigned) then return .ok false
+  unless isAlone do
+    if let some next := goals.head? then
+      let known := (← next.getDecl).lctx
+      if was.lctx.all fun d => d.isImplementationDetail || known.contains d.fvarId then return .ok false
     -- "Then Q", which is the next goal itself, and "Hence A = B", which is what all of this is for
-    if let some (.claim #[claim] ..) := readMove? (← getEnv) (clauseOf (← getEnv) (mainClause body)) then
+    let isAboutMore (claim : Syntax) : TacticM Bool := do
       let isGoal (g : MVarId) : TacticM Bool := do
         if ((← getMCtx).findDecl? g).isNone then return false
         withoutModifyingState <| g.withContext do
           try isDefEq (← elabDistillProp claim) (← g.getType) catch _ => pure false
-      if ← (#[next] ++ gt.generalGoals ++ gt.rootGoal?.toArray).anyM isGoal then return .ok false
-  -- After the last case, a new line can be the conclusion from all of them.
-  else if gt.flatCase?.isSome && startsLine (← getFileMap).source sentence then return .ok false
+      if ← (goals.head?.toArray ++ gt.generalGoals ++ gt.rootGoal?.toArray).anyM isGoal then return true
+      let isPlainHere ← withoutModifyingState <| g.withContext do
+        try return isPlain (← instantiateMVars (← elabDistillProp claim)) catch _ => pure true
+      return !isPlainHere
+    if ← (claimsOf env body).anyM isAboutMore then return ← leave
   let saved ← saveState
   try
     setGoals [g]
     modifyGoalTracking fun gt => { gt with suppressTacticRecording := true }
     run
     if (← Core.getMessageLog).hasErrors then throwError "this cannot be read"
+    let count := gt.closedCount
+    let isLeft := !(← getGoals).isEmpty
     if let next :: _ ← getGoals then modifyGoalTracking fun gt => { gt with afterClosed? := some next }
     setGoals goals
-    modifyGoalTracking fun gt => { gt with suppressTacticRecording := false }
+    -- What was closed again is the same part.
+    modifyGoalTracking fun now => { now with
+      suppressTacticRecording := false, closedCount := count
+      afterClosed? := if isLeft then now.afterClosed? else now.afterClosed? <|> some g }
     return .ok true
   catch e =>
     saved.restore
@@ -427,7 +458,6 @@ private partial def elabSentenceWithSteps (sentence : Syntax) (steps : Array Syn
     return ← elabSentenceWithSteps stx[0] stx[1].getArgs
   let sent := stx[0]
   let body := if sent.isOfKind ``dsSentence then sent[0] else sent
-  if !canStay (← getEnv) body then modifyGoalTracking fun gt => { gt with isPartOver := true }
   -- A block header with nothing under it yet (`Case P holds.`) is an unfinished block, unless the
   -- sentence also means something on its own: `We show that P.` names the goal.
   let env ← getEnv

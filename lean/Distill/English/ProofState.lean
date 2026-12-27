@@ -69,6 +69,8 @@ structure GoalTrackingState where
   afterClosed? : Option MVarId := none
   /-- A sentence has opened another part of the proof since the last goal was closed, so nothing is about that goal any more. -/
   isPartOver : Bool := false
+  /-- How many goals have been closed. If it is one, and nothing is left, the proof had no other part. -/
+  closedCount : Nat := 0
   /-- "Case 1." was said, and the next sentence says what is supposed in it. -/
   caseOpens? : Option Nat := none
   /-- The case that the steps are in, if they are not indented: its first sentence, how many goals there

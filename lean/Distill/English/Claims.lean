@@ -174,7 +174,7 @@ private def isGeneralGoal (claim : Expr) : TacticM Bool := do
 partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
     (reason : ResolvedReason) (allowPostClose : Bool := false) : TacticM Unit := do
   let tryVerifyInLastClosed : TacticM Bool := do
-    if !allowPostClose || (← getGoalTracking).isPartOver then return false
+    if !allowPostClose then return false
     let some closedG ← (return (← getGoalTracking).lastClosedGoal?) | return false
     let savedCoreMsgs := (← getThe Core.State).messages
     let ok ← closedG.withContext do
@@ -182,6 +182,8 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
         let term ← distillPropToTerm propStx
         let claim ← instantiateMVars (← Tactic.elabTermEnsuringType term (mkSort Level.zero))
         if ← isDefEq claim (← closedG.getType) then return true
+        -- What was known there is not known any more. The goal itself can be said again: "Therefore, in both cases, x ∈ A."
+        if (← getGoalTracking).isPartOver then return false
         let m ← mkFreshExprSyntheticOpaqueMVar claim
         let savedG ← getGoals; setGoals [m.mvarId!]
         let ok ← try
