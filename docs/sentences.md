@@ -222,6 +222,7 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 - `(Let|Write|Say) {claim} (for|with) {described}`
 - `(Take|Choose|Consider) {values}`
 - `(Let|Set|Put|Define|Where) {values}`
+- `(Let|Take) {object} (be|denote) {itsValue}`
 - `(For|As) a counterexample, (let|take|consider|choose|set|suppose) {values}`
 - `(This|The (statement|claim)) (fails|is (false|not true)|does not hold) (for|when|if) {values}`
 - `[The {kind}] {values} is a counterexample`
