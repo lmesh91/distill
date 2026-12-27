@@ -275,7 +275,7 @@ def wordsOfName (name : Name) : String :=
 
 /-- The concept that the name of `decl` gives, for a type without parameters or a class of structures on a type. -/
 def conceptOfName? (env : Environment) (decl : Name) : Option Concept := do
-  let .inductInfo info ← env.find? decl | none
+  let .inductInfo info ← definedAs? env decl | none
   guard <| !isOfLibrary env decl && !decl.isInternal && !decl.hasMacroScopes && (decl matches .str ..)
   let st := getConcepts env
   guard <| ((st.byHead.getD decl #[]).filterMap st.byId.get?).isEmpty
@@ -534,7 +534,7 @@ def registerConceptOf (wordClass? : Option WordClass) (form : String) (decl : Na
 /-- Name a declaration, as `registerDistillName` does. If it is a type, that is also a noun. -/
 def registerName (decl : Name) (phrase : String) (kind? : Option ConceptKind := none) : CoreM Unit := do
   registerDistillName decl phrase (kind? := kind?)
-  let isType ← MetaM.run' <| forallTelescope (← getConstInfo decl).type fun xs t => do
+  let isType ← MetaM.run' <| forallTelescope (← getConstVal decl).type fun xs t => do
     -- "a ring" for `class IsRing (R : Type)`. What a class such as `IsTrans α r` says of two things is a property.
     let explicit ← xs.filterM fun x => return (← x.fvarId!.getBinderInfo).isExplicit
     let isAboutOne := explicit.size == 1

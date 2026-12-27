@@ -43,20 +43,24 @@ private partial def declaredIn (s : Syntax) : Array Name :=
 found by its name, with a hole in it, and then whatever shows or uses it panics. -/
 private def elabWhole (declaration : Syntax) : CommandElabM Unit := do
   let before ← getEnv
-  let messages := (← get).messages
+  let { messages, snapshotTasks, .. } ← get
   modify ({ · with messages := {} })
-  -- In another thread, the kernel would say it when this is over.
-  try withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) <| elabCommand declaration
+  try elabCommand declaration
   finally
     let said := (← get).messages.toList
     let isRefused (m : Message) : BaseIO Bool := return m.severity == .error && (← m.data.toString).startsWith "(kernel)"
     let others ← said.filterM fun m => return !(← isRefused m)
-    -- With a hole in its type or its value, it is refused without a word if something in it is an error already.
+    -- The kernel takes one declaration after the other, so for a definition it says this only when all proofs above are done. What it would refuse
+    -- here can be seen before that.
     let now ← getEnv
     let within ← getCurrNamespace
-    let isUnfinished := (declaredIn declaration).any fun x => (now.find? (within ++ x)).any fun c =>
-      !before.contains c.name && (c.type.hasExprMVar || c.value?.any (·.hasExprMVar))
-    if others.length < said.length || isUnfinished then setEnv before
+    let hasHole (e : Expr) := e.hasMVar || e.hasFVar
+    let isUnfinished := (declaredIn declaration).any fun x => (definedAs? now (within ++ x)).any fun c =>
+      !before.contains c.name && (hasHole c.type || c.value?.any hasHole)
+    if others.length < said.length || isUnfinished then
+      setEnv before
+      -- What the kernel says about it later is not said.
+      modify ({ · with snapshotTasks })
     modify ({ · with messages := others.foldl (·.add ·) messages })
     if (others.length < said.length || isUnfinished) && !others.any (·.severity == .error) then
       logErrorAt declaration "this does not say what kind of objects it is about"
@@ -96,7 +100,7 @@ private def elabNotationClauses
         if cl[3].getNumArgs > 0 then some (⟨cl[3][2]⟩ : TSyntax `str).getString else none
       let escSym := sym.replace "\\" "\\\\"
       let expArity : Nat :=
-        match (← getEnv).find? fullName with
+        match saidBy? (← getEnv) fullName with
         | some ci =>
           let rec go : Expr → Nat
             | .forallE _ _ b bi => (if bi.isExplicit then 1 else 0) + go b
@@ -347,7 +351,7 @@ def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onP
     | none, .inr cases => `(command| $mods:declModifiers def $id:ident $binders* $cases:matchAlt*)
   let before ← getEnv
   elabWhole cmd
-  let some info := (← getEnv).find? fullName | return
+  let some info := definedAs? (← getEnv) fullName | return
   checkSymbols stx (info.value?.getD info.type)
   -- "if n = 4 * k for some integer k and n > 0": this can be another `n`.
   unless english?.isNone do checkNames body (info.value?.getD info.type)
@@ -571,8 +575,7 @@ def elabInstanceSaid (stx : Syntax) (preface : Preface) : CommandElabM Unit := o
   let before ← getEnv
   elabCommandString stx (preface.modifiers.show ++ src)
   if (← get).messages.hasErrors then return
-  let some name := ((← getEnv).constants.foldStage2 (fun names n _ => if before.contains n then names else n :: names) []).find?
-    fun n => Meta.isInstanceCore before n == false | return
+  let some name := (declaredHere (← getEnv)).find? fun n => !before.contains n && Meta.isInstanceCore before n == false | return
   let some name := if Meta.isInstanceCore (← getEnv) name then some name else none | return
   if let some fullSpan := mkRpcSpan? (← getFileMap) (preface.start?.getD stx) stx then
     let metaVal : DistillDeclMeta := {

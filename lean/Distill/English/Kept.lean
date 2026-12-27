@@ -86,7 +86,7 @@ def checkKept (name field : Name) (stx : Syntax) : CommandElabM Unit := liftTerm
   let kept ← keptOf stx
   let some info := getFieldInfo? (← getEnv) name field | throwErrorAt stx "'{field}' is no field"
   let parameters := (← getConstInfoInduct name).numParams
-  forallBoundedTelescope (← getConstInfo info.projFn).type (some (parameters + 1)) fun xs type => do
+  forallBoundedTelescope (← getConstVal info.projFn).type (some (parameters + 1)) fun xs type => do
     let some self := xs.back? | throwError "'{field}' is about nothing"
     let expected ← kept.instantiate fun x _ => do
       if let some y ← xs.pop.findM? fun y => return (← y.fvarId!.getUserName) == x then return some y

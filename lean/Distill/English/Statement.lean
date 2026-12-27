@@ -531,7 +531,7 @@ private def lowerForm (setting : Array SettingLine) (conclusion? : Option Syntax
         for x in xs do
           -- `Int` would be another set here, and "an integer" the same as before.
           let isKind ← (← resolveGlobalName x.getId).anyM fun (c, _) => do
-            return ((← getEnv).find? c).any fun info => info.type.getForallBody.isSort && !info.type.getForallBody.isProp
+            return (saidBy? (← getEnv) c).any fun info => info.type.getForallBody.isSort && !info.type.getForallBody.isProp
           if isKind then throwErrorAt x "'{x.getId}' is a kind of object already, so it cannot be any set here. Use a letter"
           unless before.contains x.getId do binders := binders.push (← `(bracketedBinder| ($x : Type _)))
           for operation in operationsOf env c do
@@ -754,12 +754,13 @@ private def checkFits (binders : Array (TSyntax `Lean.Parser.Term.bracketedBinde
   `((sorry : Prop))
 where
   /-- What makes sense line by line can still be no theorem, if nothing says what kind of object `R` is. Lean puts a variable for that if it can,
-  and that is only seen by letting it try. What it says would come too late, and in its own words. -/
+  and that is only seen by letting it try. What it says would come too late, and in its own words. The proof can come later, as for any theorem:
+  the kernel takes one declaration after the other, so this would wait for every proof above. -/
   canBeStated (_ : Expr) : CommandElabM Bool := do
     let saved ← get
     modify ({ · with messages := {} })
     try
-      withReader ({ · with snap? := none }) <| withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) do
+      withReader ({ · with snap? := none }) do
         elabCommand (← `(command| theorem $(mkIdent `distill_trial):ident $binders* : $claim := sorry))
       return !(← get).messages.hasErrors
     catch _ => return false
@@ -1436,7 +1437,7 @@ private def elabDistillTheoremLike
       if !known.contains (m.pos, text) && (m.severity == .warning || (text.splitOn "sorry").length > 1) then continue
       log := log.add m
     modify ({ · with messages := log })
-  if let some info := (← getEnv).find? fullName then
+  if let some info := saidBy? (← getEnv) fullName then
     checkNames stx[3] info.type
     checkSymbols stx[3] info.type
     noteOneKindOfSets stx[3] info.type

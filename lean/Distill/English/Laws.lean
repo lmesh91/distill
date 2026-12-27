@@ -18,7 +18,7 @@ def lawsOf (name : Name) : MetaM (Array Name) := do
   (getStructureFieldsFlattened env name).filterMapM fun field => do
     let some owner := findField? env name field | return none
     let some info := getFieldInfo? env owner field | return none
-    let isLaw ← forallTelescopeReducing (← getConstInfo info.projFn).type fun _ type => isProp type
+    let isLaw ← forallTelescopeReducing (← getConstVal info.projFn).type fun _ type => isProp type
     return if isLaw then some info.projFn else none
 
 /-- `b = a` for a proof of `a = b` -/

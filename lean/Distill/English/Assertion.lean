@@ -55,11 +55,11 @@ private def carriers : MetaM (Array Expr) := do
 how they have them: by an instance for 0, for every `n`, or because they are a ring. -/
 private def ownNumbers : MetaM (Array Expr) := do
   let env ← getEnv
-  let isKind (info : ConstantInfo) : Bool := info.type.isSort && !info.type.isProp && !info.name.isInternalDetail
-  let mut kinds := env.constants.map₂.foldl (init := #[]) fun found _ info => if isKind info then found.push info else found
+  let isKind (info : ConstantVal) : Bool := info.type.isSort && !info.type.isProp && !info.name.isInternalDetail
+  let mut kinds := (declaredHere env).filterMap (saidBy? env) |>.filter isKind
   for name in env.header.moduleNames, data in env.header.moduleData do
     if name.getRoot == env.mainModule.getRoot && !(data.constNames[0]?.any (isOfLibrary env)) then
-      kinds := kinds ++ data.constants.filter isKind
+      kinds := kinds ++ (data.constants.map (·.toConstantVal)).filter isKind
   kinds.filterMapM fun info => do
     let K := mkConst info.name (← info.levelParams.mapM fun _ => mkFreshLevelMVar)
     -- Another name for the natural numbers is no kind of its own.

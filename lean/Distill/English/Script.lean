@@ -489,7 +489,7 @@ partial def isSimpleProofExpr (e : Expr) : MetaM Bool := do
   let env ← getEnv
   let explicitArgs (e : Expr) : Array Expr := Id.run do
     let .const c _ := e.getAppFn | return e.getAppArgs
-    let some info := env.find? c | return e.getAppArgs
+    let some info := saidBy? env c | return e.getAppArgs
     let mut type := info.type
     let mut out := #[]
     for a in e.getAppArgs do

@@ -22,7 +22,7 @@ one, too, and not only of a class that extends `Mul R`. So whoever says that `R`
 for operations, and for a class of the file that has some: a library's `IsDomain R` needs a semiring, and "integral domain" does not say
 which one that is. -/
 def operationsBefore (env : Environment) (cls : Name) : Array Name := Id.run do
-  let some info := env.find? cls | return #[]
+  let some info := definedAs? env cls | return #[]
   let isOperation (c : Name) : Bool := symbolClasses.any (·.1 == c) || !isOfLibrary env c
   let rec go : Expr → Nat → Array Name → Option (Array Name)
     | .forallE _ (.app (.const c _) (.bvar i)) rest .instImplicit, n, found =>

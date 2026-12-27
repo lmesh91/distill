@@ -134,7 +134,7 @@ def inferUsedReason? (reason : ResolvedReason) (exprs : Array Expr) (claimType p
     let cand? : Option (Name × String) :=
       match findByDecl? env c with
       | some e =>
-        let isTypeCtor := match env.find? c with
+        let isTypeCtor := match saidBy? env c with
           | some ci =>
             let rec endsInSort : Expr → Bool
               | .sort _ => true

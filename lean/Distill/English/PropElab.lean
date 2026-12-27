@@ -832,6 +832,10 @@ private partial def staysNotIn? (e : Expr) : MetaM (Option MessageData) := do
   let e := e.consumeMData.headBeta
   let type ← whnfR (← inferType e)
   let isNat := type.isConstOf ``Nat
+  if numberKind? type == some .fractions then
+    -- "a / b ∈ ℚ" says that `b` is not 0, too.
+    let some u := (← Informalize.unexpectedIn e).find? (·.why == .byZero) | return none
+    return some m!"for Lean, '{u.whole}' is a number even if '{u.right}' is 0, so that it is one of these says nothing here. Say before it that '{u.right} ≠ 0'"
   unless isNat || type.isConstOf ``Int do return none
   let .const head _ := e.getAppFn | return none
   if head == ``OfNat.ofNat then return none
@@ -1210,6 +1214,29 @@ private def withSetsOf (p : Syntax) (read : TermElabM α) : TermElabM α := do
   if names.isEmpty then read else
     around (fun a => { a with sets := a.sets ++ names }) read
 
+/-- The likeliest reading of a proposition, for what does not depend on types. -/
+def mainReading (p : Syntax) : Syntax := Id.run do
+  if isRanked p then return p[0][0]
+  let p := unwrapChoice p
+  let p := if p.isOfKind ``dpProposition then p[0] else p
+  let p := if p.isOfKind dpProp then p[0] else p
+  return if p.isOfKind choiceKind then p[0][0] else p
+
+/-- The letters in `p` that nobody has introduced, and that are no propositions -/
+def lettersLeft (p : Syntax) : TermElabM (Array Name) := do
+  let { propositions, .. } ← getAround
+  let lctx ← getLCtx
+  return (freeNames p).filter fun x =>
+    let x := x.eraseMacroScopes
+    isOneLetter x.toString && !lctx.usesUserName x && !propositions.contains x
+
+/-- "If x ∈ A implies x ∈ B, then A ⊆ B": nothing but the condition is about `x`, so it is about every `x` there, and not the whole sentence. -/
+def isAboutItsOwn (condition claim : Syntax) : TermElabM Bool := do
+  let own ← lettersLeft condition
+  if own.isEmpty || own.any (freeNames claim).contains then return false
+  let items := if condition.isOfKind dpAnd then listItems condition else #[condition]
+  return items.all fun p => Claim.of (mainReading p) matches .implies .. | .iff .. || !own.any (freeNames p).contains
+
 mutual
 
 /-- Take a noun phrase apart. `subjects?` are the objects it is said of, if they have names already. -/
@@ -1324,7 +1351,7 @@ partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := wit
       let every ← forEvery (← describe phrase (some names)) (← propToTerm claim general)
       let known ← try liftMacroM (implies (← propToTerm condition false) (← propToTerm claim false)) catch _ => propToTerm claim false
       return term (mkNode ``ifNewTerm #[mkNullNode names, every, known])
-    let t ← liftMacroM (implies (← propToTerm condition false) (← propToTerm claim false))
+    let t ← liftMacroM (implies (← propToTerm condition (← isAboutItsOwn condition claim)) (← propToTerm claim false))
     return if general then term (mkNode ``generalTerm #[t]) else t
   match p.getKind with
   | `null => propToTerm p[0] general
@@ -1372,7 +1399,12 @@ partial def propToTermHere (p : Syntax) (general : Bool) : TermElabM Term := wit
   | kind => match Claim.of p with
     | .implies condition claim => implication condition claim
     | .unless claim exception => `(¬ $(← propToTerm exception false) → $(← propToTerm claim false))
-    | .iff left right => `($(← propToTerm left general) ↔ $(← propToTerm right general))
+    | .iff left right => do
+      let shared := (← lettersLeft left).filter (← lettersLeft right).contains
+      -- "Suppose that x ∈ A if and only if x ∈ B" is about one `x` on both sides.
+      let isAbout := general && !shared.isEmpty
+      let t ← `($(← propToTerm left (general && !isAbout)) ↔ $(← propToTerm right (general && !isAbout)))
+      return if isAbout then term (mkNode ``generalTerm #[t]) else t
     | .not claim => `(¬ $(← propToTerm claim false))
     | .neither left right => `(¬ $(← propToTerm left false) ∧ ¬ $(← propToTerm right false))
     | .forEvery objects claim =>
@@ -1622,14 +1654,6 @@ def introducedByName (names : Array Ident) (phrase : Syntax) : TermElabM Describ
     if let some type := d.type? then discard <| Term.elabType type
     throwErrorAt phrase "say what this object is called, as in 'Let x be …'"
   return d
-
-/-- The likeliest reading of a proposition, for what does not depend on types. -/
-def mainReading (p : Syntax) : Syntax := Id.run do
-  if isRanked p then return p[0][0]
-  let p := unwrapChoice p
-  let p := if p.isOfKind ``dpProposition then p[0] else p
-  let p := if p.isOfKind dpProp then p[0] else p
-  return if p.isOfKind choiceKind then p[0][0] else p
 
 /-- Whether this is a statement of logic: `P`, "not P", "P and if Q, then P", `P → Q`. -/
 private partial def isLogic (p : Syntax) : Bool :=

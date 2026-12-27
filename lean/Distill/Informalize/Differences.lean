@@ -8,6 +8,8 @@ import Lean.Elab.Tactic.Omega
 among all numbers. Both agree if nothing is taken from something smaller, and if a quotient has no rest. So that is what has to be known:
 from the facts that are there, or since it is always so, as in `2 ^ n - 1` and `n * (n + 1) / 2`.
 
+Nothing can be divided by 0 for a reader, whatever kind of numbers these are, and for Lean `x / 0 = 0`. So the divisor has to be known not to be 0.
+
 This looks for reasons and does not have to find all of them. If there is none, the author is asked.
 -/
 
@@ -97,27 +99,66 @@ where
     let goals ← g.cases x
     return (← goals.toList.mapM fun s => openAll n s.mvarId).flatten
 
-/-- A difference or a quotient of whole numbers that has variables, and is not known to be what a reader expects. -/
-def isUnexpected (e : Expr) : MetaM Bool := do
-  if isCalculation e then return false
+/-- Whether `claim` about fractions follows from what is known here -/
+private def followsForFractions (claim : Expr) : MetaM Bool := withoutModifyingState do
+  for d in ← getLCtx do
+    if !d.isImplementationDetail && (← instantiateMVars d.type) == claim then return true
+  try
+    let goal ← mkFreshExprMVar claim
+    let left ← withTheReader Core.Context ({ · with maxHeartbeats := 20000 * 1000 }) <| withCurrHeartbeats <|
+      (Lean.Elab.Tactic.run goal.mvarId! (do Lean.Elab.Tactic.evalTactic (← `(tactic| grind)))).run'
+    return left.isEmpty
+  catch _ => return false
+
+/-- Whether `e` is known not to be 0. -/
+private partial def isNotZero (e : Expr) : MetaM Bool := do
+  let e := e.consumeMData
+  if isCalculation e then return (worth? e).any (·.lean != 0)
+  match e.getAppFnArgs with
+  | (``HMul.hMul, #[_, _, _, _, a, b]) | (``HDiv.hDiv, #[_, _, _, _, a, b]) => if (← isNotZero a) && (← isNotZero b) then return true
+  | (``HPow.hPow, #[_, _, _, _, a, _]) | (``Neg.neg, #[_, _, a]) | (``Inv.inv, #[_, _, a]) => if ← isNotZero a then return true
+  | (``Nat.cast, #[_, _, a]) | (``Int.cast, #[_, _, a]) | (``NatCast.natCast, #[_, _, a]) | (``IntCast.intCast, #[_, _, a]) =>
+    if ← isNotZero a then return true
+  | _ => pure ()
+  let type ← inferType e
+  let zero ← mkAppOptM ``OfNat.ofNat #[type, mkRawNatLit 0, none]
+  let claim ← mkAppM ``Ne #[e, zero]
+  if numberKind? type == some .fractions then followsForFractions claim else follows claim
+
+/-- Why a formula may be something else than a reader expects -/
+inductive Surprise where
+  /-- A difference of natural numbers is never negative. -/
+  | difference
+  /-- A quotient of whole numbers is rounded. -/
+  | rounded
+  /-- What it is divided by can be 0. -/
+  | byZero
+  deriving BEq, Inhabited
+
+/-- A difference or a quotient that has variables, and is not known to be what a reader expects. -/
+def surprise? (e : Expr) : MetaM (Option Surprise) := do
+  if isCalculation e then return none
   match e.getAppFnArgs with
   | (``HSub.hSub, #[t, _, t', _, a, b]) =>
-    unless t == t' && numberKind? t == some .natural do return false
-    if a == b then return false
-    if let some n := b.nat? then if n ≤ (← atLeast a) then return false
-    return !(← follows (← mkAppM ``LE.le #[b, a]))
+    unless t == t' && numberKind? t == some .natural do return none
+    if a == b then return none
+    if let some n := b.nat? then if n ≤ (← atLeast a) then return none
+    return if ← follows (← mkAppM ``LE.le #[b, a]) then none else some .difference
   | (``HDiv.hDiv, #[t, _, t', _, a, b]) =>
-    unless t == t' && (numberKind? t).any (· != .fractions) do return false
-    if let some m := b.nat? <|> (b.int?.map (·.natAbs)) then if alwaysDivides m a then return false
-    -- `a / 0` is nothing for a reader.
-    let isDivided ← follows (← mkAppM ``Dvd.dvd #[b, a])
-    let zero ← mkAppOptM ``OfNat.ofNat #[t, mkRawNatLit 0, none]
-    return !(isDivided && (← follows (← mkAppM ``Ne #[b, zero])))
-  | _ => return false
+    let some kind := if t == t' then numberKind? t else none | return none
+    if kind != .fractions then
+      if let some m := b.nat? <|> (b.int?.map (·.natAbs)) then if alwaysDivides m a then return none
+      unless ← follows (← mkAppM ``Dvd.dvd #[b, a]) do return some .rounded
+    return if ← isNotZero b then none else some .byZero
+  | (``HMod.hMod, #[t, _, t', _, _, b]) => if t == t' && (numberKind? t).isSome && !(← isNotZero b) then return some .byZero else return none
+  | (``Inv.inv, #[t, _, b]) => if (numberKind? t).isSome && !(← isNotZero b) then return some .byZero else return none
+  | _ => return none
+
+def isUnexpected (e : Expr) : MetaM Bool := return (← surprise? e).isSome
 
 /-- One of them, as it is written. -/
 structure Unexpected where
-  isQuotient : Bool
+  why : Surprise
   whole : String
   left : String
   right : String
@@ -126,11 +167,12 @@ structure Unexpected where
 /-- What the author has to know. -/
 def Unexpected.warning (u : Unexpected) : String :=
   let right := if u.right.contains ' ' then s!"({u.right})" else u.right
-  if u.isQuotient then
-    s!"'{u.whole}' is rounded down here if '{u.right}' does not divide '{u.left}', since these are whole numbers. Say before it why it does, or \
+  match u.why with
+  | .byZero => if u.right == "0" then "this divides by 0. Lean has a value for that, and a reader has none." else
+    s!"for a reader, '{u.whole}' is nothing if '{u.right}' is 0, and Lean has a value for it then. Say before it that '{u.right} ≠ 0'."
+  | .rounded => s!"'{u.whole}' is rounded down here if '{u.right}' does not divide '{u.left}', since these are whole numbers. Say before it why it does, or \
       write '({u.left} : Rat) / {right}' for the fraction."
-  else
-    s!"'{u.whole}' is 0 here if '{u.right}' is greater than '{u.left}', since no natural number is negative. Say before it that \
+  | .difference => s!"'{u.whole}' is 0 here if '{u.right}' is greater than '{u.left}', since no natural number is negative. Say before it that \
       '{u.right} ≤ {u.left}', or write '({u.left} : Int) - {right}' for the integer."
 
 /-- What is unexpected in `e`, where each part is known with what the claim itself says before it: in "if n ≥ 1, then n - 1 < n", the
@@ -146,10 +188,10 @@ partial def unexpectedIn (e : Expr) : MetaM (Array Unexpected) := do
   | .app .. =>
     if e.isAppOfArity ``And 2 then return ← ofParts (partsOf e) #[]
     let args := e.getAppArgs
-    let here ← if args.size == 6 && (← isUnexpected e) then
-        let print (e : Expr) : MetaM String := return (← ppExpr e).pretty 1000
-        pure #[{ isQuotient := e.isAppOf ``HDiv.hDiv, whole := ← print e, left := ← print args[4]!, right := ← print args[5]! }]
-      else pure #[]
+    let print (e : Expr) : MetaM String := return (← ppExpr e).pretty 1000 |>.replace "↑" ""
+    let here ← match ← surprise? e with
+      | some why => pure #[{ why, whole := ← print e, left := ← print (args[4]?.getD args.back!), right := ← print args.back! }]
+      | none => pure #[]
     return here ++ (← args.flatMapM fun a => do if (← isClass? (← inferType a)).isSome then return #[] else unexpectedIn a)
   | _ => return #[]
 where

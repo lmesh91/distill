@@ -98,7 +98,7 @@ where
       match e.getAppFn.consumeMData with
       | .const c _ =>
         let isStep := [``id, ``Eq.mpr, ``Exists.elim, ``And.elim].contains c
-        let hasOneCase := match (← getEnv).find? (if c.isStr && c.getString! == "casesOn" then c.getPrefix else .anonymous) with
+        let hasOneCase := match definedAs? (← getEnv) (if c.isStr && c.getString! == "casesOn" then c.getPrefix else .anonymous) with
           | some (.inductInfo info) => info.ctors.length == 1
           | _ => false
         if isStep || hasOneCase then e.getAppArgs.anyM go else return false

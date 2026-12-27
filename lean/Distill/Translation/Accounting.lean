@@ -1,3 +1,4 @@
+import Lean.Replay
 import Distill.Core.Document
 import Distill.English.Syntax
 import Distill.Informalize.Rounding
@@ -17,6 +18,9 @@ Each of them is followed to the axioms that it depends on, `sorry` among them. N
 is compared. Where Lean's data does not say what became of something, it counts as unchecked: a command that
 declares without a trace, an example without a body, a constant that is not there, a check that was turned
 off, a document that is not finished.
+
+A program in a document can add a constant that Lean's kernel has never seen. So the kernel gets everything that the document adds once more, on
+top of what it imports, and it is only what it accepts here that counts (`Kernel.Environment.replay`).
 -/
 
 open Lean Elab Distill.Core
@@ -30,6 +34,8 @@ private structure ExampleFacts where
   uses : Except String (Array Name)
   /-- Constants that Lean made for the example alone, with those that they use. -/
   own : Array (Name × Array Name)
+  /-- The same constants, for the kernel. -/
+  constants : Array ConstantInfo := #[]
 
 /-- What a command adds, before it is known what that depends on. It holds for as long as Lean keeps the state
 of the command. -/
@@ -45,6 +51,8 @@ structure CommandFacts where
   unknown : Array Unchecked
   /-- It has an instance without a name, or something else that nobody named. -/
   hasUnnamed : Bool := false
+  /-- What the kernel has accepted once more up to here, with the imports. -/
+  private kernel? : Option Kernel.Environment := none
 
 private def usesOf (info : ConstantInfo) : Array Name :=
   let inValue := (info.value? (allowOpaque := true)).map (·.getUsedConstants) |>.getD #[]
@@ -101,7 +109,9 @@ private partial def go (ctx? : Option ContextInfo) (tree : InfoTree) (inBody : B
         let facts : ExampleFacts :=
           if e.bodies == 0 then { uses := .error "Lean did not keep its proof", own := #[] }
           else if e.missing then { uses := .error "a part of it is missing", own := #[] }
-          else { uses := .ok e.uses, own := ownConstants e }
+          else
+            let own := ownConstants e
+            { uses := .ok e.uses, own := own.map fun info => (info.name, usesOf info), constants := own }
         set (if e.hasInner then seen else { seen with examples := seen.examples.push facts },
           outer?.map ({ · with hasInner := true }))
         return
@@ -128,7 +138,7 @@ private partial def go (ctx? : Option ContextInfo) (tree : InfoTree) (inBody : B
     for child in children do go ctx? child (inBody || isBody)
 where
   /-- What the example uses that is only in its own environment. -/
-  ownConstants (e : ExampleSoFar) : Array (Name × Array Name) := Id.run do
+  ownConstants (e : ExampleSoFar) : Array ConstantInfo := Id.run do
     let isOwn (n : Name) := e.envs.all fun env => (env.getModuleIdxFor? n).isNone
     let mut out := #[]
     let mut todo := e.uses.filter isOwn
@@ -139,9 +149,8 @@ where
       if seen.contains n then continue
       seen := seen.insert n
       let some info := e.envs.findSome? (·.find? n) | continue
-      let uses := usesOf info
-      out := out.push (n, uses)
-      todo := todo ++ uses.filter isOwn
+      out := out.push info
+      todo := todo ++ (usesOf info).filter isOwn
     return out
 
 /-- The constants of this document in `env`. -/
@@ -289,7 +298,7 @@ private def countObligations (commands : Array CommandFacts) (env : Environment)
     for n in names do
       -- The kernel does not ask whether `unsafe def x : False := x` ends.
       if let some info := env.constants.find? n then
-        if info.isUnsafe && !n.isInternalDetail && !taints.contains n then
+        if (info.isUnsafe || info.isPartial) && !n.isInternalDetail && !taints.contains n then
           unchecked := unchecked.push
             { what := s!"{userName n}", line := c.line, status := .unverified, reason := "it is unsafe" }
     for e in c.examples do
@@ -343,10 +352,42 @@ structure CommandToCount where
   line : Nat
   hasErrors : Bool
 
-/-- Count `commands`. The first `same` of them are those that `base` begins with. -/
-def DocumentFacts.update (base : DocumentFacts) (same : Nat) (commands : Array CommandToCount) : IO DocumentFacts := do
-  let kept := (base.commands.take same).zipWith (fun facts c => { facts with line := c.line }) commands
+/-- Give the kernel `constants` once more, on top of what it has accepted. -/
+private def checkAgain (kernel : Kernel.Environment) (constants : Array ConstantInfo) : BaseIO (Option Kernel.Environment) := do
+  let new := constants.filter fun c => (kernel.find? c.name).isNone
+  if new.isEmpty then return some kernel
+  match ← (kernel.replay (new.foldl (fun all c => all.insert c.name c) {})).toBaseIO with
+  | .ok kernel => return some kernel
+  | .error _ => return none
+
+/-- `facts`, with what the kernel says of the command after everything in `before`. -/
+private def CommandFacts.checkAgain (facts : CommandFacts) (before : Kernel.Environment) (c : CommandToCount) (env : Environment) : BaseIO CommandFacts := do
+  let refused (what : String) : Unchecked :=
+    { what, line := facts.line, status := .unverified, reason := "Lean's kernel does not accept it when it gets it once more" }
+  let some kernel ← Distill.checkAgain before (facts.added.filterMap fun (n, _) => env.constants.find? n)
+    -- The rest is not wrong for this reason, too.
+    | return { facts with kernel? := some c.state.env.toKernelEnv, unknown := facts.unknown.push (refused "this command") }
+  let mut unknown := facts.unknown
+  for e in facts.examples do
+    if (← Distill.checkAgain kernel e.constants).isNone then unknown := unknown.push (refused "an example")
+  return { facts with kernel? := some kernel, unknown }
+
+/-- Whether the document still has what the kernel has accepted, and nothing else with the same names. -/
+private def CommandFacts.isStillThere (facts : CommandFacts) (env : Environment) : Bool :=
+  let same (a b : ConstantInfo) := a.type == b.type && a.levelParams == b.levelParams && a.value? (allowOpaque := true) == b.value? (allowOpaque := true)
+  facts.kernel?.any fun kernel => facts.added.all fun (n, _) => match kernel.find? n, env.constants.find? n with
+    | some a, some b => same a b
+    -- What is unsafe is not given to the kernel, and counts as unchecked.
+    | none, some b => b.isUnsafe || b.isPartial
+    | _, none => false
+
+/-- Count `commands`. The first `same` of them are those that `base` begins with. `first?` is the environment before them. Without it, the first
+command has to be the header of the file, which only imports. -/
+def DocumentFacts.update (base : DocumentFacts) (same : Nat) (commands : Array CommandToCount) (first? : Option Environment := none) : IO DocumentFacts := do
   let some last := commands.back? | return { base with commands := #[] }
+  let some first := first? <|> commands[0]?.map (·.state.env) | return { base with commands := #[] }
+  let kept := (base.commands.take same).zipWith (fun facts c => { facts with line := c.line }) commands
+  let kept := kept.takeWhile (·.isStillThere last.state.env)
   let known : Std.HashSet Name := kept.foldl (init := {}) fun all c => c.added.foldl (·.insert ·.1) all
   let mut added : Array (Array Name) := .replicate commands.size #[]
   for name in localConstants last.state.env do
@@ -358,10 +399,17 @@ def DocumentFacts.update (base : DocumentFacts) (same : Nat) (commands : Array C
       let mid := (low + high) / 2
       if (commands[mid]?.any (·.state.env.constants.contains name)) then high := mid else low := mid + 1
     added := added.modify low (·.push name)
-  let new ← (commands.zip added).extract kept.size commands.size |>.mapM fun (c, added) => do
+  let mut kernel := (kept.back?.bind (·.kernel?)).getD first.toKernelEnv
+  let mut counted := kept
+  for (c, new) in (commands.zip added).extract kept.size commands.size do
     let doubt? ← c.state.infoState.substituteLazy.get.trees.toList.findSomeM? Informalize.doubtIn?
-    return CommandFacts.of c.state c.stx c.line c.hasErrors added doubt?
-  return { base with commands := kept ++ new }
+    let facts ← (CommandFacts.of c.state c.stx c.line c.hasErrors new doubt?).checkAgain kernel c last.state.env
+    let facts := if counted.isEmpty && first?.isNone && !new.isEmpty then
+        { facts with unknown := facts.unknown.push { what := "this command", line := c.line, status := .unverified, reason := "it is not known what it builds on" } }
+      else facts
+    kernel := facts.kernel?.getD kernel
+    counted := counted.push facts
+  return { base with commands := counted }
 
 /-- The account of a document that these are all the commands of. -/
 def DocumentFacts.account (facts : DocumentFacts) (last? : Option CommandToCount) (isFinished : Bool) :

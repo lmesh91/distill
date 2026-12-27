@@ -26,15 +26,15 @@ where build (env : Environment) : MetaM AtomInfo := do
   let doc? ← findDocString? env declName
   let mut sig? : Option String := none
   let mut summary? : Option String := doc?
-  if let some ci := env.find? declName then if withSignature then
-    let tyStr ← ppExprClean ci.type
-    match ci with
-    | .defnInfo di =>
+  if let some says := saidBy? env declName then if withSignature then
+    let tyStr ← ppExprClean says.type
+    match definedAs? env declName with
+    | some (.defnInfo di) =>
       let valStr ← ppExprClean di.value
       sig? := some s!"def {declName} : {tyStr} := {valStr}"
       if summary?.isNone then
         summary? := some s!"Definition: `{declName} := {valStr}`"
-    | .thmInfo _ =>
+    | none =>
       sig? := some s!"theorem {declName} : {tyStr}"
       if summary?.isNone then
         summary? := some s!"Theorem: ${tyStr}$"
@@ -57,7 +57,7 @@ def definitionPhrase (declName : Name) (label : String) : MetaM Phrase :=
   return { text := #[.atom (← constHoverInfo .definition label declName) #[.text label]], source := label }
 
 def thmAtomKind (declName : Name) : MetaM AtomKind := do
-  return match (← getEnv).find? declName with | some (.axiomInfo _) => .axiom | _ => .theorem
+  return match definedAs? (← getEnv) declName with | some (.axiomInfo _) => .axiom | _ => .theorem
 
 /-- A theorem or axiom, called `label` and shown as `part`. -/
 def theoremPhrase (declName : Name) (label : String) (part : TextPart := .text label) :

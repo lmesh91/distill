@@ -46,7 +46,15 @@ def available_memory():
     left = [int(fields(pathlib.Path("/proc/meminfo"))["MemAvailable"]) * 1024]
     # The group that this process is in, and the ones around it. In a container, the first one that can be seen is not the first one that there is.
     own = str(os.getpid())
-    groups = next((p.parent for p in CGROUPS.rglob("cgroup.procs") if own in p.read_text().split()), CGROUPS)
+
+
+    def has_us(procs: pathlib.Path) -> bool:
+        try:
+            return own in procs.read_text().split()
+        except OSError:  # It belongs to somebody else, or has just ended.
+            return False
+
+    groups = next((p.parent for p in CGROUPS.rglob("cgroup.procs") if has_us(p)), CGROUPS)
     for group in [groups, *groups.parents]:
         limit = group / "memory.max"
         if limit.exists() and (most := limit.read_text().strip()) != "max":

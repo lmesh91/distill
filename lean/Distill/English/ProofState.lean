@@ -435,7 +435,7 @@ where
     let constants := known.flatMap (·.getUsedConstants)
     let isRelevant (e : NameEntry) : Bool :=
       if e.kind == .theorem || e.kind == .lemma_ then
-        let about := (env.find? e.declName).elim #[] fun ci => reachableConcepts env #[ci.type]
+        let about := (saidBy? env e.declName).elim #[] fun ci => reachableConcepts env #[ci.type]
         about.all concepts.contains
       else concepts.contains e.declName || constants.contains e.declName
     let relevant := entries.filter isRelevant
@@ -443,7 +443,7 @@ where
     -- "associativity of multiplication" is about the numbers that are multiplied here, or else about
     -- the numbers that are here.
     let operations (es : Array Expr) := (es.flatMap (operationsOn ·)).toList
-    let typesOf (e : NameEntry) := (env.find? e.declName).elim #[] fun ci => operationsOn ci.type
+    let typesOf (e : NameEntry) := (saidBy? env e.declName).elim #[] fun ci => operationsOn ci.type
     let here := operations known
     let types := known.flatMap (·.getUsedConstants)
     for fits in [fun e => (typesOf e).all here.contains, fun e => (typesOf e).all (types.contains ·.2)] do

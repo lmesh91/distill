@@ -37,8 +37,11 @@ def roundedIn (tree : InfoTree) : Array (Syntax × Rounded) := Id.run do
   let terms := tree.collectNodesBottomUp fun ctx info _ acc => match info with
     | .ofTermInfo ti => Id.run do
       let some range := ti.stx.getRange? (canonicalOnly := true) | return acc
-      if !isIn range || (ti.stx.find? (·.isOfKind ``Parser.Term.typeAscription)).isSome then return acc
-      return ((rounded? (instantiateMVarsCore ctx.mctx ti.expr).1).map fun r => (ti.stx, range, r)).toList ++ acc
+      if !isIn range then return acc
+      -- What kind of numbers these are does not help if they are divided by 0.
+      let isWritten := (ti.stx.find? (·.isOfKind ``Parser.Term.typeAscription)).isSome
+      return ((rounded? (instantiateMVarsCore ctx.mctx ti.expr).1).filter (fun r => r.isByZero || !isWritten) |>.map
+        fun r => (ti.stx, range, r)).toList ++ acc
     | _ => acc
   -- The smallest one is the calculation itself.
   let sorted := terms.toArray.qsort fun a b => (a.2.1.stop.byteIdx - a.2.1.start.byteIdx) < (b.2.1.stop.byteIdx - b.2.1.start.byteIdx)
@@ -61,7 +64,7 @@ def unexpectedDifferencesIn (tree : InfoTree) : IO (Array (Syntax × Unexpected)
       | some r => if ranges.any (isIn r) then (ctx, ti, r) :: acc else acc
       | none => acc
     | _ => acc).toArray
-  let mayRound (e : Expr) : Bool := (e.find? fun e => e.isAppOf ``HSub.hSub || e.isAppOf ``HDiv.hDiv).isSome
+  let mayRound (e : Expr) : Bool := (e.find? fun e => e.isAppOf ``HSub.hSub || (divisor? e).isSome).isSome
   -- What was read on trial can have parts that were given up, and nobody knows what those are.
   let isKnown (ctx : ContextInfo) (lctx : LocalContext) (e : Expr) : Bool :=
     let known (e : Expr) := !(e.hasMVar && (e.find? fun | .mvar m => !ctx.mctx.decls.contains m | _ => false).isSome)
@@ -87,11 +90,11 @@ def unexpectedDifferencesIn (tree : InfoTree) : IO (Array (Syntax × Unexpected)
       let mut place? : Option (Syntax × Syntax.Range) := none
       let mut isWritten := false
       for (ctx, ti, s) in round do
-        unless isIn s r && ti.expr.getAppNumArgs == 6 do continue
+        unless isIn s r && (ti.expr.isAppOf ``HSub.hSub || (divisor? ti.expr).isSome) do continue
         let (lctx, e) := withKnownUniverses ctx.mctx ti.lctx ti.expr
-        let text ← try ctx.runMetaM lctx (return (← Meta.ppExpr e).pretty 1000) catch _ => pure ""
+        let text ← try ctx.runMetaM lctx (return (← Meta.ppExpr e).pretty 1000 |>.replace "↑" "") catch _ => pure ""
         unless text == u.whole do continue
-        if (ti.stx.find? (·.isOfKind ``Parser.Term.typeAscription)).isSome then isWritten := true
+        if u.why != .byZero && (ti.stx.find? (·.isOfKind ``Parser.Term.typeAscription)).isSome then isWritten := true
         if place?.all fun (_, t) => s.stop.byteIdx - s.start.byteIdx < t.stop.byteIdx - t.start.byteIdx then place? := some (ti.stx, s)
       let place := (place?.map (·.1)).getD stx
       unless isWritten || found.any (fun (other, u') => u == u' && other.getRange? == place.getRange?) do found := found.push (place, u)

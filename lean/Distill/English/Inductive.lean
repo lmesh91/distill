@@ -46,7 +46,7 @@ partial def forAlternatives (e : Expr) (forInduction : Bool)
     (k : (values : Array Expr) → Alternative → MetaM α) : MetaM (Array α) := do
   let type ← whnf (← inferType e)
   let .const typeName _ := type.getAppFn | throwNotInductive type
-  let some (.inductInfo _) := (← getEnv).find? typeName | throwNotInductive type
+  let some (.inductInfo _) := definedAs? (← getEnv) typeName | throwNotInductive type
   let elim := (← getCustomEliminator? #[e] forInduction).getD <|
     if forInduction then mkRecName typeName else mkCasesOnName typeName
   let info ← getElimInfo elim

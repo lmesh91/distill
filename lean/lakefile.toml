@@ -5,7 +5,7 @@ testDriver = "test_runner"
 
 [[lean_lib]]
 name = "Distill"
-globs = ["Distill", "Distill.Course"]
+globs = ["Distill", "Distill.Course", "Distill.Definitions.Sets"]
 # Run Distill's own code compiled in the language server. Interpreted, it is about 2x slower.
 precompileModules = true
 

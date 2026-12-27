@@ -124,7 +124,7 @@ private def partOfPair? (env : Environment) (e : Expr) : Option Expr := do
   let info ← env.getProjectionFnInfo? (← e.getAppFn.constName?)
   guard (!info.fromClass && e.getAppNumArgs == info.numParams + 1)
   let made := e.appArg!
-  let .ctorInfo ctor ← env.find? (← made.getAppFn.constName?) | none
+  let .ctorInfo ctor ← definedAs? env (← made.getAppFn.constName?) | none
   guard (ctor.name == info.ctorName && made.getAppNumArgs == ctor.numParams + ctor.numFields)
   return made.getArg! (ctor.numParams + info.i)
 
@@ -178,7 +178,7 @@ def asRead (e : Expr) (renames := false) : MetaM Expr :=
 /-- The names that a definition by rules has given to what its rules make: `node` for `BinaryTree.node`. -/
 private def shortNames (env : Environment) (e : Expr) : List (Name × Name) :=
   e.getUsedConstants.toList.filterMap fun c => do
-    guard <| !isOfLibrary env c && (env.find? c) matches some (.ctorInfo _)
+    guard <| !isOfLibrary env c && (definedAs? env c) matches some (.ctorInfo _)
     let short ← (getRevAliases env c).find? (·.isAtomic)
     return (c, short)
 

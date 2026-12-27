@@ -1,3 +1,4 @@
+import Distill.Core.Lookup
 import Lean
 
 /-!
@@ -39,7 +40,7 @@ def isOwn (env : Environment) (c : Name) : Bool :=
 /-- Instances that are written out, as `⟨fun a b => 7⟩`, say something of their own. -/
 private def isWrittenOut (env : Environment) (inst : Expr) : Bool :=
   (inst.find? fun e => e.isLambda || e.constName?.any fun c =>
-    match env.find? c with | some (.ctorInfo i) => isClass env i.induct | _ => false).isSome
+    match definedAs? env c with | some (.ctorInfo i) => isClass env i.induct | _ => false).isSome
 
 /-- The instances that the operations in `e` are given. -/
 private partial def instancesIn (env : Environment) (e : Expr) : Array Expr := (go e |>.run ({}, #[])).2.2
@@ -50,7 +51,7 @@ where
     match e with
     | .app .. =>
       let args := e.getAppArgs
-      let mut type := (e.getAppFn.constName?.bind env.find?).elim (.bvar 0) (·.type)
+      let mut type := (e.getAppFn.constName?.bind (saidBy? env)).elim (.bvar 0) (·.type)
       for a in args do
         if let .forallE _ _ b i := type then
           type := b

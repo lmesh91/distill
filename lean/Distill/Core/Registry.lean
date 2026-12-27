@@ -1,3 +1,4 @@
+import Distill.Core.Lookup
 import Lean
 import Distill.Core.Document
 import Distill.Core.LatexRules
@@ -160,7 +161,7 @@ def resolveOverload? (e : Expr) : MetaM (Option NameEntry) := do
 /-- The named definition that an instance such as `instInterSet` gives a meaning to. -/
 def instanceConcept? (env : Environment) (inst : Name) : Option NameEntry := do
   guard (Lean.Meta.isInstanceCore env inst)
-  let value ← (← env.find? inst).value?
+  let value ← (← definedAs? env inst).value?
   value.getUsedConstants.findSome? fun c =>
     (findByDecl? env c).filter (·.kind == .definition)
 
@@ -178,15 +179,15 @@ def reachableConcepts (env : Environment) (es : Array Expr) : Array Name := Id.r
     let isConcept := (findByDecl? env c).any (·.kind == .definition)
     if isConcept then found := found.push c
     if isConcept || Lean.Meta.isInstanceCore env c then
-      if let some value := (env.find? c).bind (·.value?) then
+      if let some value := (definedAs? env c).bind (·.value?) then
         work := work ++ value.getUsedConstants
   return found
 
 /-- Classify a Lean declaration into `ConceptKind` using `Meta.isProp` for axioms. -/
 def classifyDeclKindM (declName : Name) : CoreM ConceptKind := do
   let env ← getEnv
-  match env.find? declName with
-  | some (.thmInfo _) => return .theorem
+  if isTheorem env declName then return .theorem
+  match definedAs? env declName with
   | some (.inductInfo _) => return .type
   | some (.defnInfo info) =>
     if info.type.isSort then return .type else return .definition
@@ -393,7 +394,7 @@ private partial def collectInstanceTargets
 definition (`Set.Intersection`). -/
 def detectInstanceNotation? (env : Environment) (instDecl : Name) :
     Option (Name × NotationEntry) := do
-  let info ← env.find? instDecl
+  let info ← definedAs? env instDecl
   let rec targetClass : Expr → Name
     | .forallE _ _ b _ => targetClass b
     | e => e.getAppFn.constName
@@ -405,7 +406,7 @@ def detectInstanceNotation? (env : Environment) (instDecl : Name) :
   -- type `Set`), falling back to a registered structure/inductive (e.g. `Set` for `Membership`).
   let isUserDef (n : Name) : Bool :=
     !env.isProjectionFn n &&
-    match env.find? n with
+    match definedAs? env n with
     | some (.defnInfo _) => true
     | _ => false
   let picked? :=
@@ -557,7 +558,7 @@ initialize registerBuiltinAttribute {
   descr := "Register a domain extensionality/splitting lemma for Distill."
   add := fun declName _stx _kind => do
     let goal ← MetaM.run' do
-      let (_, _, goal) ← forallMetaTelescope (← getConstInfo declName).type
+      let (_, _, goal) ← forallMetaTelescope (← getConstVal declName).type
       goalKeyOf goal
     extRegistryExt.add (goal, declName)
 }
@@ -985,7 +986,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           let side := if c == ``Prod.fst then 2 else 3
           if args[2]!.consumeMData.isAppOfArity ``Prod.mk 4 then return ← go (args[2]!.consumeMData.getArg! side) outerPrec
           return s!"{← go args[2]! 90}_\{{if c == ``Prod.fst then 1 else 2}}"
-        let isCtor := (env.find? c |>.map (fun ci => ci matches .ctorInfo _) |>.getD false)
+        let isCtor := (definedAs? env c |>.map (fun ci => ci matches .ctorInfo _) |>.getD false)
         if args.size >= 2 && isCtor then
           if let .lam n ty body _ := args[args.size - 1]!.consumeMData then
             let hasMem ←
@@ -1000,7 +1001,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
                 let b ← go (body.instantiate1 fv) 0
                 return s!"\\\{{vName} \\mid {b}\\}"
         -- `Point(1, 2)`: Lean writes `{ x := 1, y := 2 }`, and what kind of object this is has to be seen.
-        if let some (.ctorInfo info) := env.find? c then
+        if let some (.ctorInfo info) := definedAs? env c then
           if isStructure env info.induct && !isClass env info.induct && args.size == info.numParams + info.numFields && info.numFields > 0 then
             let isPlain := (latexRuleExt.getState env).contains c || (← findNotation? e).isSome
             let fields ← (args.extract info.numParams).filterM fun a => return !(← isProof a)

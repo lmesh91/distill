@@ -38,7 +38,7 @@ private def candidates : TacticM (Array Name) := withMainContext do
   let free ← (collectFVars {} target).fvarIds.mapM fun h => return (← h.getUserName, ← h.getType)
   let isRecursive (type : Expr) : MetaM Bool := do
     let some name := (← whnf type).getAppFn.constName? | return false
-    let some (.inductInfo info) := (← getEnv).find? name | return false
+    let some (.inductInfo info) := definedAs? (← getEnv) name | return false
     return info.isRec
   return (← (bound ++ free).filterM (isRecursive ·.2)).map (·.1)
 

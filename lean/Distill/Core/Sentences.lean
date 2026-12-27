@@ -678,7 +678,7 @@ private def sayMeaning? (name : Name) : MetaM (Option Phrase) := do
     return ← lambdaTelescope c.value fun _ body => do
       let some said ← c.saidOf? body | return none
       return some (← sayMeaning body body said)
-  let some (.defnInfo info) := env.find? name | return none
+  let some (.defnInfo info) := definedAs? env name | return none
   lambdaTelescope info.value fun xs body => do
     -- What Lean makes of a recursive definition is not what its author wrote.
     if body.getUsedConstants.any fun c => isAuxRecursor env c || isRecCore env c || isMatcherCore env c then

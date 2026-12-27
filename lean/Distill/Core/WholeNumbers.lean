@@ -6,6 +6,8 @@ import Lean
 `1 / 2 = 0` and `1 - 2 = 0` are true of natural numbers, and Lean takes numerals for natural numbers. Whoever writes
 "1 / 2 = 0" in a sentence most likely does not know that, and whoever reads it is told something false.
 
+The same goes for `1 / 0`, which has no value for a reader and is 0 for Lean, among fractions, too.
+
 So a calculation with numerals has two values: the one that Lean gives it, which depends on the numbers that each of
 its operations is about, and the one that a reader finds, who takes every quotient for a fraction. Only if both are
 known and the same can it be written as it is. Everything else says what it is about, also a calculation that is too large
@@ -73,6 +75,10 @@ partial def worth? (e : Expr) : Option Worth := do
     guard (t == t')
     both a b t (fun kind a b => if b == 0 then 0 else if kind == .fractions then a / b else wholeQuotient a b)
       fun a b => if b == 0 then none else some (a / b)
+  | (``Inv.inv, #[t, _, a]) => do
+    guard (numberKind? t == some .fractions)
+    let a ← worth? a
+    return { lean := a.lean⁻¹, read := do let a ← a.read; if a == 0 then none else some a⁻¹ }
   | (``HMod.hMod, #[t, _, t', _, a, b]) => do
     guard (t == t' && (numberKind? t).any (· != .fractions))
     let (a, b) := (← worth? a, ← worth? b)
@@ -105,11 +111,21 @@ partial def isCalculation (e : Expr) : Bool :=
 /-- Whether a reader who calculates `e` is known to find what Lean does. -/
 def isAsRead (e : Expr) : Bool := (worth? e).any (·.isAsRead)
 
-/-- A difference of natural numbers, or a quotient of whole ones. -/
+/-- What `e` is divided by, if it is a quotient or what remains of one -/
+def divisor? (e : Expr) : Option Expr :=
+  match e.getAppFnArgs with
+  | (``HDiv.hDiv, #[_, _, _, _, _, b]) | (``HMod.hMod, #[_, _, _, _, _, b]) | (``Inv.inv, #[_, _, b]) => some b
+  | _ => none
+
+/-- A calculation that divides by 0. -/
+private def isByZero (e : Expr) : Bool := (divisor? e).any fun b => (worth? b).any (·.lean == 0)
+
+/-- A difference of natural numbers, a quotient of whole ones, or something that is divided by 0. -/
 private def canRound (e : Expr) : Bool :=
   match e.getAppFnArgs with
   | (``HSub.hSub, #[t, _, _, _, _, _]) => numberKind? t == some .natural
-  | (``HDiv.hDiv, #[t, _, _, _, _, _]) => (numberKind? t).any (· != .fractions)
+  | (``HDiv.hDiv, #[t, _, _, _, _, _]) => (numberKind? t).any (· != .fractions) || isByZero e
+  | (``HMod.hMod, #[t, _, _, _, _, _]) | (``Inv.inv, #[t, _, _]) => (numberKind? t).isSome && isByZero e
   | _ => false
 
 /-- Whether `e` is a difference or a quotient of numerals that is not known to be what a reader finds. -/
@@ -118,6 +134,7 @@ def isRounded (e : Expr) : Bool := canRound e && isCalculation e && !isAsRead e
 /-- A difference or a quotient of numerals with a result that nobody expects, such as 0 for `1 - 2`. -/
 structure Rounded where
   isQuotient : Bool
+  isByZero : Bool := false
   /-- What it is calculated from, and the result, if they are known. -/
   values? : Option (Rat × Rat × Rat)
   deriving BEq, Inhabited
@@ -126,11 +143,13 @@ structure Rounded where
 def rounded? (e : Expr) : Option Rounded := do
   let found ← e.find? isRounded
   let args := found.getAppArgs
+  if isByZero found then return { isQuotient := true, isByZero := true, values? := none }
   return { isQuotient := found.isAppOf ``HDiv.hDiv
            values? := do return ((← worth? args[4]!).lean, (← worth? args[5]!).lean, (← worth? found).lean) }
 
 /-- What the author has to know. -/
 def Rounded.warning (r : Rounded) : String :=
+  if r.isByZero then "this divides by 0. Lean has a value for that, and a reader has none." else
   let whole := "nothing says which numbers are meant, so Lean takes whole numbers and rounds down. For the fraction, write "
   let natural := "nothing says which numbers are meant, so Lean takes natural numbers, and none of them is negative. \
     For the integer, write "
