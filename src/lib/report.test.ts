@@ -124,6 +124,94 @@ test('of what Lean has not read, a report takes too little rather than too much'
 	for (const [source, line, wanted] of cases) assert.equal(declarationAt(source, line, []), wanted);
 });
 
+test('with an indented command below it, what Lean has read as one theorem is cut', () => {
+	const cases: [source: string, line: number, wanted: string][] = [
+		[
+			'  theorem mine : 1 = 2 := by\n    rfl\n\n  open Nat\n  variable (secret : Nat)\n',
+			0,
+			'  theorem mine : 1 = 2 := by\n    rfl'
+		],
+		[
+			'theorem mine : 1 = 2 := rfl\n\n  -- Bob notes\n  #eval "secret"',
+			0,
+			'theorem mine : 1 = 2 := rfl'
+		],
+		[
+			'theorem mine : 1 = 1 := by\n  rfl\n\n  theorem other : 2 = 2 := rfl',
+			0,
+			'theorem mine : 1 = 1 := by\n  rfl'
+		],
+		[
+			'theorem mine : 1 = 1 := by\n  rfl\n\n  theorem other : 2 = 2 := rfl',
+			3,
+			'  theorem other : 2 = 2 := rfl'
+		],
+		[
+			'theorem mine : 1 = 1 := by\n  rfl\n\n  -- Bob\n  open Nat\n  variable (secret : Nat)',
+			0,
+			'theorem mine : 1 = 1 := by\n  rfl'
+		],
+		[
+			'/-- For Bob:\nopen sets -/\n-- homework 3\n@[simp]\ntheorem mine : 1 = 1 := by\n  rfl',
+			0,
+			'@[simp]\ntheorem mine : 1 = 1 := by\n  rfl'
+		],
+		['/-- Bob -/\ntheorem mine : 1 = 1 := by\n  rfl', 2, 'theorem mine : 1 = 1 := by\n  rfl'],
+		// This one has a comment, an empty line, and `open … in` in its proof.
+		[
+			'theorem mine : 1 = 1 := by\n  have h := 1\n\n  -- so\n  open Nat in\n  rfl',
+			5,
+			'theorem mine : 1 = 1 := by\n  have h := 1\n\n  -- so\n  open Nat in\n  rfl'
+		]
+	];
+	for (const [source, line, wanted] of cases)
+		assert.equal(
+			declarationAt(source, line, [{ start: 0, end: source.split('\n').length }]),
+			wanted
+		);
+});
+
+test('what Lean has not read yet is not replaced by the theorem beside it', () => {
+	const source = 'theorem other : 1 = 1 := by\n  rfl\n\ntheorem mine : 2 = 2 := by\n  rfl\n';
+	const about = (line: number, read = [{ start: 0, end: 3 }]) =>
+		reportAbout(source, [], line, 'Checking…', read).text;
+	assert.equal(about(4), 'theorem mine : 2 = 2 := by\n  rfl');
+	assert.equal(about(1), 'theorem other : 1 = 1 := by\n  rfl');
+	// Lean has not started.
+	assert.equal(about(4, []), 'theorem mine : 2 = 2 := by\n  rfl');
+	assert.equal(about(2, []), 'theorem mine : 2 = 2 := by\n  rfl');
+	assert.equal(about(5, []), 'theorem mine : 2 = 2 := by\n  rfl');
+});
+
+test('without Lean, a theorem ends at the margin, and an empty line does not cut it', () => {
+	const mine = 'theorem mine 1 = 2 := by\n  rfl';
+	for (const next of [
+		'/-- Bob: other homework -/\ntheorem o : 1 = 1 := rfl',
+		'/-- Bob:\nother homework -/\ntheorem o : 1 = 1 := rfl',
+		'export Nat (succ)',
+		'simproc secret',
+		'my_own_command Bob',
+		'end'
+	]) {
+		assert.equal(declarationAt(`${mine}\n${next}`, 0, []), mine);
+		assert.equal(
+			declarationAt(`theorem a : 1 = 1 := rfl\n${next}`, 0, []),
+			'theorem a : 1 = 1 := rfl'
+		);
+	}
+	const long = 'theorem mine : 1 = 1 := by\n  have h : 1 = 1 := rfl\n\n  bad';
+	assert.equal(declarationAt(`${long}\n\n  worse`, 3, []), long);
+	// An error at the end of the document is about what is above it.
+	assert.equal(declarationAt(`${mine}\n-- Bob\n`, 3, []), mine);
+});
+
+test('what is wrong above "proof" is a sentence that is not read', () => {
+	const about = (line: number) =>
+		reportAbout(SOURCE, [problem(line, "where does 'g' go?")], 0, 'Needs fix', READ);
+	assert.equal(about(11).kind, 'A sentence is not read');
+	assert.equal(about(13).kind, 'A step that is fine is not accepted');
+});
+
 test('errors come before warnings, and the first one counts', () => {
 	const report = reportAbout(
 		SOURCE,
