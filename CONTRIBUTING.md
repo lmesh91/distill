@@ -29,7 +29,8 @@ A new word or wording also works the other way round, from Lean to English, or a
 
 ```bash
 cd lean && lake test          # all Lean suites
-npm run test && npm run check && npm run lint
+npm run test && npm run check
+npx eslint . && npx prettier --write FILES   # the files that you changed
 npm run build && npm run test:browser
 ```
 
