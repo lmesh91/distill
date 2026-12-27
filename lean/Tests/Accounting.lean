@@ -15,11 +15,12 @@ open Lean Distill Distill.Core
 
 private unsafe def accountsUnsafe : IO (Array (String × Bool × Accounting)) := do
   let env ← importDistill
+  let imported ← IO.mkRef ({} : Imported)
   let mut out := #[]
   for (dir, expected) in [("unverified", false), ("refused", false), ("verified", true)] do
     let dir := System.FilePath.mk s!"../tests/review/{dir}"
     for file in ← dir.readDir do
-      let inspection ← (← checkFile env file.path).inspection
+      let inspection ← (← checkFile env file.path (some imported)).inspection
       out := out.push (file.fileName, expected, inspection.accounting)
   return out
 

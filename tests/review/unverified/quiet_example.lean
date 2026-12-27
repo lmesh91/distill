@@ -1,4 +1,4 @@
-import Distill.Course
+import Distill
 open Lean Elab Command Meta
 elab "cheat" : tactic => do
   (← Tactic.getMainGoal).assign (mkConst ``True.intro)

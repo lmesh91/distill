@@ -1,4 +1,4 @@
-import Distill.Course
+import Distill
 open Lean Elab Command Meta
 run_cmd do
   let env ← getEnv

@@ -112,7 +112,7 @@ def Verdict.show (v : Verdict) : String := Id.run do
   return "\n".intercalate (lines.push s!"{v.file}: NOT verified" ++ v.reasons.map ("  " ++ ·)).toList
 
 unsafe def verify (paths : List String) (asJson : Bool) : IO UInt32 := do
-  let env ← importDistill
+  let env ← importFor (paths.map System.FilePath.mk)
   let imported ← IO.mkRef ({} : Imported)
   let mut code : UInt32 := 0
   for path in paths do
@@ -142,7 +142,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   if paths.isEmpty || !(flags matches [] | ["--json"] | ["--check"]) then
     IO.eprintln usage
     return 2
-  let env ← importDistill
+  let env ← importFor (paths.map System.FilePath.mk)
   let imported ← IO.mkRef ({} : Imported)
   let mut failed := false
   for path in paths do
