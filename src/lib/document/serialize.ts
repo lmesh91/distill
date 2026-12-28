@@ -6,8 +6,8 @@ import {
 	writeComment
 } from './comments.ts';
 import { COMMAND_WORDS } from '../lean/commandWords.ts';
-import { startsOfLean } from '../lean/declaration.ts';
 import { headerOf } from '../lean/header.ts';
+import { isSentence } from '../lean/sentence.ts';
 import { textInString, tokensOf } from '../lean/tokens.ts';
 import { CodeEnd, codeOf } from './codeEnd.ts';
 import { goesOnFrom, type Joined } from './pieces.ts';
@@ -259,17 +259,20 @@ export function parseTopLevelBlocks(
 		lines[ln].trim() !== '' &&
 		!startsComment(lines[ln]) &&
 		!startsCommand(lines[ln], words) &&
-		!startsMovedIn(ln, isBelowText || isBelowWords) &&
+		!startsMovedIn(ln) &&
 		(isTyping || isBelowText || !hasOtherWords || !COULD_BE_COMMAND.test(lines[ln]));
-	/** Lean does not mind where a command stands, so one that is moved in is code, too. */
 	const isCommand = (line: string) =>
-		!GOES_ON_TEXT.has(firstWord(line)) &&
-		(startsCommand(line, words) || (hasOtherWords && COULD_BE_COMMAND.test(line)));
-	const movedIn = startsOfLean(lines, isCommand, (line) => /^\S/.test(line));
-	/** Below words, a line that is moved in can go on with them. Below anything else, its first word is enough. */
-	let isBelowWords = false;
-	const startsMovedIn = (ln: number, isBelow: boolean): boolean =>
-		/^\s/.test(lines[ln]) && (movedIn[ln] || (!isBelow && isCommand(lines[ln].trimStart())));
+		!GOES_ON_TEXT.has(firstWord(line)) && startsCommand(line, words);
+	/**
+	 * Lean does not mind where a command stands, so one that is moved in is code, too. A word that nobody knows yet needs more than itself, since most
+	 * lines begin with one.
+	 */
+	const startsMovedIn = (ln: number): boolean => {
+		if (!/^\s/.test(lines[ln])) return false;
+		const line = lines[ln].trimStart();
+		if (isCommand(line)) return !isSentence(lines, ln, isCommand);
+		return hasOtherWords && COULD_BE_COMMAND.test(line) && /_|:=|["«@]|^\S+\s*$/.test(line);
+	};
 	/** Whether a line goes on with the words above it. */
 	const goesOn = (ln: number): boolean => inBlock[ln] || areWords(ln, true);
 	let i = 0;
@@ -284,7 +287,6 @@ export function parseTopLevelBlocks(
 			while (end < lines.length && goesOn(end)) end++;
 			pushProse({ lines: lines.slice(i, end) });
 			above.passText();
-			isBelowWords = true;
 			i = end;
 			continue;
 		}
@@ -303,7 +305,6 @@ export function parseTopLevelBlocks(
 			// Nothing would be shown of a comment without words.
 			const text = comment && textOfComment(raw);
 			for (let k = i; isTyping && k < end; k++) if (canBeWords(k)) origins[k] = 'signs';
-			isBelowWords = false;
 			const isWrittenByHand = origins.slice(i, end).includes('signs');
 			if (text && !isWrittenByHand) {
 				pushProse(isTyped ? { lines: text } : { lines: text, rawLeanLines: raw });
@@ -319,7 +320,6 @@ export function parseTopLevelBlocks(
 			continue;
 		}
 		passLine(above, lines[i], english[i], words);
-		if (lines[i].trim() !== '') isBelowWords = false;
 		preludeBuf.push(lines[i]);
 		i++;
 	}

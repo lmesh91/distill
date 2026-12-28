@@ -34,7 +34,6 @@
 		type EditorEvent,
 		type EditorState
 	} from '$lib/editor/editorState';
-	import { statusOfLeanView } from '$lib/lean/results';
 	import { stepDetail, withStepDetail, type StepDetail } from '$lib/document/stepDetail';
 	import { fileNameOf, titleOf } from '$lib/editor/drafts';
 	import { isCalm, wordsOf, type Notice } from '$lib/platform/notices';
@@ -1238,7 +1237,12 @@
 					</div>
 					<div class="chrome-body">
 						<LeanResults
-							status={viewMode === 'code' ? statusOfLeanView(leanViewStatus) : leanStatus}
+							status={leanStatus}
+							outcome={viewMode === 'code'
+								? leanViewStatus
+								: statusSummary.isRefused
+									? 'error'
+									: undefined}
 							diagnostics={viewMode === 'code'
 								? leanViewDiagnostics
 								: uniqueDiagnostics.length > 0

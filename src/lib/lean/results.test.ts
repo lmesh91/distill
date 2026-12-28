@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { STOPPED } from '../document/leanStatus.ts';
-import type { Diagnostic } from './client.ts';
-import { statusOfLeanView, summarizeLeanResults } from './results.ts';
+import type { Diagnostic, LeanViewStatus } from './client.ts';
+import { summarizeLeanResults } from './results.ts';
 
 const error = {
 	severity: 1,
@@ -10,16 +10,21 @@ const error = {
 	range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } }
 } as Diagnostic;
 
-test('a check that has ended is never said to go on', () => {
-	const headline = (status: string, found: Diagnostic[]) =>
-		summarizeLeanResults(status, found).headline;
-	assert.equal(headline(statusOfLeanView('error'), [error]), '1 error');
-	assert.equal(summarizeLeanResults(statusOfLeanView('error'), [error]).tone, 'error');
-	assert.equal(headline(statusOfLeanView('verified'), []), 'No errors or warnings');
-	assert.equal(headline(statusOfLeanView('checking'), [error]), 'Checking your proof…');
+test('the panel says what came of the check, and not only what Lean has said', () => {
+	const said = (status: string, found: Diagnostic[], outcome?: LeanViewStatus) => {
+		const { tone, headline } = summarizeLeanResults(status, found, outcome);
+		return [tone, headline];
+	};
+	assert.deepEqual(said('Done', [error], 'error'), ['error', '1 error']);
+	assert.deepEqual(said('Done', [], 'verified'), ['success', 'No errors or warnings']);
+	assert.deepEqual(said('Done', [error], 'checking'), ['pending', 'Checking your proof…']);
+	// Lean has refused something, and there is no message about it.
+	assert.equal(said('Done', [], 'error')[0], 'error');
+	assert.match(said('Done', [], 'error')[1], /not accept/);
+	// Nobody could ask what came of it, or not everything is checked.
+	for (const status of ['Done', 'Checking…'])
+		assert.deepEqual(said(status, [], 'idle'), ['warning', 'Not checked']);
 	for (const status of [STOPPED, 'Disconnected', 'Lean initialization failed: x', 'Something new'])
-		assert.deepEqual(
-			[summarizeLeanResults(status, [error]).tone, headline(status, [error])],
-			['offline', status]
-		);
+		for (const outcome of [undefined, 'idle', 'error'] as const)
+			assert.deepEqual(said(status, [error], outcome), ['offline', status]);
 });

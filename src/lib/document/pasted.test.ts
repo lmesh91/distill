@@ -350,6 +350,66 @@ test('no declaration is lost on the way from the clipboard to the file and back'
 					}
 });
 
+test('what could be Lean is never taken for words, however it is written', () => {
+	const names = ['missing', 'Foo.«a»', 'missing.{u}', "missing'", '«a b»', 'of'];
+	const binders = ['', '(n: Nat)', '{n : Nat}', '(n)', '[Inhabited Nat]', 'n', '⦃n: Nat⦄'];
+	const between = [' ', '\n    ', '\n    -- reason\n    ', '\n    /- a\n    b -/ ', '\n\n    '];
+	const heads = [
+		'axiom',
+		'theorem',
+		'private theorem',
+		'private\n  theorem',
+		'def',
+		'noncomputable def'
+	];
+	for (const head of heads)
+		for (const name of names)
+			for (const binder of binders)
+				for (const space of between)
+					for (const type of [': False', ':False', ':\n    False'])
+						for (const value of head === 'axiom' ? [''] : [' := by sorry', '\n:= by sorry']) {
+							const text = `Some words.\n  ${head} ${name}${space}${binder}${space}${type}${value}`;
+							const source = sourceOfPaste(text, false);
+							assert.ok(source.endsWith(text.slice(12)), `${text}\n→\n${source}`);
+						}
+	// These have no sign of Lean at all, and change what comes after them.
+	for (const command of [
+		'set_option autoImplicit false',
+		'open Nat',
+		'open scoped Nat',
+		'universe u',
+		'universe a b',
+		'variable {α β}',
+		'public section',
+		'noncomputable section',
+		'section two',
+		'end Hom',
+		'namespace a',
+		'mutual',
+		'attribute [simp] foo',
+		'attribute [-simp] foo',
+		'class Foo',
+		'structure Foo',
+		'inductive Empty',
+		'deriving instance Repr for Foo',
+		'initialize foo',
+		'#check id',
+		'#check_failure x',
+		'export Nat (add)',
+		'run_cmd f',
+		'suppress_compilation'
+	])
+		for (const above of ['Some words.', '- one', '# Sets\n', '-- TODO', '/- a -/', '1. a\n\n'])
+			for (const below of ['', '\ntheorem t (x : α) : x = x := rfl'])
+				for (const isRead of [true, false]) {
+					// Nobody can know this one without the library.
+					if (command === 'suppress_compilation' && isRead) continue;
+					const lib = command === 'suppress_compilation' ? 'import Mathlib\n\n' : '';
+					const source = sourceOfPaste(`${lib}${above}\n  ${command}${below}`, isRead);
+					assert.ok(source.endsWith(`\n  ${command}${below}`), `${above} ${command}\n→\n${source}`);
+				}
+});
+
 test('commands that go together stay together, and what a library brings is kept', () => {
 	for (const text of [
 		'- one\n  set_option a true in\n  theorem x : True := trivial',
@@ -385,7 +445,6 @@ test('a sentence with a word that Lean has, too, stays a sentence in a list', ()
 	for (const words of [
 		'We know the\n  example of a set.',
 		'1. one\n\n   example of this.',
-		'> quote\n  section two',
 		'(a) first\n    example of it',
 		'- the\n  local class field theory',
 		'- This is the\n  class of all groups, and an\n  example of a set.',

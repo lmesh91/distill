@@ -1,6 +1,6 @@
 import { COMMAND_WORDS } from '../lean/commandWords.ts';
 import { isCode, tokensOf } from '../lean/tokens.ts';
-import { startsOfLean } from '../lean/declaration.ts';
+import { FORMULA, isSentence } from '../lean/sentence.ts';
 import {
 	endOf,
 	environmentAt,
@@ -34,47 +34,41 @@ const PLACES = new Set(['center', 'flushleft']);
 const LISTS = new Set(['itemize', 'enumerate', 'description']);
 
 const COMMANDS: ReadonlySet<string> = new Set(COMMAND_WORDS);
-/** Whether a line begins with a word that begins a command */
-const isCommand = (line: string): boolean =>
-	/^#\p{L}/u.test(line) || COMMANDS.has(/^[\p{L}_]+/u.exec(line)?.[0] ?? '');
+/** Whether a line begins with a word that begins a command. A sentence goes on with the first ones, too. */
+const isCommand = (line: string): boolean => {
+	const [word] = /^[\p{L}_]+/u.exec(line) ?? [''];
+	return (
+		!/^(?:in|where|proof)$/.test(word) && (/^(?:#\p{L}|@\[)/u.test(line) || COMMANDS.has(word))
+	);
+};
+/** Formulas as they are written: `$x$`, and not `f $ g $ h`, which Lean has, too */
 const FORMULAS_THERE =
-	/\$\$[^$]*\$\$|\$[^$\n]*\$|\\\(.*?\\\)|\\\[[\s\S]{0,4000}?\\\]|\\begin\{(align|equation|gather|multline|displaymath|math|eqnarray)(\*?)\}[\s\S]{0,4000}?\\end\{\1\2\}/g;
+	/\$\$[^$]*\$\$|\$(?![\s$])[^$\n]*(?<![\s\\])\$|\\\(.*?\\\)|\\\[[\s\S]{0,4000}?\\\]|\\begin\{(align|equation|gather|multline|displaymath|math|eqnarray)(\*?)\}[\s\S]{0,4000}?\\end\{\1\2\}/g;
+const IS_LATEX = /\\begin\{\w+\*?\}|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]/;
+
+/** Whether there is a formula between dollar signs, and not "$5 and $6" or `$HOME/$USER` */
+const hasDollars = (text: string): boolean =>
+	[...text.matchAll(/(?<![\\$])(\$\$?)([^$]+)\1(?!\$)/g)].some(
+		([, , inner]) =>
+			/\\[A-Za-z{}]/.test(inner) || !/^\s|\s$|\s[A-Za-z]{2,}|[A-Za-z]{4,}/.test(inner)
+	);
 
 /**
- * Whether text is LaTeX, and not Lean, where `$x` and `\` mean something else, and where lines matter. LaTeX in a comment of Lean makes no LaTeX of
- * the rest: read as LaTeX, a declaration would become a part of the sentence before it.
+ * Whether text is LaTeX. Lean has `$x` and `\`, too, and LaTeX in its comments, and read as LaTeX it would lose its lines, and a declaration would
+ * become a part of the comment above it. So a text is LaTeX only if it has some outside of what Lean takes for a comment or a string, and if each line
+ * that could begin a command is a sentence. In doubt, the text stays as it is.
  */
 export function isLatex(text: string): boolean {
 	const code = tokensOf(text)
 		.tokens.map((t) => (isCode(t) && t.kind !== 'string' ? t.text : ' '))
 		.join('');
-	const linesOf = (part: string) => part.replace(FORMULAS_THERE, '$$$$').split(/\r\n?|\n/);
-	const starts = startsOfLean(linesOf(text), isCommand, (line) => line.trim() === '');
-	const isBegun = /^\s*(?:--|\/-)/.test(text);
-	const hasEnvironment = /\\begin\{\w+\*?\}/;
-	// What looks like LaTeX is only in comments and strings of Lean.
-	const isOnlyMentioned =
-		!hasEnvironment.test(code) &&
-		!/\\[([]|\$/.test(code) &&
-		linesOf(code).some((line) => isCommand(line.trimStart()));
-	if (isBegun || isOnlyMentioned) return false;
-	const isPaper = hasEnvironment.test(text);
-	if (!isPaper && starts.some(Boolean)) return false;
-	// A line of Lean, and not one that begins with "open sets" or "lemma 3:"
-	const isLean =
-		/`\(/.test(text) ||
-		/^[^\S\n]*((import|open|namespace) [A-Z]|(theorem|lemma|def|abbrev|structure|instance)( [\p{L}_][^\s:]*)? *([({[].*)?(:|where\b)|example\s*[({[:]|--\s|\/-|(macro|syntax|elab|notation)\b.*=>|#\w+|distill (theorem|lemma|def|example)\b|[|`])/mu.test(
-			text
-		);
-	// A sentence of a long text can begin with any word, so there the sign that only Lean has is needed.
-	if (isPaper)
-		return !((isLean || starts.some(Boolean)) && linesOf(text).some((l) => l.includes(':=')));
-	if (isLean) return false;
-	if (/\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]/.test(text)) return true;
-	// `$…$`, but not "$5 and $6" or `$HOME/$USER`
-	return [...text.matchAll(/(?<![\\$])(\$\$?)([^$]+)\1(?!\$)/g)].some(
-		([, , inner]) =>
-			/\\[A-Za-z{}]/.test(inner) || !/^\s|\s$|\s[A-Za-z]{2,}|[A-Za-z]{4,}/.test(inner)
+	if (/^\s*(?:--|\/-)/.test(text) || !(IS_LATEX.test(code) || hasDollars(code))) return false;
+	const lines = text.replace(FORMULAS_THERE, () => FORMULA).split(/\r\n?|\n/);
+	if (lines.some((l, i) => isCommand(l.trimStart()) && !isSentence(lines, i, isCommand)))
+		return false;
+	// Lean without a command: a part of a proof
+	return (
+		/\\begin\{\w+\*?\}/.test(code) || !/`\(|^[^\S\n]*(?:--\s|\/-|[|`])|:=/m.test(lines.join('\n'))
 	);
 }
 

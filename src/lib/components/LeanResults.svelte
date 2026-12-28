@@ -1,21 +1,24 @@
 <script lang="ts">
 	import RichText from '$lib/components/RichText.svelte';
-	import type { Diagnostic } from '$lib/lean/client';
+	import type { Diagnostic, LeanViewStatus } from '$lib/lean/client';
 	import { messageSegments } from '$lib/lean/messages';
 	import { summarizeLeanResults } from '$lib/lean/results';
 
 	let {
 		status,
 		diagnostics,
+		outcome,
 		onselect
 	}: {
 		status: string;
 		diagnostics: Diagnostic[];
+		/** What came of the check, if that is known. See `summarizeLeanResults`. */
+		outcome?: LeanViewStatus;
 		// called with Lean's 0-based position when the user picks a problem, to jump to it
 		onselect?: (line: number, character: number) => void;
 	} = $props();
 
-	const results = $derived(summarizeLeanResults(status, diagnostics));
+	const results = $derived(summarizeLeanResults(status, diagnostics, outcome));
 </script>
 
 <div class="lean-results">

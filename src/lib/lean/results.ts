@@ -33,15 +33,16 @@ function plural(count: number, word: string) {
 	return `${count} ${word}${count === 1 ? '' : 's'}`;
 }
 
-/** The status that Code view has for its own text, in the words of the connection. Lean is done with a text that has errors. */
-export const statusOfLeanView = (status: LeanViewStatus): string =>
-	({ idle: 'Ready', checking: 'Checking…', verified: 'Done', error: 'Done' })[status];
-
 /**
  * turns the editor's connection status and Lean's diagnostics into what the results panel shows:
- * a one-line headline and the problems sorted by line, then by severity
+ * a one-line headline and the problems sorted by line, then by severity. `outcome` is what came of the check, if the page knows more than Lean's
+ * messages say: a list without errors is no proof that all is right.
  */
-export function summarizeLeanResults(status: string, diagnostics: Diagnostic[]): LeanResults {
+export function summarizeLeanResults(
+	status: string,
+	diagnostics: Diagnostic[],
+	outcome?: LeanViewStatus
+): LeanResults {
 	const items = diagnostics
 		.map((diagnostic) => {
 			const severity = severityOf(diagnostic);
@@ -70,12 +71,18 @@ export function summarizeLeanResults(status: string, diagnostics: Diagnostic[]):
 	if (status.startsWith('Connecting')) {
 		return { ...counts, tone: 'pending', headline: 'Connecting to Lean…' };
 	}
+	if (outcome === 'checking') status = 'Checking…';
+	else if (outcome) status = 'Done';
 	if (status !== 'Done') {
 		return { ...counts, tone: 'pending', headline: 'Checking your proof…' };
 	}
 	if (errors > 0) {
 		const parts = [plural(errors, 'error'), ...(warnings > 0 ? [plural(warnings, 'warning')] : [])];
 		return { ...counts, tone: 'error', headline: parts.join(', ') };
+	}
+	if (outcome === 'error') {
+		const headline = 'Lean does not accept this, but has not said why';
+		return { ...counts, tone: 'error', headline };
 	}
 	if (warnings > 0) {
 		const usesSorry = items.some((item) => /declaration uses ['`]sorry['`]/.test(item.message));
@@ -87,5 +94,6 @@ export function summarizeLeanResults(status: string, diagnostics: Diagnostic[]):
 				: plural(warnings, 'warning')
 		};
 	}
+	if (outcome === 'idle') return { ...counts, tone: 'warning', headline: 'Not checked' };
 	return { ...counts, tone: 'success', headline: 'No errors or warnings' };
 }

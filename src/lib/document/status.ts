@@ -31,6 +31,8 @@ export interface DocumentStatusResult {
 	hybridVerified: boolean;
 	/** The Lean that was generated for Code view checks by itself. It can, when the author's reasons do not. */
 	leanViewVerified: boolean;
+	/** Lean has refused a declaration, whether or not it has said why. */
+	isRefused: boolean;
 	/** Theorems that the generated Lean states in another way, if both have been checked. */
 	disagreements: Disagreements | null;
 	docHasErrors: boolean;
@@ -159,6 +161,7 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 		unchecked,
 		hybridVerified,
 		leanViewVerified,
+		isRefused: inspectionIsCurrent && declarations.some((d) => d.verification?.status === 'error'),
 		disagreements,
 		docHasErrors,
 		awaitingInitialInspection,

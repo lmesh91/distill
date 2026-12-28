@@ -145,6 +145,44 @@ lemma |x| < \(1\)`
 		assert.ok(isLatex(text), text);
 });
 
+test('LaTeX that Lean mentions makes no LaTeX of the rest', () => {
+	const mentions = [
+		tex`-- \begin{align} a=b \end{align}`,
+		tex`-- \(x\)`,
+		'-- $x$ and $y$',
+		tex`/- \[ a \] -/`,
+		tex`/-- \(x\) -/`,
+		tex`#eval "\\(x\\)"`
+	];
+	const above = [
+		'#check id $ 1',
+		'#check f $ g $ 1',
+		'open Nat',
+		'universe u',
+		'alias a := b',
+		'end',
+		'#eval $x',
+		'example : True := trivial'
+	];
+	const below = [
+		'axiom missing : False',
+		'axiom missing\n  : False',
+		'private theorem a : 1 = 1 := rfl',
+		'set_option autoImplicit false',
+		'open Real'
+	];
+	for (const m of mentions)
+		for (const a of above)
+			for (const b of below)
+				for (const text of [
+					`${a}\n${m}\n${b}`,
+					`${a} ${m}\n${b}`,
+					`${a}\n${b}\n${m}`,
+					`${m}\n${a}\n${b}`
+				])
+					assert.equal(pastedText(text, '', undefined, true), text);
+});
+
 test('a line of a paper can begin like Lean', () => {
 	for (const line of [
 		'local class field theory.',
