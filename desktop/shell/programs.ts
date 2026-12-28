@@ -91,6 +91,15 @@ const words = /[A-Za-z_][\w!?']*/g;
 const newWord = new RegExp(String.raw`distill\s*(?:/-|--|(?:${lists.newWords.join('|')})\b)`);
 
 export function canRunPrograms(text: string): boolean {
+	try {
+		return hasProgram(text);
+	} catch {
+		// It is too long for a regular expression.
+		return true;
+	}
+}
+
+function hasProgram(text: string): boolean {
 	for (const [word] of text.matchAll(words))
 		if (running.has(word) || startsWithOneOf(word, lists.runningPrefixes)) return true;
 	// New words of Distill can be put together from pieces, and a string can hide what is in it.
@@ -98,39 +107,39 @@ export function canRunPrograms(text: string): boolean {
 	if (/\\(x[\da-f]{2}|u[\da-f]{4}|\r?\n)/i.test(text)) return true;
 	for (const [, command] of text.matchAll(/#\s*([a-z][\w!?]*)/g))
 		if (!showing.has(command)) return true;
-	for (const [, option] of text.matchAll(/set_option(?:\s+|(?=\/-|--|«))(\S+)/g))
-		if (!isDescribingOption(option)) return true;
+	for (const [, option, next] of text.matchAll(/set_option(?:\s+|(?=\/-|--|«))([\w.]*)(.?)/gsu))
+		if (!isDescribingOption(option) || !/^\s?$/.test(next)) return true;
 	for (const { 0: start, index } of text.matchAll(/@\s*\[|attribute\s*(?:\[|\/-|--)/g))
 		if (!start.endsWith('[') || !onlyDescribes(text.slice(index + start.length))) return true;
 	return false;
 }
 
 /**
- * One attribute with what it is given, up to the comma or the bracket after it. A string counts only where nothing can change how it is read, so not in
- * `r"\"`, `s!"{x}"` and `'"'`. A `'` counts only at the end of a name.
+ * One attribute with what it is given, up to the comma or the bracket after it: words, numbers, arrows, texts without a backslash, and these in
+ * brackets. Nothing else is here, since Lean has many ways to write where something ends, and libraries add more: `'"'`, `r"\"`, `s! "{"]"}"`.
  */
 const attribute = (() => {
-	const string = String.raw`(?<=[\s([,=])"(?:[^"\\]|\\.)*"`;
-	const name = String.raw`«[^«»]*»`;
-	const plain = (others: string) =>
-		String.raw`(?:(?!--|/-)[^[\]"'«»()${others}]|(?<=[\p{L}\p{N}_'₀-₉])')`;
-	const inBrackets = String.raw`\[${plain('')}*\]`;
-	const inParentheses = String.raw`\((?!\s*attr\b)(?:${string}|${plain('')})*\)`;
-	const argument = `(?:${string}|${name}|${inBrackets}|${inParentheses}|${plain(',')})*`;
-	const word = String.raw`([\p{L}_][\p{L}\p{N}_.!?']*)(?![\p{L}\p{N}_.!?'])`;
-	return new RegExp(String.raw`[\s←-]*(?:(?:local|scoped)\s+)?${word}${argument}([,\]])`, 'suy');
+	// Whole words, so that there is only one way to read them
+	const word = String.raw`[A-Za-z_α-κμ-ω][\wα-κμ-ω₀-₉']*(?![\wα-κμ-ω₀-₉'])`;
+	const plain = String.raw`${word}|\d+(?![\d'])|[\s.:=←→↓↑↔]|-(?!-)`;
+	const string = String.raw`(?<=[\s(])"[^"\\]*"`;
+	const inBrackets = String.raw`\[(?:${plain})*\]`;
+	const inParentheses = String.raw`\((?!\s*attr\b)(?:${plain}|${string})*\)`;
+	const argument = String.raw`(?:${plain}|${string}|«[^«»]*»|${inBrackets}|${inParentheses})*`;
+	const name = String.raw`([\w.]+)(?:!(?=[^"]*[,\]]))?(?![\p{L}\p{N}_.!?'])`;
+	return new RegExp(String.raw`[\s←-]*(?:(?:local|scoped)\s+)?${name}${argument}([,\]])`, 'suy');
 })();
 
 /**
  * Whether the list of attributes that `rest` begins with has nothing in it but attributes from `describing`: `simp, ext high]`. Whatever is not
  * as simple as that counts as something else, such as a comment, a list that nobody closes, or `(attr := …)`, which
- * gives attributes to something else. A text cannot hide behind the way it is written then.
+ * gives attributes to something else.
  */
 function onlyDescribes(rest: string): boolean {
 	attribute.lastIndex = 0;
 	for (;;) {
 		const found = attribute.exec(rest);
-		if (!found || !describing.has(found[1].replace(/!$/, ''))) return false;
+		if (!found || !describing.has(found[1])) return false;
 		if (found[2] === ']') return true;
 	}
 }

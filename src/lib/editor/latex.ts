@@ -1,4 +1,6 @@
-import { declaresAt } from '../lean/declaration.ts';
+import { COMMAND_WORDS } from '../lean/commandWords.ts';
+import { isCode, tokensOf } from '../lean/tokens.ts';
+import { startsOfLean } from '../lean/declaration.ts';
 import {
 	endOf,
 	environmentAt,
@@ -31,21 +33,41 @@ const STYLES = new Set(
 const PLACES = new Set(['center', 'flushleft']);
 const LISTS = new Set(['itemize', 'enumerate', 'description']);
 
+const COMMANDS: ReadonlySet<string> = new Set(COMMAND_WORDS);
+/** Whether a line begins with a word that begins a command */
+const isCommand = (line: string): boolean =>
+	/^#\p{L}/u.test(line) || COMMANDS.has(/^[\p{L}_]+/u.exec(line)?.[0] ?? '');
+const FORMULAS_IN_LINE = /\$[^$\n]*\$|\\\(.*?\\\)|\\\[.*?\\\]/g;
+
 /**
  * Whether text is LaTeX, and not Lean, where `$x` and `\` mean something else, and where lines matter. LaTeX in a comment of Lean makes no LaTeX of
  * the rest: read as LaTeX, a declaration would become a part of the sentence before it.
  */
 export function isLatex(text: string): boolean {
-	const lines = text.split(/\r\n?|\n/);
-	const first = lines.find((l) => l.trim() !== '') ?? '';
-	if (/^\s*(?:--|\/-)/.test(first) || lines.some((_, i) => declaresAt(lines, i))) return false;
+	const code = tokensOf(text)
+		.tokens.map((t) => (isCode(t) && t.kind !== 'string' ? t.text : ' '))
+		.join('');
+	const linesOf = (part: string) => part.replace(FORMULAS_IN_LINE, '$$$$').split(/\r\n?|\n/);
+	const starts = startsOfLean(linesOf(text), isCommand, (line) => line.trim() === '');
+	const isBegun = /^\s*(?:--|\/-)/.test(text);
+	const hasEnvironment = /\\begin\{\w+\*?\}/;
+	// What looks like LaTeX is only in comments and strings of Lean.
+	const isOnlyMentioned =
+		!hasEnvironment.test(code) &&
+		!/\\[([]|\$/.test(code) &&
+		linesOf(code).some((line) => isCommand(line.trimStart()));
+	if (isBegun || isOnlyMentioned) return false;
+	const isPaper = hasEnvironment.test(text);
+	if (!isPaper && starts.some(Boolean)) return false;
 	// A line of Lean, and not one that begins with "open sets" or "lemma 3:"
 	const isLean =
 		/`\(/.test(text) ||
 		/^[^\S\n]*((import|open|namespace) [A-Z]|(theorem|lemma|def|abbrev|structure|instance)( [\p{L}_][^\s:]*)? *([({[].*)?(:|where\b)|example\s*[({[:]|--\s|\/-|(macro|syntax|elab|notation)\b.*=>|#\w+|distill (theorem|lemma|def|example)\b|[|`])/mu.test(
 			text
 		);
-	if (/\\begin\{\w+\*?\}/.test(text)) return !(isLean && text.includes(':='));
+	// A sentence of a long text can begin with any word, so there the sign that only Lean has is needed.
+	if (isPaper)
+		return !((isLean || starts.some(Boolean)) && linesOf(text).some((l) => l.includes(':=')));
 	if (isLean) return false;
 	if (/\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]/.test(text)) return true;
 	// `$…$`, but not "$5 and $6" or `$HOME/$USER`

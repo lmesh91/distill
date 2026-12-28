@@ -315,6 +315,11 @@ test('no declaration is lost on the way from the clipboard to the file and back'
 		'theorem missing (n : Nat)\n    (h : n = 1) : False := by sorry',
 		'theorem missing n : n = 1 := by sorry',
 		'lemma missing {n : Nat} : False := by sorry',
+		'theorem missing {n} : n = n := by sorry',
+		'theorem missing.{u} {α : Type u} : α = α := by sorry',
+		'theorem missing /- a -/ : False := by sorry',
+		'def missing (x) : Nat := x',
+		'axiom missing {n} : n = 1',
 		'example : False := by sorry',
 		'def missing : False := by sorry',
 		'def missing := 1',
@@ -345,12 +350,34 @@ test('no declaration is lost on the way from the clipboard to the file and back'
 					}
 });
 
+test('commands that go together stay together, and what a library brings is kept', () => {
+	for (const text of [
+		'- one\n  set_option a true in\n  theorem x : True := trivial',
+		'- one\n  mutual\n  def a := 1\n  end',
+		'- one\n  open Nat\n  theorem x : True := trivial',
+		'import Mathlib\n\n-- TODO\n  alias a := b',
+		'theorem foo {α β}\n    (f : α → β) : f = f := by\n  skip -- \\(f\\)\n  rfl',
+		'attribute [simp] foo -- \\(x\\)\nattribute [simp] bar',
+		'universe u -- \\(x\\)\nuniverse v',
+		'run_cmd logInfo "\\\\[a\\\\]"\nrun_cmd f'
+	]) {
+		const source = sourceOfPaste(text, false);
+		const code = text.startsWith('- one') ? text.slice(6) : text;
+		assert.ok(source.endsWith(code), `${text}\n→\n${source}`);
+	}
+});
+
 test('a sentence with a word that Lean has, too, stays a sentence in a list', () => {
 	for (const words of [
+		'We know the\n  example of a set.',
+		'1. one\n\n   example of this.',
+		'> quote\n  section two',
+		'(a) first\n    example of it',
+		'- the\n  local class field theory',
 		'- This is the\n  class of all groups, and an\n  example of a set.',
 		'1. A set is\n   open if it is\n   in the family.'
 	]) {
 		const source = serializeBlocks(added(empty(true), words));
-		assert.ok(codeOf(source) === '' && source.includes(words), source);
+		assert.ok(codeOf(source) === '' && words.split('\n').every((l) => source.includes(l)), source);
 	}
 });

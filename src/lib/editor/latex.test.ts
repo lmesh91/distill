@@ -143,6 +143,23 @@ test('words that Lean has, too, begin a line of LaTeX', () => {
 		assert.ok(isLatex(text), text);
 });
 
+test('a line of a paper can begin like Lean', () => {
+	for (const line of [
+		'local class field theory.',
+		tex`local structure of \(M\)`,
+		'theorem says the following: a set',
+		'example of a group where',
+		'class where',
+		'axiom of choice: every set',
+		'lemma [3] says',
+		'structure theorem [2] for groups'
+	])
+		assert.ok(
+			isLatex(`We use\n${line}\n\\begin{theorem}[Even] Let $n$ be even.\\end{theorem}`),
+			line
+		);
+});
+
 test('what is pasted goes on with the indentation of its line', () => {
 	assert.equal(pastedText('Let $x$.\n\nThen $y$.', '  '), 'Let x.\n  Then y.');
 	assert.equal(pastedText('$x$', '  Let '), 'x');

@@ -76,7 +76,15 @@
 		"def x := h 1r\"«\\\" @[init f] def g : Nat := 1 --»",
 		"def x := h `r\"\\\"«\" @[init f] def g : Nat := 1 --»",
 		"@[distill_signature F ']', init f] def g := 1",
-		"@[distill_signature F '\"', init f, \"] def g := 1"
+		"@[distill_signature F '\"', init f, \"] def g := 1",
+		"set_option linter.x\"a\"set_option compiler.x true",
+		"@[distill_signature F {h : s! \"{\"]\"}\" = \"\"}, init f] def g : Nat := 1",
+		"@[distill_signature F {h : s! \"{\"([\"}\" = \"\"}, init f] def g : String := s! \"{\"]]]\"}\"",
+		"@[distill_signature F {h : ж']' = 0}, init f] def g := 1",
+		"@[distill_signature F ж']', init f] def g := 1",
+		"@[distill_signature F 1']', init f] def g := 1",
+		"@[distill_signature F s! \"{\"]\"}\", init f] def g := 1",
+		"@[grind! \"{\"]\"}\", init f] def g := 1"
 	],
 	"plain": [
 		"Let x ∈ A ∩ B. Then x ∈ A by the definition of intersection.",
@@ -97,7 +105,13 @@
 		"@[distill_name «group»] def g := 1",
 		"It is an attribute of sets -- and \"attribute\" is a word",
 		"@[distill_name subset property of intersection]\ntheorem a : True := trivial",
-		"instance : Add Point where add a b := ⟨a.x + b.x⟩\nderiving instance Repr for Point"
+		"instance : Add Point where add a b := ⟨a.x + b.x⟩\nderiving instance Repr for Point",
+		"@[deprecated foo₁' (since := \"2026-01-01\")] theorem a : True := trivial",
+		"@[simp, grind =, grind ←, grind! =] theorem a : True := trivial",
+		"@[to_additive \"The sum, [so] {to} (say) it's 0\"] theorem a : True := trivial",
+		"@[distill_phrase \"{x} is between {a} and {b}\"] def g := 1",
+		"@[inherit_doc Foo.bar_1, simp 1100] theorem a : True := trivial",
+		"@[simp high, norm_cast]\ntheorem a : True := trivial"
 	],
 	"unsure": [
 		"@[deprecated r#\"Use \"a\" [b]\"# (since := \"2026-01-01\"), simp] theorem a : True := trivial",

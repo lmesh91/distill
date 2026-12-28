@@ -37,6 +37,9 @@ test('however long or deep a text is, there is an answer, and soon', () => {
 test('English and plain theorems are not', () => {
 	for (const text of cases.plain)
 		if (!cases.unsure.includes(text)) assert.equal(canRunPrograms(text), false, text);
+	// Whoever makes these plain can take them from the list.
+	for (const text of cases.unsure.filter((t) => !t.includes('«')))
+		assert.equal(canRunPrograms(text), true, text);
 	assert.equal(canRunPrograms('@[distill_name «group»] def g := 1'), false);
 });
 

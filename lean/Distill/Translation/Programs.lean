@@ -31,7 +31,7 @@ private def programWords : ProgramWords :=
   | .error _ => { (default : ProgramWords) with runningPrefixes := #[""] }
 
 private def isWordStart (c : Char) : Bool := c.isAlpha || c == '_' || isLetterLike c
-private def isWordPart (c : Char) : Bool := isWordStart c || c.isDigit || c == '!' || c == '?' || c == '\''
+private def isWordPart (c : Char) : Bool := isWordStart c || c.isDigit || c == '!' || c == '?' || c == '\'' || ('₀' ≤ c && c ≤ '₉')
 
 /-- What comes after space. -/
 private partial def skipSpace : List Char → List Char
@@ -42,41 +42,55 @@ private def wordAt (text : List Char) : String × List Char :=
   let word := text.takeWhile isWordPart
   (String.ofList word, text.drop word.length)
 
-/-- Whether the list of attributes that `text` begins with is a plain one, with nothing in it but attributes that describe. -/
+/-- Whether the list of attributes that `text` begins with is a plain one, with nothing in it but attributes that describe. What they are given can be words,
+numbers, arrows, texts without a backslash, and these in brackets. Nothing else is here, since Lean has many ways to write where something ends, and libraries
+add more: `'"'`, `r"\"`, `s! "{"]"}"`. -/
 private def onlyDescribes (text : List Char) : Bool := Id.run do
   let mut open' : List Char := []
   let mut isStart := true
   let mut left := text
-  let mut isAfterWord := false
+  /- Whether a text can come next, and whether it can in this attribute -/
+  let mut isApart := false
+  let mut canHaveText := true
   for _ in text do
     let c :: rest := left | return false
     if isStart && !c.isWhitespace && !"←-".contains c then
       let (word, after) := wordAt left
       left := after
       if word == "local" || word == "scoped" then continue
-      let name := if word.endsWith "!" then (word.dropEnd 1).toString else word
+      canHaveText := !word.endsWith "!"
+      let name := if canHaveText then word else (word.dropEnd 1).toString
       unless programWords.describing.contains name do return false
       isStart := false
-      isAfterWord := true
+      isApart := false
       continue
     left := rest
-    let isGlued := isAfterWord
-    isAfterWord := isWordPart c
-    -- Comments, characters such as `']'`, strings that could end somewhere else, and names in `«»` are not read here.
-    if c == '\'' && !isGlued then return false
-    if "«»\\/#".contains c || (c == '-' && rest.head? == some '-') then return false
-    if c == '"' then
-      -- In `r"…"` and `s!"…"`, other things end the string.
+    if c.isWhitespace then isApart := true
+    else if c == '"' then
       let inside := rest.takeWhile (· != '"')
-      if isGlued || inside.contains '\\' || inside.length == rest.length then return false
+      if !isApart || !canHaveText || inside.contains '\\' || inside.length == rest.length then return false
       left := rest.drop (inside.length + 1)
-    else if "([{⟨".contains c then
+      isApart := false
+    else if isWordStart c then
+      let (word, after) := wordAt (c :: rest)
+      if word.contains '!' || word.contains '?' then return false
+      left := after
+      isApart := false
+    else if c.isDigit then
+      left := rest.dropWhile (·.isDigit)
+      isApart := false
+    else if c == '[' || c == '(' then
       if c == '(' && (wordAt (skipSpace rest)).1 == "attr" then return false
       open' := c :: open'
-    else if ")]}⟩".contains c then
+      isApart := c == '('
+    else if c == ']' || c == ')' then
       if open'.isEmpty then return c == ']'
+      unless open'.head? == some (if c == ']' then '[' else '(') do return false
       open' := open'.tail
+      isApart := false
     else if c == ',' && open'.isEmpty then isStart := true
+    else if ".:=←→↓↑↔".contains c || (c == '-' && rest.head? != some '-') then isApart := false
+    else return false
   return false
 
 /-- The first word in `text` that could run a program, with its line -/
