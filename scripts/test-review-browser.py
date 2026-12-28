@@ -1074,20 +1074,20 @@ def check_first_course(page):
     def said() -> list[str]:
         return [d["message"] for d in page.evaluate("() => window.__distill.getDiagnostics()") if d["severity"] == 2]
 
-    def choose():
+    def choose(name: str):
         page.get_by_role("button", name="File ▾").click()
-        page.get_by_role("switch", name="Explain every step").click()
+        page.get_by_role("button", name=name).click()
         settle(page)
 
     assert badge(page) == "✓ Verified" and said() == [], said()
-    choose()
+    choose("explain every step")
     assert 'set_option distill.stepSize "small"' in ty.source_of(page)
     assert len(said()) == 1 and "further above" in said()[0], said()
     assert "Verified" in badge(page), f"a step that says less is still right: {badge(page)}"
     ty.take_screenshot(page, "review-first-course-on")
-    choose()
+    choose("routine steps")
     assert ty.source_of(page) == FIRST_COURSE and said() == []
-    choose()
+    choose("explain every step")
     page.get_by_title("Undo (Ctrl+Z)").click()
     page.wait_for_function("(s) => window.__distill.getHybridSource() === s", arg=FIRST_COURSE, timeout=5000)
     print("[PASS] the setting for a first course points out what a step leaves out, and can be undone")

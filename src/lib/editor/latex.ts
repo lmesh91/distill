@@ -1,3 +1,4 @@
+import { declaresAt } from '../lean/declaration.ts';
 import {
 	endOf,
 	environmentAt,
@@ -30,12 +31,18 @@ const STYLES = new Set(
 const PLACES = new Set(['center', 'flushleft']);
 const LISTS = new Set(['itemize', 'enumerate', 'description']);
 
-/** Whether text is LaTeX, and not Lean, where `$x` and `\` mean something else. */
+/**
+ * Whether text is LaTeX, and not Lean, where `$x` and `\` mean something else, and where lines matter. LaTeX in a comment of Lean makes no LaTeX of
+ * the rest: read as LaTeX, a declaration would become a part of the sentence before it.
+ */
 export function isLatex(text: string): boolean {
+	const lines = text.split(/\r\n?|\n/);
+	const first = lines.find((l) => l.trim() !== '') ?? '';
+	if (/^\s*(?:--|\/-)/.test(first) || lines.some((_, i) => declaresAt(lines, i))) return false;
 	// A line of Lean, and not one that begins with "open sets" or "lemma 3:"
 	const isLean =
 		/`\(/.test(text) ||
-		/^[^\S\n]*((import|open|namespace) [A-Z]|(theorem|lemma|def|abbrev|structure|instance)( [\p{L}_][^\s:]*)? *([({[].*)?(:|where\b)|example\s*[({[:]|(macro|syntax|elab|notation)\b.*=>|#\w+|distill (theorem|lemma|def|example)\b|[|`])/mu.test(
+		/^[^\S\n]*((import|open|namespace) [A-Z]|(theorem|lemma|def|abbrev|structure|instance)( [\p{L}_][^\s:]*)? *([({[].*)?(:|where\b)|example\s*[({[:]|--\s|\/-|(macro|syntax|elab|notation)\b.*=>|#\w+|distill (theorem|lemma|def|example)\b|[|`])/mu.test(
 			text
 		);
 	if (/\\begin\{\w+\*?\}/.test(text)) return !(isLean && text.includes(':='));

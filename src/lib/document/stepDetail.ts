@@ -5,7 +5,10 @@ import { headerOf } from '../lean/header.ts';
  * How much a step may leave to the reader. It is an option of the document (`distill.stepSize`), written into its text, so
  * it is saved and undone like everything else, and `lake` reads the file in the same way.
  */
-export type StepDetail = 'learning' | 'usual';
+export type StepDetail = 'small' | 'medium' | 'large';
+
+/** What Lean uses if a document says nothing */
+const DEFAULT: StepDetail = 'large';
 
 const NAME = 'distill.stepSize';
 
@@ -60,8 +63,10 @@ function settingIn(source: string): Setting | undefined {
 	};
 }
 
-export const stepDetail = (source: string): StepDetail =>
-	settingIn(source)?.value === 'small' ? 'learning' : 'usual';
+export function stepDetail(source: string): StepDetail {
+	const value = settingIn(source)?.value;
+	return value === 'small' || value === 'medium' ? value : DEFAULT;
+}
 
 /** `source` with that setting. Nothing else in it changes. */
 export function withStepDetail(source: string, detail: StepDetail): string {
@@ -72,17 +77,16 @@ export function withStepDetail(source: string, detail: StepDetail): string {
 		const [before, after] = [source.slice(0, from), source.slice(to)];
 		const isOwnLine = ['', '\n'].includes(before.slice(-1)) && ['', '\n'].includes(after[0] ?? '');
 		const withValue = (value: string) => source.slice(0, valueFrom) + value + after;
-		if (detail === 'learning') return withValue('"small"');
-		if (!isOwnLine || hasComment) return withValue('"medium"');
+		if (detail !== DEFAULT || !isOwnLine || hasComment) return withValue(`"${detail}"`);
 		const without = before + after.slice(1);
 		// Another one above it would count now.
-		return stepDetail(without) === detail ? without : withValue('"medium"');
+		return stepDetail(without) === detail ? without : withValue(`"${detail}"`);
 	}
 	// Directly below the imports, where every command can stand. Whoever looks for a place further down has to know where each command ends.
 	const lines = source.split('\n');
 	const { end: line, hasRoom } = headerOf(source);
 	// The first command begins on the line of the last import, so there is no line between them.
 	if (!hasRoom) return source;
-	lines.splice(line, 0, `set_option ${NAME} "small"`);
+	lines.splice(line, 0, `set_option ${NAME} "${detail}"`);
 	return lines.join('\n');
 }

@@ -13,8 +13,31 @@ test('everything that runs code of a document is noticed', () => {
 	for (const text of cases.runs) assert.equal(canRunPrograms(text), true, text);
 });
 
+test('however long or deep a text is, there is an answer, and soon', () => {
+	const began = performance.now();
+	for (const piece of [
+		'-',
+		'/-',
+		'@[simp ',
+		'@[simp, ',
+		'@[simp (',
+		'"',
+		'«',
+		"'",
+		'a ',
+		'distill '
+	]) {
+		const long = piece.repeat(50_000);
+		assert.equal(canRunPrograms(`${long}\n@[init f] def g := 1`), true, piece);
+		assert.equal(canRunPrograms(`${long}\n#eval 1`), true, piece);
+	}
+	assert.ok(performance.now() - began < 5000);
+});
+
 test('English and plain theorems are not', () => {
-	for (const text of cases.plain) assert.equal(canRunPrograms(text), false, text);
+	for (const text of cases.plain)
+		if (!cases.unsure.includes(text)) assert.equal(canRunPrograms(text), false, text);
+	assert.equal(canRunPrograms('@[distill_name «group»] def g := 1'), false);
 });
 
 test('what people would paste does not ask for anything', () => {

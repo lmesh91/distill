@@ -144,9 +144,10 @@ structure Answer where
 /-- The variable that has the place of what an answer begins with. What a file prints begins with something else. -/
 def markVariable := "DISTILL_ANSWER_MARK"
 
-/-- A file to check: where it is, and what the person calls it -/
+/-- A file to check: where a copy of its text is, and what the person calls it. A file can change at any time, so `verify` reads it once, and what it says
+is about that text. -/
 structure Asked where
-  path : String
+  copy : String
   name : String
 
 /-- Check files, and give an answer for each. -/
@@ -158,9 +159,9 @@ unsafe def answer (markFile : System.FilePath) (modules : Array Name) (files : L
     IO.println s!"\n{mark}{(toJson a).compress}"
     (← IO.getStdout).flush
   let env ← importFor modules
-  for ({ path, name }, number) in files.zipIdx do
+  for ({ copy, name }, number) in files.zipIdx do
     try
-      let file ← checkFile env path
+      let file ← checkFile env name (source? := some (← IO.FS.readFile copy))
       let v ← verdict name file (← file.inspection)
       say { file := number, code := if v.verified then 0 else 1, shown := if asJson then (toJson v).compress else v.show }
     catch e => say { file := number, code := 2, shown := s!"{name}: could not be checked: {e}" }
@@ -191,7 +192,7 @@ def ask (files : List Asked) (asJson : Bool) : IO (List Answer) := do
   handle.flush
   let child ← IO.Process.spawn {
     cmd := (← IO.appPath).toString, stdout := .piped, env := #[(markVariable, markFile.toString)]
-    args := #["answer"] ++ (if asJson then #["--json"] else #[]) ++ files.toArray.flatMap fun f => #[f.path, f.name] }
+    args := #["answer"] ++ (if asJson then #["--json"] else #[]) ++ files.toArray.flatMap fun f => #[f.copy, f.name] }
   let answers ← answersOf child mark files.length
   try IO.FS.removeFile markFile catch _ => pure ()
   return files.zipIdx.map fun (f, file) => (answers.find? (·.file == file)).getD
@@ -210,36 +211,38 @@ def verify (paths : List String) (asJson isTrusted : Bool) : IO UInt32 := do
   let mut code : UInt32 := 0
   let mut waiting : List Asked := []
   let mut imports : Array Name := #[]
-  let mut copies : Array System.FilePath := #[]
   let print (name : String) (a : Answer) : IO UInt32 := do
     if a.code != 2 then IO.println a.shown else
       IO.eprintln a.shown
       -- One line for each file, so that nobody who counts them is out of step
       if asJson then IO.println (toJson (Verdict.ofNothing name a.shown)).compress
     return (min 2 a.code).toUInt32
+  let askNow (waiting : List Asked) (code : UInt32) : IO UInt32 := do
+    if waiting.isEmpty then return code
+    let answers ← try ask waiting asJson finally for f in waiting do IO.FS.removeFile f.copy
+    (waiting.zip answers).foldlM (fun code (f, a) => return max code (← print f.name a)) code
   for name in paths do
-    -- What another program writes can only be read once.
-    let mut path := name
-    try
-      if (← System.FilePath.metadata name).type != .file then
-        let (handle, copy) ← IO.FS.createTempFile
-        handle.putStr (← IO.FS.readFile name)
-        handle.flush
-        copies := copies.push copy
-        path := copy.toString
-    catch _ => pure ()
-    let program? ← if isTrusted then pure none else try pure (programIn? (← IO.FS.readFile path)) catch _ => pure none
-    let modules ← importsOf path
-    if program?.isSome || (!waiting.isEmpty && modules != imports) then
-      for (f, a) in waiting.zip (← if waiting.isEmpty then pure [] else ask waiting asJson) do code := max code (← print f.name a)
+    let read ← try pure (Except.ok (← IO.FS.readFile name)) catch e => pure (.error e)
+    match read with
+    | .error e =>
+      code ← askNow waiting code
       waiting := []
-    if let some (line, word) := program? then
-      let v := Verdict.ofProgram name line word
-      code := max code (← print name { file := 0, code := 1, shown := if asJson then (toJson v).compress else v.show })
-    else (waiting, imports) := (waiting ++ [{ path, name }], modules)
-  unless waiting.isEmpty do for (f, a) in waiting.zip (← ask waiting asJson) do code := max code (← print f.name a)
-  for copy in copies do IO.FS.removeFile copy
-  return code
+      code := max code (← print name { file := 0, code := 2, shown := s!"{name}: could not be checked: {e}" })
+    | .ok source =>
+      let program? := if isTrusted then none else programIn? source
+      let modules ← importsIn source
+      if program?.isSome || modules != imports then
+        code ← askNow waiting code
+        waiting := []
+      if let some (line, word) := program? then
+        let v := Verdict.ofProgram name line word
+        code := max code (← print name { file := 0, code := 1, shown := if asJson then (toJson v).compress else v.show })
+      else
+        let (handle, copy) ← IO.FS.createTempFile
+        handle.putStr source
+        handle.flush
+        (waiting, imports) := (waiting ++ [{ copy := copy.toString, name }], modules)
+  askNow waiting code
 
 end Distill.CommandLine
 
@@ -258,10 +261,10 @@ unsafe def main (args : List String) : IO UInt32 := do
   -- `verify` calls this.
   if let some markFile ← IO.getEnv markVariable then
     let rec pairs : List String → List Asked
-      | path :: name :: rest => { path, name } :: pairs rest
+      | copy :: name :: rest => { copy, name } :: pairs rest
       | _ => []
     let files := pairs (paths.drop 1)
-    return ← answer markFile (← importsOf ((files.head?.map (·.path)).getD "")) files (flags == ["--json"])
+    return ← answer markFile (← importsOf ((files.head?.map (·.copy)).getD "")) files (flags == ["--json"])
   if paths.isEmpty || !(flags matches [] | ["--json"] | ["--check"]) then
     IO.eprintln usage
     return 2

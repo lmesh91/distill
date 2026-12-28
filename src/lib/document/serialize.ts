@@ -6,6 +6,7 @@ import {
 	writeComment
 } from './comments.ts';
 import { COMMAND_WORDS } from '../lean/commandWords.ts';
+import { declaresAt } from '../lean/declaration.ts';
 import { headerOf } from '../lean/header.ts';
 import { textInString, tokensOf } from '../lean/tokens.ts';
 import { CodeEnd, codeOf } from './codeEnd.ts';
@@ -180,6 +181,10 @@ const startsComment = (line: string): boolean =>
 /** A word that a library could have made a command: `alias`, `#find`, `run_all`. Text begins with a capital letter, or a sign. */
 const COULD_BE_COMMAND = /^(?:#\p{L}|[\p{Ll}_])/u;
 
+/** Words that start a line of a file, and no command. A sentence goes on with them, too. */
+const GOES_ON_TEXT: ReadonlySet<string> = new Set(['in', 'where', 'proof']);
+const isListItem = (line: string): boolean => /^(?:[-*+]|\d+[.)])\s/.test(line);
+
 interface Cutting {
 	/** Which lines can be new words: `true` for all of them */
 	isNewWords?: boolean | boolean[];
@@ -255,7 +260,22 @@ export function parseTopLevelBlocks(
 		lines[ln].trim() !== '' &&
 		!startsComment(lines[ln]) &&
 		!startsCommand(lines[ln], words) &&
+		!startsMovedIn(ln) &&
 		(isTyping || isBelowText || !hasOtherWords || !COULD_BE_COMMAND.test(lines[ln]));
+	/**
+	 * Lean does not mind where a command stands, so one that is moved in is code, too. A line of a list can begin with the same word, as "class of
+	 * sets", so a declaration has to look like one there.
+	 */
+	const startsMovedIn = (ln: number): boolean => {
+		if (!/^\s/.test(lines[ln])) return false;
+		if (declaresAt(lines, ln)) return true;
+		const item = lines.slice(0, ln).findLast((l) => /^\S/.test(l) || l.trim() === '') ?? '';
+		return (
+			!isListItem(item) &&
+			!GOES_ON_TEXT.has(firstWord(lines[ln].trimStart())) &&
+			startsCommand(lines[ln].trimStart(), words)
+		);
+	};
 	/** Whether a line goes on with the words above it. */
 	const goesOn = (ln: number): boolean => inBlock[ln] || areWords(ln, true);
 	let i = 0;

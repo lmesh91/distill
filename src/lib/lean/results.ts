@@ -1,5 +1,5 @@
-import type { Diagnostic } from '$lib/lean/client';
-import { isDisconnected, STOPPED } from '../document/leanStatus.ts';
+import type { Diagnostic, LeanViewStatus } from '$lib/lean/client';
+import { isAtWork } from '../document/leanStatus.ts';
 
 export type ResultTone = 'pending' | 'success' | 'warning' | 'error' | 'offline';
 
@@ -33,6 +33,10 @@ function plural(count: number, word: string) {
 	return `${count} ${word}${count === 1 ? '' : 's'}`;
 }
 
+/** The status that Code view has for its own text, in the words of the connection. Lean is done with a text that has errors. */
+export const statusOfLeanView = (status: LeanViewStatus): string =>
+	({ idle: 'Ready', checking: 'Checking…', verified: 'Done', error: 'Done' })[status];
+
 /**
  * turns the editor's connection status and Lean's diagnostics into what the results panel shows:
  * a one-line headline and the problems sorted by line, then by severity
@@ -60,19 +64,15 @@ export function summarizeLeanResults(status: string, diagnostics: Diagnostic[]):
 	const warnings = items.filter((item) => item.severity === 'warning').length;
 	const counts = { errors, warnings, items };
 
-	if (
-		isDisconnected(status) ||
-		status === STOPPED ||
-		status.startsWith('Unable') ||
-		status.includes('failed')
-	) {
+	if (!isAtWork(status)) {
 		return { ...counts, tone: 'offline', headline: status };
 	}
 	if (status.startsWith('Connecting')) {
 		return { ...counts, tone: 'pending', headline: 'Connecting to Lean…' };
 	}
 	if (status !== 'Done') {
-		return { ...counts, tone: 'pending', headline: 'Checking your proof…' };
+		const soFar = errors > 0 ? ` ${plural(errors, 'error')} so far` : '';
+		return { ...counts, tone: 'pending', headline: `Checking your proof…${soFar}` };
 	}
 	if (errors > 0) {
 		const parts = [plural(errors, 'error'), ...(warnings > 0 ? [plural(warnings, 'warning')] : [])];

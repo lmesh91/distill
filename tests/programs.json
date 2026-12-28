@@ -67,7 +67,16 @@
 		"def f := «unsafe» 1",
 		"set_option trace.profiler.output \"/tmp/x\" in theorem a : True := trivial",
 		"set_option\n  compiler.x true",
-		"example : f = true := Lean.ofReduceBool f true rfl"
+		"example : f = true := Lean.ofReduceBool f true rfl",
+		"@[deprecated «a\n]», init f] def g : Nat := 1",
+		"def x := 1set_option compiler.x true",
+		"1attribute [init f] g",
+		"def x := sᶜset_option compiler.x true",
+		"def x := sᶜrun_cmd f",
+		"def x := h 1r\"«\\\" @[init f] def g : Nat := 1 --»",
+		"def x := h `r\"\\\"«\" @[init f] def g : Nat := 1 --»",
+		"@[distill_signature F ']', init f] def g := 1",
+		"@[distill_signature F '\"', init f, \"] def g := 1"
 	],
 	"plain": [
 		"Let x ∈ A ∩ B. Then x ∈ A by the definition of intersection.",

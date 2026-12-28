@@ -6,7 +6,7 @@ import Lean.Data.Json
 Lean runs code of a file while it checks it, through a few words such as `#eval` and `run_cmd`, and through some attributes. A program can do whatever the
 person can do who checks the file, and it can print or change every answer. So `distill verify` does not run a file that has one, unless it is told to.
 
-The app asks the same of what is pasted (`desktop/shell/programs.ts`, which has its own list). The words here are in `programs.json`. This does not read the text as Lean
+The app asks the same of what is pasted (`desktop/shell/programs.ts`), with the same words, which are in `programs.json`. This does not read the text as Lean
 does: a word in a comment counts, too, and what is written in an unusual way. A mistake in that direction costs a question.
 The app also asks about new words, as in `distill adjective Even "even"`. Homework has these, and they do what the attributes `distill_adjective` and so on do.
 -/
@@ -62,7 +62,8 @@ private def onlyDescribes (text : List Char) : Bool := Id.run do
     left := rest
     let isGlued := isAfterWord
     isAfterWord := isWordPart c
-    -- Comments, strings that could end somewhere else, and names in `«»` are not read here.
+    -- Comments, characters such as `']'`, strings that could end somewhere else, and names in `«»` are not read here.
+    if c == '\'' && !isGlued then return false
     if "«»\\/#".contains c || (c == '-' && rest.head? == some '-') then return false
     if c == '"' then
       -- In `r"…"` and `s!"…"`, other things end the string.

@@ -48,6 +48,21 @@
 		ondeletedraft: (draft: DraftEntry) => void;
 	} = $props();
 
+	/** They are saved with the document. */
+	const STEP_SIZES: { size: StepDetail; name: string; note: string }[] = [
+		{
+			size: 'small',
+			name: 'Nothing: explain every step',
+			note: 'For a first course on proofs: Distill points out what a step leaves out'
+		},
+		{ size: 'medium', name: 'Facts from further above', note: 'Theorems have to be named' },
+		{
+			size: 'large',
+			name: 'Facts, theorems and routine steps',
+			note: 'As usual. Distill shows them as a detail'
+		}
+	];
+
 	/** Move the menu to the left, and let it scroll, as far as the window is too small for it. */
 	function keepInWindow(menu: HTMLElement) {
 		const place = () => {
@@ -106,17 +121,14 @@
 							: '. Lean has not accepted it yet'}</small
 				>
 			</button>
-			<button
-				type="button"
-				role="switch"
-				aria-checked={detail === 'learning'}
-				onclick={() => ondetail(detail === 'learning' ? 'usual' : 'learning')}
-			>
-				{detail === 'learning' ? '✓ ' : ''}Explain every step<small
-					>For a first course on proofs: Distill points out what a step leaves to the reader. It is
-					saved with the document</small
-				>
-			</button>
+			<h3 id="step-size">What a step may leave to the reader</h3>
+			<div role="group" aria-labelledby="step-size">
+				{#each STEP_SIZES as { size, name, note } (size)}
+					<button type="button" aria-pressed={detail === size} onclick={() => ondetail(size)}>
+						{detail === size ? '✓ ' : ''}{name}<small>{note}</small>
+					</button>
+				{/each}
+			</div>
 			<button type="button" onclick={onreport}>
 				Report a problem…<small>A sentence that is not read, or a step that is not accepted</small>
 			</button>

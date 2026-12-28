@@ -89,6 +89,17 @@ def verify(paths: dict[str, str], folder: str) -> None:
 
     assert distill("verify", f"{folder}/missing.lean").returncode == 2
     assert distill("verify").returncode == 2
+    # A file is read once. What it says later is another text, and nobody has looked at that.
+    changed, changing = pathlib.Path(folder, "changed.lean"), pathlib.Path(folder, "changing.lean")
+    changed.write_text("theorem open_one : 1 = 1 := by sorry\n")
+    changing.write_text(f'#eval IO.FS.writeFile {json.dumps(str(changed))} "theorem one : 1 = 1 := rfl"\n')
+    run = distill("verify", "--trust", "--json", str(changing), str(changed))
+    verdict = json.loads(run.stdout.splitlines()[1])
+    assert "sorry" not in changed.read_text(), "the first file has changed the second one"
+    assert not verdict["verified"] and [d["name"] for d in verdict["declarations"]] == ["open_one"], verdict
+    broken = pathlib.Path(folder, "broken.lean")
+    broken.write_bytes(b"theorem a : 1 = 1 := rfl -- \xff\n")
+    assert distill("verify", str(broken)).returncode == 2, "a file that cannot be read has not been checked"
     run = distill("verify", "--json", f"{folder}/missing.lean", paths["good"])
     assert run.returncode == 2 and [json.loads(line)["verified"] for line in run.stdout.splitlines()] == [False, True], run.stdout
 

@@ -33,9 +33,9 @@ test('the setting goes below the imports, and taking it back gives the same text
 		'import Distill\nopen Distill\n  example : True := trivial\n'
 	]) {
 		const source = header + proof;
-		assert.equal(stepDetail(source), 'usual');
-		const learning = withStepDetail(source, 'learning');
-		assert.equal(stepDetail(learning), 'learning');
+		assert.equal(stepDetail(source), 'large');
+		const learning = withStepDetail(source, 'small');
+		assert.equal(stepDetail(learning), 'small');
 		assert.deepEqual(
 			learning.split('\n').toSpliced(learning.split('\n').indexOf(option), 1),
 			source.split('\n')
@@ -44,15 +44,15 @@ test('the setting goes below the imports, and taking it back gives the same text
 			learning.indexOf(`\n${option}\n`) > learning.indexOf('import') || !learning.includes('import')
 		);
 		assert.ok(learning.indexOf(option) < learning.indexOf('distill theorem'));
-		assert.equal(withStepDetail(learning, 'usual'), source);
+		assert.equal(withStepDetail(learning, 'large'), source);
 	}
 });
 
 test('an option that is there already is changed, and the last one counts', () => {
-	const source = `import Distill\nset_option distill.stepSize "medium"\n${proof}`;
-	assert.equal(stepDetail(source), 'usual');
-	assert.equal(withStepDetail(source, 'learning'), `import Distill\n${option}\n${proof}`);
-	assert.equal(stepDetail(`${option}\nset_option distill.stepSize "large"\n${proof}`), 'usual');
+	const source = `import Distill\nset_option distill.stepSize "large"\n${proof}`;
+	assert.equal(stepDetail(source), 'large');
+	assert.equal(withStepDetail(source, 'small'), `import Distill\n${option}\n${proof}`);
+	assert.equal(stepDetail(`${option}\nset_option distill.stepSize "large"\n${proof}`), 'large');
 });
 
 test('the setting stands directly below the imports, whatever comes there', () => {
@@ -64,50 +64,65 @@ test('the setting stands directly below the imports, whatever comes there', () =
 		'open Nat /-- d\nb -/ theorem x : 1 = 1',
 		'set_option a.b'
 	]) {
-		const learning = withStepDetail(`import Distill\n${below}`, 'learning');
+		const learning = withStepDetail(`import Distill\n${below}`, 'small');
 		assert.equal(learning, `import Distill\n${option}\n${below}`);
-		assert.equal(withStepDetail(learning, 'learning'), learning);
-		assert.equal(withStepDetail(learning, 'usual'), `import Distill\n${below}`);
+		assert.equal(withStepDetail(learning, 'small'), learning);
+		assert.equal(withStepDetail(learning, 'large'), `import Distill\n${below}`);
 	}
 	// There is no line between the import and the theorem.
 	const tight = 'import Distill /- d\nb -/ theorem x : 1 = 1 := rfl';
-	assert.equal(withStepDetail(tight, 'learning'), tight);
+	assert.equal(withStepDetail(tight, 'small'), tight);
 	// A comment that describes the theorem belongs to it, and one that nobody ends has everything in it.
 	for (const none of ['import Distill /-- d -/\ntheorem x : 1 = 1 := rfl', 'import Distill /- a'])
-		assert.equal(withStepDetail(none, 'learning'), none);
+		assert.equal(withStepDetail(none, 'small'), none);
 	const instance = `import Distill\nattribute [local instance] Classical.propDecidable\n${option}\n${proof}`;
-	assert.equal(stepDetail(instance), 'learning');
-	assert.equal(stepDetail(`import Distill\nsection\n${option}\nend\n${proof}`), 'usual');
-	assert.equal(stepDetail(`import Distill\nsection\n${option}\n${proof}\nend`), 'learning');
+	assert.equal(stepDetail(instance), 'small');
+	assert.equal(stepDetail(`import Distill\nsection\n${option}\nend\n${proof}`), 'large');
+	assert.equal(stepDetail(`import Distill\nsection\n${option}\n${proof}\nend`), 'small');
 	// Documents that have it further down
 	const old = `import Distill\nopen scoped Nat\n\n${option}\n${proof}`;
-	assert.equal(stepDetail(old), 'learning');
-	assert.equal(withStepDetail(old, 'usual'), `import Distill\nopen scoped Nat\n\n${proof}`);
+	assert.equal(stepDetail(old), 'small');
+	assert.equal(withStepDetail(old, 'large'), `import Distill\nopen scoped Nat\n\n${proof}`);
 });
 
 test('a setting is found between comments, and they stay', () => {
 	for (const [learning, usual] of [
-		['set_option/- a -/distill.stepSize "small"', 'set_option/- a -/distill.stepSize "medium"'],
-		['set_option distill.stepSize "small" -- more', 'set_option distill.stepSize "medium" -- more'],
+		['set_option/- a -/distill.stepSize "small"', 'set_option/- a -/distill.stepSize "large"'],
+		['set_option distill.stepSize "small" -- more', 'set_option distill.stepSize "large" -- more'],
 		['set_option distill.stepSize r#"small"#', undefined],
 		[
 			'/- a -/ set_option distill.stepSize\n  "small"',
-			'/- a -/ set_option distill.stepSize\n  "medium"'
+			'/- a -/ set_option distill.stepSize\n  "large"'
 		]
 	]) {
 		const source = `import Distill\n${learning}\n${proof}`;
-		assert.equal(stepDetail(source), 'learning', learning);
-		const back = withStepDetail(source, 'usual');
+		assert.equal(stepDetail(source), 'small', learning);
+		const back = withStepDetail(source, 'large');
 		assert.equal(
 			back,
 			usual === undefined ? `import Distill\n${proof}` : `import Distill\n${usual}\n${proof}`
 		);
-		assert.equal(stepDetail(withStepDetail(back, 'learning')), 'learning');
+		assert.equal(stepDetail(withStepDetail(back, 'small')), 'small');
 	}
 	const two = `${option}\n${option}\n${proof}`;
-	assert.equal(stepDetail(withStepDetail(two, 'usual')), 'usual');
+	assert.equal(stepDetail(withStepDetail(two, 'large')), 'large');
 });
 
 test('text below the first declaration is not the setting of the document', () => {
-	assert.equal(stepDetail(`import Distill\n${proof}\n${option}\n`), 'usual');
+	assert.equal(stepDetail(`import Distill\n${proof}\n${option}\n`), 'large');
+});
+
+test('each of the three sizes is kept, and going back and forth changes nothing', () => {
+	for (const written of ['"medium"', '"large" -- keep', '"small"', '"medium" -- keep', '"large"']) {
+		const source = `import Distill\nset_option distill.stepSize ${written}\n${proof}`;
+		const now = stepDetail(source);
+		assert.ok(written.includes(now));
+		for (const other of ['small', 'medium', 'large'] as const) {
+			assert.equal(stepDetail(withStepDetail(source, other)), other);
+			assert.equal(stepDetail(withStepDetail(withStepDetail(source, other), now)), now);
+		}
+	}
+	assert.equal(stepDetail(proof), 'large');
+	assert.ok(withStepDetail(proof, 'medium').includes('set_option distill.stepSize "medium"'));
+	assert.equal(withStepDetail(withStepDetail(proof, 'medium'), 'large'), proof);
 });

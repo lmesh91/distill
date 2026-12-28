@@ -93,13 +93,15 @@ unsafe def importDistill (modules : Array Name := #[`Distill]) : IO Environment 
   enableInitializersExecution
   importModules (modules.map ({ module := · })) {} (loadExts := true)
 
-/-- What the file at `path` imports, in its order: for notation and instances, the last one wins. Nothing if it cannot be read, or only once, as
-what another program writes. -/
-def importsOf (path : System.FilePath) : IO (Array Name) := do
-  let source ← try if (← path.metadata).type == .file then IO.FS.readFile path else return #[] catch _ => return #[]
-  let (header, _, _) ← Parser.parseHeader (Parser.mkInputContext source path.toString)
+/-- What a file with this text imports, in its order: for notation and instances, the last one wins. -/
+def importsIn (source : String) : IO (Array Name) := do
+  let (header, _, _) ← Parser.parseHeader (Parser.mkInputContext source "")
   let modules := (HeaderSyntax.imports header).map (·.module) |>.filter (· != `Init)
   return if modules == #[`Distill] then #[] else modules
+
+/-- What the file at `path` imports. Nothing if it cannot be read, or only once, as what another program writes. -/
+def importsOf (path : System.FilePath) : IO (Array Name) := do
+  importsIn (← try if (← path.metadata).type == .file then IO.FS.readFile path else return #[] catch _ => return #[])
 
 /-- The environment for files that import `modules`, to be given to `checkFile`. It has all of these at once: a second environment takes long, and 2 GB,
 since the files of the first one are already where Lean wants to have those of the second. -/
@@ -118,9 +120,12 @@ private def importedModule? (env : Environment) (path : System.FilePath) : IO (O
 abbrev Imported := Std.HashMap (List Name) Environment
 
 /-- Let Lean check the file at `path`. `distillEnv` comes from `importDistill`. Files with the same imports share what they import if they are
-given the same `imported`. -/
-unsafe def checkFile (distillEnv : Environment) (path : System.FilePath) (imported? : Option (IO.Ref Imported) := none) : IO CheckedFile := do
-  let source ← IO.FS.readFile path
+given the same `imported`. Whoever has read the file already gives its text as `source?`, since there can be something else in it now. -/
+unsafe def checkFile (distillEnv : Environment) (path : System.FilePath) (imported? : Option (IO.Ref Imported) := none) (source? : Option String := none) :
+    IO CheckedFile := do
+  let source ← match source? with
+    | some source => pure source
+    | none => IO.FS.readFile path
   let distillModule? ← importedModule? distillEnv path
   let module := distillModule?.getD `_file
   let input := Parser.mkInputContext source path.toString

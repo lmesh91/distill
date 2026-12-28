@@ -6,10 +6,12 @@ import { fileURLToPath } from 'node:url';
 import {
 	applyBlockOp,
 	mapViewChangeToOp,
+	parseTopLevelBlocks,
 	projectView,
 	serializeBlocks,
 	type BlockDocument
 } from './hybridDocument.ts';
+import { pastedText } from '../editor/latex.ts';
 import { COMMAND_WORDS } from '../lean/commandWords.ts';
 
 const lean = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../lean');
@@ -277,5 +279,78 @@ test('what the document adds is never in a comment', () => {
 		const source = serializeBlocks(added(empty(true), `${above}\n\n${theorem}`));
 		assert.ok(codeOf(source).startsWith(codeOf(above)), source);
 		assert.ok(source.replace(/\/-[^]*?-\//g, '').includes('import Distill\n'), source);
+	}
+});
+
+/** All the way of a paste: what the clipboard makes of it, the document, its source, and the document that is opened from that */
+function sourceOfPaste(text: string, isRead: boolean): string {
+	const doc = added(empty(isRead), pastedText(text, '', undefined, true));
+	const source = serializeBlocks(doc);
+	const again: BlockDocument = { ...doc, blocks: parseTopLevelBlocks(source.split('\n')) };
+	assert.equal(codeOf(serializeBlocks(again)), codeOf(source), text);
+	return source;
+}
+
+test('no declaration is lost on the way from the clipboard to the file and back', () => {
+	const above = [
+		'',
+		'-- TODO\n',
+		'Some words.\n',
+		'Some words.\n\n',
+		'# Sets\n\n',
+		'- one\n- two\n',
+		'-- \\(x\\)\n',
+		'-- $x \\in A$, 100% sure\n',
+		'/- \\[ x \\] -/\n',
+		'/-- \\(x\\) -/\n',
+		'-- \\begin{align} x \\end{align}\n',
+		'theorem first : True := trivial\n\n-- \\(x\\)\n',
+		'theorem first : True := trivial\n',
+		'import Distill\n\n-- \\(x\\)\n'
+	];
+	const declarations = [
+		'theorem missing : False := by sorry',
+		'theorem missing : 7 % 4 = 3 := by sorry',
+		'theorem missing\n    : False := by sorry',
+		'theorem missing (n : Nat)\n    (h : n = 1) : False := by sorry',
+		'theorem missing n : n = 1 := by sorry',
+		'lemma missing {n : Nat} : False := by sorry',
+		'example : False := by sorry',
+		'def missing : False := by sorry',
+		'def missing := 1',
+		'abbrev missing := 1',
+		'axiom missing : False',
+		'opaque missing : False',
+		'instance : Inhabited False := sorry',
+		'structure Missing where\n    a : False',
+		'inductive Missing\n    | a : Missing',
+		'class Missing where\n    a : False',
+		'distill theorem missing\n    Then 1 = 2.\n  proof\n    Then 1 = 2.',
+		'#guard 1 = 2'
+	];
+	const before = ['', 'private ', '@[simp] ', '@[simp]\n  ', 'protected noncomputable ', 'unsafe '];
+	for (const a of above)
+		for (const d of declarations)
+			for (const b of before)
+				for (const indent of ['', '  ', '\t'])
+					for (const below of ['', '\ntheorem ok : True := trivial']) {
+						// No attribute belongs to this.
+						if (d.startsWith('#') && b !== '') continue;
+						const code = `${indent}${b}${d}`;
+						const text = `${a}${code}${below}`;
+						for (const isRead of [true, false]) {
+							const source = sourceOfPaste(text, isRead);
+							assert.ok(source.includes(code + below), `${text}\n→\n${source}`);
+						}
+					}
+});
+
+test('a sentence with a word that Lean has, too, stays a sentence in a list', () => {
+	for (const words of [
+		'- This is the\n  class of all groups, and an\n  example of a set.',
+		'1. A set is\n   open if it is\n   in the family.'
+	]) {
+		const source = serializeBlocks(added(empty(true), words));
+		assert.ok(codeOf(source) === '' && source.includes(words), source);
 	}
 });
