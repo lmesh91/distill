@@ -97,8 +97,18 @@ export function hasLeanSign(lines: string[], at: number): boolean {
 
 /** Commands that no line of a paper looks like */
 const IS_COMMAND =
-	/^(?:#\p{L}|@\[|`|set_option\s\S+\s\S+$|(?:open|import|namespace)\s(?:scoped\s)?\p{Lu}[\p{L}\p{N}_.]*$|universe(?:\s\p{L})+$|variable\s*[({[]|attribute\s*\[|(?:private|protected|noncomputable|unsafe|public|meta|nonrec)\s(?:section|theorem|lemma|def|axiom|abbrev|instance|structure|inductive|class|opaque)(?!\p{L}))/u;
-const IS_CODE = /:=|(?:^|\s):(?:\s|$)|^\s*\||(?<!\p{L})sorry(?!\p{L})/u;
+	/^(?:#\p{L}|@\[|`|set_option\s\S+\s\S+$|(?:open|import|namespace)\s(?:scoped\s)?\p{Lu}[\p{L}\p{N}_.]*(?:\s\p{Lu}[\p{L}\p{N}_.]*)*(?:\sin)?$|deriving\sinstance\s|run_cmd\s|(?:notation|infix[lr]?|prefix|postfix)[:\w]*\s"|mutual$|universe(?:\s\p{L})+$|variable\s*[({[]|attribute\s*\[|(?:private|protected|noncomputable|unsafe|public|meta|nonrec)\s(?:section|theorem|lemma|def|axiom|abbrev|instance|structure|inductive|class|opaque)(?!\p{L}))/u;
+const IS_CODE =
+	/:=|=>|\.\{|(?:^|\s):(?:\s|$)|^\s*\||(?<!\p{L})sorry(?!\p{L})|\sextends\s\p{Lu}|^\s*(?:structure|class|instance|inductive)\s[\p{L}_][^\s,]*\swhere$/u;
+/** `axiom foo (n : ℕ): n = 1`, and not "theorem says the following: a set" */
+const hasType = (line: string): boolean => {
+	const bare = line.replace(/\([^()]*\)|\{[^{}]*\}|\[[^[\]]*\]|⦃[^⦃⦄]*⦄/g, '()');
+	const colon = bare.search(/[^\s:]:(?:\s|$)/);
+	if (colon < 0) return false;
+	const given = bare.slice(0, colon + 1).replace(/^\S+\s*/, '');
+	const type = bare.slice(colon + 2).trim();
+	return /^[^\s\d]\S*$|\)$/.test(given) || (type !== '' && !PLAIN.test(type.replace(/[.,;]$/, '')));
+};
 
 /**
  * Whether the line at `at` is code in a text that is surely LaTeX, since it has `\\begin{…}` where Lean has code. In a paper, any word can begin a line,
@@ -109,12 +119,16 @@ export function isCodeInPaper(
 	at: number,
 	isCommand: (line: string) => boolean
 ): boolean {
-	const line = lines[at].trim();
+	const line = lines[at].trim().replace(/\s--(?:\s.*)?$/, '');
 	if (IS_COMMAND.test(line) || /^distill\s/.test(line)) return true;
+	if (DECLARES.test(line.split(/\s/)[0]) && !/^\S+\s+\d/.test(line) && hasType(line)) return true;
 	if (isSentence(lines, at, isCommand)) return false;
-	for (let i = at; i < lines.length && lines[i].trim() !== ''; i++) {
+	// Without a type, `axiom foo` goes on below an empty line.
+	const isShort = /^\S+\s\S+$/.test(line);
+	for (let i = at; i < lines.length && (isShort || lines[i].trim() !== ''); i++) {
 		if (i > at && isCommand(lines[i].trimStart())) break;
 		if (IS_CODE.test(lines[i])) return true;
+		if (isShort && i > at && lines[i].trim() !== '') break;
 	}
 	return false;
 }

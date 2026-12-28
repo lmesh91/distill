@@ -201,7 +201,23 @@ test('a paper with code of Lean below it is left alone', () => {
 		'noncomputable section',
 		'attribute [simp] foo',
 		'#eval 1',
-		'distill theorem Sum is even'
+		'distill theorem Sum is even',
+		'-- c\naxiom foo: False',
+		'-- c\nnamespace foo',
+		'open Nat Int',
+		'open Nat in\nexample : 1 = 1 := rfl',
+		'open Nat -- c\nend',
+		'axiom foo\n\n    : False',
+		'axiom foo: False',
+		'axiom foo (a: Nat): a = 1',
+		'axiom foo n: n = 1',
+		'theorem foo.{u} (a: A): B',
+		'structure Foo where\n  a: Nat',
+		'structure Foo extends Bar',
+		'deriving instance Repr for Foo',
+		'run_cmd foo',
+		'notation "a" => b',
+		'mutual\nend'
 	])
 		for (const text of [`${paper}${code}`, `${code}\n${paper}`, `${paper}\n${code}\n`])
 			assert.equal(pastedText(text, '', undefined, true), text);

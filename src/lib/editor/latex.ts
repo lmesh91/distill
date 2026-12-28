@@ -44,7 +44,7 @@ const isCommand = (line: string): boolean => {
 /** Formulas as they are written: `$x$`, and not `f $ g $ h`, which Lean has, too */
 const FORMULAS_THERE =
 	/\$\$[^$]*\$\$|\$(?![\s$])[^$\n]*(?<![\s\\])\$|\\\(.*?\\\)|\\\[[\s\S]{0,4000}?\\\]|\\begin\{(align|equation|gather|multline|displaymath|math|eqnarray)(\*?)\}[\s\S]{0,4000}?\\end\{\1\2\}/g;
-const COMMANDS_THERE = /\\[A-Za-z]+\*?(?:\{[^{}\n]*\}|\[[^\]\n]*\])*/g;
+const COMMANDS_THERE = /\\\{[^\n]*?\\\}|\\[A-Za-z]+\*?(?:\{[^{}\n]*\}|\[[^\]\n]*\])*/g;
 const IS_LATEX = /\\begin\{\w+\*?\}|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]/;
 
 /** Whether there is a formula between dollar signs, and not "$5 and $6" or `$HOME/$USER` */
@@ -67,11 +67,13 @@ export function isLatex(text: string): boolean {
 	const isPaper = /\\begin\{\w+\*?\}|\\documentclass/.test(code);
 	const plain = text.replace(FORMULAS_THERE, () => FORMULA);
 	// In a paper, braces belong to commands of LaTeX.
-	const lines = (isPaper ? plain.replace(COMMANDS_THERE, 'x').replaceAll('~', ' ') : plain).split(
+	const lines = (isPaper ? plain.replace(COMMANDS_THERE, '1').replaceAll('~', ' ') : plain).split(
 		/\r\n?|\n/
 	);
 	const canBeCode = (at: number) =>
 		isPaper ? isCodeInPaper(lines, at, isCommand) : !isSentence(lines, at, isCommand);
+	// Nobody begins a line of LaTeX with a comment of Lean.
+	if (isPaper && lines.some((l) => /^\s*(?:--(?:\s|$)|\/-)/.test(l))) return false;
 	if (lines.some((l, i) => isCommand(l.trimStart()) && canBeCode(i))) return false;
 	// Lean without a command: a part of a proof
 	return isPaper || !/`\(|^[^\S\n]*(?:--\s|\/-|[|`])|:=/m.test(lines.join('\n'));
