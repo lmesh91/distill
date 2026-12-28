@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """How long Distill takes for what a person does: open a document, change something at its end or at its beginning. Run it with nothing else.
 
-    python3 scripts/dev/measure.py [--json FILE] [THEOREMS ...]
+    python3 scripts/dev/measure.py [THEOREMS ...]
 
 The documents have the theorems of `lean/Tests/OrdinaryHomework.lean`, as often as it takes. Each time is the median of six, from the edit to the
 answer that the page draws. It also says which part of that is Lean's check, how much is sent, and how much memory each document needs for itself.
@@ -112,15 +112,10 @@ def measure(theorems: int) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="How long Distill takes for what a person does.")
-    parser.add_argument("--json", metavar="FILE")
     parser.add_argument("theorems", nargs="*", type=int, default=[1, 10, 50, 150])
     args = parser.parse_args()
-    results = []
     for theorems in args.theorems:
-        results.append(measure(theorems))
-        print(json.dumps(results[-1], ensure_ascii=False), flush=True)
-    if args.json:
-        pathlib.Path(args.json).write_text(json.dumps(results, indent=1))
+        print(json.dumps(measure(theorems), ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":
