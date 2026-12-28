@@ -29,7 +29,10 @@ export function headerOf(text: string): Header {
 			// A comment that nobody ends has all the rest in it.
 			if (token.isOpen) return header;
 			// Nothing can be put into a comment that begins beside the last import.
-			if (isBeside) header.end = line + 1;
+			if (isBeside) {
+				header.end = line + 1;
+				if (header.imports.length === 0) header.start = header.end;
+			}
 		} else if (isImport && token.text === 'all') continue;
 		else if (isImport && token.kind === 'name') {
 			header.imports.push(token.text);

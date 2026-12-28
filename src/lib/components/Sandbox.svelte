@@ -697,8 +697,11 @@
 			// Whoever has the file sees nothing of this page. While somebody chooses a place for it, the document can become another one, so what is
 			// said is about the text that goes into the file.
 			const note = exportNote(statusSummary.disagreements);
-			await desk.export(name.replace(/(\.lean)?$/, '-exported.lean'), leanProj.text);
-			if (note) fileNote = note;
+			const isWritten = await desk.export(
+				name.replace(/(\.lean)?$/, '-exported.lean'),
+				leanProj.text
+			);
+			if (isWritten && note) fileNote = note;
 		});
 
 	const inWords = (notice: DeskNotice): Notice =>

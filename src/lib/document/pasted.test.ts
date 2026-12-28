@@ -198,10 +198,46 @@ test('a command stays code, whatever stands right behind its first word', () => 
 			}
 		}
 	}
+	for (const text of [
+		'example⦃x : Nat⦄ : x = x := rfl',
+		'macro_rules| `(a) => `(1)',
+		'module\n\nprelude\nimport Init.Core',
+		'local macro\n  "foo_all" : command => `(end)\n\nfoo_all Nat'
+	])
+		assert.ok(!serializeBlocks(added(empty(true), text)).includes('-- '), text);
 	// Moved in below some words
 	assert.ok(
 		!serializeBlocks(added(empty(true), 'Some words.\n  #guard 1 = 2')).includes('-- #guard')
 	);
 	for (const words of ['open-ended questions are fine.', '#1 of 3', 'example-based words'])
 		assert.ok(serializeBlocks(added(empty(true), words)).includes(`-- ${words}`), words);
+});
+
+test('what goes on over several lines is not cut', () => {
+	for (const text of [
+		'macro "ns " n:ident : command => `(\nnamespace $n\nend $n\n)\n\nns A',
+		'def quoted (s : String) := s!"{\'"\'}{s}{\'"\'}"\n\ndef doc := "First line\n\nSome words here\n"',
+		'def q := s!"{"\n\nHello world\n\n"}"',
+		'def q := s!"a \\{ {f { x := "}" }}\n\nWords\n"',
+		'def f (x : {z : Int //-1 < z}) := x\n\n#guard 1 = 1'
+	])
+		for (const isRead of [true, false])
+			assert.ok(serializeBlocks(added(empty(isRead), text)).endsWith(text), text);
+	// After a string with code in it, text is text again.
+	const shown = serializeBlocks(added(empty(true), 'def a := s!"{"--"} {1}"\n\nSome words.'));
+	assert.ok(shown.endsWith('-- Some words.'), shown);
+});
+
+test('what the document adds is never in a comment', () => {
+	const theorem = 'distill theorem t\n  Then 1 = 1.\nproof\n  Then 1 = 1.';
+	for (const above of [
+		'module /- a\nb -/',
+		'module /- a\nb -/\nimport Lean',
+		'import Lean /- a\nb -/ /- c\n-/',
+		'prelude -- a'
+	]) {
+		const source = serializeBlocks(added(empty(true), `${above}\n\n${theorem}`));
+		assert.ok(codeOf(source).startsWith(codeOf(above)), source);
+		assert.ok(source.replace(/\/-[^]*?-\//g, '').includes('import Distill\n'), source);
+	}
 });

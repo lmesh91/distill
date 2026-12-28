@@ -308,6 +308,7 @@ export function createTabDesk(
 		},
 		async export(name, text) {
 			files.download(name, text);
+			return true;
 		},
 
 		dismiss(notice) {

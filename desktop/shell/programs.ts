@@ -1,3 +1,4 @@
+import lists from '../../lean/programs.json' with { type: 'json' };
 import { isCode, tokensOf, type Token } from '../../src/lib/lean/tokens.ts';
 
 /**
@@ -68,44 +69,28 @@ export const reviewed = {
 	]
 };
 
-/** Commands that begin with `#` and only show something. Every other one counts. */
-const showing = new Set(
-	'check check_failure print synth reduce exit where version guard_msgs guard_expr time help'.split(
-		' '
-	)
-);
-
-/** Attributes that only say how a theorem or a definition is used. Every other one counts. */
-const describing = new Set(
-	`simp seval ext refl symm trans congr norm_cast coe grind lia instance default_instance reducible
-	instance_reducible implicit_reducible irreducible semireducible inline always_inline macro_inline noinline
-	specialize nospecialize elab_as_elim match_pattern inherit_doc deprecated class recursor induction_eliminator
-	cases_eliminator local scoped expose no_expose spec suggest_for to_additive
-	distill_name distill_noun distill_adjective distill_operation distill_operations distill_phrase distill_notation
-	distill_latex distill_ext distill_unfold distill_signature`.split(/\s+/)
-);
-
-/** Settings that are about proofs and how they are shown. Others can write files. */
-const describingOptions =
-	/^(maxHeartbeats|maxRecDepth|autoImplicit|relaxedAutoImplicit|warningAsError|(linter|pp|synthInstance|distill)\..*)$/;
-
-const running = new Set(
-	`run_cmd run_elab run_meta run_tac by_elab elab elab_rules elab_stx_quot elabToSyntax macro macro_rules syntax
-	binder_predicate leading_parser trailing_parser initialize builtin_initialize unsafe implemented_by extern
-	test_extern include_str idbg dbg_trace dbgTrace native native_decide bv_decide bv_check reduceBool reduceNat
-	ofReduceBool ofReduceNat trustCompiler set_library_suggestions show_panel_widgets unlock_limits
-	grind_propagator builtin_grind_propagator wording lean_form prefer_lean proof_method tactic_internals eval_prec eval_prio
-	IO EIO BaseIO MetaM CoreM MacroM TacticM TermElabM CommandElabM CommandElab TermElab Elab Macro`.split(
-		/\s+/
-	)
-);
-const runningShapes = /^(declare_|register_|unsafe[A-Z]|(builtin_)?(cbv_)?d?simprocs?(_|$))/;
+/**
+ * The words that decide, which `distill verify` uses, too (`lean/Distill/Translation/Programs.lean`):
+ *
+ * - `showing`: commands that begin with `#` and only show something. Every other one counts.
+ * - `describing`: attributes that only say how a theorem or a definition is used. Every other one counts.
+ * - `describingOptions`: settings that are about proofs and how they are shown. Others can write files.
+ * - `running`: everything that runs code of the document, and the names of the types that programs with effects have.
+ * - `newWords`: Distill's commands that make words, which can be put together from pieces.
+ */
+const showing = new Set(lists.showing);
+const describing = new Set(lists.describing);
+const running = new Set(lists.running);
+const startsWithOneOf = (word: string, starts: string[]) => starts.some((s) => word.startsWith(s));
+const isDescribingOption = (option: string) =>
+	lists.describingOptions.includes(option) ||
+	startsWithOneOf(option, lists.describingOptionPrefixes);
 
 const words = /[\p{L}_][\p{L}\p{N}_!?'₀-₉]*/gu;
 
 export function canRunPrograms(text: string): boolean {
 	for (const [word] of text.matchAll(words))
-		if (running.has(word) || runningShapes.test(word)) return true;
+		if (running.has(word) || startsWithOneOf(word, lists.runningPrefixes)) return true;
 	if (/\\(x[\da-f]{2}|u[\da-f]{4}|\r?\n)/i.test(text)) return true;
 	for (const [, command] of text.matchAll(/#\s*([a-z][\w!?]*)/g))
 		if (!showing.has(command)) return true;
@@ -116,8 +101,8 @@ export function canRunPrograms(text: string): boolean {
 		return code.some(({ text: word }, i) => {
 			const next = code[i + 1]?.text ?? '';
 			// New words of Distill can be put together from pieces, and a string can hide what is in it.
-			if (word === 'distill') return /^(noun|adjective|operation|phrase)$/.test(next);
-			if (word === 'set_option') return !describingOptions.test(next);
+			if (word === 'distill') return lists.newWords.includes(next);
+			if (word === 'set_option') return !isDescribingOption(next);
 			if (word === 'attribute')
 				return next === '[' ? !onlyDescribes(code.slice(i + 2)) : isOpen(next);
 			return word === '@' && next === '[' && !onlyDescribes(code.slice(i + 2));

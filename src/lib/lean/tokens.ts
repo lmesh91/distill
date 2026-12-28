@@ -20,10 +20,12 @@ export interface Inside {
 	/** How many comments are open, one in another */
 	comments: number;
 	isDoc: boolean;
-	/** How the string that is open began: `"`, or `r"##` for `r##"`, where a backslash is only a sign */
+	/** How the string that is open began: `"`, `r"##` for `r##"`, where a backslash is only a sign, or `s"` for `s!"`, which can have code in braces */
 	string: string;
+	/** The braces in strings that are open, one in another, and how many other braces are open in each */
+	holes: readonly number[];
 }
-export const OUTSIDE: Inside = { comments: 0, isDoc: false, string: '' };
+export const OUTSIDE: Inside = { comments: 0, isDoc: false, string: '', holes: [] };
 
 const NAME =
 	/(?:«[^»\n]*»|[\p{L}_][\p{L}\p{N}_!?'₀-₉]*)(?:\.(?:«[^»\n]*»|[\p{L}_][\p{L}\p{N}_!?'₀-₉]*))*/uy;
@@ -48,15 +50,15 @@ function endOfComment(text: string, at: number, depth: number): { end: number; d
 	return { end: text.length, depth };
 }
 
-/** Where the string ends that is open at `at`, or -1 */
+/** Where the string ends that is open at `at`, or a brace begins code in it, or -1 */
 function endOfString(text: string, at: number, closing: string): number {
-	if (closing !== '"') {
+	if (closing.startsWith('r')) {
 		const found = text.indexOf(closing.slice(1), at);
 		return found < 0 ? -1 : found + closing.length - 1;
 	}
 	for (let i = at; i < text.length; i++) {
 		if (text[i] === '\\') i++;
-		else if (text[i] === '"') return i + 1;
+		else if (text[i] === '"' || (closing === 's"' && text[i] === '{')) return i + 1;
 	}
 	return -1;
 }
@@ -72,19 +74,22 @@ export function tokensOf(
 		tokens.push({ kind, text: text.slice(at, end), from: at, ...(isOpen && { isOpen }) });
 		at = end;
 	};
-	const comment = (start: number, depth: number, isDoc: boolean): Inside => {
-		const found = endOfComment(text, start, depth);
-		push(isDoc ? 'doc' : 'comment', found.end, found.depth > 0);
-		return found.depth > 0 ? { ...OUTSIDE, comments: found.depth, isDoc } : OUTSIDE;
+	let { comments, isDoc, string } = inside;
+	const holes = [...inside.holes];
+	const comment = (start: number) => {
+		const found = endOfComment(text, start, comments);
+		comments = found.depth;
+		push(isDoc ? 'doc' : 'comment', found.end, comments > 0);
 	};
-	const string = (start: number, closing: string): Inside => {
-		const end = endOfString(text, start, closing);
+	const readString = (start: number) => {
+		const end = endOfString(text, start, string);
 		push('string', end < 0 ? text.length : end, end < 0);
-		return end < 0 ? { ...OUTSIDE, string: closing } : OUTSIDE;
+		if (end < 0) return;
+		if (string === 's"' && text[end - 1] === '{') holes.push(0);
+		string = '';
 	};
-	let now = inside;
-	if (now.comments > 0) now = comment(0, now.comments, now.isDoc);
-	else if (now.string) now = string(0, now.string);
+	if (comments > 0) comment(0);
+	else if (string) readString(0);
 	while (at < text.length) {
 		const space = matchAt(SPACE, text, at);
 		if (space) {
@@ -98,25 +103,38 @@ export function tokensOf(
 		}
 		if (text.startsWith('/-', at)) {
 			// In `/--/`, Lean does not see the end of a comment.
-			const isDoc = text.startsWith('/--', at);
-			now = comment(at + (isDoc || text.startsWith('/-!', at) ? 3 : 2), 1, isDoc);
+			isDoc = text.startsWith('/--', at);
+			comments = 1;
+			comment(at + (isDoc || text.startsWith('/-!', at) ? 3 : 2));
 			continue;
 		}
 		const raw = matchAt(RAW, text, at);
-		if (raw) {
-			now = string(at + raw[0].length, `r"${raw[1]}`);
-			continue;
-		}
-		if (text[at] === '"') {
-			now = string(at + 1, '"');
+		if (raw || text[at] === '"') {
+			const before = tokens.at(-1);
+			const hasCode = before?.kind === 'name' && before.text.endsWith('!');
+			string = raw ? `r"${raw[1]}` : hasCode ? 's"' : '"';
+			readString(at + (raw?.[0].length ?? 1));
 			continue;
 		}
 		if (matchAt(CHAR, text, at)) push('char', CHAR.lastIndex);
 		else if (matchAt(NAME, text, at)) push('name', NAME.lastIndex);
 		else if (matchAt(NUMBER, text, at)) push('number', NUMBER.lastIndex);
-		else push('sign', at + String.fromCodePoint(text.codePointAt(at)!).length);
+		// `//` and `\\/` are one sign, so `{x // -1 < x}` has no comment in it without the space either.
+		else if (/^(?:\/|\\)\//.test(text.slice(at, at + 2))) push('sign', at + 2);
+		else {
+			const sign = String.fromCodePoint(text.codePointAt(at)!);
+			if (sign === '}' && holes.at(-1) === 0) {
+				// The string goes on.
+				holes.pop();
+				string = 's"';
+				readString(at + 1);
+				continue;
+			}
+			if (holes.length > 0 && '{}'.includes(sign)) holes[holes.length - 1] += sign === '{' ? 1 : -1;
+			push('sign', at + sign.length);
+		}
 	}
-	return { tokens, inside: now };
+	return { tokens, inside: { comments, isDoc: comments > 0 && isDoc, string, holes } };
 }
 
 /** What is neither space nor a comment */

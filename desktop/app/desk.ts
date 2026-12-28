@@ -136,7 +136,7 @@ export function createAppDesk(bridge: Pick<Bridge, 'desk' | 'onClosing'>): Desk 
 			await ask((page) => desk.save(page, id, source, isElsewhere));
 		},
 		async export(name, text) {
-			await ask((page) => desk.export(page, name, text));
+			return (await ask((page) => desk.export(page, name, text))) !== undefined;
 		},
 
 		dismiss: desk.dismiss,

@@ -104,8 +104,8 @@ export interface Desk {
 	openFileOf?(id: string): Promise<Opening | undefined>;
 	/** Writes the document to its file, or to another one that the author chooses. */
 	save(id: string, source: string, isElsewhere: boolean): Promise<void>;
-	/** Writes something that is not the document. */
-	export(name: string, text: string): Promise<void>;
+	/** Writes something that is not the document. Whether it did: the author can decide against it. */
+	export(name: string, text: string): Promise<boolean>;
 
 	/** The author has read this. */
 	dismiss(notice: DeskNotice): void;

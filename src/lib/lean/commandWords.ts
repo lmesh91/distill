@@ -26,6 +26,6 @@ with_weak_namespace wording
 `;
 
 /** What starts a file, goes on with a command on a line of its own, or is a command in most libraries */
-const OTHERS = 'lemma proof where in module';
+const OTHERS = 'lemma proof where in module prelude';
 
 export const COMMAND_WORDS: readonly string[] = `${OF_LEAN} ${OTHERS}`.trim().split(/\s+/);

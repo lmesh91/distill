@@ -22,6 +22,14 @@ test('the setting goes below the imports, and taking it back gives the same text
 		'import Distill\nopen Distill -- set_option distill.stepSize "small"\n',
 		'import/- a\n-/Distill\nopen Distill\n',
 		'import Distill\nset_option distill.stepSize "small" in\n',
+		'import Distill\nset_option distill.stepSize "small"\n  in\n',
+		'import Distill\nopen Nat in def f : Nat → Nat\n| 0 => 1\n| n+1 => 2\n\n',
+		'import Distill\nopen Nat\n  in\n',
+		'import Distill\nset_option maxRecDepth 100 in theorem x : True := by\n  trivial\n\n',
+		'import Distill\nset_option a.b "x\ny"\n',
+		'import Distill\nopen Nat hiding add\nopen A renaming b → c, d → e\nopen A (b\n  c)\nset_option pp.all true set_option x.y 3\n',
+		'import Distill\nopen Distill /- a\n-/ /- b\n-/\n',
+		'module /- a\nb -/\nimport Distill\n',
 		'import Distill\nopen Distill\n  example : True := trivial\n'
 	]) {
 		const source = header + proof;
@@ -43,6 +51,14 @@ test('an option that is there already is changed, and the last one counts', () =
 	assert.equal(stepDetail(source), 'usual');
 	assert.equal(withStepDetail(source, 'learning'), `import Distill\n${option}\n${proof}`);
 	assert.equal(stepDetail(`${option}\nset_option distill.stepSize "large"\n${proof}`), 'usual');
+});
+
+test('the setting stands before a command that begins on the line of another one', () => {
+	const setting = (source: string) =>
+		withStepDetail(source, 'learning').split('\n').indexOf(option);
+	assert.equal(setting('import Distill\nopen Nat in def f : Nat → Nat\n| 0 => 1'), 1);
+	assert.equal(setting('import Distill\nopen Nat\n  in\ntheorem x : True := trivial'), 1);
+	assert.equal(setting('import Distill\nopen Nat\nopen Nat theorem x : True := trivial'), 2);
 });
 
 test('a setting is found between comments, and they stay', () => {

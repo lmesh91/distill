@@ -7,7 +7,7 @@ import {
 } from './comments.ts';
 import { COMMAND_WORDS } from '../lean/commandWords.ts';
 import { headerOf } from '../lean/header.ts';
-import { tokensOf } from '../lean/tokens.ts';
+import { isCode, textInString, tokensOf } from '../lean/tokens.ts';
 import { CodeEnd, codeOf } from './codeEnd.ts';
 import { goesOnFrom, type Joined } from './pieces.ts';
 import {
@@ -62,7 +62,7 @@ function firstWord(line: string): string {
 	for (const [i, { kind, text }] of tokens.entries()) {
 		// `/-- … -/` starts a command.
 		if (i === 0 && kind === 'doc') return '/--';
-		if (!['name', 'number', 'sign'].includes(kind) || /^[:([{«]/.test(text)) break;
+		if (!['name', 'number', 'sign'].includes(kind) || /^[:([{⦃⟨«|]/.test(text)) break;
 		if (text === '.' && tokens[i + 1]?.text === '{') break;
 		word += text;
 	}
@@ -150,13 +150,15 @@ function startsCommand(line: string, words: ReadonlySet<string>): boolean {
 }
 
 /** What `syntax "conjecture " …` in these lines makes a command, before Lean has said so */
-const wordsDefinedIn = (lines: string[]): string[] =>
-	lines.flatMap((l) => {
-		const word = /^\s*(?:(?:scoped|local)\s+)?(?:syntax|macro|elab)\b[^"]*"\s*([^"\s]+)/.exec(
-			l
-		)?.[1];
+function wordsDefinedIn(lines: string[]): string[] {
+	const code = tokensOf(lines.join('\n')).tokens.filter(isCode);
+	return code.flatMap(({ text }, i) => {
+		if (!['syntax', 'macro', 'elab'].includes(text)) return [];
+		const first = code.slice(i + 1).find((t) => t.kind === 'string');
+		const [word] = (first ? textInString(first) : '').trim().split(/\s/);
 		return word ? [word] : [];
 	});
+}
 
 /** What a command of this document can start with, as far as Lean has said it, and as the code that Lean has not seen yet says it */
 export const commandWordsOf = (doc: BlockDocument): string[] => [
@@ -740,22 +742,33 @@ export function frameFallbackDecls(lines: string[]): FallbackDeclFrame[] {
 
 /** Where the lines end that say what a file imports, opens and sets, above its first declaration. */
 export function headerEnd(lines: string[]): number {
-	const { end: start } = headerOf(lines.join('\n'));
-	const code = codeOf(lines);
-	let end = start;
-	for (let i = start; i < lines.length; i++) {
+	const text = lines.join('\n');
+	const { tokens } = tokensOf(text);
+	const lineAt = (offset: number) => text.slice(0, offset).split('\n').length - 1;
+	let { end } = headerOf(text);
+	const code = tokens.filter((t) => isCode(t) && lineAt(t.from) >= end);
+	for (let i = 0; i < code.length;) {
+		if (!['open', 'set_option'].includes(code[i].text)) break;
+		let next = i + 1;
+		if (code[i].text === 'set_option') next += 2;
+		else
+			while (
+				next < code.length &&
+				(code[next].kind === 'name'
+					? !KNOWN_WORDS.has(code[next].text)
+					: /^[(),→.]$/.test(code[next].text))
+			)
+				next++;
 		// `open Nat in` and `set_option … in` are for the next command, and belong to it.
-		if (/\bin$/.test(code[i])) break;
-		const goesOn =
-			i > start && end === i && /^\s/.test(lines[i]) && !startsCommand(code[i], KNOWN_WORDS);
-		if (/^(open|set_option)\s/.test(code[i]) || (goesOn && code[i] !== '')) end = i + 1;
-		else if (code[i] !== '') break;
+		if (code[next]?.text === 'in') break;
+		const last = code[Math.min(next, code.length) - 1];
+		const below = lineAt(last.from + last.text.length) + 1;
+		i = next;
+		if (code[i] === undefined || lineAt(code[i].from) >= below) end = below;
 	}
 	// The last of these lines can begin a comment that goes on below it.
-	const reader = new CodeEnd();
-	for (let i = 0; i < lines.length && (i < end || reader.isInside); i++) {
-		reader.read(lines[i]);
-		end = Math.max(end, i + 1);
-	}
+	for (const t of tokens)
+		if (t.kind === 'comment' && lineAt(t.from) < end)
+			end = Math.max(end, lineAt(t.from + t.text.length) + 1);
 	return end;
 }

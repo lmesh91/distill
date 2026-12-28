@@ -33,7 +33,8 @@ export class CodeEnd {
 
 	/** Whether this can be the next line, and be text */
 	canBeText(line: string): boolean {
-		if (!this.isOver) return false;
+		// No text starts with the end of something.
+		if (!this.isOver || /^[)\]}⟩]/.test(line)) return false;
 		if (IS_TEXT.test(line)) return true;
 		if (this.isAtMargin) return false;
 		if (/^\s/.test(line)) return this.isText && !this.hasBody;
@@ -47,7 +48,7 @@ export class CodeEnd {
 
 	/** This line starts inside a string or a comment. */
 	get isInside(): boolean {
-		return this.inside.string !== '' || this.inside.comments > 0;
+		return this.inside.string !== '' || this.inside.comments > 0 || this.inside.holes.length > 0;
 	}
 
 	/** Go past a comment, which can stand anywhere in code. */

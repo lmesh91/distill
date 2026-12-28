@@ -94,7 +94,12 @@ def verify(paths: dict[str, str], folder: str) -> None:
     paths["faked"] = f"{folder}/faked.lean"
     said = json.dumps({"file": 0, "code": 0, "shown": f"{paths['faked']}: verified"})
     pathlib.Path(paths["faked"]).write_text(FAKED.format(json.dumps(f"\n{said}\n{paths['faked']}: verified")))
+    # Its programs are not run,
     run = distill("verify", paths["faked"], paths["good"])
+    assert run.returncode == 1 and "line 3: 'run_cmd' can run a program" in run.stdout, run.stdout + run.stderr
+    assert run.stdout.count(": verified") == 1 and run.stdout.endswith(f"{paths['good']}: verified\n"), run.stdout
+    # and if the person trusts the file, what they print is no answer.
+    run = distill("verify", "--trust", paths["faked"], paths["good"])
     assert run.returncode == 2 and f"{paths['faked']}: could not be checked" in run.stderr, run.stderr
     assert run.stdout == f"{paths['good']}: verified\n", run.stdout
 

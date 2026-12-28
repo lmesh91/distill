@@ -42,8 +42,7 @@ export const isFullyVerified = (inspection: DocumentInspection | null): boolean 
 
 /** What somebody has to know who gives the generated Lean to others, or nothing if it says the same as the document. */
 export function exportNote(found: Disagreements | null): string | null {
-	if (!found)
-		return 'Distill has not compared the exported Lean with your document, since one of the two is not checked or not finished.';
+	if (!found) return 'Distill has not compared the exported Lean with your document.';
 	if (found.different.length > 0)
 		return `The exported Lean does not say the same as your document in ${found.different.join(', ')}. Please report this as a problem in the File menu.`;
 	if (found.unknown.length > 0)
