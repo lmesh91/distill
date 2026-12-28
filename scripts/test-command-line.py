@@ -89,6 +89,8 @@ def verify(paths: dict[str, str], folder: str) -> None:
 
     assert distill("verify", f"{folder}/missing.lean").returncode == 2
     assert distill("verify").returncode == 2
+    run = distill("verify", "--json", f"{folder}/missing.lean", paths["good"])
+    assert run.returncode == 2 and [json.loads(line)["verified"] for line in run.stdout.splitlines()] == [False, True], run.stdout
 
     # What a file prints itself is no verdict, and it can end Lean.
     paths["faked"] = f"{folder}/faked.lean"

@@ -203,13 +203,19 @@ def Verdict.ofProgram (file : String) (line : Nat) (word : String) : Verdict :=
     reasons := #[s!"line {line}: '{word}' can run a program. That could do anything on this computer, and change this answer. If you trust the file, \
       check it with --trust."] }
 
+def Verdict.ofNothing (file reason : String) : Verdict :=
+  { file, verified := false, declarations := #[], problems := #[], reasons := #[reason] }
+
 def verify (paths : List String) (asJson isTrusted : Bool) : IO UInt32 := do
   let mut code : UInt32 := 0
   let mut waiting : List Asked := []
   let mut imports : Array Name := #[]
   let mut copies : Array System.FilePath := #[]
-  let print (a : Answer) : IO UInt32 := do
-    if a.code == 2 then IO.eprintln a.shown else IO.println a.shown
+  let print (name : String) (a : Answer) : IO UInt32 := do
+    if a.code != 2 then IO.println a.shown else
+      IO.eprintln a.shown
+      -- One line for each file, so that nobody who counts them is out of step
+      if asJson then IO.println (toJson (Verdict.ofNothing name a.shown)).compress
     return (min 2 a.code).toUInt32
   for name in paths do
     -- What another program writes can only be read once.
@@ -225,13 +231,13 @@ def verify (paths : List String) (asJson isTrusted : Bool) : IO UInt32 := do
     let program? ← if isTrusted then pure none else try pure (programIn? (← IO.FS.readFile path)) catch _ => pure none
     let modules ← importsOf path
     if program?.isSome || (!waiting.isEmpty && modules != imports) then
-      for a in ← (if waiting.isEmpty then pure [] else ask waiting asJson) do code := max code (← print a)
+      for (f, a) in waiting.zip (← if waiting.isEmpty then pure [] else ask waiting asJson) do code := max code (← print f.name a)
       waiting := []
     if let some (line, word) := program? then
       let v := Verdict.ofProgram name line word
-      code := max code (← print { file := 0, code := 1, shown := if asJson then (toJson v).compress else v.show })
+      code := max code (← print name { file := 0, code := 1, shown := if asJson then (toJson v).compress else v.show })
     else (waiting, imports) := (waiting ++ [{ path, name }], modules)
-  unless waiting.isEmpty do for a in ← ask waiting asJson do code := max code (← print a)
+  unless waiting.isEmpty do for (f, a) in waiting.zip (← ask waiting asJson) do code := max code (← print f.name a)
   for copy in copies do IO.FS.removeFile copy
   return code
 

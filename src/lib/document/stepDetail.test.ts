@@ -37,11 +37,13 @@ test('the setting goes below the imports, and taking it back gives the same text
 		const learning = withStepDetail(source, 'learning');
 		assert.equal(stepDetail(learning), 'learning');
 		assert.deepEqual(
-			learning.split('\n').toSpliced(learning.split('\n').lastIndexOf(option), 1),
+			learning.split('\n').toSpliced(learning.split('\n').indexOf(option), 1),
 			source.split('\n')
 		);
-		assert.ok(learning.lastIndexOf(option) > learning.lastIndexOf('import Distill'));
-		assert.ok(learning.lastIndexOf(option) < learning.indexOf('distill theorem'));
+		assert.ok(
+			learning.indexOf(`\n${option}\n`) > learning.indexOf('import') || !learning.includes('import')
+		);
+		assert.ok(learning.indexOf(option) < learning.indexOf('distill theorem'));
 		assert.equal(withStepDetail(learning, 'usual'), source);
 	}
 });
@@ -53,12 +55,27 @@ test('an option that is there already is changed, and the last one counts', () =
 	assert.equal(stepDetail(`${option}\nset_option distill.stepSize "large"\n${proof}`), 'usual');
 });
 
-test('the setting stands before a command that begins on the line of another one', () => {
-	const setting = (source: string) =>
-		withStepDetail(source, 'learning').split('\n').indexOf(option);
-	assert.equal(setting('import Distill\nopen Nat in def f : Nat → Nat\n| 0 => 1'), 1);
-	assert.equal(setting('import Distill\nopen Nat\n  in\ntheorem x : True := trivial'), 1);
-	assert.equal(setting('import Distill\nopen Nat\nopen Nat theorem x : True := trivial'), 2);
+test('the setting stands directly below the imports, whatever comes there', () => {
+	for (const below of [
+		'open Nat in def f : Nat → Nat\n| 0 => 1',
+		'open Nat\n  in\ntheorem x : True := trivial',
+		'open scoped Nat\ntheorem x : True := trivial',
+		'open Nat\n\nconjecture foo\n  : 1 = 1',
+		'open Nat /-- d\nb -/ theorem x : 1 = 1',
+		'set_option a.b'
+	]) {
+		const learning = withStepDetail(`import Distill\n${below}`, 'learning');
+		assert.equal(learning, `import Distill\n${option}\n${below}`);
+		assert.equal(withStepDetail(learning, 'learning'), learning);
+		assert.equal(withStepDetail(learning, 'usual'), `import Distill\n${below}`);
+	}
+	// There is no line between the import and the theorem.
+	const tight = 'import Distill /- d\nb -/ theorem x : 1 = 1 := rfl';
+	assert.equal(withStepDetail(tight, 'learning'), tight);
+	// Documents that have it further down
+	const old = `import Distill\nopen scoped Nat\n\n${option}\n${proof}`;
+	assert.equal(stepDetail(old), 'learning');
+	assert.equal(withStepDetail(old, 'usual'), `import Distill\nopen scoped Nat\n\n${proof}`);
 });
 
 test('a setting is found between comments, and they stay', () => {

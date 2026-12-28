@@ -1,5 +1,5 @@
 import { isCode, textInString, tokensOf } from '../lean/tokens.ts';
-import { headerEnd } from './serialize.ts';
+import { headerOf } from '../lean/header.ts';
 
 /**
  * How much a step may leave to the reader. It is an option of the document (`distill.stepSize`), written into its text, so
@@ -19,12 +19,19 @@ interface Setting {
 	to: number;
 }
 
+/** What begins the first declaration. A setting below it is not one of the document. */
+const DECLARES = new Set(
+	'distill theorem lemma example def abbrev inductive structure class instance axiom opaque'.split(
+		' '
+	)
+);
+
 /** The last command above the declarations that sets the option. One in a comment is none, and `set_option … in` is about the next command only. */
 function settingIn(source: string): Setting | undefined {
-	const lines = source.split('\n');
-	const header = lines.slice(0, headerEnd(lines)).join('\n');
-	const { tokens } = tokensOf(header);
-	const code = tokens.filter(isCode);
+	const { tokens } = tokensOf(source);
+	const all = tokens.filter(isCode);
+	const end = all.findIndex(({ text }) => DECLARES.has(text));
+	const code = end < 0 ? all : all.slice(0, end + 1);
 	const at = code.findLastIndex(
 		({ text }, i) =>
 			text === 'set_option' &&
@@ -62,7 +69,11 @@ export function withStepDetail(source: string, detail: StepDetail): string {
 		// Another one above it would count now.
 		return stepDetail(without) === detail ? without : withValue('"medium"');
 	}
+	// Directly below the imports, where every command can stand. Whoever looks for a place further down has to know where each command ends.
 	const lines = source.split('\n');
-	lines.splice(headerEnd(lines), 0, `set_option ${NAME} "small"`);
+	const { end: line, code } = headerOf(source);
+	// The first command begins on the line of the last import, so there is no line between them.
+	if (code < line) return source;
+	lines.splice(line, 0, `set_option ${NAME} "small"`);
 	return lines.join('\n');
 }

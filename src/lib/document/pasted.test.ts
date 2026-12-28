@@ -218,11 +218,20 @@ test('what goes on over several lines is not cut', () => {
 		'macro "ns " n:ident : command => `(\nnamespace $n\nend $n\n)\n\nns A',
 		'def quoted (s : String) := s!"{\'"\'}{s}{\'"\'}"\n\ndef doc := "First line\n\nSome words here\n"',
 		'def q := s!"{"\n\nHello world\n\n"}"',
+		...['throwError "a {\'"\'}"', 'throwErrorAt x "a {\'"\'}"', 's! "{\'"\'}"'].map(
+			(c) => `def a := ${c}\n\ndef doc := "First\n\nSome words here\n"`
+		),
+		'def a := xs.get!"{"\n\ndef doc := "First\n\nSome words here\n"',
 		'def q := s!"a \\{ {f { x := "}" }}\n\nWords\n"',
 		'def f (x : {z : Int //-1 < z}) := x\n\n#guard 1 = 1'
 	])
 		for (const isRead of [true, false])
 			assert.ok(serializeBlocks(added(empty(isRead), text)).endsWith(text), text);
+	// A quotation mark in a sentence does not hide the word that is defined below it, and one in quotes there is no command.
+	const inches = 'A 5" pipe.\n\nmacro "foo_all" : command => `(example := 1)\n\nfoo_all Nat';
+	assert.ok(!serializeBlocks(added(empty(true), inches)).includes('-- foo_all'));
+	const quoted = 'We use the macro "sum" here.\n\nsum the numbers.';
+	assert.ok(serializeBlocks(added(empty(true), quoted)).includes('-- sum the numbers.'));
 	// After a string with code in it, text is text again.
 	const shown = serializeBlocks(added(empty(true), 'def a := s!"{"--"} {1}"\n\nSome words.'));
 	assert.ok(shown.endsWith('-- Some words.'), shown);

@@ -63,6 +63,18 @@ function endOfString(text: string, at: number, closing: string): number {
 	return -1;
 }
 
+/** Whether a string that comes after these can have code in braces: `s!"…"`, `throwError "…"`, `throwErrorAt x "…"` */
+function canHaveCode(before: Token[]): boolean {
+	for (let i = before.length - 1; i >= 0 && !before[i].text.includes('\n'); i--) {
+		const { kind, text } = before[i];
+		if (kind !== 'name') continue;
+		if (/^(?:[sfm]|e?println)!$/.test(text))
+			return before.slice(i + 1).every((t) => t.kind === 'space');
+		if (/^(?:throw\w*|log\w*|dbg_trace|trace)$/.test(text)) return true;
+	}
+	return false;
+}
+
 /** Cut `text` into pieces. All of them together are the text. `inside` is what it begins in. */
 export function tokensOf(
 	text: string,
@@ -110,9 +122,7 @@ export function tokensOf(
 		}
 		const raw = matchAt(RAW, text, at);
 		if (raw || text[at] === '"') {
-			const before = tokens.at(-1);
-			const hasCode = before?.kind === 'name' && before.text.endsWith('!');
-			string = raw ? `r"${raw[1]}` : hasCode ? 's"' : '"';
+			string = raw ? `r"${raw[1]}` : canHaveCode(tokens) ? 's"' : '"';
 			readString(at + (raw?.[0].length ?? 1));
 			continue;
 		}
