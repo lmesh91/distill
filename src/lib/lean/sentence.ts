@@ -12,12 +12,17 @@ const MODIFIES =
 	/^(?:private|protected|public|meta|noncomputable|nonrec|partial|unsafe|scoped|local)$/;
 const DECLARES =
 	/^(?:theorem|lemma|def|abbrev|axiom|instance|example|structure|class|inductive|coinductive|opaque)$/;
+/** Any words can be names here: `include hs is js`. */
+const TAKES_NAMES = /^(?:include|omit|open|export|universe)$/;
 const PLAIN = new RegExp(String.raw`^${word}(?:,? ${word})*$`, 'u');
 /** Those of them that nobody gives to a list of names */
 const VERBS = /^(?:is|are|was|were|that|which|has|have|says)$/;
 /** What only Lean has, or could have: a type, a value, a name in quotes, a comment, an attribute, a list of variables. `[2]` is a source. */
 const HAS_SIGN =
 	/:=|=>|(?:^|\s):|\([^()]*:|[{⦃]|\[(?!\d+\])|^\s*\||--|\/-|["«»@#`_→↦∀∃λ]|(?<!\p{L})(?:sorry|extends|hiding|renaming)(?!\p{L})|(?<!\p{L})(?:where|in)\s*$/u;
+
+/** What `distill` declares. "distill the idea" is a sentence. */
+const isKind = (word: string) => DECLARES.test(word) || word === 'phrase';
 
 /** One formula of LaTeX, for those who have taken them out */
 export const FORMULA = '$$';
@@ -34,6 +39,8 @@ export function isSentence(
 	const line = lines[at].trim();
 	const words = line.split(/\s+/);
 	const [first, second = ''] = words;
+	// Its title has any words: `distill theorem Sum is even`.
+	if (first === 'distill' && isKind(second)) return false;
 	const next = second.replace(/[.,;:]+$/, '');
 	// `theorem foo where` has fields only behind a type or a value, and `class where` has no name.
 	const canHaveFields = !/^(?:theorem|lemma|axiom|example)$/.test(first) && next !== 'where';
@@ -47,7 +54,9 @@ export function isSentence(
 	const isDeclaration = DECLARES.test(first);
 	const isJoined = isDeclaration
 		? joins.size > 0
-		: words.length > 3 && (joins.size > 1 || [...joins].some((w) => VERBS.test(w)));
+		: !TAKES_NAMES.test(first) &&
+			words.length > 3 &&
+			(joins.size > 1 || [...joins].some((w) => VERBS.test(w)));
 	const shows =
 		// Lean needs a declaration behind `private`, and `local` is not for each of them.
 		(MODIFIES.test(first) && PLAIN.test(next) && !isCommand(second)) ||
@@ -59,17 +68,16 @@ export function isSentence(
 				(DECLARES.test(second) && second !== 'inductive'))) ||
 		(/^(?:theorem|lemma|def|axiom)$/.test(first) && /^[[(]?\d*[\])]$|^\[/.test(second)) ||
 		isJoined ||
+		// These are no names: "open if it is …"
+		(TAKES_NAMES.test(first) && /^(?:if|then|let|have|at|with|from|for|else|by)$/.test(second)) ||
 		line.includes(FORMULA) ||
 		(line.endsWith('.') && PLAIN.test(line.slice(0, -1)) && words.length > 2);
 	if (!shows) return false;
-	// `axiom foo an a: a = an`, but not "theorem says the following: a set"
-	const [, , behind] = /^([^:]*[^\s:]):(.*)$/.exec(line) ?? [];
-	const isAnnounced = joins.size > 1 && PLAIN.test((behind ?? '').trim().replace(/\.$/, ''));
+	// `axiom foo an a: a = an`
 	if (
-		behind?.trim() &&
 		isDeclaration &&
+		/[^\s:]:(?:\s|$)/.test(line) &&
 		!/^\d/.test(second) &&
-		!isAnnounced &&
 		!line.includes(FORMULA)
 	)
 		return false;
@@ -84,5 +92,29 @@ export function isSentence(
 export function hasLeanSign(lines: string[], at: number): boolean {
 	for (let i = at; i < lines.length && (i === at || /^\s+\S/.test(lines[i])); i++)
 		if (HAS_SIGN.test(lines[i])) return true;
+	return false;
+}
+
+/** Commands that no line of a paper looks like */
+const IS_COMMAND =
+	/^(?:#\p{L}|@\[|`|set_option\s\S+\s\S+$|(?:open|import|namespace)\s(?:scoped\s)?\p{Lu}[\p{L}\p{N}_.]*$|universe(?:\s\p{L})+$|variable\s*[({[]|attribute\s*\[|(?:private|protected|noncomputable|unsafe|public|meta|nonrec)\s(?:section|theorem|lemma|def|axiom|abbrev|instance|structure|inductive|class|opaque)(?!\p{L}))/u;
+const IS_CODE = /:=|(?:^|\s):(?:\s|$)|^\s*\||(?<!\p{L})sorry(?!\p{L})/u;
+
+/**
+ * Whether the line at `at` is code in a text that is surely LaTeX, since it has `\\begin{…}` where Lean has code. In a paper, any word can begin a line,
+ * and one of them must not keep the whole paper from being read. So here code has to look like it.
+ */
+export function isCodeInPaper(
+	lines: string[],
+	at: number,
+	isCommand: (line: string) => boolean
+): boolean {
+	const line = lines[at].trim();
+	if (IS_COMMAND.test(line) || /^distill\s/.test(line)) return true;
+	if (isSentence(lines, at, isCommand)) return false;
+	for (let i = at; i < lines.length && lines[i].trim() !== ''; i++) {
+		if (i > at && isCommand(lines[i].trimStart())) break;
+		if (IS_CODE.test(lines[i])) return true;
+	}
 	return false;
 }

@@ -1,6 +1,6 @@
 import { COMMAND_WORDS } from '../lean/commandWords.ts';
 import { isCode, tokensOf } from '../lean/tokens.ts';
-import { FORMULA, isSentence } from '../lean/sentence.ts';
+import { FORMULA, isCodeInPaper, isSentence } from '../lean/sentence.ts';
 import {
 	endOf,
 	environmentAt,
@@ -44,6 +44,7 @@ const isCommand = (line: string): boolean => {
 /** Formulas as they are written: `$x$`, and not `f $ g $ h`, which Lean has, too */
 const FORMULAS_THERE =
 	/\$\$[^$]*\$\$|\$(?![\s$])[^$\n]*(?<![\s\\])\$|\\\(.*?\\\)|\\\[[\s\S]{0,4000}?\\\]|\\begin\{(align|equation|gather|multline|displaymath|math|eqnarray)(\*?)\}[\s\S]{0,4000}?\\end\{\1\2\}/g;
+const COMMANDS_THERE = /\\[A-Za-z]+\*?(?:\{[^{}\n]*\}|\[[^\]\n]*\])*/g;
 const IS_LATEX = /\\begin\{\w+\*?\}|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]/;
 
 /** Whether there is a formula between dollar signs, and not "$5 and $6" or `$HOME/$USER` */
@@ -63,17 +64,17 @@ export function isLatex(text: string): boolean {
 		.tokens.map((t) => (isCode(t) && t.kind !== 'string' ? t.text : ' '))
 		.join('');
 	if (/^\s*(?:--|\/-)/.test(text) || !(IS_LATEX.test(code) || hasDollars(code))) return false;
-	// What is left of a line of LaTeX without its formulas and commands
-	const lines = text
-		.replace(FORMULAS_THERE, () => FORMULA)
-		.replace(/\\[A-Za-z]+\*?(?:\{[^{}\n]*\}|\[[^\]\n]*\])*|[{}]/g, ' ')
-		.split(/\r\n?|\n/);
-	if (lines.some((l, i) => isCommand(l.trimStart()) && !isSentence(lines, i, isCommand)))
-		return false;
-	// Lean without a command: a part of a proof
-	return (
-		/\\begin\{\w+\*?\}/.test(code) || !/`\(|^[^\S\n]*(?:--\s|\/-|[|`])|:=/m.test(lines.join('\n'))
+	const isPaper = /\\begin\{\w+\*?\}|\\documentclass/.test(code);
+	const plain = text.replace(FORMULAS_THERE, () => FORMULA);
+	// In a paper, braces belong to commands of LaTeX.
+	const lines = (isPaper ? plain.replace(COMMANDS_THERE, 'x').replaceAll('~', ' ') : plain).split(
+		/\r\n?|\n/
 	);
+	const canBeCode = (at: number) =>
+		isPaper ? isCodeInPaper(lines, at, isCommand) : !isSentence(lines, at, isCommand);
+	if (lines.some((l, i) => isCommand(l.trimStart()) && canBeCode(i))) return false;
+	// Lean without a command: a part of a proof
+	return isPaper || !/`\(|^[^\S\n]*(?:--\s|\/-|[|`])|:=/m.test(lines.join('\n'));
 }
 
 const MATH =

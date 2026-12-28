@@ -183,6 +183,31 @@ test('LaTeX that Lean mentions makes no LaTeX of the rest', () => {
 					assert.equal(pastedText(text, '', undefined, true), text);
 });
 
+test('a paper with code of Lean below it is left alone', () => {
+	const paper = tex`We use\n\begin{theorem} Let $n$ be even.\end{theorem}\n`.replaceAll(
+		'\\n',
+		'\n'
+	);
+	for (const code of [
+		'axiom missing : False',
+		'axiom missing\n  : False',
+		'private theorem a : 1 = 1 := rfl',
+		'theorem a (n: Nat) : n = n := rfl',
+		'def a := 1',
+		'set_option autoImplicit false',
+		'open Real',
+		'universe u',
+		'variable {a b}',
+		'noncomputable section',
+		'attribute [simp] foo',
+		'#eval 1',
+		'distill theorem Sum is even'
+	])
+		for (const text of [`${paper}${code}`, `${code}\n${paper}`, `${paper}\n${code}\n`])
+			assert.equal(pastedText(text, '', undefined, true), text);
+	assert.notEqual(pastedText(paper, '', undefined, true), paper);
+});
+
 test('a line of a paper can begin like Lean', () => {
 	for (const line of [
 		'local class field theory.',
@@ -192,6 +217,34 @@ test('a line of a paper can begin like Lean', () => {
 		tex`example of a group where \(x \in A\) is`,
 		tex`class where \(x\) is`,
 		'open sets that are not closed',
+		...[
+			'lemma',
+			'lemma.',
+			'axiom',
+			'structure',
+			'notation',
+			'end',
+			'class group',
+			'section 3',
+			'mutual information'
+		],
+		...[
+			'example, let',
+			'instance, if',
+			'open set in',
+			'open in the plane',
+			'open sets, where',
+			'open (resp. closed) sets'
+		],
+		tex`theorem~\cite{a}`,
+		tex`theorem (see \cite{a})`,
+		tex`section~\ref{s} we`,
+		tex`theorem \ref{x}: let`,
+		'structure on $M$ [2, 3]',
+		tex`open covering with $U \in A$`,
+		'class of $f$ --- the',
+		'class $x$, where',
+		tex`class \{x : x > 0\} of`,
 		'class where',
 		'axiom of choice: every set',
 		'lemma [3] says',
