@@ -151,7 +151,7 @@ def simple (vars : Array Expr) : Gen P := do
     let t ← oneOf [rat, type]
     let ys ← vars.filterM fun y => return t == rat || (← inferType y) == t
     return .rel r (← castTo t x) (← castTo t (← oneOf ys.toList))
-  | 5 => return .rel r (← formula vars (← oneOf [type, rat]) 1) (← numeral (← pure type) 0)
+  | 5 => do let t ← oneOf [type, rat]; return .rel r (← formula vars t 1) (← numeral t 0)
   | 6 => return .rel r (← number type c) x
   | _ => return .rel r (← mkAppM ``HPow.hPow #[x, ← numeral nat 2]) (← numeral type (← oneOf [0, 1, 2, 4]))
 

@@ -94,5 +94,6 @@
 		"@[deprecated r#\"Use \"a\" [b]\"# (since := \"2026-01-01\"), simp] theorem a : True := trivial",
 		"@[simp /- ] -/, ext] theorem a : True := trivial",
 		"@[distill_name «group»] def g := 1"
-	]
+	],
+	"onlyInApp": ["distill/- -/noun \"x\" := y", "distill noun \"x\" := y"]
 }

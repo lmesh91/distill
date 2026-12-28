@@ -8,6 +8,7 @@ person can do who checks the file, and it can print or change every answer. So `
 
 The app asks the same of what is pasted (`desktop/shell/programs.ts`), with the same words, which are in `programs.json`. This does not read the text as Lean
 does: a word in a comment counts, too, and what is written in an unusual way. A mistake in that direction costs a question.
+The app also asks about new words, as in `distill adjective Even "even"`. Homework has these, and they do what the attributes `distill_adjective` and so on do.
 -/
 
 namespace Distill
@@ -21,7 +22,6 @@ private structure ProgramWords where
   describingOptionPrefixes : Array String
   running : Array String
   runningPrefixes : Array String
-  newWords : Array String
   deriving FromJson, Inhabited
 
 private def programWords : ProgramWords :=
@@ -113,7 +113,6 @@ def programIn? (text : String) : Option (Nat × String) := Id.run do
         unless words.describingOptions.contains option || words.describingOptionPrefixes.any (option.startsWith ·) do return found word
       if word == "attribute" && isComment then return found word
       if word == "attribute" && next.head? == some '[' && !onlyDescribes (next.drop 1) then return found word
-      if word == "distill" && (isComment || words.newWords.contains (wordAt next).1) then return found s!"distill {(wordAt next).1}"
   return none
 
 end Distill
