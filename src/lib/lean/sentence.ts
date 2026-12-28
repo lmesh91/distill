@@ -123,12 +123,13 @@ export function isCodeInPaper(
 	if (IS_COMMAND.test(line) || /^distill\s/.test(line)) return true;
 	if (DECLARES.test(line.split(/\s/)[0]) && !/^\S+\s+\d/.test(line) && hasType(line)) return true;
 	if (isSentence(lines, at, isCommand)) return false;
-	// Without a type, `axiom foo` goes on below an empty line.
-	const isShort = /^\S+\s\S+$/.test(line);
-	for (let i = at; i < lines.length && (isShort || lines[i].trim() !== ''); i++) {
+	// `open foo -- c`, and another command below it
+	if (/\s--(?:\s|$)/.test(lines[at]) && isCommand((lines[at + 1] ?? '').trimStart())) return true;
+	for (let i = at; i < lines.length; i++) {
 		if (i > at && isCommand(lines[i].trimStart())) break;
 		if (IS_CODE.test(lines[i])) return true;
-		if (isShort && i > at && lines[i].trim() !== '') break;
+		// The type can come below an empty line.
+		if (lines[i].trim() === '' && !/^\s*(?::|$)/.test(lines[i + 1] ?? 'a')) break;
 	}
 	return false;
 }
