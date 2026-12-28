@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fromLatex, isLatex, pastedText } from './latex.ts';
 import { LOOKS, SAME, SIGNS } from './latexFormula.ts';
+import { LEAN_ABBREVIATIONS } from '../lean/unicode.ts';
 
 const tex = String.raw;
 
@@ -43,7 +44,7 @@ test('formulas', () => {
 		[tex`$\lnot P \leftrightarrow Q \Rightarrow R \to S$`, '¬ P ↔ Q ⇒ R → S'],
 		[tex`$\|x\|$`, '‖x‖'],
 		// Letters in different styles are different letters.
-		[tex`$\mathcal{F}$, $F$, $\mathcal P(A)$, $\mathbf{R}$`, 'ℱ, F, 𝒫(A), ℝ'],
+		[tex`$\mathcal{F}$, $F$, $\mathcal P(A)$, $\mathbf{R}$`, 'ℱ, F, 𝒫(A), \\mathbf{R}'],
 		[tex`$\mathbf{x} + \underline{A}$`, tex`\mathbf{x} + \underline{A}`],
 		// What is not known stays as it is.
 		[tex`$\foo{x}{y} + \sqrt[3]{x}$`, tex`\foo{x}{y} + \sqrt[3]{x}`],
@@ -214,6 +215,40 @@ test('what looks different on the page stays different', () => {
 		}
 });
 
+test('what looks different stays different in two pastes, and as it is typed', () => {
+	// Distill has one product and one power set. If a text uses two signs for one of them, they are kept apart there (see above).
+	const isOneThing = (a: string, b: string) =>
+		[a, b].sort().join() === '*,\\cdot' || [a, b].sort().join() === '\\mathcal{P},\\wp';
+	const letters = [
+		'mathbb',
+		'mathbf',
+		'mathcal',
+		'mathscr',
+		'mathfrak',
+		'mathrm',
+		'mathsf',
+		'Bbb'
+	].flatMap((style) => ['P', 'R', 'N'].map((l) => `\\${style}{${l}}`));
+	const signs = [
+		...new Set([...COMMANDS, ...letters, '*', 'x', '2', '|', '<', '>', ':', '+', '='])
+	];
+	const alone = new Map<string, string>();
+	for (const sign of signs) {
+		const text = fromLatex(`$x ${sign} 1$`).replace(/\s+/g, ' ');
+		const other = alone.get(text);
+		if (other === undefined) alone.set(text, sign);
+		else
+			assert.ok(
+				areSame(other, sign) || isOneThing(other, sign) || /mathbb.*Bbb/.test(`${other} ${sign}`),
+				`${other} and ${sign}: ${text}`
+			);
+	}
+	// What the keys of the editor write is the same letter.
+	for (const [name, sign] of Object.entries(SIGNS))
+		if (/^\p{L}$/u.test(sign) && Object.hasOwn(LEAN_ABBREVIATIONS, name))
+			assert.equal(LEAN_ABBREVIATIONS[name], sign, name);
+});
+
 test('nothing goes away that can be seen on the page', () => {
 	const places = [
 		(s: string) => `$P ${s} Q$`,
@@ -323,7 +358,7 @@ test('what a text gives a new meaning is not read with the old one', () => {
 		tex`$(*)$`
 	])
 		assert.match(fromLatex(`${star} ${tex`$a \cdot b = b \cdot a$`}`), /a\s+\* b = b\s+\* a/, star);
-	assert.match(fromLatex('% \\varepsilon\nLet $\\epsilon > 0$.'), /ε > 0/);
+	assert.match(fromLatex('% \\varepsilon\nLet $\\epsilon > 0$.'), /ϵ > 0/);
 	assert.equal(fromLatex(tex`$\textbf{0} = 0$, $\textbf{AB}$`), tex`\textbf{0} = 0, \textbf{AB}`);
 	assert.equal(fromLatex(tex`\newtheorem*{remark}{Remark}`), tex`\newtheorem*{remark}{Remark}`);
 });

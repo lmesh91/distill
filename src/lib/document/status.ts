@@ -1,5 +1,5 @@
 import type { Diagnostic, DocumentInspection, Unchecked } from '$lib/lean/client';
-import { isDisconnected, STOPPED } from './leanStatus.ts';
+import { isAtWork } from './leanStatus.ts';
 import { isFullyVerified, statedDifferently, type Disagreements } from './verification.ts';
 
 export type ViewMode = 'document' | 'code' | 'split';
@@ -112,10 +112,7 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 		lastEditAt === 0 &&
 		!docHasErrors &&
 		hybridSource.trim().length > 0 &&
-		!isDisconnected(leanStatus) &&
-		leanStatus !== STOPPED &&
-		leanStatus !== 'Error' &&
-		leanStatus !== 'Offline';
+		isAtWork(leanStatus);
 
 	const hasIncompleteProof =
 		unchecked.some((u) => u.status === 'partial') ||
@@ -128,21 +125,24 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 	const isSettled = leanStatus === 'Done' || leanStatus === 'Ready';
 	const docStatus = docHasErrors
 		? 'Needs fix'
-		: isSettled && inspection !== null && !inspectionIsCurrent
-			? 'Checking…'
-			: disallowedAxiomList.length > 0
-				? `Disallowed axiom: ${disallowedAxiomList[0]}`
-				: hybridVerified
-					? 'Verified'
-					: hasIncompleteProof
-						? 'Incomplete'
-						: unchecked.length > 0
-							? 'Unchecked'
-							: hybridWarningCount > 0
-								? 'Warnings'
-								: leanStatus === 'Done' || leanStatus === 'Ready'
-									? 'Ready'
-									: leanStatus;
+		: // Nothing more comes, and what Lean has said before can be about another text.
+			!isAtWork(leanStatus)
+			? leanStatus
+			: isSettled && inspection !== null && !inspectionIsCurrent
+				? 'Checking…'
+				: disallowedAxiomList.length > 0
+					? `Disallowed axiom: ${disallowedAxiomList[0]}`
+					: hybridVerified
+						? 'Verified'
+						: hasIncompleteProof
+							? 'Incomplete'
+							: unchecked.length > 0
+								? 'Unchecked'
+								: hybridWarningCount > 0
+									? 'Warnings'
+									: leanStatus === 'Done' || leanStatus === 'Ready'
+										? 'Ready'
+										: leanStatus;
 
 	// The badge is about the document. Another view of it does not change what is proved, so what the
 	// generated Lean does is said beside that Lean, and not here.

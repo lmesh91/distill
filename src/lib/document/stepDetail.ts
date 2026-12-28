@@ -1,4 +1,5 @@
-import { headerEnd, optionValue } from './serialize.ts';
+import { isCode, textInString, tokensOf } from '../lean/tokens.ts';
+import { headerEnd } from './serialize.ts';
 
 /**
  * How much a step may leave to the reader. It is an option of the document (`distill.stepSize`), written into its text, so
@@ -8,24 +9,60 @@ export type StepDetail = 'learning' | 'usual';
 
 const NAME = 'distill.stepSize';
 
-function optionLine(lines: string[]): number {
-	return lines.slice(0, headerEnd(lines)).findLastIndex((line) => optionValue(line, NAME) !== null);
+interface Setting {
+	value: string;
+	/** Where the command is, and the text in it that is its value */
+	from: number;
+	/** Somebody has written a comment into it. */
+	hasComment: boolean;
+	valueFrom: number;
+	to: number;
 }
 
-export function stepDetail(source: string): StepDetail {
+/** The last command above the declarations that sets the option. One in a comment is none, and `set_option … in` is about the next command only. */
+function settingIn(source: string): Setting | undefined {
 	const lines = source.split('\n');
-	const at = optionLine(lines);
-	return at >= 0 && optionValue(lines[at], NAME) === 'small' ? 'learning' : 'usual';
+	const header = lines.slice(0, headerEnd(lines)).join('\n');
+	const { tokens } = tokensOf(header);
+	const code = tokens.filter(isCode);
+	const at = code.findLastIndex(
+		({ text }, i) =>
+			text === 'set_option' &&
+			code[i + 1]?.text === NAME &&
+			code[i + 2]?.kind === 'string' &&
+			code[i + 3]?.text !== 'in'
+	);
+	if (at < 0) return undefined;
+	const [command, value] = [code[at], code[at + 2]];
+	const to = value.from + value.text.length;
+	return {
+		value: textInString(value),
+		from: command.from,
+		hasComment: tokens.some((t) => t.kind === 'comment' && t.from > command.from && t.from < to),
+		valueFrom: value.from,
+		to
+	};
 }
+
+export const stepDetail = (source: string): StepDetail =>
+	settingIn(source)?.value === 'small' ? 'learning' : 'usual';
 
 /** `source` with that setting. Nothing else in it changes. */
 export function withStepDetail(source: string, detail: StepDetail): string {
 	if (stepDetail(source) === detail) return source;
+	const setting = settingIn(source);
+	if (setting) {
+		const { from, hasComment, valueFrom, to } = setting;
+		const [before, after] = [source.slice(0, from), source.slice(to)];
+		const isOwnLine = ['', '\n'].includes(before.slice(-1)) && ['', '\n'].includes(after[0] ?? '');
+		const withValue = (value: string) => source.slice(0, valueFrom) + value + after;
+		if (detail === 'learning') return withValue('"small"');
+		if (!isOwnLine || hasComment) return withValue('"medium"');
+		const without = before + after.slice(1);
+		// Another one above it would count now.
+		return stepDetail(without) === detail ? without : withValue('"medium"');
+	}
 	const lines = source.split('\n');
-	const at = optionLine(lines);
-	const option = `set_option ${NAME} "small"`;
-	if (detail === 'usual') lines.splice(at, 1);
-	else if (at >= 0) lines[at] = option;
-	else lines.splice(headerEnd(lines), 0, option);
+	lines.splice(headerEnd(lines), 0, `set_option ${NAME} "small"`);
 	return lines.join('\n');
 }

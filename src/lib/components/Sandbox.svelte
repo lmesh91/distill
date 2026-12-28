@@ -12,6 +12,7 @@
 	import StillToShow from '$lib/components/StillToShow.svelte';
 	import ResizeHandle from '$lib/components/ResizeHandle.svelte';
 	import { computeDocumentStatus, uncheckedNotes } from '$lib/document/status';
+	import { exportNote } from '$lib/document/verification';
 	import {
 		anyAuthoredStep,
 		findStepNode,
@@ -693,11 +694,11 @@
 		withFiles(async () => {
 			showFileMenu = false;
 			const name = fileName ?? fileNameOf(titleOf(hybridSource));
+			// Whoever has the file sees nothing of this page. While somebody chooses a place for it, the document can become another one, so what is
+			// said is about the text that goes into the file.
+			const note = exportNote(statusSummary.disagreements);
 			await desk.export(name.replace(/(\.lean)?$/, '-exported.lean'), leanProj.text);
-			// Whoever has the file sees nothing of this page.
-			const different = statusSummary.disagreements?.different ?? [];
-			if (different.length > 0)
-				fileNote = `The exported Lean does not say the same as your document in ${different.join(', ')}. Please report this as a problem in the File menu.`;
+			if (note) fileNote = note;
 		});
 
 	const inWords = (notice: DeskNotice): Notice =>

@@ -84,7 +84,7 @@ def unexpectedDifferencesIn (tree : InfoTree) : IO (Array (Syntax × Unexpected)
     -- Only with everything that the sentence says around it
     if (claims ++ others).any fun (_, _, _, _, s) => isIn r s && r != s then continue
     let (lctx, e) := withKnownUniverses ctx.mctx lctx e
-    let here ← try ctx.runMetaM lctx (withCurrHeartbeats (unexpectedIn e)) catch _ => pure #[]
+    let here ← try ctx.runMetaM lctx (withCurrHeartbeats (unexpectedIn e)) catch _ => pure #[{ why := .unknown, whole := "", left := "", right := "" }]
     for u in here do
       -- The smallest piece of text that says it
       let mut place? : Option (Syntax × Syntax.Range) := none

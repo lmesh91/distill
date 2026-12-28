@@ -17,21 +17,22 @@ namespace Distill.Informalize
 
 open Lean Meta Distill.Core
 
+/-- What cannot be found out counts as not known, also if it takes too long or goes too deep. -/
+private def orFalse (find : MetaM Bool) : MetaM Bool := tryCatchRuntimeEx find fun _ => return false
+
 /-- Whether `claim` follows from what is known here, by the arithmetic of whole numbers. -/
-def followsForWhole (claim : Expr) : MetaM Bool := withoutModifyingState do
-  try
-    let goal ← mkFreshExprMVar claim
-    -- "n is even" says that there is a `k`.
-    let mut opened := goal.mvarId!
-    for d in ← getLCtx do
-      if d.isImplementationDetail || !(← isProp d.type) then continue
-      let some type ← unfolded? (← instantiateMVars d.type).cleanupAnnotations.headBeta | continue
-      opened := (← (← opened.assert d.userName type d.toExpr).intro1P).2
-    for part in ← openAll 8 opened do
-      let some left ← part.falseOrByContra | continue
-      left.withContext do Lean.Elab.Tactic.Omega.omega (← getLocalHyps).toList left
-    return true
-  catch _ => return false
+def followsForWhole (claim : Expr) : MetaM Bool := withoutModifyingState <| orFalse do
+  let goal ← mkFreshExprMVar claim
+  -- "n is even" says that there is a `k`.
+  let mut opened := goal.mvarId!
+  for d in ← getLCtx do
+    if d.isImplementationDetail || !(← isProp d.type) then continue
+    let some type ← unfolded? (← instantiateMVars d.type).cleanupAnnotations.headBeta | continue
+    opened := (← (← opened.assert d.userName type d.toExpr).intro1P).2
+  for part in ← openAll 8 opened do
+    let some left ← part.falseOrByContra | continue
+    left.withContext do Lean.Elab.Tactic.Omega.omega (← getLocalHyps).toList left
+  return true
 where
   unfolded? (type : Expr) : MetaM (Option Expr) := do
     if type.isAppOf ``Exists || type.isAppOf ``And then return some type
@@ -52,12 +53,11 @@ where
 private def followsForFractions (claim : Expr) : MetaM Bool := withoutModifyingState do
   for d in ← getLCtx do
     if !d.isImplementationDetail && (← instantiateMVars d.type) == claim then return true
-  try
+  orFalse do
     let goal ← mkFreshExprMVar claim
     let left ← withTheReader Core.Context ({ · with maxHeartbeats := 20000 * 1000 }) <| withCurrHeartbeats <|
       (Lean.Elab.Tactic.run goal.mvarId! (do Lean.Elab.Tactic.evalTactic (← `(tactic| grind)))).run'
     return left.isEmpty
-  catch _ => return false
 
 /-- `n` in `(n : ℚ)`, and everything else as it is -/
 private partial def withoutCast (e : Expr) : Expr :=
@@ -209,7 +209,7 @@ private partial def isPositive? (known : Array (Expr × Rat × Bool)) (e : Expr)
 /-- Whether `e` is known not to be 0. -/
 partial def isNotZero (e : Expr) : MetaM Bool := do
   let e := withoutCast e
-  if isCalculation e then return (worth? e).any (·.lean != 0)
+  if isCalculation e then if let some w := worth? e then return w.lean != 0
   if let some true ← isPositive? (← bounds) e then return true
   match e.getAppFnArgs with
   | (``HMul.hMul, #[_, _, _, _, a, b]) => if (← isNotZero a) && (← isNotZero b) then return true

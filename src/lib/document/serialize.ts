@@ -7,6 +7,7 @@ import {
 } from './comments.ts';
 import { COMMAND_WORDS } from '../lean/commandWords.ts';
 import { headerOf } from '../lean/header.ts';
+import { tokensOf } from '../lean/tokens.ts';
 import { CodeEnd, codeOf } from './codeEnd.ts';
 import { goesOnFrom, type Joined } from './pieces.ts';
 import {
@@ -51,19 +52,21 @@ const DECL_START_WORDS = new Set([
 	'unsafe'
 ]);
 
-function firstWord(trimmed: string): string {
-	let i = 0;
-	while (
-		i < trimmed.length &&
-		trimmed[i] !== ' ' &&
-		trimmed[i] !== '\t' &&
-		trimmed[i] !== ':' &&
-		trimmed[i] !== '(' &&
-		trimmed[i] !== '{' &&
-		trimmed[i] !== '['
-	)
-		i++;
-	return trimmed.slice(0, i);
+/**
+ * The word that a line starts with. It ends where Lean ends it, so also before a comment, a string or a bracket: `#guard/- why -/ 1 = 1`. A hyphen
+ * is a part of it, since "open-ended" is no `open`.
+ */
+function firstWord(line: string): string {
+	let word = '';
+	const { tokens } = tokensOf(line);
+	for (const [i, { kind, text }] of tokens.entries()) {
+		// `/-- … -/` starts a command.
+		if (i === 0 && kind === 'doc') return '/--';
+		if (!['name', 'number', 'sign'].includes(kind) || /^[:([{«]/.test(text)) break;
+		if (text === '.' && tokens[i + 1]?.text === '{') break;
+		word += text;
+	}
+	return word;
 }
 
 /**
@@ -132,7 +135,13 @@ export function frameEnglish(lines: string[]): (EnglishLine | null)[] {
 
 /** Whether a line starts a command. `words` are what Lean says that a command can start with. */
 function startsCommand(line: string, words: ReadonlySet<string>): boolean {
-	if (line.startsWith('@[')) return true;
+	const isKnown = (word: string) => KNOWN_WORDS.has(word) || words.has(word);
+	const start = line.trimStart();
+	// No text looks like these, so they are commands wherever they stand. Lean needs no space after them: `#check@id`, `#eval"a"`.
+	if (start.startsWith('@[')) return true;
+	if (/^#\p{L}/u.test(start))
+		for (let end = 2; end <= start.length && !/\s/.test(start[end - 1]); end++)
+			if (isKnown(start.slice(0, end)) && !/^[\p{L}\p{N}_]/u.test(start.slice(end))) return true;
 	const word = firstWord(line);
 	if (KNOWN_WORDS.has(word)) return true;
 	if (/^[\p{L}#]/u.test(word)) return words.has(word);
@@ -742,11 +751,11 @@ export function headerEnd(lines: string[]): number {
 		if (/^(open|set_option)\s/.test(code[i]) || (goesOn && code[i] !== '')) end = i + 1;
 		else if (code[i] !== '') break;
 	}
+	// The last of these lines can begin a comment that goes on below it.
+	const reader = new CodeEnd();
+	for (let i = 0; i < lines.length && (i < end || reader.isInside); i++) {
+		reader.read(lines[i]);
+		end = Math.max(end, i + 1);
+	}
 	return end;
-}
-
-/** The value of the option `name`, if this line sets it to a text. */
-export function optionValue(line: string, name: string): string | null {
-	const [, option, value] = /^set_option (\S+) "([^"]*)"$/.exec(line) ?? [];
-	return option === name ? value : null;
 }

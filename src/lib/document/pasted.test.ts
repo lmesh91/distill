@@ -153,3 +153,55 @@ test('only an import is an import', () => {
 		serializeBlocks(added(empty(false), `${own}\n\n${theorem}`)).endsWith(`${own}\n\n${theorem}`)
 	);
 });
+
+test('a command stays code, whatever stands right behind its first word', () => {
+	const behind = [
+		'/- a -/ x',
+		'/- a\nb -/ x',
+		'--a\n  x',
+		'"a"',
+		'«a»',
+		'(1)',
+		'[1]',
+		'{x}',
+		'⟨1⟩',
+		'@id',
+		'-1',
+		'¬x',
+		' x',
+		'\tx'
+	];
+	for (const word of COMMAND_WORDS) {
+		// A comment starts with these, or a word of a text.
+		if (word.startsWith('/') || ['$', '?'].includes(word)) continue;
+		for (const rest of behind) {
+			// "open-ended" is a word.
+			if (
+				!word.startsWith('#') &&
+				!word.startsWith('@') &&
+				['@id', '-1', '¬x', '⟨1⟩'].includes(rest)
+			)
+				continue;
+			for (const above of [
+				'theorem ok : True := trivial\n',
+				'theorem ok : True := trivial\n\n',
+				''
+			]) {
+				const text = `${above}${word}${rest}`;
+				for (const isRead of [true, false]) {
+					const source = serializeBlocks(added(empty(isRead), text));
+					assert.ok(
+						!source.includes(`-- ${word}`) && codeOf(source).includes(word),
+						`${text}\n→\n${source}`
+					);
+				}
+			}
+		}
+	}
+	// Moved in below some words
+	assert.ok(
+		!serializeBlocks(added(empty(true), 'Some words.\n  #guard 1 = 2')).includes('-- #guard')
+	);
+	for (const words of ['open-ended questions are fine.', '#1 of 3', 'example-based words'])
+		assert.ok(serializeBlocks(added(empty(true), words)).includes(`-- ${words}`), words);
+});

@@ -3,6 +3,8 @@
  * Comments are only space for Lean, so they change nothing here.
  */
 
+import { isCode, OUTSIDE, tokensOf, type Inside } from '../lean/tokens.ts';
+
 /** Commands that are over at the end of their line */
 const ONE_LINERS = new Set('import open namespace section end set_option universe'.split(' '));
 
@@ -19,9 +21,7 @@ const IS_REST =
 
 export class CodeEnd {
 	private depth = 0;
-	private comments = 0;
-	/** What ends the string that is open */
-	private string = '';
+	private inside: Inside = OUTSIDE;
 	private goesOn = false;
 	/** Below an empty line, or a command that is over at the end of its line */
 	private isApart = true;
@@ -42,12 +42,12 @@ export class CodeEnd {
 
 	/** Text can start on the next line. */
 	private get isOver(): boolean {
-		return this.isApart && !this.goesOn && !this.string && this.comments === 0 && this.depth === 0;
+		return this.isApart && !this.goesOn && !this.isInside && this.depth === 0;
 	}
 
 	/** This line starts inside a string or a comment. */
 	get isInside(): boolean {
-		return this.string !== '' || this.comments > 0;
+		return this.inside.string !== '' || this.inside.comments > 0;
 	}
 
 	/** Go past a comment, which can stand anywhere in code. */
@@ -85,7 +85,7 @@ export class CodeEnd {
 			this.isApart = true;
 			return;
 		}
-		if (isCommand && !this.string && this.comments === 0) this.depth = 0;
+		if (isCommand && !isInside) this.depth = 0;
 		const { code, isDoc } = this.read(line);
 		if (code === '' && !isDoc) return;
 		const [word] = /^[^\s:([{]*/.exec(line)!;
@@ -102,50 +102,22 @@ export class CodeEnd {
 
 	/** The code of a line, without its comments, the text of its strings and the space around it */
 	read(line: string): { code: string; isDoc: boolean } {
+		const { tokens, inside } = tokensOf(line, this.inside);
 		let code = '';
 		let isDoc = false;
-		for (let i = 0; i < line.length;) {
-			const rest = line.slice(i);
-			if (this.comments > 0) {
-				const sign = /-\/|\/-/.exec(rest);
-				if (!sign) break;
-				this.comments += sign[0] === '/-' ? 1 : -1;
-				i += sign.index + 2;
-				if (this.comments === 0) code += ' ';
-				if (this.comments === 0 && this.isInDoc) [isDoc, this.isInDoc] = [true, false];
-			} else if (this.string) {
-				const end =
-					this.string === '"'
-						? /^(?:\\.|[^"\\])*"/.exec(rest)?.[0].length
-						: rest.indexOf(this.string) + this.string.length;
-				if (!end || (this.string !== '"' && !rest.includes(this.string))) break;
-				i += end;
-				code += '"';
-				this.string = '';
-			} else if (rest.startsWith('--')) break;
-			else if (rest.startsWith('/-')) {
-				this.comments = 1;
-				this.isInDoc = rest.startsWith('/--');
-				i += 2;
-			} else {
-				// `r#"…"#`, a character such as `'"'`, a name such as `h'`, and anything else
-				const raw = /^r(#*)"/.exec(rest);
-				const token =
-					raw?.[0] ??
-					/^'(?:\\.[^']*|[^\\'])'|^[\p{L}\p{N}_.!?]+'*/u.exec(rest)?.[0] ??
-					/^«[^»]*»/.exec(rest)?.[0] ??
-					rest[0];
-				if (raw) this.string = `"${raw[1]}`;
-				else if (token === '"') this.string = '"';
-				else if ('([{⟨'.includes(token)) this.depth++;
-				else if (')]}⟩'.includes(token)) this.depth = Math.max(0, this.depth - 1);
-				code += token;
-				i += token.length;
-			}
+		for (const token of tokens) {
+			if (token.kind === 'doc') isDoc = !token.isOpen;
+			else if (isCode(token)) isDoc = false;
+			if (token.kind === 'comment' || token.kind === 'doc') code += ' ';
+			else if (token.kind === 'string') code += '"';
+			else code += token.text;
+			if (token.kind !== 'sign') continue;
+			if ('([{⟨'.includes(token.text)) this.depth++;
+			else if (')]}⟩'.includes(token.text)) this.depth = Math.max(0, this.depth - 1);
 		}
+		this.inside = inside;
 		return { code: code.trim(), isDoc };
 	}
-	private isInDoc = false;
 }
 
 /**

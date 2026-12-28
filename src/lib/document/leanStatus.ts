@@ -12,3 +12,10 @@ export const isDisconnected = (status: string) => status.startsWith('Disconnecte
 
 /** The status of an editor whose author has told Lean to stop. */
 export const STOPPED = 'Stopped';
+
+/**
+ * Whether Lean is there, and has said all or will say more. Any other status is the end of it, whatever it says, so that a page can wait only for what
+ * can still come.
+ */
+export const isAtWork = (status: string) =>
+	['Connecting…', 'Checking…', 'Done', 'Ready'].includes(status);

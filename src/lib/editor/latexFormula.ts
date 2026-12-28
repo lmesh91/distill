@@ -9,8 +9,9 @@
  * every command that is known here:
  *
  * - Only what nobody sees on the page goes away (`LOOKS`, `UNSEEN`).
- * - What looks different on the page stays different. Signs that mean the same, such as `\le` and `\leq`, are in `SAME`. If a text uses two
- *   others that would become one here, such as `\cdot` and `\ast`, one of them stays a command (`keptApart`).
+ * - What looks different on the page stays different, also if it is pasted at another time: every sign has one command, and `\phi` is ϕ while `\varphi`
+ *   is φ. Commands that mean the same, such as `\le` and `\leq`, are in `SAME`. Two signs have a second way to write them, since Distill has one product
+ *   (`\cdot` and `*`) and one power set (`\mathcal{P}` and `\wp`). If a text uses both ways, one of them stays a command (`keptApart`).
  */
 
 /** Signs that Distill has a key for are written with it: `2 * k`, `A \ B`, `a | b`. */
@@ -35,7 +36,6 @@ export const SIGNS: Record<string, string> = {
 	varnothing: '∅',
 	times: '×',
 	cdot: ' * ',
-	ast: ' * ',
 	lt: '<',
 	gt: '>',
 	le: '≤',
@@ -98,9 +98,12 @@ export const SIGNS: Record<string, string> = {
 	gamma: 'γ',
 	delta: 'δ',
 	varepsilon: 'ε',
-	epsilon: 'ε',
+	epsilon: 'ϵ',
+	zeta: 'ζ',
 	eta: 'η',
 	theta: 'θ',
+	vartheta: 'ϑ',
+	iota: 'ι',
 	kappa: 'κ',
 	lambda: 'λ',
 	mu: 'μ',
@@ -108,9 +111,12 @@ export const SIGNS: Record<string, string> = {
 	xi: 'ξ',
 	pi: 'π',
 	rho: 'ρ',
+	varrho: 'ϱ',
 	sigma: 'σ',
+	varsigma: 'ς',
 	tau: 'τ',
-	phi: 'φ',
+	upsilon: 'υ',
+	phi: 'ϕ',
 	varphi: 'φ',
 	chi: 'χ',
 	psi: 'ψ',
@@ -168,12 +174,11 @@ export const SAME = [
 	'vee lor',
 	'colon :',
 	'dots ldots cdots',
-	"prime '",
-	'ast *'
+	"prime '"
 ].map((names) => names.split(' '));
 
 /** Of two that would be the same here, the one that is read. The others stay commands. `*` is the sign that Distill has for a product. */
-const USUAL = '* cdot varepsilon varphi mathcal mathbb'.split(' ');
+const USUAL = '* cdot mathcal'.split(' ');
 
 /** What a text says about its commands, and what is found out about it on the way */
 export class Reading {
@@ -186,15 +191,13 @@ export class Reading {
 	}
 	note(sign: string, command: string) {
 		// `*` itself cannot stay a command, so in a text that has it, others have to.
-		const isStar = command === '*';
-		const name = isStar ? '*' : (SAME.find((names) => names.includes(command))?.[0] ?? command);
+		const name = SAME.find((names) => names.includes(command))?.[0] ?? command;
 		this.written.set(sign, (this.written.get(sign) ?? new Set()).add(name));
 	}
-	/** The commands that have to stay, so that no two signs become one: `\\phi` in a text that has `\\varphi`, too */
+	/** The commands that have to stay, so that no two signs become one: `\\cdot` in a text that has `*`, too */
 	keptApart(): Set<string> {
 		const kept = new Set<string>();
 		for (const names of this.written.values()) {
-			if (names.has('*')) names.delete('ast');
 			if (names.size < 2) continue;
 			const order = (name: string) => (USUAL.includes(name) ? USUAL.indexOf(name) : USUAL.length);
 			const [, ...others] = [...names].sort((a, b) => order(a) - order(b));
@@ -505,14 +508,11 @@ function pieceOf(command: string, reader: Reader): Piece | undefined {
 			return inner.length > 1 ? { text: inner, kind: 'name' } : undefined;
 		}
 		case 'mathcal':
-		case 'mathscr':
 		case 'mathbb':
-		case 'mathbf':
 		case 'Bbb': {
-			// A letter in another style is another letter.
+			// A letter in another style is another letter, so the bold R of an old book stays a command, although it often stands for ℝ.
 			const inner = reader.argument()?.trim() ?? '';
-			const isScript = command === 'mathcal' || command === 'mathscr';
-			const letter = isScript ? scriptLetter(inner) : NUMBERS[inner];
+			const letter = command === 'mathcal' ? scriptLetter(inner) : NUMBERS[inner];
 			if (letter !== undefined) reader.reading.note(letter, command === 'Bbb' ? 'mathbb' : command);
 			return letter === undefined ? undefined : { text: letter, kind: 'factor' };
 		}

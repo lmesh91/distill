@@ -90,10 +90,14 @@ partial def worth? (e : Expr) : Option Worth := do
   | (``HPow.hPow, #[t, _, _, _, a, n]) => do
     let _ ← numberKind? t
     let (a, n) := (← worth? a, ← worth? n)
-    guard (n.lean.isInt && 0 ≤ n.lean && n.isAsRead)
-    let n := n.lean.num.toNat
+    guard (n.lean.isInt && n.isAsRead)
+    let isNegative := n.lean < 0
+    let n := n.lean.num.natAbs
     guard (n * (a.lean.num.natAbs.log2 + a.lean.den.log2 + 1) ≤ maxBits)
-    return { lean := a.lean ^ n, read := a.read.map (· ^ n) }
+    unless isNegative do return { lean := a.lean ^ n, read := a.read.map (· ^ n) }
+    -- `a ^ (-n)` is `1 / a ^ n`, and nothing for 0.
+    guard (numberKind? t == some .fractions)
+    return { lean := (a.lean ^ n)⁻¹, read := do let a ← a.read; if a == 0 then none else some (a ^ n)⁻¹ }
   | _ => none
 
 /-- Whether `e` is a calculation with nothing but numerals, whatever they are worth. -/

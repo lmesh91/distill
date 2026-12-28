@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeDocumentStatus, type DocumentStatusInput } from './status.ts';
 import type { DocumentInspection } from '../lean/client.ts';
+import { exportNote } from './verification.ts';
 
 function makeInspection(
 	status: 'verified' | 'partial',
@@ -202,6 +203,40 @@ test('a document that Lean has not answered about waits for it, but not once the
 	assert.equal(waits('Checking…'), true);
 	assert.equal(waits('Disconnected: Lean exited'), false);
 	assert.equal(waits('Disconnected. Is the relay running?'), false);
+	// Whatever ends the work of Lean ends the waiting, also in words that nobody here knows.
+	for (const end of [
+		'Stopped',
+		'Lean initialization failed: no memory',
+		'Unable to connect to Lean.',
+		'Something new'
+	])
+		assert.equal(waits(end), false, end);
 	// Lean is done, and knows nothing about a file that does not import Distill.
 	assert.equal(waits('Done', true), false);
+});
+
+test('when Lean is gone, the page says so, and not what it said of an earlier text', () => {
+	const says = (leanStatus: string) =>
+		computeDocumentStatus(
+			baseInput({
+				leanStatus,
+				inspectionIsCurrent: false,
+				inspection: makeInspection('partial', true)
+			})
+		).toolbarStatus;
+	assert.equal(
+		says('Lean initialization failed: no memory'),
+		'Lean initialization failed: no memory'
+	);
+	assert.equal(says('Done'), 'Checking…');
+});
+
+test('whoever exports the Lean hears what is not known about it', () => {
+	assert.equal(exportNote({ different: [], unknown: [] }), null);
+	assert.match(exportNote(null) ?? '', /has not compared/);
+	assert.match(
+		exportNote({ different: ['a', 'b'], unknown: ['c'] }) ?? '',
+		/not say the same .* a, b\./
+	);
+	assert.match(exportNote({ different: [], unknown: ['c'] }) ?? '', /does not know .* c\./);
 });

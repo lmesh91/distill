@@ -42,29 +42,36 @@ private partial def variablesOf (e : Expr) (found : Array Expr := #[]) : Array E
   | _ => if e.isRawNatLit then found else add e found
 where add (e : Expr) (found : Array Expr) : Array Expr := if found.contains e then found else found.push e
 
-/-- `e` modulo `m` if its variables have these values. -/
-private partial def remainder (m : Nat) (values : Expr → Nat) (e : Expr) : Nat :=
+/-- `a ^ n` modulo `m` -/
+private def powerModulo (m a n : Nat) : Nat := Id.run do
+  let mut (power, square, left) := (1 % m, a % m, n)
+  for _ in [0:n.log2 + 1] do
+    if left % 2 == 1 then power := power * square % m
+    square := square * square % m
+    left := left / 2
+  return power
+
+/-- `e` modulo `m` if its variables have these values. Nothing if `e` has something in it that is no variable. -/
+private partial def remainder? (m : Nat) (values : Expr → Option Nat) (e : Expr) : Option Nat := do
   let e := e.consumeMData
-  let go := remainder m values
+  let go := remainder? m values
+  let itself := return (← values e) % m
   match e.getAppFnArgs with
-  | (``OfNat.ofNat, #[_, n, _]) => if let some n := n.rawNatLit? then n % m else values e % m
-  | (``HAdd.hAdd, #[_, _, _, _, a, b]) => (go a + go b) % m
-  | (``HMul.hMul, #[_, _, _, _, a, b]) => (go a * go b) % m
-  | (``HPow.hPow, #[_, _, _, _, a, n]) => match n.nat? with
-    | some n => if n ≤ 1000 then go a ^ n % m else values e % m
-    | none => values e % m
-  | (``Nat.succ, #[a]) => (go a + 1) % m
-  | (``Neg.neg, #[_, _, a]) => (m - go a) % m
-  | (``HSub.hSub, #[t, _, _, _, a, b]) => if t.isConstOf ``Int then (go a + (m - go b)) % m else values e % m
-  | _ => if let some n := e.rawNatLit? then n % m else values e % m
+  | (``OfNat.ofNat, #[_, n, _]) => if let some n := n.rawNatLit? then some (n % m) else itself
+  | (``HAdd.hAdd, #[_, _, _, _, a, b]) => return ((← go a) + (← go b)) % m
+  | (``HMul.hMul, #[_, _, _, _, a, b]) => return ((← go a) * (← go b)) % m
+  | (``HPow.hPow, #[_, _, _, _, a, n]) => if let some n := n.nat? then return powerModulo m (← go a) n else itself
+  | (``Nat.succ, #[a]) => return ((← go a) + 1) % m
+  | (``Neg.neg, #[_, _, a]) => return (m - (← go a)) % m
+  | (``HSub.hSub, #[t, _, _, _, a, b]) => if t.isConstOf ``Int then return ((← go a) + (m - (← go b))) % m else itself
+  | _ => if let some n := e.rawNatLit? then some (n % m) else itself
 
 /-- `m` divides `e` whatever its variables are: `n * (n + 1)` and 2. That is so if it is so for every remainder. -/
 private def alwaysDivides (m : Nat) (e : Expr) : Bool := Id.run do
   let xs := variablesOf e
   if m == 0 || m ^ xs.size > 20000 then return false
   for i in [0:m ^ xs.size] do
-    let value (x : Expr) : Nat := (xs.idxOf? x).elim 0 fun k => i / m ^ k % m
-    if remainder m value e != 0 then return false
+    if remainder? m (fun x => return i / m ^ (← xs.idxOf? x) % m) e != some 0 then return false
   return true
 
 /-- Why a formula may be something else than a reader expects -/
@@ -75,11 +82,14 @@ inductive Surprise where
   | rounded
   /-- What it is divided by can be 0. -/
   | byZero
+  /-- It took too long to find out, or something in it is not known. Then nobody can say that it is fine. -/
+  | unknown
   deriving BEq, Inhabited
 
 /-- A difference or a quotient that has variables, and is not known to be what a reader expects. -/
 def surprise? (e : Expr) : MetaM (Option Surprise) := do
-  if isCalculation e then return none
+  -- `roundedIn` looks at these. Only if a divisor cannot be calculated, that does not know whether it is 0.
+  if isCalculation e && (divisor? e).all fun b => (worth? b).isSome then return none
   match e.getAppFnArgs with
   | (``HSub.hSub, #[t, _, t', _, a, b]) =>
     unless t == t' && numberKind? t == some .natural do return none
@@ -114,6 +124,7 @@ structure Unexpected where
 def Unexpected.warning (u : Unexpected) : String :=
   let right := if u.right.contains ' ' then s!"({u.right})" else u.right
   match u.why with
+  | .unknown => "Distill cannot find out whether a reader would read the differences and quotients in this as Lean does. Say it in smaller parts."
   | .byZero => if u.right == "0" then "this divides by 0. Lean has a value for that, and a reader has none." else
     s!"for a reader, '{u.whole}' is nothing if '{u.right}' is 0, and Lean has a value for it then. Say before it that '{u.right} ≠ 0'."
   | .rounded => s!"'{u.whole}' is rounded down here if '{u.right}' does not divide '{u.left}', since these are whole numbers. Say before it why it does, or \

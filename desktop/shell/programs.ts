@@ -1,3 +1,5 @@
+import { isCode, tokensOf, type Token } from '../../src/lib/lean/tokens.ts';
+
 /**
  * Whether checking a text could run a program, for text that was pasted from outside.
  *
@@ -104,35 +106,61 @@ const words = /[\p{L}_][\p{L}\p{N}_!?'₀-₉]*/gu;
 export function canRunPrograms(text: string): boolean {
 	for (const [word] of text.matchAll(words))
 		if (running.has(word) || runningShapes.test(word)) return true;
-	// New words of Distill can be put together from pieces, and a string can hide what is in it.
-	if (/\bdistill\s+(noun|adjective|operation|phrase)\b/.test(text)) return true;
 	if (/\\(x[\da-f]{2}|u[\da-f]{4}|\r?\n)/i.test(text)) return true;
 	for (const [, command] of text.matchAll(/#\s*([a-z][\w!?]*)/g))
 		if (!showing.has(command)) return true;
-	for (const [, option] of text.matchAll(/set_option\s+([^\s]+)/g))
-		if (!describingOptions.test(option)) return true;
-	for (const { 0: start, index } of text.matchAll(/@\[|\battribute\b\s*(?:\[|\/-|--)/g))
-		if (!start.endsWith('[') || !onlyDescribes(text.slice(index + start.length))) return true;
-	return false;
+	// The rest is about words that come one after another, with comments and lines between them. A comment is read, too: if this is wrong about where
+	// one ends, it must not have left anything out.
+	return [text, ...commentsIn(text)].some((part) => {
+		const code = tokensOf(part).tokens.filter(isCode);
+		return code.some(({ text: word }, i) => {
+			const next = code[i + 1]?.text ?? '';
+			// New words of Distill can be put together from pieces, and a string can hide what is in it.
+			if (word === 'distill') return /^(noun|adjective|operation|phrase)$/.test(next);
+			if (word === 'set_option') return !describingOptions.test(next);
+			if (word === 'attribute')
+				return next === '[' ? !onlyDescribes(code.slice(i + 2)) : isOpen(next);
+			return word === '@' && next === '[' && !onlyDescribes(code.slice(i + 2));
+		});
+	});
+}
+
+/** "attribute" can be a word of a text. Before a sign, it is hard to say what it is. */
+const isOpen = (next: string) => /^[^\p{L}\p{N}\s.,;:!?")'*-]/u.test(next);
+
+/** What the comments and strings of `text` say, and what is in those */
+function commentsIn(text: string): string[] {
+	const inner = tokensOf(text)
+		.tokens.filter((t) => t.kind === 'comment' || t.kind === 'doc' || t.kind === 'string')
+		.map((t) => t.text.slice(t.kind === 'string' ? 1 : 2));
+	return inner.flatMap((part) => [part, ...commentsIn(part)]);
 }
 
 /**
- * Whether the list of attributes that `rest` begins with has nothing in it but attributes from `describing`: `simp, ext high]`. Whatever is not
- * as simple as that counts as something else, such as a comment, a list that nobody closes, or `(attr := …)`, which
- * gives attributes to something else. A text cannot hide behind the way it is written then.
+ * Whether the list of attributes that `code` begins with has nothing in it but attributes from `describing`: `simp, ext high]`. Whatever is not
+ * as simple as that counts as something else, such as a list that nobody closes, or `(attr := …)`, which gives attributes to something else.
  */
-function onlyDescribes(rest: string): boolean {
-	const string = String.raw`"(?:[^"\\]|\\.)*"`;
-	const name = String.raw`«[^«»]*»`;
-	const argument = String.raw`(?:${string}|${name}|\[(?:(?!--|/-)[^[\]"«»()])*\]|(?!--|/-)[^[\]"«»(),]|\((?:${string}|(?!--|/-|attr\b)[^[\]"«»()])*\))*`;
-	const item = String.raw`[\s←-]*(?:(?:local|scoped)\s+)?([\p{L}_][\p{L}\p{N}_.!?']*)(?![\p{L}\p{N}_.!?'])${argument}`;
-	const next = new RegExp(`^${item}([,\\]])`, 'su');
-	for (let left = rest; ;) {
-		const found = next.exec(left);
-		if (!found || !describing.has(found[1].replace(/!$/, ''))) return false;
-		if (found[2] === ']') return true;
-		left = left.slice(found[0].length);
+function onlyDescribes(code: Token[]): boolean {
+	const closing: Record<string, string> = { '[': ']', '(': ')', '{': '}', '⟨': '⟩' };
+	const open: string[] = [];
+	/** The name of an attribute comes next. */
+	let isStart = true;
+	for (const [i, { kind, text, isOpen: isCut }] of code.entries()) {
+		// The braces of `s!"{…}"` have code in them, and this does not read that.
+		if (isCut || (kind === 'string' && /!$/.test(code[i - 1]?.text ?? ''))) return false;
+		if (isStart) {
+			if (/^[←-]$/.test(text) || text === 'local' || text === 'scoped') continue;
+			if (kind !== 'name' || !describing.has(text.replace(/!$/, ''))) return false;
+			isStart = false;
+		} else if (text in closing) {
+			if (text === '(' && code[i + 1]?.text === 'attr') return false;
+			open.push(closing[text]);
+		} else if (/^[\])}⟩]$/.test(text)) {
+			if (open.length === 0) return text === ']';
+			if (open.pop() !== text) return false;
+		} else if (text === ',' && open.length === 0) isStart = true;
 	}
+	return false;
 }
 
 /** A line that begins something: neither empty nor indented. */

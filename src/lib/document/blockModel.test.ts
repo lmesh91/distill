@@ -371,6 +371,8 @@ test('Architecture guard: no regex classification of Lean source outside seriali
 			const line = lines[i];
 			const trimmed = line.trim();
 			if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) continue;
+			// The path of an import has slashes, too.
+			if (trimmed.startsWith('import ') || trimmed.startsWith('} from ')) continue;
 			assert.ok(
 				!regexLiteralRe.test(line),
 				`Forbidden regex literal in ${entry}:${i + 1}: ${trimmed}`

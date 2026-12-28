@@ -17,6 +17,11 @@ test('the setting goes below the imports, and taking it back gives the same text
 		'import Distill\nopen Distill\n  Distill.English\n',
 		'import Distill\n/- set_option a b\nimport Lean -/\n',
 		'import Distill\nopen Distill\nopen Nat in\n',
+		'import Distill\nopen Distill /- a\nb -/\n',
+		'import Distill\n/-\nset_option distill.stepSize "small"\n-/\nopen Distill\n',
+		'import Distill\nopen Distill -- set_option distill.stepSize "small"\n',
+		'import/- a\n-/Distill\nopen Distill\n',
+		'import Distill\nset_option distill.stepSize "small" in\n',
 		'import Distill\nopen Distill\n  example : True := trivial\n'
 	]) {
 		const source = header + proof;
@@ -24,11 +29,11 @@ test('the setting goes below the imports, and taking it back gives the same text
 		const learning = withStepDetail(source, 'learning');
 		assert.equal(stepDetail(learning), 'learning');
 		assert.deepEqual(
-			learning.split('\n').filter((line) => line !== option),
+			learning.split('\n').toSpliced(learning.split('\n').lastIndexOf(option), 1),
 			source.split('\n')
 		);
-		assert.ok(learning.indexOf(option) > learning.lastIndexOf('import Distill'));
-		assert.ok(learning.indexOf(option) < learning.indexOf('distill theorem'));
+		assert.ok(learning.lastIndexOf(option) > learning.lastIndexOf('import Distill'));
+		assert.ok(learning.lastIndexOf(option) < learning.indexOf('distill theorem'));
 		assert.equal(withStepDetail(learning, 'usual'), source);
 	}
 });
@@ -38,6 +43,29 @@ test('an option that is there already is changed, and the last one counts', () =
 	assert.equal(stepDetail(source), 'usual');
 	assert.equal(withStepDetail(source, 'learning'), `import Distill\n${option}\n${proof}`);
 	assert.equal(stepDetail(`${option}\nset_option distill.stepSize "large"\n${proof}`), 'usual');
+});
+
+test('a setting is found between comments, and they stay', () => {
+	for (const [learning, usual] of [
+		['set_option/- a -/distill.stepSize "small"', 'set_option/- a -/distill.stepSize "medium"'],
+		['set_option distill.stepSize "small" -- more', 'set_option distill.stepSize "medium" -- more'],
+		['set_option distill.stepSize r#"small"#', undefined],
+		[
+			'/- a -/ set_option distill.stepSize\n  "small"',
+			'/- a -/ set_option distill.stepSize\n  "medium"'
+		]
+	]) {
+		const source = `import Distill\n${learning}\n${proof}`;
+		assert.equal(stepDetail(source), 'learning', learning);
+		const back = withStepDetail(source, 'usual');
+		assert.equal(
+			back,
+			usual === undefined ? `import Distill\n${proof}` : `import Distill\n${usual}\n${proof}`
+		);
+		assert.equal(stepDetail(withStepDetail(back, 'learning')), 'learning');
+	}
+	const two = `${option}\n${option}\n${proof}`;
+	assert.equal(stepDetail(withStepDetail(two, 'usual')), 'usual');
 });
 
 test('text below the first declaration is not the setting of the document', () => {

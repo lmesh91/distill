@@ -49,6 +49,9 @@ run_cmd do
       [q, "Suppose that q ≥ 0.", "Then 1 / q ≥ 0."], [q, "Then 1 / (q - 1) = 1 / (q - 1)."],
       -- A power with a negative exponent is a quotient, too.
       ["Then (0 : ℚ) ^ (-1 : ℤ) = 0."], [q, "Then q ^ (-1 : ℤ) * q ^ 2 = q."],
+      [q, "Then q / (1 ^ (-1 : ℤ) - 1) = 0."], ["Then (1 : ℚ) / (1 ^ (-1 : ℤ) - 1) = 0."], ["Then (1 : ℚ) / (2 ^ (-1 : ℤ) + 2 ^ (-1 : ℤ) - 1) = 0."],
+      -- Large exponents
+      [n, "Then n ^ 1001 / 2 * 2 = n ^ 1001."], [n, "Then n ^ 1001 * (n + 1) / 3 * 3 = n ^ 1001 * (n + 1)."],
       -- A divisor with a zero that nothing excludes
       [q, "Suppose that q ≠ 1.", "Then 1 / (q ^ 2 - 1) = 1 / (q ^ 2 - 1)."], [q, "Then 1 / (q ^ 2 + 2 * q + 1) ≥ 0."],
       [q, "Let r be a rational number.", "Then 1 / (q ^ 2 + r ^ 2) ≥ 0."], [q, "Then q ≠ 0 or 1 / q = 0."],
@@ -76,6 +79,7 @@ run_cmd do
       [x, "Then (1 : ℚ) / (2 * x + 1) = 1 / (2 * x + 1)."], ["For every positive integer n, (1 : ℚ) / n - 1 / (n + 1) = 1 / (n * (n + 1))."],
       ["Let a and b be integers such that a * b ≠ 0.", "Then (1 : ℚ) / a + 1 / b = (a + b) / (a * b)."],
       [q, "Suppose that q > 0.", "Then 1 / (q + 1 / q) > 0."], ["Let A = {x ∈ ℚ | x ≠ 0 and 1 / x > 0}.", "Then A = A."], [q, "Suppose that q ≠ 0.", "Then q ^ (-1 : ℤ) = 1 / q."],
+      [n, "Then n ^ 1001 * (n + 1) / 2 * 2 = n ^ 1001 * (n + 1)."], ["Then (1 : ℚ) / 2 ^ (-1 : ℤ) = 2."],
       -- Whoever writes the type knows it.
       [n, "Then (n : Nat) - (n + 1) = 0."], ["Then 5 - 2 = 3 and 6 / 2 = 3."]] do
     let asked ← questionsOf lines

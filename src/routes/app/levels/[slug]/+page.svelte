@@ -25,6 +25,7 @@
 	import { computeDocumentStatus } from '$lib/document/status';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
 	import { createProofChecker, type ProofCheckState } from '$lib/levels/proofCheck';
+	import { findLockedLines } from '$lib/levels/lockedLines';
 	import { formatDuration, levelScore, type LevelScore } from '$lib/levels/score';
 	import type { Diagnostic, DocumentInspection, GoalAtResult, RpcSpan } from '$lib/lean/client';
 	import {
@@ -38,6 +39,8 @@
 
 	let { data }: PageProps = $props();
 	let code = $state(untrack(() => data.initialCode));
+	/** The lines that nobody can change in the text that was put there last, which is the author's own or the level's */
+	let lockedLines = $state(untrack(() => data.lockedLines));
 	let hybrid = $state<BlockDocument>(untrack(() => createUnstructuredDocument(data.initialCode)));
 	let langMode = $state<'both' | 'english' | 'lean'>('both');
 	let status = $state('Connecting…');
@@ -201,6 +204,7 @@
 	$effect.pre(() => {
 		syncClock(data.serverNow);
 		code = data.initialCode;
+		lockedLines = data.lockedLines;
 		hybrid = createUnstructuredDocument(data.initialCode);
 		lastSeenCode = data.initialCode;
 		saveState = loadedSaveState(data.lastSavedAt);
@@ -225,6 +229,7 @@
 		inspection = null;
 		inspectedCode = null;
 		code = data.level.starterCode;
+		lockedLines = findLockedLines(code, data.level.lockedLines, code);
 		hybrid = createUnstructuredDocument(data.level.starterCode);
 		leanEditor?.goTo(0, 0);
 	}
@@ -375,7 +380,7 @@
 			<LeanEditor
 				bind:this={leanEditor}
 				bind:value={code}
-				lockedLines={data.lockedLines}
+				{lockedLines}
 				highlightedSpans={highlightedLeanSpans}
 				onstatus={(nextStatus) => (status = nextStatus)}
 				ondiagnostics={(nextDiags) => {
