@@ -138,7 +138,9 @@ test('words that Lean has, too, begin a line of LaTeX', () => {
 		'example of $x$:',
 		'instance $x$',
 		'lemma 3: $x$',
-		'Lemma 3 $x$'
+		'Lemma 3 $x$',
+		tex`By the
+lemma |x| < \(1\)`
 	])
 		assert.ok(isLatex(text), text);
 });

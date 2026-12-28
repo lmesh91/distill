@@ -36,7 +36,7 @@ export function beginsLean(line: string, below = ''): boolean {
 	const isOneName = !/\s/.test(names);
 	const next = rest === '' ? below.trim() : rest;
 	if (/^:(?!:)/.test(next)) return isOneName || rest === '' || (space !== '' && /^:\s/.test(rest));
-	if (/^\|/.test(next)) return isOneName || /^inductive/.test(start);
+	if (/^\|/.test(next)) return /^inductive/.test(start) || (rest === '' && isOneName);
 	if (rest === 'where')
 		return isOneName || /^\s+[\p{L}_][^\s:]*\s.*:|^\s+[\p{L}_][^\s:]*:/u.test(below);
 	return /^extends\s+[\p{Lu}]/u.test(rest);

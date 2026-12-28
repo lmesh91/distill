@@ -261,7 +261,7 @@ unsafe def main (args : List String) : IO UInt32 := do
       return 2
     return ← verify paths (flags.contains "--json") (flags.contains "--trust")
   -- `verify` calls this.
-  if (← IO.getEnv answerVariable).isSome then return ← answer
+  if args == ["answer"] && (← IO.getEnv answerVariable).isSome then return ← answer
   if paths.isEmpty || !(flags matches [] | ["--json"] | ["--check"]) then
     IO.eprintln usage
     return 2

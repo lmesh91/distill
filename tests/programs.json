@@ -88,7 +88,8 @@
 		"@[distill_signature F (h : throwError \"{\"x)]\"}\"), init f] def g : Nat := 1",
 		"notation \"b)]\" => (1 : Nat)\n@[distill_signature F (h : 1 = b)]), init f] def g := 1",
 		"notation\n  \"b]\" => (1 : Nat)\n@[distill_signature F [h : b]], init f] def g := 1",
-		"@[distill_signature F throwError \"{\"]\"}\", init f] def g := 1"
+		"@[distill_signature F throwError \"{\"]\"}\", init f] def g := 1",
+		"notation \"b )]\" => (1 : Nat)\n@[distill_signature F (h : 1 = b )]), init f] def g : Nat := 1"
 	],
 	"plain": [
 		"Let x ∈ A ∩ B. Then x ∈ A by the definition of intersection.",

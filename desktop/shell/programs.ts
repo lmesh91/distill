@@ -109,8 +109,7 @@ function hasProgram(text: string): boolean {
 		if (!showing.has(command)) return true;
 	for (const [, option, next] of text.matchAll(/set_option(?:\s+|(?=\/-|--|«))([\w.]*)(.?)/gsu))
 		if (!isDescribingOption(option) || !/^\s?$/.test(next)) return true;
-	if (/notation|infix|prefix|postfix/.test(text))
-		for (const [, sign] of text.matchAll(bracketInSign)) if (sign.length > 1) return true;
+	if (hasBracketInSign(text)) return true;
 	for (const { 0: start, index } of text.matchAll(/@\s*\[|attribute\s*(?:\[|\/-|--)/g))
 		if (!start.endsWith('[') || !onlyDescribes(text.slice(index + start.length))) return true;
 	return false;
@@ -125,21 +124,23 @@ const SMALL = '₀-₉ₐ-ₜᵢ-ᵪⱼ';
  * something is deprecated. Nothing else is here, since Lean has many ways to write where something ends: `'"'`, `r"\"`, `s! "{"]"}"`, `throwError "{"]"}"`.
  */
 const attribute = (() => {
-	// Whole words, so that there is only one way to read them
+	// Only the space that Lean knows. Whole words, so that there is only one way to read them
 	const word = String.raw`[A-Za-z_${LETTERS}][\w'${LETTERS}${SMALL}]*(?![\w'${LETTERS}${SMALL}])`;
-	const plain = String.raw`${word}|\d+(?![\d'])|[\s.:=>←→↓↑↔]|-(?!-)`;
+	const plain = String.raw`${word}|\d+(?![\d'])|[ \t\r\n.:=>←→↓↑↔]|-(?!-)`;
 	const string = String.raw`"(?:[^"\\]|\\[\\nt])*"`;
-	const since = String.raw`\(\s*since\s*:=\s*${string}\s*\)`;
-	const inBrackets = String.raw`\[(?:${plain})*\]|\((?!\s*attr\b)(?:${plain})*\)`;
-	const argument = String.raw`(?:${plain}|(?<=\s)${string}|«[^«»]*»|${since}|${inBrackets})*`;
+	const since = String.raw`\([ \t\r\n]*since[ \t\r\n]*:=[ \t\r\n]*${string}[ \t\r\n]*\)`;
+	const inBrackets = String.raw`\[(?:${plain})*\]|\((?![ \t\r\n]*attr\b)(?:${plain})*\)`;
+	const argument = String.raw`(?:${plain}|(?<=[ \t\r\n])${string}|«[^«»]*»|${since}|${inBrackets})*`;
 	return new RegExp(
-		String.raw`[\s←-]*(?:(?:local|scoped)\s+)?([\w.]+)(!?)(?![\p{L}\p{N}_.!?'])(${argument})([,\]])`,
+		String.raw`[ \t\r\n←-]*(?:(?:local|scoped)[ \t\r\n]+)?([\w.]+)(!?)(?![\p{L}\p{N}_.!?'])(${argument})([,\]])`,
 		'suy'
 	);
 })();
 
-/** A sign of a notation that has a bracket in it, such as `"b)]"`. A list does not end where it seems to then. */
-const bracketInSign = /"(?=\s*([^"\s]*[\])][^"\s]*)\s*")/g;
+/** Whether a sign of a notation has a bracket in it, as in `"b)]"`. A list does not end where it seems to then. */
+const hasBracketInSign = (text: string): boolean =>
+	/notation|infix|prefix|postfix/.test(text) &&
+	text.split('"').some((piece) => /^[^ \t\r\n]{2,}$/.test(piece.trim()) && /[\])]/.test(piece));
 
 /**
  * Whether the list of attributes that `rest` begins with has nothing in it but attributes from `describing`: `simp, ext high]`. Whatever is not

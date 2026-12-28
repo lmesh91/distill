@@ -31,6 +31,7 @@ test('however long or deep a text is, there is an answer, and soon', () => {
 		assert.equal(canRunPrograms(`${long}\n@[init f] def g := 1`), true, piece);
 		assert.equal(canRunPrograms(`${long}\n#eval 1`), true, piece);
 	}
+	assert.equal(canRunPrograms(`notation "${')'.repeat(100_000)}`), true);
 	assert.ok(performance.now() - began < 5000);
 });
 
