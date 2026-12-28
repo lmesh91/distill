@@ -127,17 +127,71 @@ def runEach (arguments : List String) (groups : List (List String)) (before : St
     code := max code (min 2 result)
   return code
 
-unsafe def verify (modules : Array Name) (paths : List String) (asJson : Bool) : IO UInt32 := do
+/-! ### Who says that a file is verified
+
+A file can have programs of its own, and Lean runs them while it checks the file. They can print whatever they like, also "verified", and end the
+process. So another process does the checking, and this one prints the answers. An answer counts only behind a secret, which the other process has read
+before it looks at any file, and which is nowhere to be found after that. -/
+
+/-- What one process tells the other about a file: its number, the exit code and what to print -/
+structure Answer where
+  file : Nat
+  code : Nat
+  shown : String
+  deriving ToJson, FromJson
+
+/-- Check `paths`, and give an answer for each. -/
+unsafe def answer (secretFile : System.FilePath) (modules : Array Name) (paths : List String) (asJson : Bool) : IO UInt32 := do
+  let secret ← IO.FS.readFile secretFile
+  IO.FS.removeFile secretFile
+  let say (a : Answer) : IO Unit := do
+    -- A program can have begun a line.
+    IO.println s!"\n{secret}{(toJson a).compress}"
+    (← IO.getStdout).flush
   let env ← importFor modules
+  for (path, number) in paths.zipIdx do
+    try
+      let file ← checkFile env path
+      let v ← verdict path file (← file.inspection)
+      say { file := number, code := if v.verified then 0 else 1, shown := if asJson then (toJson v).compress else v.show }
+    catch e => say { file := number, code := 2, shown := s!"{path}: could not be checked: {e}" }
+  return 0
+
+/-- What `child` prints up to its end. A program that it has started can go on for longer, and nobody waits for that. -/
+partial def linesOf (child : IO.Process.Child { stdout := .piped }) (isEnough : Array String → Bool) : IO (Array String) := do
+  let lines ← IO.mkRef #[]
+  let rec read : IO Unit := do
+    let line ← child.stdout.getLine
+    if line.isEmpty then return
+    lines.modify (·.push line)
+    unless isEnough (← lines.get) do read
+  let reading ← IO.asTask read .dedicated
+  discard child.wait
+  for _ in [0:40] do
+    if ← IO.hasFinished reading then break
+    IO.sleep 50
+  lines.get
+
+unsafe def verify (paths : List String) (asJson : Bool) : IO UInt32 := do
   let mut code : UInt32 := 0
-  for path in paths do
-    let file ← try checkFile env path catch e =>
-      IO.eprintln s!"{path}: could not be checked: {e}"
-      code := 2
-      continue
-    let v ← verdict path file (← file.inspection)
-    IO.println (if asJson then (toJson v).compress else v.show)
-    if !v.verified && code == 0 then code := 1
+  for (_, paths) in ← groupsOf paths do
+    let (handle, secretFile) ← IO.FS.createTempFile
+    let secret := "".intercalate ((← IO.getRandomBytes 32).toList.map toString)
+    handle.putStr secret
+    handle.flush
+    let child ← IO.Process.spawn {
+      cmd := (← IO.appPath).toString, stdout := .piped
+      args := #["answer", secretFile.toString] ++ (if asJson then #["--json"] else #[]) ++ paths.toArray }
+    let answerIn (line : String) : Option Answer := do
+      guard (line.startsWith secret)
+      (Json.parse (line.drop secret.length).toString >>= fromJson?).toOption
+    let answers := (← linesOf child fun lines => (lines.filterMap answerIn).size ≥ paths.length).filterMap answerIn
+    for (path, file) in paths.zipIdx do
+      let a := (answers.find? (·.file == file)).getD
+        { file, code := 2, shown := s!"{path}: could not be checked: Lean has ended before it was done. A program in the file can do that, or there was not enough memory" }
+      if a.code == 2 then IO.eprintln a.shown else IO.println a.shown
+      code := max code (min 2 a.code).toUInt32
+    try IO.FS.removeFile secretFile catch _ => pure ()
   return code
 
 end Distill.CommandLine
@@ -153,9 +207,10 @@ unsafe def main (args : List String) : IO UInt32 := do
     if paths.isEmpty || !(flags matches [] | ["--json"]) then
       IO.eprintln usage
       return 2
-    match ← groupsOf paths with
-    | [(modules, paths)] => return ← verify modules paths (flags == ["--json"])
-    | groups => return ← runEach ("verify" :: flags) (groups.map (·.2))
+    return ← verify paths (flags == ["--json"])
+  -- Only `verify` calls this.
+  if let "answer" :: secretFile :: paths := paths then
+    return ← answer secretFile ((← (paths.head?.mapM (importsOf ·))).getD #[]) paths (flags == ["--json"])
   if paths.isEmpty || !(flags matches [] | ["--json"] | ["--check"]) then
     IO.eprintln usage
     return 2

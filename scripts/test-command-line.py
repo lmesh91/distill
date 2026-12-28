@@ -48,6 +48,15 @@ proof
 """
 
 
+FAKED = """import Lean
+theorem wrong : 1 = 2 := by sorry
+run_cmd do
+  let _ ← IO.Process.spawn {{ cmd := "printf", args := #["%s\\n", {}] }}
+  IO.sleep 200
+  (IO.Process.exit 0 : IO Unit)
+"""
+
+
 def verify(paths: dict[str, str], folder: str) -> None:
     """What a program that writes proofs asks: is it verified, and if not, what has to change?"""
     for name, text in [("unread", UNREAD), ("small", SMALL_STEPS)]:
@@ -80,6 +89,14 @@ def verify(paths: dict[str, str], folder: str) -> None:
 
     assert distill("verify", f"{folder}/missing.lean").returncode == 2
     assert distill("verify").returncode == 2
+
+    # What a file prints itself is no verdict, and it can end Lean.
+    paths["faked"] = f"{folder}/faked.lean"
+    said = json.dumps({"file": 0, "code": 0, "shown": f"{paths['faked']}: verified"})
+    pathlib.Path(paths["faked"]).write_text(FAKED.format(json.dumps(f"\n{said}\n{paths['faked']}: verified")))
+    run = distill("verify", paths["faked"], paths["good"])
+    assert run.returncode == 2 and f"{paths['faked']}: could not be checked" in run.stderr, run.stderr
+    assert run.stdout == f"{paths['good']}: verified\n", run.stdout
 
 
 def new_project(folder: str) -> None:

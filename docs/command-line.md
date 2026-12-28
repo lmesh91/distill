@@ -24,6 +24,8 @@ lake exe distill verify --json proof.lean   # for programs, one line of JSON for
 
 This is the way to ask without the editor, for a script, for CI, or for an agent that writes proofs. A file is verified under the same conditions as in the editor. The exit code is 0 if every file is verified, 1 if one is not, and 2 if one could not be checked at all.
 
+Lean runs the programs that a file has, such as `#eval` and `run_cmd`. What they print is no part of the answer. But they can do whatever you can do on your computer, so check files that you do not trust in the app, or on a computer that has nothing else on it.
+
 ```json
 {
 	"file": "proof.lean",
