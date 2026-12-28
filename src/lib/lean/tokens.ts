@@ -65,14 +65,18 @@ function endOfString(text: string, at: number, closing: string): number {
 
 /** Whether a string that comes after these can have code in braces: `s!"…"`, `throwError "…"`, `throwErrorAt x "…"` */
 function canHaveCode(before: Token[]): boolean {
-	for (let i = before.length - 1; i >= 0 && !before[i].text.includes('\n'); i--) {
-		const { kind, text } = before[i];
-		if (kind !== 'name') continue;
-		if (/^(?:[sfm]|e?println)!$/.test(text))
-			return before.slice(i + 1).every((t) => t.kind === 'space');
-		if (/^(?:throw\w*|log\w*|dbg_trace|trace)$/.test(text)) return true;
-	}
-	return false;
+	const code = before.slice(-40).filter(isCode);
+	const last = code.at(-1);
+	const isName = (token: Token | undefined, names: RegExp) =>
+		token?.kind === 'name' && names.test(token.text);
+	if (isName(last, /^(?:[sfm]|e?println)!$/)) return true;
+	if (isName(last, /^(?:throwError|logInfo|logWarning|logError|dbg_trace)$/)) return true;
+	if (last?.text === ']')
+		return isName(code[code.findLastIndex((t) => t.text === '[') - 1], /^trace$/);
+	// These have the place first, which is a name or stands in parentheses.
+	let place = code.length - 1;
+	if (last?.text === ')') place = code.findLastIndex((t) => t.text === '(');
+	return isName(code[place - 1], /^(?:throwError|logInfo|logWarning|logError)At$/);
 }
 
 /** Cut `text` into pieces. All of them together are the text. `inside` is what it begins in. */

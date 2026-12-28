@@ -149,12 +149,16 @@ function startsCommand(line: string, words: ReadonlySet<string>): boolean {
 	return [...words].some((w) => !/^[\p{L}#$?/|]/u.test(w) && line.startsWith(w));
 }
 
+/** `macro "…"`, also behind `@[…]` or `open … in` */
+const DEFINES_WORD =
+	/^\s*(?:(?:@\[[^\]]*\]|(?:open|set_option|variable|include|omit)\s.*?\sin)\s*)*(?:(?:scoped|local)\s+)?(?:syntax|macro|elab)(?![\p{L}\p{N}_])/u;
+
 /** What `syntax "conjecture " …` in these lines makes a command, before Lean has said so */
 function wordsDefinedIn(lines: string[]): string[] {
 	return lines.flatMap((line, i) => {
-		if (!/^\s*(?:(?:scoped|local)\s+)?(?:syntax|macro|elab)(?![\p{L}\p{N}_])/u.test(line))
-			return [];
-		const end = lines.findIndex((l, k) => k > i && l.trim() === '');
+		if (!DEFINES_WORD.test(line)) return [];
+		// It ends where something begins at the margin below an empty line.
+		const end = lines.findIndex((l, k) => k > i + 1 && lines[k - 1].trim() === '' && /^\S/.test(l));
 		// Read by itself, since a quotation mark in a sentence above it would be the start of a string for Lean.
 		const command = lines.slice(i, end < 0 ? undefined : end).join('\n');
 		const first = tokensOf(command).tokens.find((t) => t.kind === 'string');

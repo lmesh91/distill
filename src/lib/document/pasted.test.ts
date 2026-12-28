@@ -218,9 +218,12 @@ test('what goes on over several lines is not cut', () => {
 		'macro "ns " n:ident : command => `(\nnamespace $n\nend $n\n)\n\nns A',
 		'def quoted (s : String) := s!"{\'"\'}{s}{\'"\'}"\n\ndef doc := "First line\n\nSome words here\n"',
 		'def q := s!"{"\n\nHello world\n\n"}"',
-		...['throwError "a {\'"\'}"', 'throwErrorAt x "a {\'"\'}"', 's! "{\'"\'}"'].map(
-			(c) => `def a := ${c}\n\ndef doc := "First\n\nSome words here\n"`
-		),
+		...[
+			'trace[Meta.debug] "a {\'"\'}"',
+			'throwError "a {\'"\'}"',
+			'throwErrorAt x "a {\'"\'}"',
+			's! "{\'"\'}"'
+		].map((c) => `def a := ${c}\n\ndef doc := "First\n\nSome words here\n"`),
 		'def a := xs.get!"{"\n\ndef doc := "First\n\nSome words here\n"',
 		'def q := s!"a \\{ {f { x := "}" }}\n\nWords\n"',
 		'def f (x : {z : Int //-1 < z}) := x\n\n#guard 1 = 1'
@@ -230,6 +233,23 @@ test('what goes on over several lines is not cut', () => {
 	// A quotation mark in a sentence does not hide the word that is defined below it, and one in quotes there is no command.
 	const inches = 'A 5" pipe.\n\nmacro "foo_all" : command => `(example := 1)\n\nfoo_all Nat';
 	assert.ok(!serializeBlocks(added(empty(true), inches)).includes('-- foo_all'));
+	for (const defined of [
+		'open Nat in macro "foo_all" t:term : command => `(example := $t)',
+		'@[inherit_doc Nat] syntax "foo_all" term : command',
+		'macro (name := q)\n\n  "foo_all" : command => `(example := 1)'
+	])
+		assert.ok(!serializeBlocks(added(empty(true), `${defined}\n\nfoo_all 1`)).includes('-- foo'));
+	// A brace in a plain string is only a sign.
+	for (const plain of [
+		'def logOpen := "{"',
+		'def f : IO Unit := throw (IO.userError "expected {")'
+	])
+		assert.match(
+			serializeBlocks(
+				added(empty(true), `${plain}\n\ndistill theorem t\n  Then 1 = 1.\nproof\n  Then 1 = 1.`)
+			),
+			/^import Distill\n/
+		);
 	const quoted = 'We use the macro "sum" here.\n\nsum the numbers.';
 	assert.ok(serializeBlocks(added(empty(true), quoted)).includes('-- sum the numbers.'));
 	// After a string with code in it, text is text again.

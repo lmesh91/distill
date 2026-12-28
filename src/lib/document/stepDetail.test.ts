@@ -72,6 +72,13 @@ test('the setting stands directly below the imports, whatever comes there', () =
 	// There is no line between the import and the theorem.
 	const tight = 'import Distill /- d\nb -/ theorem x : 1 = 1 := rfl';
 	assert.equal(withStepDetail(tight, 'learning'), tight);
+	// A comment that describes the theorem belongs to it, and one that nobody ends has everything in it.
+	for (const none of ['import Distill /-- d -/\ntheorem x : 1 = 1 := rfl', 'import Distill /- a'])
+		assert.equal(withStepDetail(none, 'learning'), none);
+	const instance = `import Distill\nattribute [local instance] Classical.propDecidable\n${option}\n${proof}`;
+	assert.equal(stepDetail(instance), 'learning');
+	assert.equal(stepDetail(`import Distill\nsection\n${option}\nend\n${proof}`), 'usual');
+	assert.equal(stepDetail(`import Distill\nsection\n${option}\n${proof}\nend`), 'learning');
 	// Documents that have it further down
 	const old = `import Distill\nopen scoped Nat\n\n${option}\n${proof}`;
 	assert.equal(stepDetail(old), 'learning');

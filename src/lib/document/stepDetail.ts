@@ -29,16 +29,25 @@ const DECLARES = new Set(
 /** The last command above the declarations that sets the option. One in a comment is none, and `set_option … in` is about the next command only. */
 function settingIn(source: string): Setting | undefined {
 	const { tokens } = tokensOf(source);
-	const all = tokens.filter(isCode);
-	const end = all.findIndex(({ text }) => DECLARES.has(text));
-	const code = end < 0 ? all : all.slice(0, end + 1);
-	const at = code.findLastIndex(
-		({ text }, i) =>
-			text === 'set_option' &&
-			code[i + 1]?.text === NAME &&
-			code[i + 2]?.kind === 'string' &&
-			code[i + 3]?.text !== 'in'
-	);
+	const code = tokens.filter(isCode);
+	/** Where the settings are that hold here, each for as long as its section */
+	const sections: number[][] = [[]];
+	/** Inside of brackets, a word is no command: `attribute [local instance] …` */
+	let depth = 0;
+	for (const [i, { kind, text }] of code.entries()) {
+		if (kind !== 'name') {
+			if ('([{⟨'.includes(text)) depth++;
+			else if (')]}⟩'.includes(text)) depth = Math.max(0, depth - 1);
+		} else if (depth === 0) {
+			if (DECLARES.has(text)) break;
+			if (text === 'section' || text === 'namespace') sections.push([]);
+			if (text === 'end' && sections.length > 1) sections.pop();
+			const isSetting = text === 'set_option' && code[i + 1]?.text === NAME;
+			if (isSetting && code[i + 2]?.kind === 'string' && code[i + 3]?.text !== 'in')
+				sections.at(-1)!.push(i);
+		}
+	}
+	const at = sections.flat().at(-1) ?? -1;
 	if (at < 0) return undefined;
 	const [command, value] = [code[at], code[at + 2]];
 	const to = value.from + value.text.length;
@@ -71,9 +80,9 @@ export function withStepDetail(source: string, detail: StepDetail): string {
 	}
 	// Directly below the imports, where every command can stand. Whoever looks for a place further down has to know where each command ends.
 	const lines = source.split('\n');
-	const { end: line, code } = headerOf(source);
+	const { end: line, hasRoom } = headerOf(source);
 	// The first command begins on the line of the last import, so there is no line between them.
-	if (code < line) return source;
+	if (!hasRoom) return source;
 	lines.splice(line, 0, `set_option ${NAME} "small"`);
 	return lines.join('\n');
 }
