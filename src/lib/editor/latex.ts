@@ -63,7 +63,11 @@ export function isLatex(text: string): boolean {
 		.tokens.map((t) => (isCode(t) && t.kind !== 'string' ? t.text : ' '))
 		.join('');
 	if (/^\s*(?:--|\/-)/.test(text) || !(IS_LATEX.test(code) || hasDollars(code))) return false;
-	const lines = text.replace(FORMULAS_THERE, () => FORMULA).split(/\r\n?|\n/);
+	// What is left of a line of LaTeX without its formulas and commands
+	const lines = text
+		.replace(FORMULAS_THERE, () => FORMULA)
+		.replace(/\\[A-Za-z]+\*?(?:\{[^{}\n]*\}|\[[^\]\n]*\])*|[{}]/g, ' ')
+		.split(/\r\n?|\n/);
 	if (lines.some((l, i) => isCommand(l.trimStart()) && !isSentence(lines, i, isCommand)))
 		return false;
 	// Lean without a command: a part of a proof

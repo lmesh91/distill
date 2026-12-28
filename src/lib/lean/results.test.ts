@@ -22,8 +22,8 @@ test('the panel says what came of the check, and not only what Lean has said', (
 	assert.equal(said('Done', [], 'error')[0], 'error');
 	assert.match(said('Done', [], 'error')[1], /not accept/);
 	// Nobody could ask what came of it, or not everything is checked.
-	for (const status of ['Done', 'Checking…'])
-		assert.deepEqual(said(status, [], 'idle'), ['warning', 'Not checked']);
+	assert.deepEqual(said('Done', [], 'idle'), ['warning', 'Not checked']);
+	assert.equal(said('Checking…', [], 'idle')[0], 'pending');
 	for (const status of [STOPPED, 'Disconnected', 'Lean initialization failed: x', 'Something new'])
 		for (const outcome of [undefined, 'idle', 'error'] as const)
 			assert.deepEqual(said(status, [error], outcome), ['offline', status]);

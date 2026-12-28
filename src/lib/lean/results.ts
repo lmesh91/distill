@@ -72,7 +72,7 @@ export function summarizeLeanResults(
 		return { ...counts, tone: 'pending', headline: 'Connecting to Lean…' };
 	}
 	if (outcome === 'checking') status = 'Checking…';
-	else if (outcome) status = 'Done';
+	else if (outcome && !(outcome === 'idle' && status === 'Checking…')) status = 'Done';
 	if (status !== 'Done') {
 		return { ...counts, tone: 'pending', headline: 'Checking your proof…' };
 	}

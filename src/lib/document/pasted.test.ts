@@ -397,14 +397,29 @@ test('what could be Lean is never taken for words, however it is written', () =>
 		'#check_failure x',
 		'export Nat (add)',
 		'run_cmd f',
+		'deriving instance Repr, BEq,\n    Hashable for Foo',
+		'axiom foo an a: an = 1 ∧ a = 2',
+		'axiom of: False',
+		'variable {a an b}',
+		'attribute [simp] to is',
+		'open N hiding to is',
+		'open N renaming to → is',
+		'include a the',
+		'universe of to',
+		'omit [Foo a] to in',
+		'conjecture foo : 1 = 1',
+		'alias foo\n    := bar',
+		'whatsnew in',
+		'simps foo',
 		'suppress_compilation'
 	])
 		for (const above of ['Some words.', '- one', '# Sets\n', '-- TODO', '/- a -/', '1. a\n\n'])
 			for (const below of ['', '\ntheorem t (x : α) : x = x := rfl'])
 				for (const isRead of [true, false]) {
 					// Nobody can know this one without the library.
-					if (command === 'suppress_compilation' && isRead) continue;
-					const lib = command === 'suppress_compilation' ? 'import Mathlib\n\n' : '';
+					const isOfLibrary = /^(?:suppress_|conjecture|alias|whatsnew|simps)/.test(command);
+					if (isOfLibrary && isRead) continue;
+					const lib = isOfLibrary ? 'import Mathlib\n\n' : '';
 					const source = sourceOfPaste(`${lib}${above}\n  ${command}${below}`, isRead);
 					assert.ok(source.endsWith(`\n  ${command}${below}`), `${above} ${command}\n→\n${source}`);
 				}
