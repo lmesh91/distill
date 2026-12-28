@@ -28,3 +28,14 @@ test('the panel says what came of the check, and not only what Lean has said', (
 		for (const outcome of [undefined, 'idle', 'error'] as const)
 			assert.deepEqual(said(status, [error], outcome), ['offline', status]);
 });
+
+test('what is still to be written is no warning', () => {
+	const todo = { ...error, severity: 2, message: 'This proof is not finished' } as Diagnostic;
+	const doubt = { ...error, severity: 2, message: 'This leaves to the reader why' } as Diagnostic;
+	const alone = summarizeLeanResults('Done', [todo]);
+	assert.deepEqual(
+		[alone.headline, alone.warnings, alone.items[0].label],
+		['Not finished', 0, 'To do']
+	);
+	assert.equal(summarizeLeanResults('Done', [todo, doubt]).headline, '1 warning');
+});

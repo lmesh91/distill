@@ -241,7 +241,8 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
     let links := (chain.getArgs.extract 1 chain.getNumArgs).map fun link =>
       { claim := link[0], right := link[0][2]
         facts
-        reason := { notes := link[1].getArgs } }
+        -- "a = b = c by arithmetic" says why each of them holds that does not say so itself.
+        reason := { notes := link[1].getArgs, given? := if link[1].getNumArgs == 0 then slot `reason else none } }
     return .calculate chain[0] links
   | ``Move.apply =>
     let terms ← slot `terms

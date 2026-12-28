@@ -1,10 +1,11 @@
 import type { Diagnostic, LeanViewStatus } from '$lib/lean/client';
+import { isUnfinished } from './messages.ts';
 import { isAtWork } from '../document/leanStatus.ts';
 
 export type ResultTone = 'pending' | 'success' | 'warning' | 'error' | 'offline';
 
 export interface LeanResultItem {
-	severity: 'error' | 'warning' | 'info';
+	severity: 'error' | 'warning' | 'todo' | 'info';
 	label: string;
 	// 0-based, as Lean reports it
 	line: number;
@@ -21,11 +22,12 @@ export interface LeanResults {
 }
 
 // LSP severities: 1 error, 2 warning, 3 information, 4 hint
-const severityOrder = { error: 0, warning: 1, info: 2 } as const;
+const severityOrder = { error: 0, warning: 1, todo: 2, info: 3 } as const;
+const labels = { error: 'Error', warning: 'Warning', todo: 'To do', info: 'Info' } as const;
 
 function severityOf(diagnostic: Diagnostic): LeanResultItem['severity'] {
 	if (diagnostic.severity === 1) return 'error';
-	if (diagnostic.severity === 2) return 'warning';
+	if (diagnostic.severity === 2) return isUnfinished(diagnostic.message) ? 'todo' : 'warning';
 	return 'info';
 }
 
@@ -48,7 +50,7 @@ export function summarizeLeanResults(
 			const severity = severityOf(diagnostic);
 			return {
 				severity,
-				label: severity === 'error' ? 'Error' : severity === 'warning' ? 'Warning' : 'Info',
+				label: labels[severity],
 				line: diagnostic.range.start.line,
 				character: diagnostic.range.start.character,
 				message: diagnostic.message.trim()
@@ -94,6 +96,8 @@ export function summarizeLeanResults(
 				: plural(warnings, 'warning')
 		};
 	}
+	if (items.some((item) => item.severity === 'todo'))
+		return { ...counts, tone: 'warning', headline: 'Not finished' };
 	if (outcome === 'idle') return { ...counts, tone: 'warning', headline: 'Not checked' };
 	return { ...counts, tone: 'success', headline: 'No errors or warnings' };
 }

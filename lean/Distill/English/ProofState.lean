@@ -386,7 +386,7 @@ where
     if !of_.isEmpty then return none
     let theorems := (nameRegistryExt.getState env).byPhrase.fold (init := #[]) fun found key entries =>
       if key.startsWith s!"{normalizePhrase name} of " then
-        found ++ (entries.filter (·.kind == .theorem)).map (·.declName) else found
+        found ++ (entries.filter (·.kind.isTheorem)).map (·.declName) else found
     return if theorems.isEmpty then none else some (.choice (theorems.map (.theoremRef stx ·)))
   resolveOne? (phrase : String) (isDef : Bool) : TacticM (Option ResolvedReason) := do
     let env ← getEnv
@@ -396,9 +396,7 @@ where
     if let some entry := meant[0]? then
       addConstInfo stx entry.declName
       if isDef then return some (.definition stx entry.declName)
-      return match entry.kind with
-        | .theorem => some (.theoremRef stx entry.declName)
-        | _ => some (.definition stx entry.declName)
+      return some (if entry.kind.isTheorem then .theoremRef stx entry.declName else .definition stx entry.declName)
     if !isDef then
       let methods := methodsNamed env phrase
       if !methods.isEmpty then return some (.method stx phrase methods)
@@ -434,7 +432,7 @@ where
     let concepts := reachableConcepts env known
     let constants := known.flatMap (·.getUsedConstants)
     let isRelevant (e : NameEntry) : Bool :=
-      if e.kind == .theorem || e.kind == .lemma_ then
+      if e.kind.isTheorem then
         let about := (saidBy? env e.declName).elim #[] fun ci => reachableConcepts env #[ci.type]
         about.all concepts.contains
       else concepts.contains e.declName || constants.contains e.declName
@@ -448,7 +446,7 @@ where
     let types := known.flatMap (·.getUsedConstants)
     for fits in [fun e => (typesOf e).all here.contains, fun e => (typesOf e).all (types.contains ·.2)] do
       let fitting := relevant.filter fun e => !(typesOf e).isEmpty && fits e
-      if fitting.size == 1 || (!fitting.isEmpty && fitting.size ≤ 8 && fitting.all (·.kind == .theorem)) then
+      if fitting.size == 1 || (!fitting.isEmpty && fitting.size ≤ 8 && fitting.all (·.kind.isTheorem)) then
         return fitting
     do
       let names := " or ".intercalate (entries.toList.map (toString ·.declName))

@@ -13,6 +13,7 @@
 	import { defaultKeymap, indentLess, indentMore } from '@codemirror/commands';
 	import { pastedText } from '$lib/editor/latex';
 	import { leanUnicode } from '$lib/lean/unicode';
+	import { inStyleOf } from '$lib/lean/messages';
 	import { fixProvider, leanDiagnostics, setDiagnostics } from '$lib/lean/diagnostics';
 	import { segmentsOfLine } from '$lib/math/notationRegistry';
 	import type { Diagnostic, Suggestion } from '$lib/lean/client';
@@ -95,8 +96,17 @@
 	/** A button for each suggestion. It does nothing once the text has changed. */
 	async function fixesFor(edView: EditorView, diagnostic: Diagnostic) {
 		const { doc } = edView.state;
-		const suggestions = (await suggestionsFor?.(diagnostic)) ?? [];
+		const sent = (diagnostic as Diagnostic & { asSent?: Diagnostic }).asSent ?? diagnostic;
+		const found = (await suggestionsFor?.(sent)) ?? [];
 		if (readonly || edView.state.doc !== doc) return [];
+		const suggestions = found.map((s) => {
+			const { from, to } = {
+				from: doc.line(s.range.start.line + 1).from,
+				to: doc.line(s.range.end.line + 1).to
+			};
+			const written = doc.sliceString(from, to);
+			return { ...s, title: inStyleOf(written, s.title), newText: inStyleOf(written, s.newText) };
+		});
 		return suggestions.map((s) => ({
 			title: s.title,
 			shown: segmentsOfLine(s.title, s.range.start.line + 1),
@@ -422,7 +432,14 @@
 	$effect(() => {
 		const diags = diagnostics;
 		if (view) {
-			view.dispatch({ effects: setDiagnostics.of(diags) });
+			const { doc } = view.state;
+			const styled = diags.map((d) => {
+				const last = Math.min(d.range.end?.line ?? d.range.start.line, d.range.start.line + 20);
+				const from = doc.line(Math.min(d.range.start.line + 1, doc.lines)).from;
+				const written = doc.sliceString(from, doc.line(Math.min(last + 1, doc.lines)).to);
+				return { ...d, message: inStyleOf(written, d.message), asSent: d };
+			});
+			view.dispatch({ effects: setDiagnostics.of(styled) });
 		}
 	});
 

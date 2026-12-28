@@ -1026,7 +1026,7 @@ def check_explanations(page):
 
 
 def check_still_to_show(page):
-    """What is left to show comes up when the author pauses, goes with the next letter, and can be closed."""
+    """What is left to show comes up when the author pauses, goes with the next letter, and can be folded and opened again."""
     card = page.locator(".still-to-show")
     load(page, HEADER + "distill theorem demo\n  Let A, B, and C be sets.\n  Suppose that A ⊆ B and B ⊆ C.\n  Then A ⊆ C.\nproof\n  Let x ∈ A.\n")
     show(page, "document")
@@ -1045,10 +1045,12 @@ def check_still_to_show(page):
     page.keyboard.press("Backspace")
     page.wait_for_function("() => !document.querySelector('.still-to-show')", timeout=1000)
     card.wait_for(timeout=15000)
-    card.get_by_role("button", name="Close").click()
+    card.get_by_role("button", name="Fold").click()
     ty.type_text(page, ".")
-    time.sleep(5)
-    assert card.count() == 0, "the card was closed and is there again"
+    card.wait_for(timeout=15000)
+    assert "You know" not in card.inner_text(), "the card was folded and is open again"
+    card.click()
+    assert "You know" in card.inner_text(), "the card does not open again"
     print("[PASS] what is left to show comes up in a pause")
 
 

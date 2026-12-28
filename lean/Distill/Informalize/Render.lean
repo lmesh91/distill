@@ -79,6 +79,19 @@ private def pluralize (phrase : String) : String :=
   else
     s!"{phrase}s"
 
+/-- `e` without the arguments that Lean finds by itself, which no text shows -/
+private partial def withoutFound (env : Environment) (e : Expr) : Expr :=
+  e.replace fun e => do
+    let .const f _ := e.getAppFn | none
+    let type := (← env.find? f).type
+    let rec isFound (i : Nat) : Expr → Array Bool
+      | .forallE _ t b _ => #[t.isAppOf ``autoParam] ++ isFound (i + 1) b
+      | _ => #[]
+    let found := isFound 0 type
+    let args := e.getAppArgs
+    guard <| args.size > 0 && found.any id
+    return mkAppN e.getAppFn <| (args.zipIdx.map fun (a, i) => if found[i]?.getD false then mkConst ``True else withoutFound env a)
+
 /-- How the variables and assumptions of a declaration are introduced: "Let x and y be integers.",
 "Suppose that x < y." The variables are in context with names that can be shown. `body` is what they
 are for. -/
@@ -180,7 +193,8 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
         return o.type.containsFVar d.fvarId && (← isClass? o.type).isNone then continue
       -- "for all sets A and B of elements of α" says so too.
       if (body.find? fun | .forallE _ t _ _ => !t.isSort && t.containsFVar d.fvarId | _ => false).isSome then continue
-    if (← isProp d.type) && !body.containsFVar d.fvarId then hyps := hyps.push (← Formula.of d.type); continue
+    -- What is only in the claim since some words need it, as "congruent modulo b" needs that `b` is positive, is an assumption like any other.
+    if (← isProp d.type) && !(withoutFound env body).containsFVar d.fvarId then hyps := hyps.push (← Formula.of d.type); continue
     let shown ← formulaPhrase d.type
     let isUnnamed := d.binderInfo.isInstImplicit && inaccessible.contains d.fvarId
     let (key, sentence) ← match ← nounFor? d, memberOf.find? (·.1 == d.fvarId) with

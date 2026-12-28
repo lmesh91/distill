@@ -40,8 +40,9 @@ private def sayRecursion? (declName : Name) (name : Phrase) (type : Expr) : Meta
     ("A", ← formulaPhrase domain), ("B", ← formulaPhrase codomain), ("equations", listPhrases equations.toList)]
 
 /-- The sentences make explicit parameters, and let Lean find the types. So they cannot introduce these. -/
-private def cannotIntroduce (fvars : Array Expr) (inaccessible : Array FVarId) : MetaM Bool :=
+private def cannotIntroduce (fvars : Array Expr) (inaccessible : Array FVarId) (conditions : Array Expr := #[]) : MetaM Bool :=
   fvars.anyM fun x => do
+    if conditions.contains x then return false
     let d ← x.fvarId!.getDecl
     return (d.type.isSort && !d.type.isProp) == d.binderInfo.isExplicit || d.binderInfo.isInstImplicit ||
       (← isProp d.type) || inaccessible.contains d.fvarId
@@ -61,12 +62,15 @@ def sayDefinition? (declName : Name) (localName : String) (value : Expr) :
     isAuxRecursor env c || isRecCore env c || isMatcherCore env c
   if isCompiled then return (← sayRecursion? declName (mathPhrase localName) info.type).map (#[·], true)
   lambdaTelescope (withoutDefaults value) fun fvars body => withShownNames fvars fun inaccessible => do
-    if ← cannotIntroduce fvars inaccessible then return none
+    -- "b is positive": whoever uses the words does not say why, and Lean finds it. See `English.withConditions`.
+    let isFoundByLean ← forallTelescope info.type fun xs _ => xs.mapM fun x => return (← x.fvarId!.getType).isAppOf ``autoParam
+    let conditions := (fvars.zip isFoundByLean).filterMap fun (x, isFound) => if isFound then some x else none
+    if ← cannotIntroduce fvars inaccessible conditions then return none
     let says ← withReducible (whnfR (← inferType body))
     if says.isSort && !says.isProp || body.isLambda then return none
     let introductions ← sayIntroductions fvars inaccessible body (inOrder := true)
     let self := mkAppN (.const declName (info.levelParams.map .param)) fvars
-    let explicit ← fvars.filterM fun x => return (← x.fvarId!.getDecl).binderInfo.isExplicit
+    let explicit ← fvars.filterM fun x => return (← x.fvarId!.getDecl).binderInfo.isExplicit && !conditions.contains x
     let applied : Phrase := (mathPhrase (" ".intercalate
       (localName :: (← explicit.toList.mapM fun x => return (← x.fvarId!.getUserName).toString))))
     let applied := { applied with text := (← formulaPhrase self).text }

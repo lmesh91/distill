@@ -243,9 +243,9 @@
 		goalTracker.edited();
 	}
 
-	/** What is left to show comes up when the author pauses. Closing it keeps it away until the page is loaded again. */
+	/** What is left to show comes up when the author pauses. If they fold it, only its title does, until they open it. */
 	let isPausing = $state(false);
-	let isStillToShowClosed = $state(false);
+	let isStillToShowFolded = $state(false);
 	const pause = createPause({ onchange: (now) => (isPausing = now) });
 	const goalsLeft = $derived(goalAt?.found && !goalLoading ? goalAt.goalsAfter : []);
 
@@ -1186,10 +1186,10 @@
 						onundo={handleUndo}
 						onredo={handleRedo}
 					/>
-					{#if isPausing && !showContext && !isStillToShowClosed && goalsLeft.length > 0}
+					{#if isPausing && !showContext && goalsLeft.length > 0}
 						<StillToShow
 							goals={goalsLeft}
-							onclose={() => (isStillToShowClosed = true)}
+							bind:isFolded={isStillToShowFolded}
 							resolveAtom={(kind, leanName, title) =>
 								leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
 						/>

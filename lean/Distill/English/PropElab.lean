@@ -221,6 +221,11 @@ private def withOtherLetters (meaning : Expr) : TermElabM Expr := do
 /-- Whether `type` is one of relations -/
 private def goesToProp (type : Expr) : MetaM Bool := forallTelescopeReducing type fun _ to => return to.isProp
 
+/-- The proof that what `c` is about is as its definition says: "congruent modulo 4" is only defined since 4 is positive. -/
+private def knownCondition (c : Concept) (condition : Expr) : TermElabM Expr := do
+  try Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTermEnsuringType (← `(by grind)) condition
+  catch _ => throwError "'{c.words}' is only defined if {condition}, and nothing before this says so"
+
 /-- One concept, applied to subjects and to one filler for each slot. -/
 private def applyConcept (c : Concept) (subjects fillers : Array Syntax) : TermElabM Expr := do
   let levels ← c.levelParams.mapM fun _ => mkFreshLevelMVar
@@ -235,7 +240,9 @@ private def applyConcept (c : Concept) (subjects fillers : Array Syntax) : TermE
     unless ← isDefEq args[i]! e do throwErrorAt filler "{e} does not fit here"
   for a in args, info in infos do
     if ← a.mvarId!.isAssigned then continue
-    if info.isInstImplicit then
+    if let some (condition, _) := (← instantiateMVars (← inferType a)).app2? ``autoParam then
+      a.mvarId!.assign (← knownCondition c condition)
+    else if info.isInstImplicit then
       let type ← instantiateMVars (← inferType a)
       -- What is known to fail has to fail here, so that another meaning can be tried.
       if !type.hasExprMVar then a.mvarId!.assign (← synthInstance type)

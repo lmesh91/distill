@@ -338,6 +338,10 @@ scoped syntax (name := ddByDefinition)
 scoped syntax (name := ddPart)
   notFollowedBy(&"Existence" <|> &"Uniqueness" <|> &"Conversely" <|> &"Hence" <|> &"Thus" <|> &"So" <|> &"Therefore" <|> &"Consequently")
   atomic(ident ": ") : distill_discourse
+/-- "Then by the definition of odd, …": the reason has a sentence of its own after this. -/
+scoped syntax (name := ddLinked)
+  atomic((&"Then" <|> &"So" <|> &"Hence" <|> &"Thus" <|> &"Therefore" <|> &"Consequently" <|> &"then" <|> &"so" <|> &"hence" <|> &"thus") (", ")?
+    lookahead((&"by " notFollowedBy(&"way ")) <|> &"using ")) : distill_discourse
 scoped syntax (name := ddByReason)
   atomic(
     (atomic(&"By " notFollowedBy(&"way ")) <|> "by " <|> &"Using " <|> &"using " <|> &"Applying " <|> &"applying "
@@ -1004,6 +1008,8 @@ scoped syntax (name := ddbMatch) ("| " sepBy1(term, ", ") " => " term)+ : distil
 end it: "the distance from x to y". -/
 scoped syntax (name := definedWord)
   (englishDefinedWord <|> atomic(&"to " notFollowedBy(&"be " <|> &"mean ")) <|> &"from ") : distill_defined_word
+/-- In a list of what a word is about: "a, b, and c are pairwise coprime" -/
+scoped syntax (name := definedComma) ", " : distill_defined_word
 /-- "We say that n is even if there exists k such that n = 2 * k." -/
 scoped syntax (name := ddbSay)
   "We " &"say " (&"that ")? distill_defined_word+

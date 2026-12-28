@@ -126,7 +126,7 @@ def inferUsedReason? (reason : ResolvedReason) (exprs : Array Expr) (claimType p
   | _ => pure ()
   for c in pfConsts do
     if let some e := findByDecl? env c then
-      if e.kind == .theorem then return some (e.phrase, false)
+      if e.kind.isTheorem then return some (e.phrase, false)
   let mut allC := pfConsts
   for e in exprs do allC := allC ++ e.getUsedConstants
   let mut seen : Array Name := #[]
@@ -516,6 +516,19 @@ private partial def applyCitedReason (allFactExprs : Array Expr) (reason : Resol
         else "first | " ++ String.intercalate " | " closers.toList
       return (#[s!"apply {declName} <;> {chain}"], #[declName])
     catch _ => restoreState s
+    -- "By Lemma 1, a ^ 2 is odd and b ^ 2 is odd": it is used once for each.
+    if (← (← getMainGoal).getType').isAppOfArity ``And 2 then
+      try
+        let parts ← (← getMainGoal).apply (mkConst ``And.intro)
+        let mut steps := #["constructor"]
+        for part in parts do
+          setGoals [part]
+          let (more, _) ← applyCitedReason allFactExprs reason
+          if more.isEmpty || !(← getGoals).isEmpty then throwError "this part does not follow from it"
+          steps := steps.push s!"· {("\n".intercalate more.toList).replace "\n" "\n  "}"
+        setGoals []
+        return (steps, #[declName])
+      catch _ => restoreState s
     let dnId := mkIdent declName
     for (rev, tacStr) in [(false, s!"rw [{declName}]"), (true, s!"rw [← {declName}]")] do
       let sRw ← saveState

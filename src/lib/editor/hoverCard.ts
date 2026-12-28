@@ -105,7 +105,8 @@ const cardTooltip = hoverTooltip(
 			}
 		};
 	},
-	{ hoverTime: 180 }
+	// What it explains is another text after an edit, or none.
+	{ hoverTime: 180, hideOnChange: true }
 );
 
 const pinCard = StateEffect.define<number | null>();

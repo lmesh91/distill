@@ -34,6 +34,11 @@ private def showLink (link : Link Syntax SaidReason) (left? : Option Expr) (pref
     | some left => pure <| link.claim.setArg 0 (← Term.exprToSyntax left)
     | none => pure link.claim
   let claim ← elabDistillProp stx
+  let prefixReason ← match link.reason.given? with
+    | some given => match ← resolveReasonOpt (mkNullNode #[given]) with
+      | .none => pure prefixReason
+      | reason => pure reason
+    | none => pure prefixReason
   let (reason, extra, followUps) ← inspectParens link.reason.notes prefixReason
   let found ←
     if !link.reason.notes.isEmpty || link.facts.isEmpty then

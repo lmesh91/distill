@@ -401,6 +401,14 @@ private def readForm (s : String) : Except String (Array FormPart) := do
 private def readSentence (parts : Array FormPart) :
     Except String (WordClass × Array Name × Array FormPart) := do
   let rest (n : Nat) := parts.extract n parts.size
+  -- "{a} {b} and {c} form a triangle": the commas are not written here.
+  let listed := parts.takeWhile (· matches .slot _)
+  let isList := listed.size > 1 && parts[listed.size]? == some (.word "and") && parts[listed.size + 1]? matches some (.slot _)
+  if isList then
+    let subjects := (listed.push parts[listed.size + 1]!).filterMap fun | .slot x => some x | _ => none
+    let start := subjects.size + 1
+    if parts[start]? == some (.word "are") && parts.size > start + 1 then return (.adjective, subjects, rest (start + 1))
+    if parts[start]? matches some (.word _) then return (.verb, subjects, rest start)
   match parts.toList with
   | .slot x :: .word "is" :: .word "a" :: _ :: _ | .slot x :: .word "is" :: .word "an" :: _ :: _ =>
     return (.noun, #[x], rest 3)
@@ -456,6 +464,9 @@ def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Opt
       let xs := xs.extract 0 count
       let mut subjects ← resolveSlots xs subjects
       let decls ← xs.mapM (·.fvarId!.getDecl)
+      -- "b is positive" is no object that the words have to name. Whoever uses them has to know it.
+      let conditions ← decls.filterMapM fun d => return if ← isProp d.type then some d.userName else none
+      let isCondition (d : LocalDecl) := conditions.contains d.userName
       let said := said.map fun
         | FormPart.slot n => .slot ((slots.zip resolved).findSome? (fun (a, b) => if a == n then some b else none)).get!
         | w => w
@@ -466,7 +477,7 @@ def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Opt
         throwError "this is a proposition. Use `distill phrase` for it"
       if isType && wordClass != .noun then throwError "a type is named by a noun"
       if !isType && subjects.isEmpty && wordClass != .operation then
-        let free := decls.filter fun d => !resolved.contains d.userName
+        let free := decls.filter fun d => !resolved.contains d.userName && !isCondition d
         let some subject := (free.find? (·.binderInfo.isExplicit)) <|> free.back?
           | throwError "nothing is left for what '{form}' is said of. Leave one parameter out of the slots"
         subjects := #[subject.userName]
@@ -476,7 +487,7 @@ def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Opt
       let mut leavesOut := false
       for d in decls do
         if isSaidElsewhere d.userName && !resolved.contains d.userName then leavesOut := true; continue
-        if d.binderInfo.isExplicit && !isType && !(subjects ++ resolved).contains d.userName then
+        if d.binderInfo.isExplicit && !isCondition d && !isType && !(subjects ++ resolved).contains d.userName then
           throwError "'{form}' does not say what '{d.userName.eraseMacroScopes}' is. Add a slot for it"
       let sense ← match subjects[0]? with
         | none => pure (if wordClass == .operation then Sense.value else .type)
@@ -495,26 +506,31 @@ def registerConcept (wordClass? : Option WordClass) (form : String) (decl? : Opt
             | .slot _, [] => throwError "the plural has more slots than the singular"
             | w, _ => out := out.push w
           pure out
-        | none => pure (inflect wordClass said)
+        | none => pure (inflect wordClass said (isOfSeveral := subjects.size > 1))
       let id := (decl?.getD (← getCurrNamespace)) ++
         .mkSimple s!"{wordClass.key} {form}" ++ .num .anonymous (hash value).toNat
       let isOpen := sense == .type &&
         (decls.filter fun d => d.type.isSort && !d.type.isProp && !resolved.contains d.userName).size == 1
       let info := (← getFunInfoNArgs body.getAppFn body.getAppNumArgs).paramInfo
       let isSpecific := (body.getAppArgs.zip info).any fun (a, p) => p.isExplicit && a.isApp && !a.isAppOf ``OfNat.ofNat
-      return { id, wordClass, sense, decl?, isOpen, isSpecific, leavesOut, value, levelParams, subjects, singular := said, plural, doc? : Concept }
+      return { id, wordClass, sense, decl?, isOpen, isSpecific, leavesOut, value, levelParams, subjects, singular := if wordClass == .verb && subjects.size > 1 then ofOne said else said, plural, doc? : Concept }
     conceptExt.add concept
     if decl?.isNone then
       pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk ({ id := concept.id } : ConceptMade) })
 where
   isClassApp (e : Expr) : MetaM Bool := return (← isClass? e).isSome
-  inflect (wordClass : WordClass) (form : Array FormPart) : Array FormPart :=
+  /-- Several objects "form a triangle". Nobody says "c forms a triangle", but the reader of sentences has to see that "a, b, and c form …" is not that. -/
+  ofOne (form : Array FormPart) : Array FormPart := form.modify 0 fun
+    | .word "have" => .word "has"
+    | .word w => .word (if w.endsWith "s" || w.endsWith "sh" || w.endsWith "ch" || w.endsWith "x" then w ++ "es" else w ++ "s")
+    | part => part
+  inflect (wordClass : WordClass) (form : Array FormPart) (isOfSeveral : Bool) : Array FormPart :=
     let change (i : Nat) (f : String → String) := form.modify i fun
       | .word w => .word (f w)
       | p => p
     match wordClass with
     | .noun => change (headOf form) pluralize
-    | .verb => change 0 baseVerb
+    | .verb => if isOfSeveral then form else change 0 baseVerb
     | .adjective | .operation => form
 
 /-- Add words for a declaration. -/
@@ -529,7 +545,8 @@ def registerConceptOf (wordClass? : Option WordClass) (form : String) (decl : Na
     if isProperty then
       let concept? := (((getConcepts (← getEnv)).byHead.getD decl #[]).filterMap
         (getConcepts (← getEnv)).byId.get?)[0]?
-      if let some c := concept? then registerDistillName decl c.words
+      -- "The definition of form a triangle" is no name.
+      if let some c := concept?.filter fun c => !(c.wordClass == .verb && c.subjects.size > 1) then registerDistillName decl c.words
 
 /-- Name a declaration, as `registerDistillName` does. If it is a type, that is also a noun. -/
 def registerName (decl : Name) (phrase : String) (kind? : Option ConceptKind := none) : CoreM Unit := do
@@ -545,16 +562,21 @@ def registerName (decl : Name) (phrase : String) (kind? : Option ConceptKind := 
 def conceptsFor (env : Environment) (decl : Name) : List Concept :=
   (getConcepts env).byId.toList.filterMap fun (_, c) => if c.decl? == some decl then some c else none
 
+private def severalSlots (xs : List Name) : String :=
+  " ".intercalate (xs.dropLast.map fun x => s!"\{{x}}") ++ s!" and \{{xs.getLast?.getD .anonymous}}"
+
 /-- The words of a concept as an attribute or a command writes them: `adjective "even"`. -/
 def Concept.written (c : Concept) : String × String :=
-  let form := " ".intercalate <| c.singular.toList.map fun
+  let form := " ".intercalate <| (if c.wordClass == .verb && c.subjects.size > 1 then c.plural else c.singular).toList.map fun
     | .word w => w
     | .slot n => s!"\{{n}}"
   match c.wordClass, c.subjects.toList with
   | .noun, _ => ("noun", form)
   | .operation, _ => ("operation", form)
   | .adjective, [x, y] => ("phrase", s!"\{{x}} and \{{y}} are {form}")
+  | .adjective, x :: y :: z :: rest => ("phrase", s!"{severalSlots (x :: y :: z :: rest)} are {form}")
   | .adjective, _ => ("adjective", form)
+  | .verb, x :: y :: rest => ("phrase", s!"{severalSlots (x :: y :: rest)} {form}")
   | .verb, xs => ("phrase", s!"\{{(xs[0]?).getD .anonymous}} {form}")
 
 /-- The attributes that give a declaration its words, for showing it in Lean. -/

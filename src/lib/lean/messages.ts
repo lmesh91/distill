@@ -53,3 +53,19 @@ export function messageSegments(message: string): Segment[] {
 	});
 	return out;
 }
+
+/** Whether a message only says that something is still to be written. Nothing that is there is wrong then. */
+export const isUnfinished = (message: string): boolean =>
+	/^\s*(?:This (?:proof|part|case)|the induction) is not finished/.test(message);
+
+/**
+ * `text` with its formulas as `source` has them: `2k` and `n^2` for somebody who writes that, and otherwise `2 * k` and `n ^ 2`, which is how
+ * Distill writes. It reads both.
+ */
+export function inStyleOf(source: string, text: string): string {
+	let out = text;
+	if (/(?<![\p{L}\p{N}_.])\d+[\p{L}(]/u.test(source) && !source.includes('*'))
+		out = out.replace(/(?<![\p{L}\p{N}_.^]|\^ )(\d+) \* (?=\(|\p{L}(?![\p{L}\p{N}_']))/gu, '$1');
+	if (/\S\^\S/.test(source) && !source.includes(' ^ ')) out = out.replaceAll(' ^ ', '^');
+	return out;
+}

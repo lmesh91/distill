@@ -605,8 +605,11 @@ where
 def showBinder (x : Expr) : TermElabM (TSyntax `Lean.Parser.Term.bracketedBinder) := do
   let d ← x.fvarId!.getDecl
   let type ← instantiateMVars d.type
+  let isAutomatic := type.isAppOf ``autoParam
+  let type := type.cleanupAnnotations
   let type ← if type.isSort && !type.isProp then `(Type _) else PrettyPrinter.delab type
   let x := mkIdent d.userName
+  if isAutomatic then return ← `(bracketedBinder| ($x : $type := by grind))
   match d.binderInfo with
   | .default => `(bracketedBinder| ($x : $type))
   | .instImplicit => `(bracketedBinder| [$x : $type])

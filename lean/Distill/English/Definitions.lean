@@ -152,7 +152,8 @@ def textOfBinder (b : Binder) : CommandElabM String := do
   if (b.raw.getPos? (canonicalOnly := true)).isSome then return ((b.raw.unsetTrailing.reprint).getD "").trimAscii.toString
   let (x, type) := nameAndType b
   let inside := s!"{x.getId} : {← textOf type}"
-  return if b.raw.isOfKind ``Lean.Parser.Term.explicitBinder then s!"({inside})"
+  let isAutomatic := b.raw.isOfKind ``Lean.Parser.Term.explicitBinder && b.raw[3].getNumArgs > 0
+  return if isAutomatic then s!"({inside} := by grind)" else if b.raw.isOfKind ``Lean.Parser.Term.explicitBinder then s!"({inside})"
     else if b.raw.isOfKind ``Lean.Parser.Term.instBinder then s!"[{inside}]" else s!"\{{inside}}"
 
 /-! ## What a sentence defines -/
@@ -174,16 +175,17 @@ private def explicitNames (binders : Array Binder) : List String :=
     else []
 
 /-- Words with a slot where they mention a parameter. "a" is an article before another word, as in
-"is a bijection". -/
+"is a bijection", and also where `a` was there before: "a, b, and c form a triangle". -/
 private def formOf (params words : List String) : String :=
-  " ".intercalate (go "" words)
+  " ".intercalate (go [] words)
 where
-  go (before : String) : List String → List String
+  /-- `before` has the last word first. -/
+  go (before : List String) : List String → List String
     | [] => []
     | w :: rest =>
-      let isArticle := (w == "a" || w == "an") && ["is", "are"].contains before &&
+      let isArticle := (w == "a" || w == "an") && (before.head?.any ["is", "are"].contains || before.contains w) &&
         rest.head?.any (!params.contains ·)
-      (if params.contains w && !isArticle then s!"\{{w}}" else w) :: go w rest
+      (if params.contains w && !isArticle then s!"\{{w}}" else w) :: go (w :: before) rest
 
 private partial def definedWords (stx : Syntax) : List String :=
   (stx.getArgs.flatMap fun part => part.getArgs.flatMap wordsIn).toList
@@ -307,6 +309,16 @@ private def withImplicit (binders : Array Binder) (form : String) : CommandElabM
     let (x, type) := nameAndType b
     if follows.contains x.getId then `(bracketedBinder| {$x : $type}) else return b
 
+/-- "Let b be a positive integer": whoever uses the words does not say why `b` is positive, so Lean has to find it. -/
+private def withConditions (binders : Array Binder) : CommandElabM (Array Binder) := do
+  let conditions ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun xs => xs.filterMapM fun x => do
+    let d ← x.fvarId!.getDecl
+    if ← isProp d.type then return some d.userName else return none
+  binders.mapM fun b => do
+    if !b.raw.isOfKind ``Lean.Parser.Term.explicitBinder || b.raw[1].getNumArgs != 1 then return b
+    let (x, type) := nameAndType b
+    if conditions.contains x.getId then `(bracketedBinder| ($x : $type := by grind)) else return b
+
 def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper <| forAuthor do
   let title := extractTitlePhrase stx[2]
   let titleName ← declNameOfTitle title (preserveSingleCase := true)
@@ -323,7 +335,7 @@ def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onP
       | some type, some _ => throwErrorAt type "the sentence says already what kind of thing this is. Leave out '{type}'"
       | type?, _ => do
         let binders ← match d.form? with
-          | some (_, form) => withImplicit d.binders form
+          | some (_, form) => withConditions (← withImplicit d.binders form)
           | none => pure d.binders
         pure { d with type? := type? <|> d.type?, binders }
     | none =>

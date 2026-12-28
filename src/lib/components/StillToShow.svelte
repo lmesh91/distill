@@ -5,11 +5,12 @@
 	/** What is known and what is left to show at the cursor, in English, for an author who has paused. */
 	let {
 		goals,
-		onclose,
+		isFolded = $bindable(false),
 		resolveAtom
 	}: {
 		goals: GoalContext[];
-		onclose: () => void;
+		/** Only the title is there, so that it can be opened again. */
+		isFolded?: boolean;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
 	} = $props();
 
@@ -19,9 +20,18 @@
 	const shown = $derived(facts.slice(-6));
 </script>
 
-{#if goal && goal.targetEnglish.length > 0}
+{#if goal && goal.targetEnglish.length > 0 && isFolded}
+	<button type="button" class="still-to-show folded" onclick={() => (isFolded = false)}>
+		Still to show ▴
+	</button>
+{:else if goal && goal.targetEnglish.length > 0}
 	<aside class="still-to-show" aria-label="What is left to show">
-		<button type="button" class="close" aria-label="Close" title="Close" onclick={onclose}>×</button
+		<button
+			type="button"
+			class="close"
+			aria-label="Fold"
+			title="Fold"
+			onclick={() => (isFolded = true)}>▾</button
 		>
 		{#if shown.length > 0}
 			<h3>You know</h3>
@@ -62,6 +72,17 @@
 		font-family: var(--font-body);
 		font-size: var(--text-sm);
 		animation: appear 160ms ease-out;
+	}
+
+	.folded {
+		width: auto;
+		padding: var(--space-1) var(--space-3);
+		color: var(--color-text-muted);
+		cursor: pointer;
+	}
+
+	.folded:hover {
+		color: var(--color-text);
 	}
 
 	h3 {

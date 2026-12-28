@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { messageSegments } from './messages.ts';
+import { inStyleOf, isUnfinished, messageSegments } from './messages.ts';
 
 /** Code between « and ». */
 const read = (message: string) =>
@@ -34,4 +34,21 @@ test('expressions on lines of their own and goals are code', () => {
 		read('unsolved goals\nx : Nat\n⊢ x = x\n\ncase b\n⊢ P\n\nTry again.'),
 		'unsolved goals\n«x : Nat»\n«⊢ x = x»\n\n«case b»\n«⊢ P»\n\nTry again.'
 	);
+});
+
+test('formulas in a message are written as the author writes them', () => {
+	const said = "Say '4 * n ^ 2 = 2 * (2 * k + 1)', and 10 * foo, x2 * k, 2 ^ 3 * k";
+	assert.equal(
+		inStyleOf('Then n^2=2k+1.', said),
+		"Say '4n^2 = 2(2k + 1)', and 10 * foo, x2 * k, 2^3 * k"
+	);
+	assert.equal(inStyleOf('Then n = 2 * k.', said), said);
+	assert.equal(inStyleOf('Then n is even.', said), said);
+	assert.equal(inStyleOf('Then n ^ 2 = 2k.', '2 * n ^ 2'), '2n ^ 2');
+});
+
+test('a proof that is not finished is no mistake', () => {
+	assert.ok(isUnfinished('This proof is not finished.\n\nn is even'));
+	assert.ok(isUnfinished('This case is not finished'));
+	assert.ok(!isUnfinished('This leaves to the reader why n is even. Say it in more detail'));
 });

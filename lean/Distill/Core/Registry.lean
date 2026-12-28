@@ -31,6 +31,9 @@ inductive ConceptKind where
   | example_
   deriving Inhabited, Repr, BEq, DecidableEq
 
+/-- Something that is proved, and that a step can give as its reason -/
+def ConceptKind.isTheorem (kind : ConceptKind) : Bool := kind matches .theorem | .lemma_
+
 /-- A single entry in `nameRegistryExt` mapping a Lean declaration to its English phrase. -/
 structure NameEntry where
   declName : Name

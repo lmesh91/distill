@@ -1,10 +1,17 @@
-import { Facet, StateEffect, StateField, type Extension, type Text } from '@codemirror/state';
-import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
+import {
+	EditorState,
+	Facet,
+	StateEffect,
+	StateField,
+	type Extension,
+	type Text
+} from '@codemirror/state';
+import { closeHoverTooltips, Decoration, EditorView, type DecorationSet } from '@codemirror/view';
 import { hoverCard, hoverProvider } from '../editor/hoverCard.ts';
 import { renderSegments } from '../richText/render.ts';
 import type { Segment } from '../richText/parse.ts';
 import type { Diagnostic } from './client';
-import { messageSegments } from './messages.ts';
+import { isUnfinished, messageSegments } from './messages.ts';
 
 /** Something that the author can write instead, and what writes it. */
 export interface Fix {
@@ -17,10 +24,14 @@ export interface Fix {
 /** Finds the fixes for a problem. An editor that has none leaves this out. */
 export const fixProvider = Facet.define<(diagnostic: Diagnostic) => Promise<Fix[]>>();
 
+/** `todo` is a proof that somebody is still writing. */
+type Severity = 'error' | 'warning' | 'todo' | 'info';
+const LABELS = { error: 'Error', warning: 'Warning', todo: 'To do', info: 'Info' } as const;
+
 export interface ResolvedDiagnostic {
 	from: number;
 	to: number;
-	severity: 'error' | 'warning' | 'info';
+	severity: Severity;
 	label: string;
 	message: string;
 	line: number;
@@ -32,7 +43,7 @@ export const setDiagnostics = StateEffect.define<Diagnostic[]>();
 
 function severityOf(d: Diagnostic): ResolvedDiagnostic['severity'] {
 	if (d.severity === 1) return 'error';
-	if (d.severity === 2) return 'warning';
+	if (d.severity === 2) return isUnfinished(d.message) ? 'todo' : 'warning';
 	return 'info';
 }
 
@@ -65,7 +76,7 @@ export function resolveDiagnostics(doc: Text, diagnostics: Diagnostic[]): Resolv
 			from: Math.min(start, doc.length),
 			to: Math.min(Math.max(end, start), doc.length),
 			severity,
-			label: severity === 'error' ? 'Error' : severity === 'warning' ? 'Warning' : 'Info',
+			label: LABELS[severity],
 			message: d.message.trim(),
 			line: d.range.start.line,
 			character: d.range.start.character,
@@ -110,7 +121,7 @@ const diagnosticField = StateField.define<{
 	provide: (field) => EditorView.decorations.from(field, (s) => s.decorations)
 });
 
-const SEVERITY_RANK = { error: 0, warning: 1, info: 2 } as const;
+const SEVERITY_RANK = { error: 0, warning: 1, todo: 2, info: 3 } as const;
 
 /** The message without the lines that are on buttons below it. */
 export const withoutFixes = (message: string, fixes: Array<{ title: string }>): string =>
@@ -179,7 +190,16 @@ const diagnosticHover = hoverProvider.of((view, pos) =>
 		}))
 );
 
+/** A card with a problem goes when Lean has read the corrected text, and has nothing against it any more. */
+const closeWhenSolved = EditorState.transactionExtender.of((tr) => {
+	const news = tr.effects.find((e) => e.is(setDiagnostics));
+	if (!news) return null;
+	const left = new Set(news.value.map((d: Diagnostic) => d.message));
+	const isSolved = tr.startState.field(diagnosticField).raw.some((d) => !left.has(d.message));
+	return isSolved ? { effects: closeHoverTooltips } : null;
+});
+
 /** Wavy underlines for Lean diagnostics, explained in the shared hover card. */
 export function leanDiagnostics(): Extension {
-	return [diagnosticField, diagnosticHover, hoverCard];
+	return [diagnosticField, closeWhenSolved, diagnosticHover, hoverCard];
 }

@@ -14,6 +14,10 @@
 	text-decoration-color: var(--color-warning);
 }
 
+.cm-lean-squiggle-todo {
+	text-decoration: underline dotted 2px var(--color-text-muted);
+}
+
 .cm-lean-squiggle-info {
 	text-decoration-color: var(--color-brand);
 }
