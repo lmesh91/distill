@@ -37,7 +37,8 @@ const COMMANDS: ReadonlySet<string> = new Set(COMMAND_WORDS);
 /** Whether a line begins with a word that begins a command */
 const isCommand = (line: string): boolean =>
 	/^#\p{L}/u.test(line) || COMMANDS.has(/^[\p{L}_]+/u.exec(line)?.[0] ?? '');
-const FORMULAS_IN_LINE = /\$[^$\n]*\$|\\\(.*?\\\)|\\\[.*?\\\]/g;
+const FORMULAS_THERE =
+	/\$\$[^$]*\$\$|\$[^$\n]*\$|\\\(.*?\\\)|\\\[[\s\S]{0,4000}?\\\]|\\begin\{(align|equation|gather|multline|displaymath|math|eqnarray)(\*?)\}[\s\S]{0,4000}?\\end\{\1\2\}/g;
 
 /**
  * Whether text is LaTeX, and not Lean, where `$x` and `\` mean something else, and where lines matter. LaTeX in a comment of Lean makes no LaTeX of
@@ -47,7 +48,7 @@ export function isLatex(text: string): boolean {
 	const code = tokensOf(text)
 		.tokens.map((t) => (isCode(t) && t.kind !== 'string' ? t.text : ' '))
 		.join('');
-	const linesOf = (part: string) => part.replace(FORMULAS_IN_LINE, '$$$$').split(/\r\n?|\n/);
+	const linesOf = (part: string) => part.replace(FORMULAS_THERE, '$$$$').split(/\r\n?|\n/);
 	const starts = startsOfLean(linesOf(text), isCommand, (line) => line.trim() === '');
 	const isBegun = /^\s*(?:--|\/-)/.test(text);
 	const hasEnvironment = /\\begin\{\w+\*?\}/;

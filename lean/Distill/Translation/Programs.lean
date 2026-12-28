@@ -31,7 +31,7 @@ private def programWords : ProgramWords :=
   | .error _ => { (default : ProgramWords) with runningPrefixes := #[""] }
 
 private def isWordStart (c : Char) : Bool := c.isAlpha || c == '_' || isLetterLike c
-private def isWordPart (c : Char) : Bool := isWordStart c || c.isDigit || c == '!' || c == '?' || c == '\'' || ('₀' ≤ c && c ≤ '₉')
+private def isWordPart (c : Char) : Bool := isWordStart c || c.isDigit || c == '!' || c == '?' || c == '\'' || isSubScriptAlnum c
 
 /-- What comes after space. -/
 private partial def skipSpace : List Char → List Char
@@ -42,9 +42,25 @@ private def wordAt (text : List Char) : String × List Char :=
   let word := text.takeWhile isWordPart
   (String.ofList word, text.drop word.length)
 
+/-- What comes after the string that `text` is in, if it has no escapes but `\\\\`, `\\n` and `\\t` -/
+private partial def afterString? : List Char → Option (List Char)
+  | '\\' :: c :: rest => if "\\nt".contains c then afterString? rest else none
+  | '"' :: rest => some rest
+  | _ :: rest => afterString? rest
+  | [] => none
+
+/-- What comes after `since := "…")`, if `text` begins with that -/
+private def afterSince? (text : List Char) : Option (List Char) := do
+  let (word, rest) := wordAt (skipSpace text)
+  guard (word == "since")
+  let ':' :: '=' :: rest := skipSpace rest | none
+  let '"' :: rest := skipSpace rest | none
+  let ')' :: rest := skipSpace (← afterString? rest) | none
+  return rest
+
 /-- Whether the list of attributes that `text` begins with is a plain one, with nothing in it but attributes that describe. What they are given can be words,
-numbers, arrows, texts without a backslash, and these in brackets. Nothing else is here, since Lean has many ways to write where something ends, and libraries
-add more: `'"'`, `r"\"`, `s! "{"]"}"`. -/
+numbers, arrows, and these in brackets, a text, and since when something is deprecated. Nothing else is here, since Lean has many ways to write where something
+ends: `'"'`, `r"\"`, `s! "{"]"}"`, `throwError "{"]"}"`. -/
 private def onlyDescribes (text : List Char) : Bool := Id.run do
   let mut open' : List Char := []
   let mut isStart := true
@@ -58,44 +74,53 @@ private def onlyDescribes (text : List Char) : Bool := Id.run do
       let (word, after) := wordAt left
       left := after
       if word == "local" || word == "scoped" then continue
-      canHaveText := !word.endsWith "!"
-      let name := if canHaveText then word else (word.dropEnd 1).toString
+      let isMarked := word.endsWith "!"
+      let name := if isMarked then (word.dropEnd 1).toString else word
       unless programWords.describing.contains name do return false
+      -- These can be given any term, and there `throwError "{"` is one.
+      canHaveText := !isMarked && name != "distill_signature"
       isStart := false
       isApart := false
       continue
     left := rest
-    if c.isWhitespace then isApart := true
-    else if c == '"' then
-      let inside := rest.takeWhile (· != '"')
-      if !isApart || !canHaveText || inside.contains '\\' || inside.length == rest.length then return false
-      left := rest.drop (inside.length + 1)
-      isApart := false
+    let wasApart := isApart
+    isApart := c.isWhitespace
+    if c.isWhitespace then continue
+    if c == '"' then
+      unless wasApart && canHaveText && open'.isEmpty do return false
+      let some after := afterString? rest | return false
+      left := after
     else if isWordStart c then
       let (word, after) := wordAt (c :: rest)
       if word.contains '!' || word.contains '?' then return false
       left := after
-      isApart := false
     else if c.isDigit then
       left := rest.dropWhile (·.isDigit)
-      isApart := false
+      if left.head? == some '\'' then return false
+    else if c == '(' && open'.isEmpty && canHaveText && (afterSince? rest).isSome then
+      left := (afterSince? rest).getD []
     else if c == '[' || c == '(' then
-      if c == '(' && (wordAt (skipSpace rest)).1 == "attr" then return false
-      open' := c :: open'
-      isApart := c == '('
+      if !open'.isEmpty || (c == '(' && (wordAt (skipSpace rest)).1 == "attr") then return false
+      open' := [c]
     else if c == ']' || c == ')' then
       if open'.isEmpty then return c == ']'
       unless open'.head? == some (if c == ']' then '[' else '(') do return false
-      open' := open'.tail
-      isApart := false
+      open' := []
     else if c == ',' && open'.isEmpty then isStart := true
-    else if ".:=←→↓↑↔".contains c || (c == '-' && rest.head? != some '-') then isApart := false
-    else return false
+    else unless ".:=>←→↓↑↔".contains c || (c == '-' && rest.head? != some '-') do return false
   return false
+
+/-- Whether `text` has a sign of a notation with a bracket in it, such as `"b)]"`. A list does not end where it seems to then. -/
+private def hasBracketInSign (text : String) : Bool :=
+  ["notation", "infix", "prefix", "postfix"].any (fun word => (text.splitOn word).length > 1) &&
+    (text.splitOn "\"").any fun piece =>
+      let sign := piece.trimAscii.toString
+      sign.length > 1 && !sign.any Char.isWhitespace && sign.any fun c => c == ']' || c == ')'
 
 /-- The first word in `text` that could run a program, with its line -/
 def programIn? (text : String) : Option (Nat × String) := Id.run do
   let words := programWords
+  if hasBracketInSign text then return some (1, "a notation with a bracket")
   let mut line := 1
   let mut left := text.toList
   for _ in text.toList do

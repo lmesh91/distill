@@ -358,6 +358,20 @@ test('commands that go together stay together, and what a library brings is kept
 		'import Mathlib\n\n-- TODO\n  alias a := b',
 		'theorem foo {α β}\n    (f : α → β) : f = f := by\n  skip -- \\(f\\)\n  rfl',
 		'attribute [simp] foo -- \\(x\\)\nattribute [simp] bar',
+		...[
+			'class Foo α where\n    a : α',
+			'structure Foo extends Bar\n    deriving Repr',
+			'inductive Color | red | green',
+			'axiom foo n : n = 1',
+			'axiom foo -- c\n    : False',
+			'variable {α β}',
+			'universe u',
+			'noncomputable section',
+			'open Nat in\n  example : True := trivial'
+		].map((code) => `-- TODO\n  ${code}`),
+		'- one\n  class Foo α where\n    a : α',
+		'- one\n  inductive Color | red | green',
+		'- one\n  axiom foo n : n = 1',
 		'universe u -- \\(x\\)\nuniverse v',
 		'run_cmd logInfo "\\\\[a\\\\]"\nrun_cmd f'
 	]) {

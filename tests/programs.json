@@ -84,7 +84,11 @@
 		"@[distill_signature F ж']', init f] def g := 1",
 		"@[distill_signature F 1']', init f] def g := 1",
 		"@[distill_signature F s! \"{\"]\"}\", init f] def g := 1",
-		"@[grind! \"{\"]\"}\", init f] def g := 1"
+		"@[grind! \"{\"]\"}\", init f] def g := 1",
+		"@[distill_signature F (h : throwError \"{\"x)]\"}\"), init f] def g : Nat := 1",
+		"notation \"b)]\" => (1 : Nat)\n@[distill_signature F (h : 1 = b)]), init f] def g := 1",
+		"notation\n  \"b]\" => (1 : Nat)\n@[distill_signature F [h : b]], init f] def g := 1",
+		"@[distill_signature F throwError \"{\"]\"}\", init f] def g := 1"
 	],
 	"plain": [
 		"Let x ∈ A ∩ B. Then x ∈ A by the definition of intersection.",
@@ -111,7 +115,12 @@
 		"@[to_additive \"The sum, [so] {to} (say) it's 0\"] theorem a : True := trivial",
 		"@[distill_phrase \"{x} is between {a} and {b}\"] def g := 1",
 		"@[inherit_doc Foo.bar_1, simp 1100] theorem a : True := trivial",
-		"@[simp high, norm_cast]\ntheorem a : True := trivial"
+		"@[simp high, norm_cast]\ntheorem a : True := trivial",
+		"@[distill_name Bézout's identity] theorem a : True := trivial",
+		"@[distill_latex \"\\\\cup\"] def g := 1",
+		"@[deprecated ℝ.foo (since:=\"2026-01-01\")] theorem a : True := trivial",
+		"@[grind =>] theorem a : True := trivial",
+		"notation \"⟦\" x \"⟧\" => f x\nnotation \"[\" x \"]\" => f x\n@[simp] theorem a : True := trivial"
 	],
 	"unsure": [
 		"@[deprecated r#\"Use \"a\" [b]\"# (since := \"2026-01-01\"), simp] theorem a : True := trivial",

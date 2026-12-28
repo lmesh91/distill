@@ -160,6 +160,27 @@ test('a line of a paper can begin like Lean', () => {
 		);
 });
 
+test('a displayed formula with := is no Lean', () => {
+	for (const display of [
+		tex`\[
+  f := g
+\]`,
+		tex`\begin{align}
+  f(x) &:= x
+\end{align}`,
+		'$$\nf := g\n$$'
+	])
+		assert.ok(
+			isLatex(
+				tex`\begin{theorem}
+Let $x$ be a
+class of maps with
+` + `${display}\n\\end{theorem}`
+			),
+			display
+		);
+});
+
 test('what is pasted goes on with the indentation of its line', () => {
 	assert.equal(pastedText('Let $x$.\n\nThen $y$.', '  '), 'Let x.\n  Then y.');
 	assert.equal(pastedText('$x$', '  Let '), 'x');

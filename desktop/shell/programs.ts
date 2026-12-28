@@ -109,26 +109,37 @@ function hasProgram(text: string): boolean {
 		if (!showing.has(command)) return true;
 	for (const [, option, next] of text.matchAll(/set_option(?:\s+|(?=\/-|--|«))([\w.]*)(.?)/gsu))
 		if (!isDescribingOption(option) || !/^\s?$/.test(next)) return true;
+	if (/notation|infix|prefix|postfix/.test(text))
+		for (const [, sign] of text.matchAll(bracketInSign)) if (sign.length > 1) return true;
 	for (const { 0: start, index } of text.matchAll(/@\s*\[|attribute\s*(?:\[|\/-|--)/g))
 		if (!start.endsWith('[') || !onlyDescribes(text.slice(index + start.length))) return true;
 	return false;
 }
 
+/** What Lean takes for a letter besides a to z (`isLetterLike`), and the small signs that can stand in a name */
+const LETTERS = 'α-κμ-ωΑ-ΟΡΤ-Ωϊ-ϻ\\u1f00-\\u1ffe\\u2100-\\u214f\\u{1d49c}-\\u{1d59f}À-ÖØ-öø-ſ';
+const SMALL = '₀-₉ₐ-ₜᵢ-ᵪⱼ';
+
 /**
- * One attribute with what it is given, up to the comma or the bracket after it: words, numbers, arrows, texts without a backslash, and these in
- * brackets. Nothing else is here, since Lean has many ways to write where something ends, and libraries add more: `'"'`, `r"\"`, `s! "{"]"}"`.
+ * One attribute with what it is given, up to the comma or the bracket after it: words, numbers, arrows, and these in brackets, a text, and since when
+ * something is deprecated. Nothing else is here, since Lean has many ways to write where something ends: `'"'`, `r"\"`, `s! "{"]"}"`, `throwError "{"]"}"`.
  */
 const attribute = (() => {
 	// Whole words, so that there is only one way to read them
-	const word = String.raw`[A-Za-z_α-κμ-ω][\wα-κμ-ω₀-₉']*(?![\wα-κμ-ω₀-₉'])`;
-	const plain = String.raw`${word}|\d+(?![\d'])|[\s.:=←→↓↑↔]|-(?!-)`;
-	const string = String.raw`(?<=[\s(])"[^"\\]*"`;
-	const inBrackets = String.raw`\[(?:${plain})*\]`;
-	const inParentheses = String.raw`\((?!\s*attr\b)(?:${plain}|${string})*\)`;
-	const argument = String.raw`(?:${plain}|${string}|«[^«»]*»|${inBrackets}|${inParentheses})*`;
-	const name = String.raw`([\w.]+)(?:!(?=[^"]*[,\]]))?(?![\p{L}\p{N}_.!?'])`;
-	return new RegExp(String.raw`[\s←-]*(?:(?:local|scoped)\s+)?${name}${argument}([,\]])`, 'suy');
+	const word = String.raw`[A-Za-z_${LETTERS}][\w'${LETTERS}${SMALL}]*(?![\w'${LETTERS}${SMALL}])`;
+	const plain = String.raw`${word}|\d+(?![\d'])|[\s.:=>←→↓↑↔]|-(?!-)`;
+	const string = String.raw`"(?:[^"\\]|\\[\\nt])*"`;
+	const since = String.raw`\(\s*since\s*:=\s*${string}\s*\)`;
+	const inBrackets = String.raw`\[(?:${plain})*\]|\((?!\s*attr\b)(?:${plain})*\)`;
+	const argument = String.raw`(?:${plain}|(?<=\s)${string}|«[^«»]*»|${since}|${inBrackets})*`;
+	return new RegExp(
+		String.raw`[\s←-]*(?:(?:local|scoped)\s+)?([\w.]+)(!?)(?![\p{L}\p{N}_.!?'])(${argument})([,\]])`,
+		'suy'
+	);
 })();
+
+/** A sign of a notation that has a bracket in it, such as `"b)]"`. A list does not end where it seems to then. */
+const bracketInSign = /"(?=\s*([^"\s]*[\])][^"\s]*)\s*")/g;
 
 /**
  * Whether the list of attributes that `rest` begins with has nothing in it but attributes from `describing`: `simp, ext high]`. Whatever is not
@@ -139,8 +150,12 @@ function onlyDescribes(rest: string): boolean {
 	attribute.lastIndex = 0;
 	for (;;) {
 		const found = attribute.exec(rest);
-		if (!found || !describing.has(found[1])) return false;
-		if (found[2] === ']') return true;
+		if (!found) return false;
+		const [, name, mark, given, end] = found;
+		if (!describing.has(name)) return false;
+		// These can be given any term, and there `throwError "{"` is one.
+		if (given.includes('"') && (mark || name === 'distill_signature')) return false;
+		if (end === ']') return true;
 	}
 }
 

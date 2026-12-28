@@ -9,7 +9,7 @@ const BEFORE =
 	/^(?:(?:@\[[^\]]*\]|(?:private|protected|public|meta|noncomputable|nonrec|partial|unsafe|scoped|local)(?=\s))\s*)*/;
 const NAME = String.raw`(?:[\p{L}_][\p{L}\p{N}_.'!?₀-₉]*|«[^»]*»)(?:\.\{[^}]*\})?`;
 const DECLARES = new RegExp(
-	String.raw`^(?:theorem|lemma|def|abbrev|axiom|instance|example|structure|class|inductive|coinductive|opaque)(?![\p{L}\p{N}_'!?])(?:\s+(?!where|extends)${NAME})?((?:\s*(?:\([^()]*\)|\{[^{}]*\}|\[[^[\]]*\]|⦃[^⦃⦄]*⦄))*\s*)(.*)$`,
+	String.raw`^(?:theorem|lemma|def|abbrev|axiom|instance|example|structure|class|inductive|coinductive|opaque)(?![\p{L}\p{N}_'!?])((?:\s+(?!(?:where|extends)(?!\p{L}))${NAME}|\s*(?:\([^()]*\)|\{[^{}]*\}|\[[^[\]]*\]|⦃[^⦃⦄]*⦄))*)(\s*)(.*)$`,
 	'u'
 );
 /** Commands that say nothing else in their line: `open Nat`, `set_option pp.all true` */
@@ -29,14 +29,17 @@ export function beginsLean(line: string, below = ''): boolean {
 		)
 	)
 		return true;
-	const [, , rest] = DECLARES.exec(start) ?? [];
+	const [, given = '', space, rest] = DECLARES.exec(start) ?? [];
 	if (rest === undefined) return false;
+	const names = given.replace(/\([^()]*\)|\{[^{}]*\}|\[[^[\]]*\]|⦃[^⦃⦄]*⦄/g, ' ').trim();
+	// A sentence can have more words here: "class of groups where", "theorem says the following: …"
+	const isOneName = !/\s/.test(names);
 	const next = rest === '' ? below.trim() : rest;
-	return (
-		/^:(?!:)/.test(next) ||
-		(rest === '' && next.startsWith('|')) ||
-		/^(?:where|extends\s.*\swhere)$/.test(rest)
-	);
+	if (/^:(?!:)/.test(next)) return isOneName || rest === '' || (space !== '' && /^:\s/.test(rest));
+	if (/^\|/.test(next)) return isOneName || /^inductive/.test(start);
+	if (rest === 'where')
+		return isOneName || /^\s+[\p{L}_][^\s:]*\s.*:|^\s+[\p{L}_][^\s:]*:/u.test(below);
+	return /^extends\s+[\p{Lu}]/u.test(rest);
 }
 
 /**
@@ -49,12 +52,13 @@ export function startsOfLean(
 	isEnd: (line: string) => boolean
 ): boolean[] {
 	const starts = lines.map(() => false);
+	const code = lines.map((l) => l.replace(/\/-.*?-\//g, ' ').replace(/(^|\s)--.*$/, ''));
 	let hasSign = false;
 	for (let i = lines.length - 1; i >= 0; i--) {
 		if (i + 1 < lines.length && isEnd(lines[i + 1])) hasSign = false;
-		hasSign ||= SIGNS.test(lines[i]);
+		hasSign ||= SIGNS.test(code[i]);
 		if (lines[i].trim() === '') continue;
-		starts[i] = beginsLean(lines[i], lines[i + 1]) || (hasSign && isCommand(lines[i].trimStart()));
+		starts[i] = beginsLean(code[i], code[i + 1]) || (hasSign && isCommand(lines[i].trimStart()));
 	}
 	return starts;
 }
