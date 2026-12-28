@@ -151,7 +151,7 @@ function startsCommand(line: string, words: ReadonlySet<string>): boolean {
 
 /** `macro "…"`, also behind `@[…]` or `open … in` */
 const DEFINES_WORD =
-	/^\s*(?:(?:@\[[^\]]*\]|(?:open|set_option|variable|include|omit)\s.*?\sin)\s*)*(?:(?:scoped|local)\s+)?(?:syntax|macro|elab)(?![\p{L}\p{N}_])/u;
+	/^\s*(?:(?:@\[[^\]]*\]|(?:open|set_option|variable|include|omit)\s(?:(?!\sin\s).)*\sin\s)\s*)*(?:(?:scoped|local)\s+)?(?:syntax|macro|elab)(?![\p{L}\p{N}_])/u;
 
 /** What `syntax "conjecture " …` in these lines makes a command, before Lean has said so */
 function wordsDefinedIn(lines: string[]): string[] {
@@ -465,7 +465,9 @@ function addOpening(
 	lines: SourceLine[],
 	{ needsImport, needsOpen }: { needsImport: boolean; needsOpen: boolean }
 ): void {
-	const { start, end, imports } = headerOf(lines.map((l) => l.text).join('\n'));
+	const { start, end, imports, hasRoom } = headerOf(lines.map((l) => l.text).join('\n'));
+	// Lean says what is missing, and a line in the wrong place would only hide that.
+	if (!hasRoom) return;
 	const open = needsOpen ? ['open Distill Distill.English'] : [];
 	if (imports.length > 0) {
 		lines.splice(end, 0, ...generatedLines(...open));

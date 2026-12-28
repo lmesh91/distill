@@ -65,18 +65,32 @@ function endOfString(text: string, at: number, closing: string): number {
 
 /** Whether a string that comes after these can have code in braces: `s!"…"`, `throwError "…"`, `throwErrorAt x "…"` */
 function canHaveCode(before: Token[]): boolean {
-	const code = before.slice(-40).filter(isCode);
-	const last = code.at(-1);
-	const isName = (token: Token | undefined, names: RegExp) =>
-		token?.kind === 'name' && names.test(token.text);
-	if (isName(last, /^(?:[sfm]|e?println)!$/)) return true;
-	if (isName(last, /^(?:throwError|logInfo|logWarning|logError|dbg_trace)$/)) return true;
-	if (last?.text === ']')
-		return isName(code[code.findLastIndex((t) => t.text === '[') - 1], /^trace$/);
-	// These have the place first, which is a name or stands in parentheses.
-	let place = code.length - 1;
-	if (last?.text === ')') place = code.findLastIndex((t) => t.text === '(');
-	return isName(code[place - 1], /^(?:throwError|logInfo|logWarning|logError)At$/);
+	const code = before.slice(-200).filter(isCode);
+	const isNameAt = (i: number, names: RegExp) =>
+		code[i]?.kind === 'name' && names.test(code[i].text);
+	/** Where the thing begins that ends at `i`: a name, or what stands in brackets */
+	const startOf = (i: number) => {
+		let depth = 0;
+		for (; i > 0; i--) {
+			if (')]'.includes(code[i].text)) depth++;
+			if ('(['.includes(code[i].text)) depth--;
+			if (depth <= 0) break;
+		}
+		return i;
+	};
+	const last = code.length - 1;
+	if (isNameAt(last, /^(?:[sfm]|e?println)!$/)) return true;
+	if (isNameAt(last, /^(?:throwError|logInfo|logWarning|logError|dbg_trace)$/)) return true;
+	if (last < 0) return false;
+	let place = startOf(last);
+	while (code[place].text === '[') {
+		if (isNameAt(place - 1, /^trace$/)) return true;
+		if (place === 0) return false;
+		// `x[0]`
+		place = startOf(place - 1);
+	}
+	// These have the place first.
+	return isNameAt(place - 1, /^(?:throwError|logInfo|logWarning|logError)At$/);
 }
 
 /** Cut `text` into pieces. All of them together are the text. `inside` is what it begins in. */

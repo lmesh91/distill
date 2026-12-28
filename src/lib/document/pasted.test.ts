@@ -221,6 +221,8 @@ test('what goes on over several lines is not cut', () => {
 		...[
 			'trace[Meta.debug] "a {\'"\'}"',
 			'throwError "a {\'"\'}"',
+			'throwErrorAt (g (x)) "a {\'"\'}"',
+			'throwErrorAt x[0] "a {\'"\'}"',
 			'throwErrorAt x "a {\'"\'}"',
 			's! "{\'"\'}"'
 		].map((c) => `def a := ${c}\n\ndef doc := "First\n\nSome words here\n"`),
@@ -250,6 +252,13 @@ test('what goes on over several lines is not cut', () => {
 			),
 			/^import Distill\n/
 		);
+	// There is no line between this import and the theorem.
+	const tight = 'import Mathlib /-- d -/\ndistill theorem t\n  Then 1 = 1.\nproof\n  Then 1 = 1.';
+	assert.ok(!serializeBlocks(added(empty(true), tight)).includes('open Distill'));
+	const many = `${'open x in '.repeat(40)}theorem`;
+	const began = performance.now();
+	serializeBlocks(added(empty(true), many));
+	assert.ok(performance.now() - began < 1000);
 	const quoted = 'We use the macro "sum" here.\n\nsum the numbers.';
 	assert.ok(serializeBlocks(added(empty(true), quoted)).includes('-- sum the numbers.'));
 	// After a string with code in it, text is text again.

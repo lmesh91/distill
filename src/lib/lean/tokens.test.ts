@@ -72,13 +72,21 @@ test('the header of a file', () => {
 		start: 1,
 		end: 5,
 		imports: ['A'],
-		code: 5
+		code: 5,
+		hasRoom: true
 	});
-	assert.deepEqual(headerOf('public theorem x'), { start: 0, end: 0, imports: [], code: 0 });
+	assert.deepEqual(headerOf('public theorem x'), {
+		start: 0,
+		end: 0,
+		imports: [],
+		code: 0,
+		hasRoom: true
+	});
 	assert.deepEqual(headerOf('import A\n\n/- a -/\n#eval 1'), {
 		start: 0,
 		end: 1,
 		imports: ['A'],
-		code: 3
+		code: 3,
+		hasRoom: true
 	});
 });
