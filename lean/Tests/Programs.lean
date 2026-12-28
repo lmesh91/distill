@@ -2,8 +2,8 @@ import Lean.Elab.Command
 import Distill.Translation.Programs
 
 /-!
-`distill verify` does not run a file with programs, and the app asks before it checks such a text. Both have a reader of their own, and the same cases
-(`tests/programs.json`). This one may be unsure about more, and then it says that there is a program.
+`distill verify` does not run a file with programs, and the app asks before it checks such a text. Both have a reader of their own, and the cases
+are meant for both (`tests/programs.json`). This one may be unsure about more, and then it says that there is a program.
 -/
 
 open Lean Distill
