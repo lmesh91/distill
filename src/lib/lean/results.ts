@@ -71,8 +71,7 @@ export function summarizeLeanResults(status: string, diagnostics: Diagnostic[]):
 		return { ...counts, tone: 'pending', headline: 'Connecting to Lean…' };
 	}
 	if (status !== 'Done') {
-		const soFar = errors > 0 ? ` ${plural(errors, 'error')} so far` : '';
-		return { ...counts, tone: 'pending', headline: `Checking your proof…${soFar}` };
+		return { ...counts, tone: 'pending', headline: 'Checking your proof…' };
 	}
 	if (errors > 0) {
 		const parts = [plural(errors, 'error'), ...(warnings > 0 ? [plural(warnings, 'warning')] : [])];
