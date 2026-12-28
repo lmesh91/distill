@@ -134,3 +134,6 @@ def writtenForField (field : Expr) (name : String) : MetaM String :=
     return if hidden.isEmpty then name else name ++ String.join (List.replicate hidden.size " _")
 
 end Distill.Core
+
+/-- To show that `p` implies `q`, it is enough to show the contrapositive. -/
+theorem Distill.of_contrapositive {p q : Prop} (h : ¬q → ¬p) : p → q := fun hp => Classical.byContradiction fun hq => h hq hp

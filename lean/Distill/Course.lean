@@ -33,6 +33,16 @@ distill phrase "{m} and {n} have the same parity" (m n : Int) := Even m ↔ Even
 distill adjective "congruent to {b} modulo {n}" (n a b : Int) := Congruent n a b
 distill phrase "{a} and {b} are congruent modulo {n}" (n a b : Int) := Congruent n a b
 
+/-! What everybody knows about them, so that a proof can use it without a reason -/
+
+@[distill_fact] theorem even_or_odd (n : Int) : Even n ∨ Odd n :=
+  (Int.emod_two_eq n).imp (fun h => ⟨n / 2, by omega⟩) (fun h => ⟨n / 2, by omega⟩)
+@[distill_fact] theorem odd_or_even (n : Int) : Odd n ∨ Even n := (even_or_odd n).symm
+@[distill_fact] theorem not_odd_of_even {n : Int} : Even n → ¬Odd n := fun ⟨_, _⟩ ⟨_, _⟩ => by omega
+@[distill_fact] theorem not_even_of_odd {n : Int} : Odd n → ¬Even n := fun h h' => not_odd_of_even h' h
+@[distill_fact] theorem even_of_not_odd {n : Int} : ¬Odd n → Even n := (even_or_odd n).resolve_right
+@[distill_fact] theorem odd_of_not_even {n : Int} : ¬Even n → Odd n := (even_or_odd n).resolve_left
+
 /-! ## Sets and functions -/
 
 /-- The set of all subsets of `A` -/

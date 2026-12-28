@@ -23,22 +23,29 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
-/-- The Lean for a step: a term, or else what tactic found it. A term is only taken if Lean reads it as a proof of the same claim. What is printed
-leaves out what Lean cannot always fill in, such as the element that a theorem was used for. -/
+/-- A proof as Lean reads it again: the shorter text for it if that says the same. What is printed leaves out what Lean cannot always fill in,
+such as the element that a theorem was used for. -/
+private def writtenProof? (pf claim : Expr) : MetaM (Option String) := do
+  if pf.isFVar then return some (← ppExprOneLine pf)
+  let short ← try formatCleanProofTerm pf catch _ => pure ""
+  if !short.isEmpty then if ← provesHere short claim then return some short
+  textOfProof? pf claim
+
+/-- A proof that is short enough to read, such as `lemma_1 n h`. -/
+private def shortProof? (pf : Expr) : MetaM (Option String) := do
+  let pf := stripDistillCites (← instantiateMVars pf)
+  if ← isSimpleProofExpr pf then writtenProof? pf (← instantiateMVars (← inferType pf)) else return none
+
+/-- The Lean for a step: a term, or else what tactic found it. -/
 private def finalizeRecordedProof (pf : Expr) (recordedTac? : Option String) :
     MetaM (Sum String String) := do
-  let cleanPf := stripDistillCites (← instantiateMVars pf)
-  let claim ← instantiateMVars (← inferType cleanPf)
-  let written? : MetaM (Option String) := do
-    if cleanPf.isFVar then return some (← ppExprOneLine cleanPf)
-    let short ← try formatCleanProofTerm cleanPf catch _ => pure ""
-    if !short.isEmpty then if ← provesHere short claim then return some short
-    textOfProof? cleanPf claim
-  if ← isSimpleProofExpr cleanPf then if let some text ← written? then return .inl text
+  if let some text ← shortProof? pf then return .inl text
   match recordedTac? with
   | some tac => return .inr tac
   | none =>
-    if ← isCleanProofExpr cleanPf then if let some text ← written? then return .inl text
+    let pf := stripDistillCites (← instantiateMVars pf)
+    if ← isCleanProofExpr pf then
+      if let some text ← writtenProof? pf (← instantiateMVars (← inferType pf)) then return .inl text
     return .inr "assumption"
 
 /-- The variables of the current context that are not facts, such as `x` and `A`. Every
@@ -383,24 +390,20 @@ termination_by fuel
 def dsimpGoalWithRegistry (g : MVarId) : TacticM MVarId :=
   return (← dsimpGoalWithRegistryTracked g).1
 
-private def runConcreteCloser : TacticM String := do
-  let tryTac (mkStx : TacticM (TSyntax `tactic)) : TacticM Bool := do
-    let s ← saveState
-    let messages ← Core.getMessageLog
-    try
-      evalTactic (← mkStx)
-      -- What Lean says about the tactic is not about the sentence.
-      Core.setMessageLog messages
-      if (← getGoals).isEmpty then return true
-      restoreState s; return false
-    catch _ => restoreState s; return false
-  if ← tryTac `(tactic| assumption) then return "assumption"
-  if ← tryTac `(tactic| rfl) then return "rfl"
-  if ← tryTac `(tactic| (left; assumption)) then return "left; assumption"
-  if ← tryTac `(tactic| (right; assumption)) then return "right; assumption"
-  if ← tryTac `(tactic| (constructor <;> assumption)) then return "constructor <;> assumption"
-  if !distill.directReasons.get (← getOptions) then
-    if ← tryTac `(tactic| (exfalso; assumption)) then return "exfalso; assumption"
+/-- Whether a tactic closes everything that is left. Nothing happens if it does not. -/
+private def tryTac (mkStx : TacticM (TSyntax `tactic)) : TacticM Bool := do
+  let s ← saveState
+  let messages ← Core.getMessageLog
+  try
+    evalTactic (← mkStx)
+    -- What Lean says about the tactic is not about the sentence.
+    Core.setMessageLog messages
+    if (← getGoals).isEmpty then return true
+    restoreState s; return false
+  catch _ => restoreState s; return false
+
+/-- Close an equation by putting equal things in place of each other, as one of the facts says. -/
+private def rewriteWithFact? : TacticM (Option String) := withMainContext do
   for d in (← getLCtx).decls.toList.reverse.filterMap id do
     if !d.isImplementationDetail && !d.userName.hasMacroScopes && d.type.isAppOfArity ``Eq 3 then
       let hId := mkIdent d.userName
@@ -408,6 +411,17 @@ private def runConcreteCloser : TacticM String := do
       if ← tryTac `(tactic| rw [← $hId:ident]) then return s!"rw [← {d.userName}]"
       if ← tryTac `(tactic| (rw [$hId:ident]; assumption)) then
         return s!"rw [{d.userName}]; assumption"
+  return none
+
+private def runConcreteCloser : TacticM String := do
+  if ← tryTac `(tactic| assumption) then return "assumption"
+  if ← tryTac `(tactic| rfl) then return "rfl"
+  if ← tryTac `(tactic| (left; assumption)) then return "left; assumption"
+  if ← tryTac `(tactic| (right; assumption)) then return "right; assumption"
+  if ← tryTac `(tactic| (constructor <;> assumption)) then return "constructor <;> assumption"
+  if !distill.directReasons.get (← getOptions) then
+    if ← tryTac `(tactic| (exfalso; assumption)) then return "exfalso; assumption"
+  if let some line ← rewriteWithFact? then return line
   throwError "this does not follow in one step"
 
 private def clearAdmittedHyps (mvarId : MVarId) : MetaM MVarId := do
@@ -561,6 +575,11 @@ private def justifyByMethod (factExprs : Array Expr) (reason : ResolvedReason) (
   setGoals [mvarId]
   let definitions := reason.parts.filter (· matches .definition ..)
   let (script, defs) ← applyCitedReason factExprs (.several definitions)
+  -- "n^2 = (2k)^2 by arithmetic" puts equal things in place of each other before anything else.
+  if definitions.isEmpty && !reason.parts.any (· matches .theoremRef ..) && !methods.any (·.unfolds) &&
+      (← mvarId.withContext do return (← instantiateMVars (← mvarId.getType)).isAppOfArity ``Eq 3) then
+    if let some line ← rewriteWithFact? then
+      return some { pf := ← instantiateMVars (.mvar mvarId), script := #[line] }
   for method in methods do
     if method.tactics.any (·.isOfKind ``routineTactic) then
       if let some run ← runRoutine? mvarId then
@@ -648,6 +667,18 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
               return { pf, defs := #[extName] }
           restoreState sExt
         catch _ => restoreState sExt
+    -- Layer 1d: common knowledge that a library brings, if what it asks for is known
+    for fact in ← mvarId.withContext (mvarId.getType >>= (factsFor ·)) do
+      let before ← saveState
+      try
+        for asked in ← mvarId.apply (← mkConstWithFreshMVarLevels fact) do
+          unless ← tryDirectMatch allFactExprs .none asked do throwError "this is not known"
+        let pf ← instantiateMVars (.mvar mvarId)
+        if !pf.hasExprMVar && !pf.hasSorry then
+          setGoals savedGoals
+          return { pf, defs := #[fact] }
+      catch _ => pure ()
+      restoreState before
     -- Layer 2: Explicitly cited definition unfolding or theorem application
     setGoals [mvarId]
     let (rec0, defs0) ← applyCitedReason allFactExprs reason
@@ -749,9 +780,23 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
     setGoals savedGoals
     throw e
 
+/-- Lean often sees through a definition that a sentence cites. The Lean for the step then does not have to unfold it. -/
+private def Justified.withoutUnfolding (just : Justified) (claim : Expr) : TacticM Justified := do
+  let some first := just.script[0]? | return just
+  unless first.startsWith "dsimp only [" do return just
+  let rest := just.script.drop 1
+  let last ← just.method?.mapM (·.print)
+  let text := asOneTactic ("\n".intercalate (rest ++ last.toArray).toList)
+  let saved ← saveState
+  let g ← mkFreshExprSyntheticOpaqueMVar claim
+  let isEnough ← try closes g.mvarId! text catch _ => pure false
+  restoreState saved
+  return if isEnough then { just with script := rest } else just
+
 /-- Prefer non-admitted hypotheses first; fall back to admitted hypotheses only when needed. -/
 private def justifyGoal (factExprs : Array Expr) (reason : ResolvedReason)
     (mvarId : MVarId) : TacticM Justified := do
+  let short (just : Justified) : TacticM Justified := mvarId.withContext do just.withoutUnfolding (← mvarId.getType)
   let admMap := (← getGoalTracking).admittedFVars
   let citedUsesAdm := factExprs.any fun fe =>
     let fvs := exprFVarIds fe
@@ -759,9 +804,9 @@ private def justifyGoal (factExprs : Array Expr) (reason : ResolvedReason)
   if !admMap.isEmpty && !citedUsesAdm then
     let saved ← saveState
     try
-      return ← justifyGoalCore factExprs reason (← clearAdmittedHyps mvarId)
+      return ← short (← justifyGoalCore factExprs reason (← clearAdmittedHyps mvarId))
     catch _ => restoreState saved
-  justifyGoalCore factExprs reason mvarId
+  short (← justifyGoalCore factExprs reason mvarId)
 
 /-! ## 3. Public Entrypoints (`proveClaimWithAudit` & `resolveCitedFact`) -/
 
@@ -798,6 +843,7 @@ def auditReason (claimType : Expr) (reason : ResolvedReason) (pf : Expr) :
 with other names for them, and those that are not in scope as they are said have to be stated. -/
 private def Justified.lean (just : Justified) (facts : Array (FVarId × Name × ResolvedFact) := #[]) :
     TacticM (Sum String String) := do
+  if just.method?.isNone then if let some text ← shortProof? just.pf then return .inl text
   let cites (i : Nat) := just.script.any fun line => (line.splitOn s!"_distill_cite_{i}").length > 1
   if just.method?.isNone && !((List.range facts.size).any cites) then
     let script? := if just.script.isEmpty then none else some ("\n".intercalate just.script.toList)

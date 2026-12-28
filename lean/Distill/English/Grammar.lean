@@ -2038,8 +2038,11 @@ where
       ReadM (Option Reading) := do
     let done := if parts.size < 3 then none else some { stx := mkNode calculation parts, stop := p : Reading }
     let { parser, limit, .. } ← read
+    -- A sign ends with its last character in `n^2=(2k)^2`, and other notations end at a space.
+    let isSignOfEquality (c : Char) : Bool := "=<>≤≥≠∣∈∉⊆⊂⊇⊃↔".contains c
+    let isEnd : Char → Bool := if p < limit && isSignOfEquality (p.get parser.inputString) then (!isSignOfEquality ·) else (·.isWhitespace)
     let mut stop := p
-    while stop < limit && !(stop.get parser.inputString).isWhitespace do stop := stop.next parser.inputString
+    while stop < limit && !isEnd (stop.get parser.inputString) do stop := stop.next parser.inputString
     let sign := p.extract parser.inputString stop
     unless !sign.isEmpty && isSign sign do return done
     -- What `x R y` is in Lean, for any relation `R` with a notation.

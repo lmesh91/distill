@@ -425,6 +425,9 @@ partial def formatCleanProofTerm (e : Expr) : MetaM String := do
     if e.getAppFn == make.getAppFn then
       let proofs := e.getAppArgs.extract make.getAppNumArgs e.getAppNumArgs
       return s!"⟨{", ".intercalate (← (fields.zip proofs).mapM fun (field, h) => do writtenForField field (← formatCleanProofTerm h)).toList}⟩"
+  -- `⟨2 * k, h⟩` says that a number is even as well as that something exists.
+  if let (``Exists.intro, #[_, _, w, h]) := e.getAppFnArgs then
+    return s!"⟨{← ppExprOneLine w}, {← formatCleanProofTerm h}⟩"
   -- That `0 < 2` is for Lean to see, not something to write a term for.
   let env ← getEnv
   let isComputed (p type : Expr) : MetaM Bool := do
@@ -453,14 +456,26 @@ private def isCastOrElimConst (c : Name) : Bool :=
 private def isInternalProofAux (c : Name) : Bool :=
   match c with | .str _ tail => tail.startsWith "_proof_" | _ => false
 
+/-- The arguments that are printed. Lean fills in the others. -/
+private def shownArgs (env : Environment) (e : Expr) : Array Expr := Id.run do
+  let .const c _ := e.getAppFn | return e.getAppArgs
+  let some info := saidBy? env c | return e.getAppArgs
+  let mut type := info.type
+  let mut out := #[]
+  for a in e.getAppArgs do
+    let .forallE _ _ body bi := type | return e.getAppArgs
+    if bi.isExplicit then out := out.push a
+    type := body
+  return out
+
 /-- Structural `Expr` check: true if `e` has no metavariables, `sorry`, hygienic/internal fvars,
 matchers, or internal `_proof_` constants. -/
-def isCleanProofExpr (e : Expr) : MetaM Bool := do
+partial def isCleanProofExpr (e : Expr) : MetaM Bool := do
   let e := stripDistillCites (← instantiateMVars e)
   if e.hasExprMVar || e.hasSorry then return false
   let env ← getEnv
   let lctx ← getLCtx
-  let rec walk : Expr → Bool
+  let rec walk (e : Expr) : Bool := match e with
     | .fvar fv =>
       match lctx.find? fv with
       | some ld =>
@@ -471,7 +486,7 @@ def isCleanProofExpr (e : Expr) : MetaM Bool := do
       | none => false
     | .const c _ =>
       !Lean.Meta.isMatcherCore env c && !c.isInternalDetail && !isInternalProofAux c
-    | .app f a => walk f && walk a
+    | .app .. => walk e.getAppFn && (shownArgs env e).all walk
     | .lam _ d b _ => walk d && walk b
     | .forallE _ d b _ => walk d && walk b
     | .letE _ t v b _ => walk t && walk v && walk b
@@ -487,31 +502,27 @@ partial def isSimpleProofExpr (e : Expr) : MetaM Bool := do
   let e := stripDistillCites (← instantiateMVars e)
   if !(← isCleanProofExpr e) then return false
   let env ← getEnv
-  let explicitArgs (e : Expr) : Array Expr := Id.run do
-    let .const c _ := e.getAppFn | return e.getAppArgs
-    let some info := saidBy? env c | return e.getAppArgs
-    let mut type := info.type
-    let mut out := #[]
-    for a in e.getAppArgs do
-      let .forallE _ _ body bi := type | return e.getAppArgs
-      if bi.isExplicit then out := out.push a
-      type := body
-    return out
-  let rec check (node : Expr) (budget : Nat) : Option Nat :=
-    if budget == 0 then none
+  -- What an object is, such as the number that "there exists" asks for, can take as many signs as it does in the sentence.
+  let isObject (a : Expr) : MetaM Bool := return !a.isLambda && !(← isProof a) && !(← isProp a)
+  let rec check (node : Expr) (budget : Nat) : MetaM (Option Nat) := do
+    if budget == 0 then return none
     else match node with
-      | .lam .. | .letE .. | .mvar _ => none
+      | .lam .. | .letE .. | .mvar _ => return none
       | .const c _ =>
         if Lean.Meta.isMatcherCore env c || Lean.isRecCore env c || Lean.isAuxRecursor env c ||
-           isCastOrElimConst c || isGrindOrClassicalConst c then none
-        else some (budget - 1)
-      | .app .. => do
+           isCastOrElimConst c || isGrindOrClassicalConst c then return none
+        else return some (budget - 1)
+      | .app .. =>
         -- What Lean fills in is not shown.
-        let shown := explicitArgs node
-        shown.foldlM (init := ← check node.getAppFn (budget - 1)) fun left a => check a left
+        let shown := shownArgs env node
+        let mut left? ← check node.getAppFn (budget - 1)
+        for a in shown do
+          let some left := left? | return none
+          left? ← if ← isObject a then pure (some (left - 1)) else check a left
+        return left?
       | .mdata _ inner => check inner budget
       | .proj _ _ s => check s (budget - 1)
-      | _ => some (budget - 1)
-  return (check e 16).isSome
+      | _ => return some (budget - 1)
+  return (← check e 16).isSome
 
 end Distill.English

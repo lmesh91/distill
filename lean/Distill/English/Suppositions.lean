@@ -124,6 +124,8 @@ def fromContrapositive (P Q contrary h : Expr) : MetaM Expr :=
 
 /-- The Lean for `fromContrapositive`. -/
 def fromContrapositiveLean (P Q : Expr) (h : Name) : MetaM String := do
+  if (← negated? P).isNone && (← negated? Q).isNone then
+    return s!"{← unresolveNameGlobal ``Distill.of_contrapositive} {h}"
   let refutation := if (← negated? P).isSome then s!"p ({h} q)" else s!"{h} q p"
   return if (← negated? Q).isSome then s!"fun p q => {refutation}"
     else s!"fun p => Classical.byContradiction fun q => {refutation}"

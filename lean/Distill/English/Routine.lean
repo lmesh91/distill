@@ -94,7 +94,8 @@ private def run? (g : MVarId) (lean : String) (heartbeats : Nat := 4000) : Tacti
   if left?.isNone then restoreState saved
   return left?
 
-private def closes (g : MVarId) (lean : String) : TacticM Bool := do
+/-- Whether a tactic that is written as text closes `g`. -/
+def closes (g : MVarId) (lean : String) : TacticM Bool := do
   let close (g : MVarId) : TacticM Bool := do
     let saved ← saveState
     let done := (← run? g lean) == some []
@@ -115,7 +116,8 @@ private def closeWith? (g : MVarId) (tactics : List String) : TacticM (Option Li
       let mut uses := #[]
       for x in (collectFVars {} proof).fvarIds do
         if let some d := (← getLCtx).find? x then
-          if !d.isImplementationDetail then uses := uses.push d.userName
+          -- A proof by `omega` lists every number that it knows of.
+          if !d.isImplementationDetail && (lean != "omega" || (← isProp d.type)) then uses := uses.push d.userName
       if lean.startsWith "apply " || lean.startsWith "(refine " then
         if ← isSimpleProofExpr proof then
           return some <| .give (.term (← formatCleanProofTerm proof) uses)

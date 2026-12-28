@@ -686,4 +686,29 @@ initialize registerBuiltinAttribute {
     | _ => throwError "invalid @[distill_name] attribute syntax"
 }
 
+/-! ## In Lean -/
+
+open PrettyPrinter.Delaborator SubExpr in
+/-- `congruent n 1 4`, without the proof that 4 is positive: Lean finds it again when it reads this, and it would print the proof as `⋯`, which it
+cannot read. -/
+@[delab app]
+def delabWithoutFound : Delab := do
+  let e ← getExpr
+  let .const f _ := e.getAppFn | failure
+  unless (getConcepts (← getEnv)).byHead.contains f do failure
+  -- How many of the last arguments Lean finds
+  let rec found (e : Expr) (type : Expr) : Nat := Id.run do
+    let mut type := type
+    let mut count := 0
+    for _ in e.getAppArgs do
+      let .forallE _ t b _ := type | return 0
+      count := if t.isAppOf ``autoParam then count + 1 else 0
+      type := b
+    return count
+  let count := found e (← getConstInfo f).type
+  if count == 0 then failure
+  match ← delabApp with
+  | `($f $args*) => if args.size > count then `($f $(args.extract 0 (args.size - count))*) else failure
+  | _ => failure
+
 end Distill.Core

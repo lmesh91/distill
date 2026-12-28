@@ -79,14 +79,15 @@ initialize nameRegistryExt : SimpleScopedEnvExtension NameEntry RegistryState �
         byPhrase := entry.plural?.toList.foldl index (index st.byPhrase entry.phrase) }
   }
 
-/-- State of `extRegistryExt`: the lemmas, by the kind of goal that each applies to. -/
-structure ExtLemmaState where
+/-- Lemmas by the kind of goal that each applies to -/
+structure LemmasByGoal where
   all : NameSet := {}
   byGoal : Std.HashMap Name (Array Name) := {}
   deriving Inhabited
 
-initialize extRegistryExt : SimpleScopedEnvExtension (Name × Name) ExtLemmaState ←
+private def registerLemmasByGoal (name : Name) : IO (SimpleScopedEnvExtension (Name × Name) LemmasByGoal) :=
   registerSimpleScopedEnvExtension {
+    name
     initial := {}
     addEntry := fun st (goal, n) => {
       all := st.all.insert n
@@ -94,6 +95,11 @@ initialize extRegistryExt : SimpleScopedEnvExtension (Name × Name) ExtLemmaStat
         let ns := ns?.getD #[]
         some (if ns.contains n then ns else ns.push n) }
   }
+
+/-- `@[distill_ext]`: "two sets are equal if they have the same elements" -/
+initialize extRegistryExt : SimpleScopedEnvExtension (Name × Name) LemmasByGoal ← registerLemmasByGoal `Distill.Core.extRegistryExt
+/-- `@[distill_fact]`: "an integer that is not odd is even" -/
+initialize factRegistryExt : SimpleScopedEnvExtension (Name × Name) LemmasByGoal ← registerLemmasByGoal `Distill.Core.factRegistryExt
 
 /-- State of `unfoldAliasExt`: the notation that stands for each definition, and the reverse. -/
 structure UnfoldAliasState where
@@ -136,12 +142,18 @@ private def goalKeyOf (goal : Expr) : MetaM Name := do
   let subject ← whnfR subject
   return if subject.isForall then `«forall» else subject.getAppFn.constName?.getD .anonymous
 
-/-- The lemmas registered with `@[distill_ext]` that can apply to `goal`. -/
-def extLemmasFor (goal : Expr) : MetaM (Array Name) := do
-  let st := extRegistryExt.getState (← getEnv)
+private def lemmasFor (st : LemmasByGoal) (goal : Expr) : MetaM (Array Name) := do
   let key ← goalKeyOf goal
   let general := st.byGoal.getD .anonymous #[]
   return if key.isAnonymous then general else st.byGoal.getD key #[] ++ general
+
+/-- The lemmas registered with `@[distill_ext]` that can apply to `goal`. -/
+def extLemmasFor (goal : Expr) : MetaM (Array Name) := do
+  lemmasFor (extRegistryExt.getState (← getEnv)) goal
+
+/-- The lemmas registered with `@[distill_fact]` that can apply to `goal`. -/
+def factsFor (goal : Expr) : MetaM (Array Name) := do
+  lemmasFor (factRegistryExt.getState (← getEnv)) goal
 
 /-- Whether `declName` is registered with `@[distill_ext]`. -/
 def isExtLemma (env : Environment) (declName : Name) : Bool :=
@@ -552,18 +564,28 @@ syntax englishWord : distill_attr_word
 
 syntax (name := distillNameAttr) "distill_name " distill_attr_word+ : attr
 syntax (name := distillExtAttr) "distill_ext" : attr
+syntax (name := distillFactAttr) "distill_fact" : attr
 syntax (name := distillUnfoldAttr) "distill_unfold " ident+ : attr
 syntax (name := distillLatexAttr) "distill_latex " str : attr
 syntax (name := distillNotationAttr) "distill_notation " str ("," str)? : attr
 
+private def addByGoal (ext : SimpleScopedEnvExtension (Name × Name) LemmasByGoal) (declName : Name) : AttrM Unit := do
+  let goal ← MetaM.run' do
+    let (_, _, goal) ← forallMetaTelescope (← getConstVal declName).type
+    goalKeyOf goal
+  ext.add (goal, declName)
+
 initialize registerBuiltinAttribute {
   name := `distillExtAttr
   descr := "Register a domain extensionality/splitting lemma for Distill."
-  add := fun declName _stx _kind => do
-    let goal ← MetaM.run' do
-      let (_, _, goal) ← forallMetaTelescope (← getConstVal declName).type
-      goalKeyOf goal
-    extRegistryExt.add (goal, declName)
+  add := fun declName _stx _kind => addByGoal extRegistryExt declName
+}
+
+initialize registerBuiltinAttribute {
+  name := `distillFactAttr
+  descr := "Say that a theorem is common knowledge: a step can use it without naming it, if what it asks for is known. In the Lean of the step, \
+    it stands by its name, so a library says with it what would otherwise be found by unfolding definitions."
+  add := fun declName _stx _kind => addByGoal factRegistryExt declName
 }
 
 initialize registerBuiltinAttribute {
