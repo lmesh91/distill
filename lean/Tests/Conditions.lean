@@ -110,6 +110,32 @@ distill theorem no word
 proof
   Then m + 1 ≤ n by arithmetic.
 
+distill def alike
+  Let m and n be integers. We say that m is equivalent to n if m - n is even.
+#guard_msgs in
+distill theorem a sign that everybody knows
+  Let n be an integer. Then n = 1 if and only if n + 1 = 2.
+proof
+  By arithmetic, n = 1 if and only if n + 1 = 2.
+
+distill def multiple
+  Let m and n be integers. We say that n is divisible by m if there exists an integer k such that n = m * k.
+#guard_msgs in
+distill theorem of six
+  6 is divisible by 3.
+proof
+  We have 6 = 3 * 2. So 6 is divisible by 3 by definition.
+
+-- "Have the same parity" is about the library's "even".
+distill def even
+  Let n be an integer. We say that n is even if n = 4.
+/-- warning: this document defines 'even', and this is 'even -/
+#guard_msgs (warning, substring := true, drop error) in
+distill theorem not by parity
+  2 and 6 have the same parity.
+proof
+  By routine steps, 2 and 6 have the same parity.
+
 -- One reason for all equations of a chain, and what is known is the whole chain
 distill theorem a chain
   Let n and k be integers. Suppose that n = 2k + 1. Then n^2 = 2(2k^2 + 2k) + 1.

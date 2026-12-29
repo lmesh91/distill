@@ -123,7 +123,7 @@ def twoMeaningsIn (tree : InfoTree) : Array (Syntax × String) := Id.run do
           if let some mine := ownMeaning? ctx.env theirs then return (stx, ask mine theirs) :: acc
       if let some c := value.get? English.ClaimRead then
         for name in (instantiateMVarsCore ctx.mctx c.claim).1.getUsedConstants do
-          if let some theirs := wordOfSign? ctx.env name then
+          for theirs in wordsOfSign ctx.env name do
             if let some mine := ownMeaning? ctx.env theirs then return (stx, ask mine theirs) :: acc
       return acc
     | _ => acc

@@ -1004,10 +1004,10 @@ scoped syntax (name := ddbDefinedAs) &"Defined " &"as " term distillPeriod : dis
 scoped syntax (name := ddbWhere) " where " (ident ident* " := " term)+ : distill_def_body
 scoped syntax (name := ddbMatch) ("| " sepBy1(term, ", ") " => " term)+ : distill_def_body
 
-/-- "to" and "from" are words of what is defined too, as in "n is congruent to m", if they do not
+/-- "to", "from" and "by" are words of what is defined too, as in "n is congruent to m" and "n is divisible by m", if they do not
 end it: "the distance from x to y". -/
 scoped syntax (name := definedWord)
-  (englishDefinedWord <|> atomic(&"to " notFollowedBy(&"be " <|> &"mean ")) <|> &"from ") : distill_defined_word
+  (englishDefinedWord <|> atomic(&"to " notFollowedBy(&"be " <|> &"mean ")) <|> &"from " <|> &"by ") : distill_defined_word
 /-- In a list of what a word is about: "a, b, and c are pairwise coprime" -/
 syntax definedComma := ", "
 /-- "We say that n is even if there exists k such that n = 2 * k." -/

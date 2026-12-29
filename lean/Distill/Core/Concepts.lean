@@ -359,7 +359,7 @@ private def Concept.telling (c : Concept) : List String :=
 /-- The declaration that `c` is only another name for: `Congruent` for "congruent to b modulo n", and nothing for "positive", which is `0 < n`. -/
 private def Concept.named? (c : Concept) : Option Name :=
   let body := c.value.getLambdaBody
-  if body.isApp && body.getAppArgs.all (·.isBVar) then body.getAppFn.constName? else none
+  if body.getAppArgs.all (·.isBVar) then body.getAppFn.constName? else none
 
 /-- A document that defines "congruent" has one meaning for it, and `theirs` is the same word with the meaning that a library gives it: in another form, or for
 other objects. Nobody would see that these are two. Returns what the document defines. -/
@@ -371,13 +371,14 @@ def ownMeaning? (env : Environment) (theirs : Concept) : Option Concept := do
       -- A definition can say itself that it is the same.
       !(((definedAs? env d).bind (·.value?)).any fun v =>
         let body := v.getLambdaBody
-        body.isApp && body.getAppArgs.all (·.isBVar) && body.getAppFn.constName? == theirs.named?)
+        body.getAppArgs.all (·.isBVar) && body.getAppFn.isConst && body.getAppFn.constName? == theirs.named?)
 
-/-- The word that a constant of a library, such as the one behind the sign `≡`, has there. -/
-def wordOfSign? (env : Environment) (c : Name) : Option Concept := do
-  guard (env.getModuleIdxFor? c).isSome
-  let st := getConcepts env
-  ((st.byHead.getD c #[]).filterMap st.byId.get?).find? (·.named? == some c)
+/-- The words that a constant of a library, such as the one behind the sign `≡`, has there. `=`, `<`, `↔` and `∈` are no words: every reader knows them, also if a
+document says when two of its objects are "equal" or "equivalent", or what a number "contains". -/
+def wordsOfSign (env : Environment) (c : Name) : Array Concept :=
+  if [``Eq, ``Ne, ``Iff, ``LT.lt, ``LE.le, ``GT.gt, ``GE.ge, ``Membership.mem].contains c || (env.getModuleIdxFor? c).isNone then #[] else
+    let st := getConcepts env
+    ((st.byHead.getD c #[]).filterMap st.byId.get?).filter (·.named? == some c)
 
 /-- What a concept is called, without what fills its slots: "upper bound" for "upper bound of S". -/
 def Concept.words (c : Concept) : String :=
