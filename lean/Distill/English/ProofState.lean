@@ -82,6 +82,8 @@ structure GoalTrackingState where
   inductionObjects : Array (Name × Array String) := #[]
   /-- What was known before each of the last sentences that added something, the latest first. -/
   knownBefore : List LocalContext := []
+  /-- The number of the last "Case 1:" at this indentation and at those around it, or 0. -/
+  caseNumbers : List Nat := [0]
   /-- Failed steps reported so far, so unfinished blocks do not also warn about them. -/
   stepErrors : Nat := 0
   /-- Declarations that `dataVariables` has looked at, and those of them that are not facts. -/
@@ -285,10 +287,10 @@ private partial def operationsOn (e : Expr) (found : Array (Name × Name) := #[]
   | some new => operationsOn e (found.push new)
   | none => found
 
-/-- "transitive" for "transitivity", "disjoint" for "disjointness" -/
+/-- "transitive" for "transitivity", "disjoint" for "disjointness", "congruent" for "congruence" -/
 def adjectivesOf (noun : String) : List String :=
   let ends (a b : String) := (noun.dropSuffix? a).map (·.toString ++ b)
-  [ends "ivity" "ive", ends "etry" "etric", ends "ness" "", ends "ality" "al", ends "ility" "le",
+  [ends "ence" "ent", ends "ivity" "ive", ends "etry" "etric", ends "ness" "", ends "ality" "al", ends "ility" "le",
     ends "ity" "", ends "ity" "e"].filterMap id
 
 /-- Resolve a user-written "by the definition of X" or "by Y" phrase: a name in the registry, a
@@ -310,6 +312,8 @@ partial def resolveReasonPhrase (stx : Syntax) (phrase : String) (isDef : Bool) 
     if words.getLast?.any (endsNoun (← getEnv) ·) then
       if let some reason ← resolveOne? (" ".intercalate words.dropLast) isDef then return reason
     if let some reason ← resolveOne? (" ".intercalate words) isDef then return reason
+    for word in adjectivesOf (" ".intercalate words) do
+      if let some reason ← resolveOne? word isDef then return reason
   -- A name can have "and" in it, so look for the longest name first.
   let parts := phrase.splitOn " and "
   for i in (List.range parts.length).drop 1 |>.reverse do

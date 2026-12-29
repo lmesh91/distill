@@ -486,7 +486,7 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     "  Since x ∈ A, x ∈ A."
   ]
   checkPlacement .error "wrong goal flat" wrongGoalFlatSrc "p4_wrong_goal_flat.lean"
-    7 5 "The current goal is x ∈ A, not x ∈ B."
+    7 5 "That 'x ∈ B' is not what is left to show: 'x ∈ A'. To show it on the way there, put its steps under this sentence, with two more spaces before each (Tab)"
 
   -- 17. Indented `We show that P.` where P is not the goal leaves outer goal at block
   let wrongGoalBlkSrc := String.intercalate "\n" [
@@ -514,7 +514,7 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
     "    Since P, P ∨ ¬P."
   ]
   checkPlacement .warning "missing sibling case" missingCaseSrc "p4_missing_case.lean"
-    7 5 "This proof is not finished: it is left to show that 'P' or not 'P'."
+    7 5 "This proof is not finished: it is left to show that 'P' or not 'P', if it is not the case that 'P'."
 
   IO.println "Case split checks passed."
 

@@ -50,6 +50,34 @@ private partial def shortTag? (e : Expr) : MetaM (Option String) := do
     return none
   | _ => return none
 
+/-- `n`, and `n2` for `n ^ 2` -/
+private def nameOfObject? (e : Expr) : MetaM (Option String) := do
+  if let some tag ← shortTag? e then return some tag
+  let_expr HPow.hPow _ _ _ _ x n := e.consumeMData | return none
+  let some tag ← shortTag? x | return none
+  let_expr OfNat.ofNat _ n _ := n | return none
+  let .lit (.natVal n) := n | return none
+  return if n < 10 then some s!"{tag}{n}" else none
+
+/-- `hn_even` for `Even n`, `hn2_not_odd` for `¬Odd (n ^ 2)`, `hn_eq` for `n = 2 * k` and `h_triple` for a word of the document about three numbers -/
+private partial def nameOfProperty? (p : Expr) (isNegated := false) : MetaM (Option String) := do
+  let p := p.consumeMData
+  if p.isAppOfArity ``Not 1 && !isNegated then return ← nameOfProperty? p.appArg! true
+  let no := if isNegated then "not_" else ""
+  if let some (_, a, _) := p.eq? then
+    return (← nameOfObject? a).map (s!"h{·}_{no}eq")
+  let .const c _ := p.getAppFn | return none
+  -- A word that the document or a library for authors defines. `<` and the like have none.
+  let some entry := findByDecl? (← getEnv) c | return none
+  if entry.kind.isTheorem then return none
+  let some word := (entry.phrase.splitOn " ").getLast? | return none
+  unless word.length > 2 && word.length ≤ 14 && word.toList.all Char.isAlpha do return none
+  let info ← getFunInfo p.getAppFn p.getAppNumArgs
+  let args := (p.getAppArgs.zip info.paramInfo).filterMap fun (a, i) => if i.isExplicit then some a else none
+  match args with
+  | #[a] => return (← nameOfObject? a).map (s!"h{·}_{no}{word}")
+  | _ => return some s!"h_{no}{word}"
+
 /-- Derive a readable hypothesis name from a proposition (e.g. `C ⊆ A` -> `hCA`, `x ∈ A` -> `hxA`),
 avoiding collisions with local declarations and `avoid`. -/
 def mkPropHypName (prop : Expr) (fallback : String := "h")
@@ -77,6 +105,7 @@ def mkPropHypName (prop : Expr) (fallback : String := "h")
         | _, _ => pure none
       else pure none
     else pure none
+  let derived? ← if derived?.isSome then pure derived? else nameOfProperty? p
   mkFreshHypName (derived?.getD fallback) avoid
 
 end Distill.English

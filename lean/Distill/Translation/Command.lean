@@ -145,6 +145,9 @@ private def saysAllOf (stx : Syntax) (raw : String) : Bool :=
       -- `ab` is a product.
       part != "," && part.toList.all fun c => leaves.contains c.toString)
 
+private def hasOpenParts (ctx : ContextInfo) (ti : TermInfo) : IO Bool := do
+  try ctx.runMetaM ti.lctx (return (← instantiateMVars ti.expr).hasExprMVar) catch _ => return true
+
 /-- Extract maximal non-overlapping elaborated term/prop math spans from an `InfoTree`, rendering
 each expression to LaTeX directly from Lean's elaborated `Expr` and the active notation registry.
 Line numbers in the returned `MathSpan`s are 0-based (matching LSP positions). -/
@@ -220,6 +223,10 @@ def extractMathSpans (tree : InfoTree) (symbolTable : SymbolTable := {}) :
       kln == ln && ksc <= sc && ec <= kec
     if !covered then
       kept := kept.push item
+    -- A sentence can have been read more than once, and then not each reading knows what a number in it is.
+    else if let some (ctx, ti, kln, ksc, _, kec, _) := kept.back? then
+      if kln == ln && ksc == sc && kec == ec && (← hasOpenParts ctx ti) then
+        if !(← hasOpenParts item.1 item.2.1) then kept := kept.pop.push item
   let mut spans : Array MathSpan := #[]
   for (ctx, ti, sl, sc, el, ec, raw) in kept do
     let e ← try ctx.runMetaM ti.lctx (return (← instantiateMVars ti.expr).consumeMData) catch _ => pure ti.expr.consumeMData
@@ -276,6 +283,26 @@ def extractWordSpans (tree : InfoTree) (table : SymbolTable) : IO (Array WordSpa
     table := table'
     spans := spans.push { line := start.line - 1, startCol := start.column
                           endCol := stop.column, raw, atom : WordSpan }
+  -- "By the Corollary to Lemma 2": a theorem has a card wherever a sentence names it, and not only where Lean would say the same words.
+  let cited := tree.collectNodesBottomUp fun _ info _ acc => Id.run do
+    let .ofTermInfo ti := info | return acc
+    let .const c _ := ti.expr | return acc
+    unless ti.stx.getKind.toString.startsWith "Distill.English." || ti.stx.isOfKind nullKind do return acc
+    let some range := ti.stx.getRange? (canonicalOnly := true) | return acc
+    return (range, c) :: acc
+  for (range, c) in cited.eraseDupsBy (·.1 == ·.1) do
+    if names.any fun (r, _) => r.start < range.stop && range.start < r.stop then continue
+    let (start, stop) := (editorPosition fm range.start, editorPosition fm range.stop)
+    unless start.line == stop.line do continue
+    let written := String.Pos.Raw.extract fm.source range.start range.stop
+    -- "by the definition of congruence"
+    let raw := ["by ", "By ", "the "].foldl (init := written) fun raw word => ((raw.dropPrefix? word).map (·.toString)).getD raw
+    if raw.isEmpty then continue
+    let (atom, table') ← ctx.runMetaM {} <| table.intern s!"{c} as {raw}" do
+      let isTheorem := (← getEnv).find? c matches some (.thmInfo _)
+      constHoverInfo (← if isTheorem then thmAtomKind c else pure .definition) raw c
+    table := table'
+    spans := spans.push { line := start.line - 1, startCol := start.column + (written.length - raw.length), endCol := stop.column, raw, atom : WordSpan }
   return (spans, table)
 
 /-- What a command such as `distill phrase` declares: words, with what they mean. It is shown like a

@@ -121,7 +121,7 @@ run_cmd do
     "    Since C ⊆ A and x ∈ C, x ∈ A.", "    hav"])
   let some step := steps[1]? | throwError "no section"
   let frame : SectionFrame :=
-    { opener := #["have h1 : x ∈ A ∧ x ∈ B := by"], bullet := false, closer := #["  sorry"] }
+    { opener := #["have h1 : x ∈ A ∧ x ∈ B := by"], bullet := false, closer := #["  sorry", "exact h1"] }
   unless step.leanFrame? == some frame do throwError "wrong frame: {repr step.leanFrame?}"
   unless step.children.any (·.leanSource?.isSome) do throwError "the steps have no Lean"
 

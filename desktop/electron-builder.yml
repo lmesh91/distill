@@ -32,6 +32,8 @@ electronFuses:
 
 linux:
   executableName: distill
+  # In every size that a desktop looks for. One picture of 1024 pixels would go where none of them looks.
+  icon: icons
   syncDesktopName: true
   # No AppImage: it needs a library that Ubuntu no longer has, and Lean would read 2 GB through its compression.
   target: deb

@@ -77,6 +77,11 @@ private def takeForGranted (body : Syntax) : TacticM Bool := do
       let some (P, Q) := type.arrow? | continue
       -- Each case is opened once.
       if ← facts.anyM fun fact => withReducible (isDefEq fact.type P) then continue
+      -- In "if a is odd, then c is odd", nobody goes on with the case where `a` is even.
+      let isInOther ← facts.anyM fun cases => do
+        unless ← isCaseOf P cases.type do return false
+        facts.anyM fun fact => do return fact.fvarId != cases.fvarId && (← isCaseOf fact.type cases.type)
+      if isInOther then continue
       unless ← openCases P do continue
       for g in ← getGoals, i in [0:(← getGoals).length] do
         let some h ← g.withContext do (← getLCtx).findDeclRevM? fun h => do

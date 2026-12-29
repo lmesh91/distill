@@ -159,7 +159,7 @@ theorem one_of_two (P Q : Prop) (h : P) : Q ∨ P := by
   We show that P.
   This is clear.
 
-/-- error: The current goal is Q ∨ P, not 1 = 1. -/
+/-- error: That '1 = 1' is not what is left to show: 'Q' or 'P'. To show it on the way there, put its steps under this sentence, with two more spaces before each (Tab) -/
 #guard_msgs in
 theorem no_use (P Q : Prop) (h : P) : Q ∨ P := by
   We show that 1 = 1.

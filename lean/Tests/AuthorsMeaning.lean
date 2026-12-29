@@ -13,14 +13,14 @@ open Distill Distill.English
 
 Each object is judged by itself: what is said of others does not matter. -/
 
-/-- warning: Nothing says what kind of number x is, so Lean takes natural numbers. Say it, as in "Let x be an integer." -/
+/-- warning: Nothing says what kind of number x is, so Distill takes natural numbers. Say it, as in "Let x be an integer." -/
 #guard_msgs in
 distill theorem number alone
   Then x ≥ 0.
 proof
   By arithmetic, x ≥ 0.
 
-/-- warning: Nothing says what kind of number x is, so Lean takes natural numbers. Say it, as in "Let x be an integer." -/
+/-- warning: Nothing says what kind of number x is, so Distill takes natural numbers. Say it, as in "Let x be an integer." -/
 #guard_msgs in
 distill theorem number beside another one
   Let n be a natural number.
@@ -28,7 +28,7 @@ distill theorem number beside another one
 proof
   By arithmetic, x ≥ 0.
 
-/-- warning: Nothing says what kind of number x is, so Lean takes natural numbers. Say it, as in "Let x be an integer." -/
+/-- warning: Nothing says what kind of number x is, so Distill takes natural numbers. Say it, as in "Let x be an integer." -/
 #guard_msgs in
 distill theorem number beside a natural word
   Then x + 0 = x and "natural ℕ Nat" = "natural ℕ Nat".
@@ -36,7 +36,7 @@ proof
   exact ⟨Nat.add_zero x, rfl⟩
 
 -- `y > k` says that `y` is a natural number, too, and nothing says it of `x` and `z`.
-/-- warning: Nothing says what kind of number x and z are, so Lean takes natural numbers. Say it, as in "Let x and z be integers." -/
+/-- warning: Nothing says what kind of number x and z are, so Distill takes natural numbers. Say it, as in "Let x and z be integers." -/
 #guard_msgs in
 distill theorem numbers beside one that is said
   Let k be a natural number.
@@ -47,9 +47,9 @@ proof
   By arithmetic, y > 0.
 
 /--
-warning: Nothing says what kind of number n is, so Lean takes natural numbers. Say it, as in "for every integer n"
+warning: Nothing says what kind of number n is, so Distill takes natural numbers. Say it, as in "for every integer n"
 ---
-warning: Nothing says what kind of number n is, so Lean takes natural numbers. Say it, as in "for every integer n"
+warning: Nothing says what kind of number n is, so Distill takes natural numbers. Say it, as in "for every integer n"
 -/
 #guard_msgs in
 distill theorem number inside
@@ -58,7 +58,7 @@ distill theorem number inside
 proof
   By arithmetic, for every n, n ≥ 0.
 
-/-- warning: Nothing says what kind of numbers A and B are about, so Lean takes natural numbers. Say it, as in "Let A be a set of integers." -/
+/-- warning: Nothing says what kind of numbers A and B are about, so Distill takes natural numbers. Say it, as in "Let A be a set of integers." -/
 #guard_msgs in
 distill theorem sets of numbers
   Let k be a natural number.
@@ -67,7 +67,7 @@ distill theorem sets of numbers
 proof
   By the definition of union, 3 ∈ A ∪ B.
 
-/-- warning: Nothing says what kind of number y is, so Lean takes natural numbers. Say it, as in "Let y be an integer." -/
+/-- warning: Nothing says what kind of number y is, so Distill takes natural numbers. Say it, as in "Let y be an integer." -/
 #guard_msgs in
 distill example
   Let n be a natural number.
@@ -195,7 +195,7 @@ example : ∀ {α : Type} (A B : Distill.Set α), (∀ x, x ∈ A → x ∈ B) �
 -- The warning is at the sentence that is about `x`.
 /--
 @ +3:2...13
-warning: Nothing says what kind of number x is, so Lean takes natural numbers. Say it, as in "Let x be an integer."
+warning: Nothing says what kind of number x is, so Distill takes natural numbers. Say it, as in "Let x be an integer."
 -/
 #guard_msgs (positions := true, drop info, warning) in
 distill theorem number in a later sentence
@@ -205,14 +205,14 @@ proof
   By arithmetic, x ≥ 0.
 
 -- `&&&` does not exist for every kind of number, so a second reading of this fails.
-/-- warning: Nothing says what kind of number x is, so Lean takes natural numbers. Say it, as in "Let x be an integer." -/
+/-- warning: Nothing says what kind of number x is, so Distill takes natural numbers. Say it, as in "Let x be an integer." -/
 #guard_msgs in
 distill theorem number with an operation of its own
   Then x &&& 0 = 0.
 proof
   simp
 
-/-- warning: Nothing says what kind of number m is, so Lean takes natural numbers. Say it, as in "for every integer m" -/
+/-- warning: Nothing says what kind of number m is, so Distill takes natural numbers. Say it, as in "for every integer m" -/
 #guard_msgs in
 distill theorem every number with an operation of its own
   For every m, m &&& 0 = 0.
@@ -225,14 +225,14 @@ distill theorem said number with an operation of its own
 proof
   simp
 
-/-- warning: Nothing says what kind of number x is, so Lean takes integers. Say it, as in "Let x be an integer." -/
+/-- warning: Nothing says what kind of number x is, so Distill takes integers. Say it, as in "Let x be an integer." -/
 #guard_msgs in
 distill theorem number with a sign
   Then -x = -x.
 proof
   rfl
 
-/-- warning: Nothing says what kind of number x is, so Lean takes floating-point numbers. Say it, as in "Let x be a rational number." -/
+/-- warning: Nothing says what kind of number x is, so Distill takes floating-point numbers. Say it, as in "Let x be a rational number." -/
 #guard_msgs in
 distill theorem number with a decimal
   Suppose that x = 0.5.
@@ -240,7 +240,7 @@ distill theorem number with a decimal
 proof
   Therefore, x = 0.5.
 
-/-- warning: Nothing says what kind of number x is, so Lean takes natural numbers. Say it, as in "Let x be an integer." -/
+/-- warning: Nothing says what kind of number x is, so Distill takes natural numbers. Say it, as in "Let x be an integer." -/
 #guard_msgs in
 distill example
   Then x ≥ 0.
@@ -262,9 +262,9 @@ proof
 Lean takes `1 - 2` for a natural number, which is 0. That is asked about wherever a sentence says it. -/
 
 /--
-warning: 1 - 2 is 0 here: nothing says which numbers are meant, so Lean takes natural numbers, and none of them is negative. For the integer, write (1 : Int) - 2.
+warning: 1 - 2 is 0 here: nothing says which numbers are meant, so Distill takes natural numbers, and none of them is negative. For the integer, write (1 : Int) - 2.
 ---
-warning: 1 - 2 is 0 here: nothing says which numbers are meant, so Lean takes natural numbers, and none of them is negative. For the integer, write (1 : Int) - 2.
+warning: 1 - 2 is 0 here: nothing says which numbers are meant, so Distill takes natural numbers, and none of them is negative. For the integer, write (1 : Int) - 2.
 -/
 #guard_msgs in
 distill theorem difference that rounds
@@ -273,9 +273,9 @@ proof
   Clearly, 1 - 2 = 0.
 
 /--
-warning: 1 / 2 is 0 here: nothing says which numbers are meant, so Lean takes whole numbers and rounds down. For the fraction, write (1 : Rat) / 2.
+warning: 1 / 2 is 0 here: nothing says which numbers are meant, so Distill takes whole numbers and rounds down. For the fraction, write (1 : Rat) / 2.
 ---
-warning: 1 / 2 is 0 here: nothing says which numbers are meant, so Lean takes whole numbers and rounds down. For the fraction, write (1 : Rat) / 2.
+warning: 1 / 2 is 0 here: nothing says which numbers are meant, so Distill takes whole numbers and rounds down. For the fraction, write (1 : Rat) / 2.
 -/
 #guard_msgs in
 distill theorem quotient that rounds
@@ -284,7 +284,7 @@ proof
   By arithmetic, 1 / 2 = 0.
 
 -- The integers are about `n`, and not about `1 - 2`.
-/-- warning: 1 - 2 is 0 here: nothing says which numbers are meant, so Lean takes natural numbers, and none of them is negative. For the integer, write (1 : Int) - 2. -/
+/-- warning: 1 - 2 is 0 here: nothing says which numbers are meant, so Distill takes natural numbers, and none of them is negative. For the integer, write (1 : Int) - 2. -/
 #guard_msgs in
 distill theorem difference beside an integer
   Let n be an integer.

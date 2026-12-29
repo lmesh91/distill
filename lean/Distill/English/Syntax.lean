@@ -386,7 +386,7 @@ scoped syntax (name := dlColon) ": " distill_adverb* : distill_link
 scoped syntax (name := dlConseq) atomic((", ")? distill_link_word distill_adverb*) : distill_link
 /-- A remark on the claim before it: "x ∈ A, a contradiction" or "x ∈ A, as required". -/
 scoped syntax (name := dlRemark)
-  atomic(", " lookahead((&"a " &"contradiction") <|> &"contradicting" <|> &"as "
+  atomic(", " lookahead((&"a " &"contradiction") <|> &"contradiction" <|> &"contradicting" <|> &"as "
     <|> &"which " <|> &"say " <|> atomic(&"this " (&"contradicts" <|> &"is "))
     <|> atomic(&"then " &"this " (&"contradicts" <|> &"is "))
     <|> atomic((&"then ")? &"we " (&"would ")? (&"have " <|> &"get ") &"a " &"contradiction")) (&"then ")?)
@@ -829,10 +829,16 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
         let nextCol := (c.fileMap.toPosition nextCur).column
         if nextCol > unitCol then
           let (childTacs, afterChildren) := frameProofUnits c s nextCur nextCol false
-          for i in [:engTacs.size - 1] do tacs := tacs.push engTacs[i]!
-          let headerSent := engTacs.back![0]
+          -- "Case 2: n is odd. Then n = 2k + 1 for some k." goes on in the lines under it, and they do not prove its last sentence, unless that
+          -- announces a claim.
+          let first := (((engTacs.back!.reprint.getD "").trimAscii.toString.splitOn " ").take 5).map (·.toLower)
+          let announces := first.any ["show", "prove", "claim", "claim:", "suffices"].contains || first.head? == some "to"
+          let isCase := (String.Pos.Raw.extract input cur unitEnd).startsWith "Case "
+          let header := if announces || !isCase then engTacs.size - 1 else 0
+          for i in [:header] do tacs := tacs.push engTacs[i]!
+          let headerSent := engTacs[header]![0]
           let sentNode :=
-            Syntax.node .none ``dtSentence #[headerSent, Syntax.node .none `null childTacs]
+            Syntax.node .none ``dtSentence #[headerSent, Syntax.node .none `null (engTacs.extract (header + 1) ++ childTacs)]
           tacs := tacs.push sentNode
           cur := afterChildren
           continue
@@ -1013,12 +1019,12 @@ syntax definedComma := ", "
 /-- "We say that n is even if there exists k such that n = 2 * k." -/
 scoped syntax (name := ddbSay)
   "We " &"say " (&"that ")? (distill_defined_word <|> definedComma)+
-  ((&"exactly ")? (atomic("if " &"and " &"only " "if ") <|> "if " <|> &"iff " <|> &"when " <|> &"whenever "))
+  (((&"exactly " <|> &"precisely " <|> &"just "))? (atomic("if " &"and " &"only " "if ") <|> "if " <|> &"iff " <|> &"when " <|> &"whenever "))
   distill_prop distillPeriod : distill_def_body
 /-- "An integer n is even if there exists k such that n = 2 * k.", "We say that an integer n is even if …" and "A group G is called abelian if …" -/
 scoped syntax (name := ddbCalled) (priority := high)
-  atomic((&"A " <|> &"An " <|> (&"We " &"say " (&"that ")? (&"a " <|> &"an "))) objectsParser &"is " (&"called " <|> notFollowedBy(&"an " <|> &"a "))) distill_defined_word+
-  ((&"exactly ")? (atomic("if " &"and " &"only " "if ") <|> "if " <|> &"iff " <|> &"when " <|> &"whenever "))
+  atomic((&"A " <|> &"An " <|> (&"We " &"say " (&"that ")? (&"a " <|> &"an "))) objectsParser &"is " (&"called ")?) distill_defined_word+
+  (((&"exactly " <|> &"precisely " <|> &"just "))? (atomic("if " &"and " &"only " "if ") <|> "if " <|> &"iff " <|> &"when " <|> &"whenever "))
   distill_prop distillPeriod : distill_def_body
 /-- "We define the square of n to be n * n." -/
 scoped syntax (name := ddbDefine)
@@ -1033,6 +1039,67 @@ scoped syntax (name := ddbFunction)
 /-- "A subset of B is a set A such that A ⊆ B." -/
 scoped syntax (name := ddbNoun)
   atomic((&"A " <|> &"An ") (notFollowedBy(&"is ") distill_defined_word)+ &"is ") (&"an " <|> &"a ") objectsParser distillPeriod : distill_def_body
+
+/-- "n is even if there exists k such that n = 2 * k.", after "Let n be an integer." -/
+scoped syntax (name := ddbPlain) (priority := low)
+  notFollowedBy("We " <|> "Let " <|> "Suppose " <|> "Assume " <|> "Then " <|> &"Defined ") (distill_defined_word <|> definedComma)+
+  (((&"exactly " <|> &"precisely " <|> &"just "))? (atomic("if " &"and " &"only " "if ") <|> "if " <|> &"iff " <|> &"when " <|> &"whenever "))
+  distill_prop distillPeriod : distill_def_body
+
+private def definitionExamples : List String :=
+  ["We say that n is even if n = 2 * k for some integer k.", "An integer n is even if n = 2 * k for some integer k."]
+
+/-- Where the first empty line after `p` is, or `limit` -/
+private partial def emptyLineAfter (input : String) (p limit : String.Pos.Raw) : String.Pos.Raw := Id.run do
+  let mut p := p
+  while p < limit do
+    if p.get input == '\n' then
+      let mut q := p.next input
+      while q < limit && (q.get input == ' ' || q.get input == '\t') do q := q.next input
+      if q < limit && q.get input == '\n' then return p
+    p := p.next input
+  return limit
+
+/-- How many lines end between `p` and the last word before it -/
+private partial def newlinesBefore (input : String) (p : String.Pos.Raw) : Nat := Id.run do
+  let mut p := p
+  let mut n := 0
+  while p.byteIdx > 0 do
+    p := p.prev input
+    unless (p.get input).isWhitespace do break
+    if p.get input == '\n' then n := n + 1
+  return n
+
+private partial def endOfWordBefore (input : String) (p : String.Pos.Raw) : String.Pos.Raw :=
+  if p.byteIdx > 0 && ((p.prev input).get input).isWhitespace then endOfWordBefore input (p.prev input) else p
+
+/-- What a definition says. Lean's own forms of it begin with a sign or with `where`, and Lean says what is wrong in them. -/
+def definitionBody : Parser :=
+  let body := categoryParser `distill_def_body 0
+  let said := explained body definitionExamples
+  { said with fn := fun c s =>
+      let start := s.pos
+      let failure (message : String) (pos : String.Pos.Raw) :=
+        { s with pos, errorMsg := some { unexpected := message }, stxStack := s.stxStack.push .missing }
+      let begins (sign : String) := (String.Pos.Raw.extract c.inputString start (start + sign)) == sign
+      let isLean := [":=", "|", "where"].any begins
+      -- Another command, or the text below an empty line
+      let isOver := (c.fileMap.toPosition start).column == 0 && (newlinesBefore c.inputString start > 1 ||
+        !(["We ", "A ", "An ", "Defined "].any begins) && (c.tokens.matchPrefix c.inputString start).isSome)
+      if !isLean && (start ≥ c.endPos || isOver) then
+        failure s!"what is defined is missing here. It can say: {" | ".intercalate (definitionExamples.map fun e => s!"`{e}`")}" (endOfWordBefore c.inputString start)
+      else if isLean then body.fn c s else Id.run do
+        let s := said.fn c s
+        -- A definition does not go on below an empty line, where the text goes on.
+        let stop := emptyLineAfter c.inputString start (if s.pos < c.endPos then s.pos else c.endPos)
+        if if s.hasError then stop < s.pos else (s.stxStack.back.getTailPos?).any (stop < ·) then
+          return failure (explainUnread c.inputString start stop stop (isOpen := true) (examples := definitionExamples)) stop
+        return s }
+
+@[combinator_parenthesizer definitionBody]
+def definitionBody.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.categoryParser.parenthesizer `distill_def_body 0
+@[combinator_formatter definitionBody]
+def definitionBody.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.categoryParser.formatter `distill_def_body
 
 scoped syntax (name := dfdField) withPosition(ident " : " (colGt term) (" := " (colGt term))?) : distill_field_decl
 scoped syntax (name := dcdCtor)
@@ -1055,7 +1122,7 @@ scoped syntax (name := distillExampleCmd)
 scoped syntax (name := distillDefCmd)
   "distill " "def " withPosition((lineEq distill_title_word)+) bracketedBinder* distill_stmt_line*
   distill_notation_clause* (" : " term)? distill_notation_clause*
-  distill_def_body distill_notation_clause* : command
+  definitionBody distill_notation_clause* : command
 
 /-- Words for something that has no definition of its own: "distill phrase / Let a and b be integers. /
 We say that a and b are coprime if gcd a b = 1." -/

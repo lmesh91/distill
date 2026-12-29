@@ -207,6 +207,18 @@ scoped syntax (name := tbRules)
   atomic((&"The ")? (notFollowedBy(&"are ") distill_defined_word)+ &"are " &"defined " &"inductively ") &"by " &"the " &"following " &"rules" ":"
   distill_rule+ (&"These " &"are " &"the " &"only " distill_defined_word+ distillPeriod)? : distill_textbook
 
-scoped syntax (name := distillTextbook) "distill " "def " withPosition((lineEq distill_title_word)+) distill_stmt_line* distill_textbook : command
+/-- A longer definition. If it does not even begin like one, `definitionBody` says what is missing, and nothing of this one is mixed into it. -/
+def textbookBody : Parser :=
+  let body := categoryParser `distill_textbook 0
+  { body with fn := fun c s =>
+      let read := body.fn c s
+      if read.hasError && read.pos ≤ s.pos then { read with pos := 0 } else read }
+
+@[combinator_parenthesizer textbookBody]
+def textbookBody.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.categoryParser.parenthesizer `distill_textbook 0
+@[combinator_formatter textbookBody]
+def textbookBody.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.categoryParser.formatter `distill_textbook
+
+scoped syntax (name := distillTextbook) "distill " "def " withPosition((lineEq distill_title_word)+) distill_stmt_line* textbookBody : command
 
 end Distill.English

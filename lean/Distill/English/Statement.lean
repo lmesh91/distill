@@ -330,7 +330,12 @@ private def formOfLines (lines : Array Syntax) : CommandElabM (Array SettingLine
   let isGiven (line : Syntax) := [``dsLetBe, ``dsLet, ``dsSuppose].any line.isOfKind
   for (written, line) in simpler, inWords in ← withTheirObjects (simpler.map (·.2)) do
     if isConclusion line then
-      if conclusion?.isSome then
+      if let some first := conclusion? then
+        let word (stx : Syntax) := (((stx.reprint.getD "").trimAscii.toString.splitOn " ").headD "")
+        for line in #[(simpler.find? (isConclusion ·.2)).elim first (·.1), written] do
+          if let some meant := ["Suppose", "Assume", "Let", "Then"].find? fun w =>
+              word line != w && !["when", "set", "the", "thus", "than", "there"].contains (word line).toLower && !known.contains (.mkSimple (word line)) && (EditDistance.levenshtein (word line).toLower w.toLower 2).isSome && (word line).length > 2 then
+            throwErrorAt line "'{word line}' is no word that a sentence here can begin with. Did you mean '{meant}'?"
         throwErrorAt written "a statement has one conclusion. Join two with 'and', or start the first \
           with 'Suppose that' if it is an assumption"
       conclusion? := some inWords
@@ -1292,12 +1297,12 @@ def askForNumbers (statement : Syntax) (binders : Array (TSyntax `Lean.Parser.Te
       "natural numbers" (·.2)
   let unsaid : Unsaid := { unsaid with bound := unsaid.bound.filter (·.1 != definedName), about := unsaid.about.filter (· != definedName) }
   if unsaid.isEmpty then
-    logWarningAt first <| .tagged unsaidNumbersTag m!"Nothing says what kind of numbers these are, so Lean takes {taken}. Say it for one of them, as in '(2 : ℕ)' or '(2 : ℤ)'"
+    logWarningAt first <| .tagged unsaidNumbersTag m!"Nothing says what kind of numbers these are, so Distill takes {taken}. Say it for one of them, as in '(2 : ℕ)' or '(2 : ℤ)'"
     return
   let names := unsaid.free ++ unsaid.bound.map (·.1)
   if names.isEmpty then
     logWarningAt first <| .tagged unsaidNumbersTag m!"Nothing says what kind of numbers {list unsaid.about} \
-      {if unsaid.about.size == 1 then "is" else "are"} about, so Lean takes {taken}. Say it, as in \
+      {if unsaid.about.size == 1 then "is" else "are"} about, so Distill takes {taken}. Say it, as in \
       \"Let {unsaid.about[0]!} be a set of integers.\""
     return
   let isGiven := unsaid.bound.isEmpty
@@ -1307,7 +1312,7 @@ def askForNumbers (statement : Syntax) (binders : Array (TSyntax `Lean.Parser.Te
       | (x, true) => s!"there is {one} {x}"
       | (x, false) => s!"for every {(one.splitOn " ").tail |> " ".intercalate} {x}"
   logWarningAt first <| .tagged unsaidNumbersTag m!"Nothing says what kind of number {list names} \
-    {if names.size == 1 then "is" else "are"}, so Lean takes {taken}. Say it, as in \"{advice}\""
+    {if names.size == 1 then "is" else "are"}, so Distill takes {taken}. Say it, as in \"{advice}\""
   unless isGiven do return
   let line := (first.reprint.getD "").trimAscii.toString
   for (one, many) in [("a natural number", "natural numbers"), ("an integer", "integers"), ("a rational number", "rational numbers")] do

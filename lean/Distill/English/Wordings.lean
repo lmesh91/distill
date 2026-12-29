@@ -19,8 +19,8 @@ scoped wording Move.introduce
   "(Let|Take|Fix) {objects} (be|to be|denote) [(any|two|three|four)] {description}"
 scoped wording (priority := low) Move.introduce "(Let|Take|Fix) {described} (be|denote) [any] {description}"
 scoped wording Move.introduce "(Suppose|Assume|We assume|Let us (suppose|assume)) [first] ~ [that] {claim}"
-scoped wording Move.introduce
-  "(For|To (show|prove)|By [way of]) (the contrapositive|contraposition) [,] (suppose|assume) [that] {claim}"
+scoped wording (priority := high) Move.introduce
+  "(For|To (show|prove)|By [way of]) ([the] contrapositive|contraposition) [,] (suppose|assume) [that] {claim}"
 
 /-! ## Claims -/
 
@@ -28,6 +28,7 @@ scoped wording Move.claim
   "[(Then|Thus|So|Hence|Therefore|Also|Now) [,]] (Because|Since|As|Given [that]|From|Combining|Together with) !({object} was) {facts} [,]
    [(we ~ (have|get|obtain|conclude|deduce|know|see|find) [that]|we (can|may) ~ write|it follows ~ [that]|[(this|it)] {link})]
    ~ {claim} ~ [{reason}] {notes}"
+scoped wording Move.claim "(Because|Since|As) {facts} , {reason} , [(we ~ (have|get|obtain|conclude|see) [that])] {claim} {notes}"
 scoped wording Move.claim
   "(Then|Thus|So|Hence|Therefore|Consequently|(Note|Notice|Observe|Recall|Claim) [that]
     |We ~ [can] ~ (have|conclude|obtain|get|know|see|note|observe|deduce) [that]
@@ -144,6 +145,7 @@ scoped wording (priority := high) Move.contrapose
    [(: |,) [that]] [{goal}]"
 scoped wording Move.contrapose "We ~ (argue|proceed|prove (this|it)) by (contraposition|contrapositive)"
 scoped wording Move.contrapose "We use proof by (contraposition|contrapositive)"
+scoped wording Move.contrapose "(By|Proof by) [the] (contraposition|contrapositive)"
 
 /-! ## Cases -/
 
@@ -188,6 +190,7 @@ scoped wording (priority := high) Move.supposeFor
 /-! ## Finishing -/
 
 scoped wording Move.done "We are done"
+scoped wording Move.done "(So|Thus|Hence|Therefore|Then|Now) [,] we are done"
 scoped wording Move.done "As (desired|required|claimed|needed|wanted)"
 scoped wording Move.done
   "(This|Which) (completes|finishes|concludes) the (proof|argument|induction)"

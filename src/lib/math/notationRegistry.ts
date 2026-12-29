@@ -165,6 +165,25 @@ export function getNotationRegistryVersion(): number {
 	return registryVersion;
 }
 
+/** `2 ^ (k + 1)` with all of `k + 1` raised, and not only its first parenthesis. */
+function withPowers(formula: string): string {
+	const start = formula.search(/\^\s*\(/);
+	if (start < 0) return formula;
+	const open = formula.indexOf('(', start);
+	let depth = 0;
+	for (let i = open; i < formula.length; i++) {
+		if (formula[i] === '(') depth++;
+		else if (formula[i] === ')' && --depth === 0) {
+			const inside = withPowers(formula.slice(open + 1, i).trim());
+			const rest = formula.slice(i + 1);
+			// `2 ^ (k + 1) ^ 2` is a power of a power, and TeX wants to know of what.
+			if (/^\s*['^]/.test(rest)) return formula;
+			return `${formula.slice(0, start)}^{${inside}}${withPowers(rest)}`;
+		}
+	}
+	return formula;
+}
+
 /**
  * Simple 1-to-1 symbol-to-LaTeX fallback for offline/pre-RPC snippets.
  * Template and structural expression formatting (`#1`/`#2`, precedence) is performed
@@ -172,6 +191,8 @@ export function getNotationRegistryVersion(): number {
  */
 export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNotations): string {
 	let out = expr.replace(/(?<!\\)\{/g, '\\{').replace(/(?<!\\)\}/g, '\\}');
+	// `a ≡ b (mod n)`
+	out = out.replace(/\(mod\s+((?:[^()]|\([^()]*\))+)\)/g, '\\pmod{$1}');
 
 	// Handle template entries (#1 / #2) for custom infix/prefix notations (e.g. `a ⊞ b` -> `a \boxplus b`)
 	for (const entry of entries) {
@@ -227,7 +248,7 @@ export function unicodeToLatex(expr: string, entries: NotationEntry[] = activeNo
 	);
 
 	return (
-		out
+		withPowers(out)
 			.replace(/\s+/g, ' ')
 			// The bar in a set, and the one that says "divides"
 			.replace(/ \| /g, ' \\mid ')
@@ -278,6 +299,23 @@ function betweenParts(text: string): string {
 		)
 		.filter(Boolean)
 		.join(' ');
+}
+
+/**
+ * Whether the letter at `from` is the word "a", as in "form a triple": after a word that asks for one, and before one that could be its noun. In
+ * "a is even", "that a divides b" and "a times b" it is a letter.
+ */
+function isArticle(text: string, from: number, raw: string): boolean {
+	if (raw !== 'a' && raw !== 'A') return false;
+	const next = /^\s+([A-Za-z]{2,})/.exec(text.slice(from + 1))?.[1];
+	const before = /([A-Za-z]+)\s+$/.exec(text.slice(0, from))?.[1];
+	const asks = 'form forms is be are called as has have define choose such'.split(' ');
+	return (
+		next !== undefined &&
+		before !== undefined &&
+		asks.includes(before) &&
+		!`${PROSE_WORDS} plus minus times over divides divided does equals`.split(' ').includes(next)
+	);
 }
 
 /** English words that join formulas, and so are never part of one. */
@@ -611,7 +649,7 @@ export function getMathSpansForLine(
 	/** Claim the first free occurrence of `raw` at or after `start`, returning where it ends. */
 	const claim = (raw: string, latex?: string, start = 0): number | null => {
 		let from = findBoundedIndex(lineText, raw, start);
-		while (from >= 0 && !isFree(from, from + raw.length))
+		while (from >= 0 && (!isFree(from, from + raw.length) || isArticle(lineText, from, raw)))
 			from = findBoundedIndex(lineText, raw, from + raw.length);
 		if (from < 0) return null;
 		verified.push({ from, to: from + raw.length, raw, latex });

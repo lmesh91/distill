@@ -439,7 +439,7 @@ class AdmittedBadgeWidget extends WidgetType {
 	private readonly label: string;
 	private readonly tip: string;
 	constructor(
-		label = 'Admitted (sorry)',
+		label = 'Not shown',
 		tip = 'This claim failed verification and was admitted as sorry so later steps could be checked.'
 	) {
 		super();
@@ -620,6 +620,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 	const meta = view.state.field(previewMetaField);
 	const hlLines = new Set(view.state.field(highlightLinesField));
 
+	let lastKind: string | undefined;
 	for (let lineNo = 1; lineNo <= doc.lines; lineNo++) {
 		const line = doc.line(lineNo);
 		const zeroLine = lineNo - 1;
@@ -628,7 +629,19 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 		const hlClass = hlLines.has(zeroLine) ? ' cm-distill-hover-hl' : '';
 		const role = meta.lineRoles?.get(zeroLine);
 		const stepMeta = meta.lineSteps.get(zeroLine);
-		if (trimmed === '') continue;
+		if (trimmed === '') {
+			// The next step will begin here, so the cursor waits where its text is going to be.
+			const isInProof = [
+				'proof_divider',
+				'step_english',
+				'step_lean',
+				'detail',
+				'unresolved'
+			].includes(lastKind ?? '');
+			if (text && isInProof) addHangingLine(builder, line, 'cm-distill-next-step');
+			continue;
+		}
+		lastKind = role?.kind;
 		if (!role) {
 			builder.add(
 				line.from,
@@ -858,19 +871,14 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 						line.to,
 						Decoration.widget({ widget: new AdmittedBadgeWidget(), side: 1 })
 					);
-				} else if (stepMeta?.verifiedGivenAdmitted && stepMeta.verifiedGivenAdmitted.length > 0) {
-					const nums = stepMeta.verifiedGivenAdmitted;
-					const lbl =
-						nums.length === 1
-							? `verified given admitted step ${nums[0]}`
-							: `verified given admitted steps ${nums.join(', ')}`;
+				} else if (stepMeta?.verifiedGivenAdmitted?.length) {
 					builder.add(
 						line.to,
 						line.to,
 						Decoration.widget({
 							widget: new AdmittedBadgeWidget(
-								lbl,
-								'This step checked only because it relies on an earlier admitted step.'
+								'Builds on a step not shown yet',
+								'This follows, but from an earlier step that has not been shown yet.'
 							),
 							side: 1
 						})

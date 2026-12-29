@@ -55,6 +55,11 @@ def suggestReadings (env : Environment) (sentence : String) (known : String → 
   let sentence := (sentence.trimAscii.toString.dropSuffix ".").trimAscii.toString
   if sentence.length > 300 then return (#[], none)
   let isRead (s : String) : Bool := (Parser.runParserCategory env `distill_sentence (s ++ ".")).isOk
+  -- "So n^2 = 2k + 1 which is odd"
+  for word in ["which", "a contradiction"] do
+    if let first :: more@(_ :: _) := sentence.splitOn s!" {word} " then
+      let s := s!"{first}, {word} {s!" {word} ".intercalate more}"
+      if !first.endsWith "," && isRead s then return (#[s ++ "."], none)
   let words := commonWords ++ (wordingWordsExt.getState env).toList
   let parts := (sentence.split Char.isWhitespace).toStringList.filter (!·.isEmpty)
   let mut found : Array String := #[]
@@ -106,6 +111,9 @@ def suggestReadings (env : Environment) (sentence : String) (known : String → 
     tries := tries + 1
     -- A claim starts after a word, and not in the middle of a formula.
     let before := parts[i - 1]!
+    -- "Since a, b, and c are even, …" does not say what comes after some of its objects, and "This is odd, which contradicts that P" does not claim P.
+    let word := (before.takeWhile Char.isAlpha).toString
+    if before.endsWith "," && i > 1 || known word || (isNamed word.toLower && !commonWords.contains word.toLower) || word.toLower.startsWith "contradict" then break
     if beforeAnObject.contains before.toLower || !(before.toList.all fun c => c.isAlpha || c == ',') then continue
     let claim := " ".intercalate rest
     if let .ok read := Parser.runParserCategory env `distill_prop claim then

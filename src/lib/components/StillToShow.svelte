@@ -5,10 +5,13 @@
 	/** What is known and what is left to show at the cursor, in English, for an author who has paused. */
 	let {
 		goals,
+		notShown = new Set(),
 		isFolded = $bindable(false),
 		resolveAtom
 	}: {
 		goals: GoalContext[];
+		/** The names of facts that a step only claims. */
+		notShown?: Set<string>;
 		/** Only the title is there, so that it can be opened again. */
 		isFolded?: boolean;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
@@ -17,7 +20,14 @@
 	const goal = $derived(goals[0]);
 	/** The newest facts are the ones that the author is working with. */
 	const facts = $derived((goal?.englishItems ?? []).filter((item) => item.text.length > 0));
-	const shown = $derived(facts.slice(-6));
+
+	/** What is new is at the end. */
+	function atItsEnd(list: HTMLElement) {
+		$effect(() => {
+			void facts;
+			list.scrollTop = list.scrollHeight;
+		});
+	}
 </script>
 
 {#if goal && goal.targetEnglish.length > 0}
@@ -33,14 +43,19 @@
 			{isFolded ? 'Still to show ▴' : '▾'}{#if !isFolded}<span class="for-readers">Fold</span>{/if}
 		</button>
 		{#if !isFolded}
-			{#if shown.length > 0}
+			{#if facts.length > 0}
 				<h3>You know</h3>
-				<ul>
-					{#if facts.length > shown.length}
-						<li class="more">{facts.length - shown.length} more above</li>
-					{/if}
-					{#each shown as item (item.id)}
-						<li><RichText parts={item.text} {resolveAtom} /></li>
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+				<ul tabindex="0" aria-label="What you know" {@attach atItsEnd}>
+					{#each facts as item (item.id)}
+						<li>
+							<RichText
+								parts={item.text}
+								{resolveAtom}
+							/>{#if item.leanNames.some((n) => notShown.has(n))}<span class="more"
+									>&nbsp;(not shown yet)</span
+								>{/if}
+						</li>
 					{/each}
 				</ul>
 			{/if}
@@ -62,9 +77,10 @@
 		bottom: var(--space-4);
 		z-index: 15;
 		box-sizing: border-box;
+		display: flex;
+		flex-direction: column;
 		width: min(20rem, calc(100% - 2 * var(--space-4)));
 		max-height: 45%;
-		overflow-y: auto;
 		padding: var(--space-3);
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-md);
@@ -81,7 +97,7 @@
 	}
 
 	.folded .fold {
-		float: none;
+		position: static;
 		margin: 0;
 		padding: var(--space-1) var(--space-3);
 		font-size: var(--text-sm);
@@ -103,6 +119,10 @@
 	}
 
 	ul {
+		flex: 0 1 auto;
+		min-height: 3.5rem;
+		overflow-y: auto;
+		overscroll-behavior: contain;
 		margin: 0 0 var(--space-3);
 		padding: 0;
 		list-style: none;
@@ -113,6 +133,9 @@
 	}
 
 	.target {
+		flex: none;
+		max-height: 8rem;
+		overflow-y: auto;
 		margin: 0;
 	}
 
@@ -123,7 +146,9 @@
 	}
 
 	.fold {
-		float: right;
+		position: absolute;
+		top: var(--space-3);
+		right: var(--space-3);
 		margin: -4px -4px 0 0;
 		padding: 0 6px;
 		border: none;

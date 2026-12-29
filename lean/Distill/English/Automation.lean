@@ -1,5 +1,6 @@
 import Distill.English.FalseFor
 import Distill.English.Laws
+import Distill.English.Logic
 import Distill.English.ProofState
 import Distill.English.Routine
 
@@ -196,7 +197,9 @@ def usedFacts (pf : Expr) : MetaM (Array Formula) := do
         if !source.isEmpty && !said.contains source then
           said := said.push source
           facts := facts.push fact
-  return facts
+  -- "a = 2k" says more than "there is an integer k with a = 2k".
+  let known := facts.map (·.expr)
+  facts.filterM fun fact => return !(← isKnownExample fact.expr known)
 
 /-- Record how `claim` follows from `facts` as a detail of the current step. `reason?` is a name, and
 whether it is of a definition. If it does not make a sentence, a detail says less, unless it `needsReason`.
@@ -210,6 +213,8 @@ def recordDetail (kind : StepKind) (facts : Array Formula) (claim : Expr)
   if reason?.isNone && facts.any (·.expr == claim) then return none
   let known ← sayFacts facts
   let sentence (by_ : String) : Phrase := Phrase.oneLine <|
+    if claim.isConstOf ``False then say (if facts.isEmpty then "This is a contradiction{by}." else "Since {facts}, we have a contradiction{by}.")
+      [("facts", known), ("by", by_)] else
     say (if facts.isEmpty then "We have that {claim}{by}." else "Since {facts}, we have that {claim}{by}.")
       [("facts", known), ("claim", said), ("by", by_)]
   let lean := s!"have : {← ppExprOneLine claim} := {derivation}"
@@ -421,6 +426,7 @@ private def runConcreteCloser : TacticM String := do
   if ← tryTac `(tactic| (constructor <;> assumption)) then return "constructor <;> assumption"
   if !distill.directReasons.get (← getOptions) then
     if ← tryTac `(tactic| (exfalso; assumption)) then return "exfalso; assumption"
+  else if ← withoutModifyingState (tryTac `(tactic| (exfalso; assumption))) then refusals.modify (· + 1)
   if let some line ← rewriteWithFact? then return line
   throwError "this does not follow in one step"
 
@@ -467,7 +473,6 @@ private partial def applyCitedReason (allFactExprs : Array Expr) (reason : Resol
         goal.assign found
         replaceMainGoal []
         return (#[s!"exact {text}"], #[law])
-    let label := (findByDecl? env declName).map (·.phrase) |>.getD (toString declName)
     let unfoldNames := expandUnfoldNames env declName
     let mut didUnfold := false
     try
@@ -500,15 +505,12 @@ private partial def applyCitedReason (allFactExprs : Array Expr) (reason : Resol
         catch _ => pure ()
     if didUnfold then
       let uList := String.intercalate ", " (unfoldNames.map toString)
-      recordImplicitDetail .unfold s!"By the definition of {label}." s!"unfold {declName}"
       return (#[s!"dsimp only [{uList}] at *"], unfoldNames.toArray)
     return (#[], #[])
   | .theoremRef _ declName =>
-    let label := (findByDecl? env declName).map (·.phrase) |>.getD (toString declName)
     let s ← saveState
     try
       let subgoals ← (← getMainGoal).apply (← mkConstWithFreshMVarLevels declName)
-      recordImplicitDetail .apply s!"Apply {label}." s!"apply {declName}"
       if subgoals.isEmpty then setGoals []; return (#[s!"exact {declName}"], #[declName])
       let mut closers : Array String := #[]
       for sg in subgoals do
@@ -553,7 +555,6 @@ private partial def applyCitedReason (allFactExprs : Array Expr) (reason : Resol
           evalTactic (← `(tactic| rw [$dnId:ident]))
         let rwCloser? ← if (← getGoals).isEmpty then pure none else some <$> runConcreteCloser
         if (← getGoals).isEmpty then
-          recordImplicitDetail .apply s!"Apply {label}." tacStr
           let full := match rwCloser? with | none => tacStr | some c => s!"{tacStr}; {c}"
           return (#[full], #[declName])
         restoreState sRw
@@ -589,10 +590,14 @@ private def justifyByMethod (factExprs : Array Expr) (reason : ResolvedReason) (
       return some { pf := ← instantiateMVars (.mvar mvarId), script, defs, method? := run }
   -- "By definition" does not say of what, so it can be any that the claim and the facts are about.
   if methods.any (·.unfolds) then
+    let facts ← mvarId.withContext do factExprs.filterMapM fun f => do
+      if f.isFVar then return some (f, toString (← f.fvarId!.getUserName)) else return none
+    if let some (found, used) ← mvarId.withContext do Logic.follows? (← mvarId.getType) facts then
+      return some { pf := found.pf, script := script.push s!"exact {found.lean}", defs := defs ++ used }
     if let some run ← runRoutine? mvarId then
       return some { pf := ← instantiateMVars (.mvar mvarId), script, defs, method? := run }
   let claim ← mvarId.withContext do inWords (← mvarId.getType)
-  throwErrorAt stx "{claim} does not follow by {phrase} from the facts given here. Say which \
+  throwErrorAt stx "it does not follow by {phrase} from the facts given here that {claim}. Say which \
     facts it needs with \"since\", or add a step before it."
 
 /-- How a proof about sets begins, for a claim that needs one: nobody can look that up while a sentence is not accepted. -/
@@ -639,6 +644,27 @@ private def runBriefRoutine? (g : MVarId) : TacticM (Option MethodRun) := do
   restoreState found
   return some run
 
+/-- P, Q and R of "P and Q and R" -/
+partial def partsOf (fact : Expr) : Array Expr :=
+  let fact := fact.consumeMData
+  match fact.and? with
+  | some (p, q) => partsOf p ++ partsOf q
+  | none => #[fact]
+
+/-- The only definition that a reason names -/
+private def definitionOf? (reason : ResolvedReason) : Option Name := match reason.parts with
+  | #[.definition _ decl none] => some decl
+  | _ => none
+
+/-- What a message calls the claim that does not follow: "this", or the only part of "P and Q" or of a calculation that is not clear. -/
+private def whichFails (claim : Expr) : TacticM String := withMainContext do
+  let parts := partsOf claim
+  if parts.size > 1 then
+    let facts := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail) |>.map fun d => (d.toExpr, toString d.userName)
+    let unclear ← parts.filterM fun part => return (← Logic.follows? part facts).isNone
+    if unclear.size == 1 then return ← inWords unclear[0]!
+  if distill.namesClaim.get (← getOptions) then inWords claim else return "this"
+
 /-- Three-layer justification engine on a single metavariable `mvarId`. -/
 private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
     (mvarId : MVarId) : TacticM Justified := do
@@ -646,6 +672,8 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
   setGoals [mvarId]
   try
     if let some byMethod ← justifyByMethod factExprs reason mvarId then
+      -- Whoever asked looks at the goal, also if the proof was found without it.
+      unless ← mvarId.isAssigned do mvarId.assign byMethod.pf
       setGoals savedGoals
       return byMethod
     -- Layer 1a: Direct match using cited facts
@@ -699,6 +727,20 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
           return { pf, defs := #[fact] }
       catch _ => pure ()
       restoreState before
+    -- "By the definition of a triple, a^2 + b^2 = c^2" is a part of what a fact says, or puts such parts together.
+    if let some decl := definitionOf? reason then
+      let found? ← mvarId.withContext do
+        let facts ← allFactExprs.filterMapM fun f => do
+          unless f.isFVar do return none
+          return some (f, toString (← f.fvarId!.getUserName))
+        let some (found, used) ← Logic.follows? (← mvarId.getType) facts | return none
+        let types ← (usedDecls (← getLCtx) found.pf).mapM fun d => instantiateMVars d.type
+        let isAbout := (types.push (← instantiateMVars (← mvarId.getType))).any fun type => (partsOf type).any (·.isAppOf decl)
+        return if isAbout then some (found, used) else none
+      if let some (found, used) := found? then
+        mvarId.assign found.pf
+        setGoals savedGoals
+        return { pf := ← instantiateMVars found.pf, script := #[s!"exact {found.lean}"], defs := used.push decl }
     -- Layer 2: Explicitly cited definition unfolding or theorem application
     setGoals [mvarId]
     let (rec0, defs0) ← applyCitedReason allFactExprs reason
@@ -707,8 +749,18 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
     let mut method? : Option MethodRun := none
     -- Layer 3: Bounded closer
     if !(← getGoals).isEmpty then
+      let byLogic? ← if recordedParts.isEmpty then (← getMainGoal).withContext do
+          let facts ← allFactExprs.filterMapM fun f => do
+            unless f.isFVar do return none
+            return some (f, toString (← f.fvarId!.getUserName))
+          Logic.follows? (← (← getMainGoal).getType) facts
+        else pure none
       if ← tryDirectMatch factExprs .none (← getMainGoal) then
         recordedParts := #[]
+      else if let some (found, used) := byLogic? then
+        (← getMainGoal).assign found.pf
+        recordedParts := #[s!"exact {found.lean}"]
+        usedDefs := usedDefs ++ used
       else
         let mut closed := false
         -- 3a: Registry-tracked dsimp + concrete closer
@@ -791,7 +843,8 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
           let found? ← try mvarId.withContext do falseFor? (← mvarId.getType) catch _ => pure none
           let ofSets? ← mvarId.withContext do howToShow? (← mvarId.getType)
           let hint := (found? <|> ofSets?).getD m!"Say which facts it follows from with 'since', or add a step before it"
-          throwError m!"Distill cannot see that this follows from what is known so far. {hint}"
+          let which ← mvarId.withContext do whichFails (← mvarId.getType)
+          throwError m!"Distill cannot see that {which} follows from what is known so far. {hint}"
     let pf ← instantiateMVars (.mvar mvarId)
     if pf.hasExprMVar || pf.hasSorry then throwError "this step leaves something to show"
     setGoals savedGoals
@@ -867,7 +920,9 @@ private def Justified.lean (just : Justified) (facts : Array (FVarId × Name × 
   let cites (i : Nat) := just.script.any fun line => (line.splitOn s!"_distill_cite_{i}").length > 1
   if just.method?.isNone && !((List.range facts.size).any cites) then
     let script? := if just.script.isEmpty then none else some ("\n".intercalate just.script.toList)
-    let found ← finalizeRecordedProof just.pf script?
+    let found ← match ← finalizeRecordedProof just.pf script? with
+      | .inr tac => pure (if tac.startsWith "exact " && !tac.contains '\n' then .inl ((tac.drop 6).toString) else .inr tac)
+      | found => pure found
     -- `assumption` in a script can mean a fact that the sentence says first, and that nothing else states.
     unless found matches .inr _ && !just.script.isEmpty && facts.any (·.2.2.pf.fvarId?.isNone) do return found
   let mut rename : List (Name × Name) := []
@@ -893,6 +948,7 @@ private def Justified.lean (just : Justified) (facts : Array (FVarId × Name × 
   let script := just.script.map fun line => rename.foldl (init := line) fun line (old, new) =>
     line.replace (toString old) (toString new)
   let last ← just.method?.mapM (·.print rename)
+  if let (#[], #[line], none) := (stated, script, last) then if line.startsWith "exact " then return .inl (line.drop 6).toString
   return .inr <| "\n".intercalate (stated ++ script ++ last.toArray).toList
 where
   hasName (name line : String) : Bool :=
@@ -908,6 +964,15 @@ private def Justified.reason? (just : Justified) (cited : ResolvedReason) (exprs
     | .definition _ n _ => (findByDecl? env n).map (·.phrase, true)
     | .theoremRef _ n => (findByDecl? env n).map (·.phrase, false)
     | _ => none).push (phrase, false)
+  -- "By definition" does not say of what, and the reader can want to know.
+  if names.size == 1 && phrase == "definition" then
+    let headsOf (e : Expr) := (partsOf e).filterMap fun part => do
+      let part := if part.isAppOfArity ``Not 1 then part.appArg! else part
+      let entry ← findByDecl? env (← part.getAppFn.constName?)
+      if entry.kind.isTheorem then none else some entry.phrase
+    let inClaim := (headsOf claimType).toList.eraseDups
+    let heads := if inClaim.isEmpty then (exprs.flatMap headsOf).toList.eraseDups else inClaim
+    if let [name] := heads then return some (name, true)
   let words := names.mapIdx fun i (name, isDef) => if isDef && i > 0 then s!"the definition of {name}" else name
   return some (" and ".intercalate words.toList, names[0]!.2)
 
@@ -963,6 +1028,13 @@ private def factsFromAbove (pf : Expr) (named : FVarIdSet) (isCalculation : Bool
     found := found.push d.type
   return found
 
+/-- "This is a contradiction", from two facts that nobody can still have in mind: if the steps should be small, the sentence has to name them. -/
+def warnOfFactsFromAbove (pf : Expr) : TacticM Unit := do
+  if (← getStepSize) != .small || (← getGoalTracking).inDetailValidation then return
+  let above ← factsFromAbove (← instantiateMVars pf) {} false
+  if above.isEmpty then return
+  logWarningAt (← getRef) m!"This step uses that {", and that ".intercalate (← above.toList.mapM (inWords ·))}, which was said further above."
+
 /-- Whether a routine step is more than to use definitions and logic, and to compare numbers. If the step names all that it uses, the
 reader knows what to look at. -/
 private def isLeap (run : MethodRun) (pf : Expr) (named : FVarIdSet) : MetaM Bool := do
@@ -972,15 +1044,31 @@ private def isLeap (run : MethodRun) (pf : Expr) (named : FVarIdSet) : MetaM Boo
     if !d.isImplementationDetail && !named.contains d.fvarId && (← isProp d.type) then return true
   return named.isEmpty
 
+/-- Whether `claim` is "… and `fact` and …". -/
+private partial def saysPart (claim fact : Expr) : MetaM Bool := do
+  if let some (p, q) := claim.and? then return (← saysPart p fact) || (← saysPart q fact)
+  withReducible (withoutModifyingState (isDefEq claim fact))
+
+/-- Whether `pf` only puts together or takes apart what is known. -/
+private partial def isSaidAgain (pf : Expr) : Bool :=
+  let pf := pf.consumeMData
+  match pf.getAppFn, pf.getAppArgs with
+  | .fvar _, #[] => true
+  | .const ``And.intro _, #[_, _, p, q] => isSaidAgain p && isSaidAgain q
+  | .const ``And.left _, #[_, _, p] | .const ``And.right _, #[_, _, p] => isSaidAgain p
+  | .proj ``And _ p, #[] => isSaidAgain p
+  | _, _ => false
+
 /-- Show what a proof used that the sentence does not say, as a detail of the step, and point it out if
 the steps of this document should be smaller. -/
 private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (named : FVarIdSet)
-    (claimType : Expr) (stateBefore : Tactic.SavedState) (lean : Sum String String) :
+    (claimType : Expr) (stateBefore : Tactic.SavedState) (lean : Sum String String) (said : Array Expr := #[]) :
     TacticM Unit := do
   let facts ← usedFacts just.pf
   let reason? ← just.reason? cited ((facts.map (·.expr)).push claimType) claimType
   let derivation ← match just.method?, lean with
     | some _, .inr tactic => pure (byBlock tactic)
+    | none, .inl term => pure term
     | _, _ => try formatCleanProofTerm just.pf catch _ => pure "assumption"
   let detail? ← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)
   let size ← getStepSize
@@ -991,14 +1079,26 @@ private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedR
       if ← isLeap run just.pf named then
         logWarningAt ref m!"This leaves to the reader why {← inWords claimType}. Say it in more detail"
         return
+  -- "But n is odd" says again what is known, and reminds the reader of it.
+  for d in usedDecls (← getLCtx) just.pf do
+    if ← saysPart claimType (← instantiateMVars d.type) then
+      modifyGoalTracking fun gt => { gt with knownBefore := gt.knownBefore.map (·.erase d.fvarId) }
+  if isSaidAgain just.pf then return
   let unsaid? := if !cited.parts.isEmpty || just.method?.isSome then none else
     reason?.bind fun (name, isDef) => if isDef then none else some name
   let above ← if size == .small then factsFromAbove just.pf named just.method?.isSome else pure #[]
   -- "By the definition of a Pythagorean triple" says which fact is meant.
-  let isOf (declName : Name) (type : Expr) := type.consumeMData.isAppOf declName
+  let isOf (declName : Name) (type : Expr) := (partsOf type).any (·.isAppOf declName)
   let known ← (← getLCtx).decls.toArray.filterMap id |>.mapM fun d => instantiateMVars d.type
+  let above ← above.filterM fun fact => return !(← saysPart claimType fact)
+  -- "Since a, b, and c are even" says that a and b are, too.
+  let said ← said.flatMapM fun fact => return partsOf (← instantiateMVars fact)
+  let above ← above.filterM fun fact => return !(← (partsOf fact).allM fun part => said.anyM (withoutModifyingState <| withReducible <| isDefEq part ·))
+  let vars := (collectFVars {} claimType).fvarIds
+  let isAboutThis (fact : Expr) := vars.all fact.containsFVar
   let above := above.filter fun fact => !cited.parts.any fun
-    | .definition _ declName _ => isOf declName fact && (known.filter (isOf declName)).size == 1
+    | .definition _ declName _ => isOf declName fact &&
+      ((known.filter (isOf declName)).size == 1 || (known.filter fun other => isOf declName other && isAboutThis other).size == 1)
     | _ => false
   if unsaid?.isNone && above.isEmpty then return
   let facts := ", and that ".intercalate (← above.toList.mapM (inWords ·))
@@ -1130,17 +1230,20 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
       if ← isProp ld.type then hasUncitedHyp := true
   let recordedLean ← just.lean cited
   if hasUncitedHyp || (just.method?.isSome && reason.method?.isNone) then
-    recordUnsaid .justification just reason citedFvs claimType stateBefore recordedLean
+    recordUnsaid .justification just reason citedFvs claimType stateBefore recordedLean (said := facts.map (·.prop))
   return { pf := finalPf, usedFVars := usedFinal, usedDefs := just.defs, recordedLean }
 
 /-- `proveReading`, with a warning if the claim follows only because the facts contradict each other. -/
 private def proveDirectly (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
     TacticM JustificationResult := do
   let saved ← saveState
+  let before ← refusals.get
   try
     withOptions (distill.directReasons.set · true) <|
       proveReading claimType facts reason
   catch e =>
+    -- Without this, everything would be tried a second time for each claim that does not follow.
+    if (← refusals.get) == before then throw e
     let failed ← saveState
     restoreState saved
     let some proved ← observing? (proveReading claimType facts reason) | failed.restore; throw e
@@ -1201,8 +1304,8 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
     let pf ← instantiateMVars just.pf
     if !pf.hasExprMVar && !pf.hasSorry then
       let lean ← just.lean
-      recordUnsaid .inferredFact { just with pf } .none {} prop stateBefore lean
-      return { stx, prop, pf := pf, fvarIds := #[], lean? := match lean with | .inr tac => some (if tac.contains '\n' then byBlock tac else s!"(by {tac})") | _ => none }
+      unless isSaidAgain pf do recordUnsaid .inferredFact { just with pf } .none {} prop stateBefore lean
+      return { stx, prop, pf := pf, fvarIds := #[], lean? := match lean with | .inr tac => some (if tac.contains '\n' then byBlock tac else s!"(by {tac})") | .inl term => some (if term.startsWith "by " then s!"({term})" else term) }
     restoreState s
   catch _ => restoreState s
   if let some pf ← statedInLibrary? prop then

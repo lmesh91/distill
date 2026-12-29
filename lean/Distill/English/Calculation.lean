@@ -12,6 +12,17 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
+/-! `a = b ≥ c > d`: Lean only knows how to join `≤` and `<`. -/
+
+instance : Trans (α := Nat) (· ≥ ·) (· ≥ ·) (· ≥ ·) := ⟨fun h k => Nat.le_trans k h⟩
+instance : Trans (α := Nat) (· ≥ ·) (· > ·) (· > ·) := ⟨fun h k => Nat.lt_of_lt_of_le k h⟩
+instance : Trans (α := Nat) (· > ·) (· ≥ ·) (· > ·) := ⟨fun h k => Nat.lt_of_le_of_lt k h⟩
+instance : Trans (α := Nat) (· > ·) (· > ·) (· > ·) := ⟨fun h k => Nat.lt_trans k h⟩
+instance : Trans (α := Int) (· ≥ ·) (· ≥ ·) (· ≥ ·) := ⟨fun h k => Int.le_trans k h⟩
+instance : Trans (α := Int) (· ≥ ·) (· > ·) (· > ·) := ⟨fun h k => Int.lt_of_lt_of_le k h⟩
+instance : Trans (α := Int) (· > ·) (· ≥ ·) (· > ·) := ⟨fun h k => Int.lt_of_le_of_lt k h⟩
+instance : Trans (α := Int) (· > ·) (· > ·) (· > ·) := ⟨fun h k => Int.lt_trans k h⟩
+
 /-- What a sentence gives for the links that do not say why they hold, and whether one of them needed it. -/
 private structure SaidFacts where
   facts : Array ResolvedFact
@@ -83,7 +94,8 @@ def elabCalculate : ClauseElab := onMove fun ref move prefixReason => do
   let mut followUps := #[]
   for link in links do
     let left? := shown.back?.map (rightOf ·.claim)
-    let (next, more) ← try showLink link left? prefixReason said catch e =>
+    let naming := fun opts => distill.namesClaim.set opts (links.size > 1)
+    let (next, more) ← try withOptions naming (showLink link left? prefixReason said) catch e =>
       -- The other links still make sense, so say which one does not.
       withMainContext do
         let claim ← try elabDistillProp link.claim catch _ => throw e

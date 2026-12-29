@@ -278,7 +278,9 @@ def runBlockOrAdmit (headerRef : Syntax) (prefixMsg : String) (childTacs : Array
   let errorsBefore := (← getGoalTracking).stepErrors
   let before ← if (← getGoals).isEmpty then getLCtx else withMainContext getLCtx
   modifyGoalTracking fun gt => { gt with lastClaim? := none }
+  modifyGoalTracking fun gt => { gt with caseNumbers := 0 :: gt.caseNumbers }
   for child in childTacs do evalStep child
+  modifyGoalTracking fun gt => { gt with caseNumbers := gt.caseNumbers.drop 1 }
   -- The steps have used up the time of the sentence above them.
   atBlockEnd <| withCurrHeartbeats <| finish errorsBefore before
 where
@@ -287,6 +289,7 @@ where
     if !(← getGoalTracking).leftCases.isEmpty then
       withRef headerRef (recordLeanTactic "all_goals sorry" (place := .last))
       admitLeftCases
+    settleOpenCases headerRef
     if (← getGoals).isEmpty then return true
     finishFromParts headerRef before
     if ← endsWithClaim then withRef headerRef finishKnownGoal
@@ -353,6 +356,7 @@ English on its last step instead of leaking `unsolved goals` onto the theorem he
   let _ ← syncGoalTrackingDecl
   leaveFlatCase
   admitLeftCases
+  settleOpenCases stx
   if (← getGoals).isEmpty then return ()
   -- "Then f 0 = 4. We show that f is surjective. …": the other part is known by now.
   let goals ← getGoals
@@ -387,11 +391,29 @@ do not, what comes below could use what was only supposed here, so the first one
 def elabStrayIndent (headerSent : Syntax) (childTacs : Array Syntax)
     (message := "This line is indented as if it were part of the step above. " ++
       "Align it with the other steps.") : TacticM Unit := do
+  let otherGoals := (← getGoals).drop 1
   withTacticInfoContext headerSent (elabSentWithRecovery headerSent headerSent[0])
-  let others := (← getGoals).drop 1
   let isOpening := (headerSent.find? (·.isOfKind ``ddCaseHeader)).isSome || match readMove? (← getEnv) (clauseOf (← getEnv) (mainClause headerSent[0])) with
     | some (.introduce _) | some (.suppose _) | some (.supposeFor ..) => true
+    -- "We show both inclusions." says what the steps under it are.
+    | some (.split ..) | some (.cases ..) | some (.induct ..) | some (.contrapose _) => true
     | _ => false
+  -- What the steps under "We prove the contrapositive." show can say the goal in other words, as at the end of any block.
+  if childTacs.size > 0 then
+    if let some (.contrapose _) := readMove? (← getEnv) (clauseOf (← getEnv) (mainClause headerSent[0])) then
+      if let mine :: _ ← getGoals then
+        let rest := (← getGoals).drop 1
+        setGoals [mine]
+        let _ ← runBlockOrAdmit headerSent "This part is not finished" childTacs
+        withRef headerSent (recordSectionWrapper .cdot)
+        setGoals ((← getGoals) ++ rest)
+        return
+  let isSplit := match readMove? (← getEnv) (clauseOf (← getEnv) (mainClause headerSent[0])) with
+    | some (.split ..) | some (.induct ..) => true
+    | _ => false
+  -- What the sentence itself has split belongs to the steps under it.
+  let goalsNow ← getGoals
+  let others : List MVarId := if isSplit == true then otherGoals else goalsNow.drop 1
   let errorsBefore := (← getThe Core.State).messages.hasErrors
   let some first := childTacs[0]? | return
   unless isOpening do logStepErrorAt first message
@@ -406,6 +428,12 @@ def elabStrayIndent (headerSent : Syntax) (childTacs : Array Syntax)
       setGoals ((← getGoals) ++ others)
     else for child in childTacs do evalTactic child
   else for child in childTacs do evalTactic child
+  if isSplit == true then
+    let mine := (← getGoals).filter (!others.contains ·)
+    unless mine.isEmpty do
+      setGoals mine
+      admitUnfinishedGoals headerSent "This part is not finished" (errorsBefore := 0)
+      setGoals others
   let isFinished := (← getGoals).all others.contains
   if isOpening && !isFinished && errorsBefore == (← getThe Core.State).messages.hasErrors then logStepErrorAt first message
 

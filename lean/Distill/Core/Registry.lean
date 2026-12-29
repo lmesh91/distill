@@ -551,7 +551,7 @@ def englishDefTitleWord : Parser.Parser :=
 
 /-- See `englishWordFn`, for what is defined, as in "We say that n is even if …". -/
 def englishDefinedWord : Parser.Parser :=
-  { fn := englishWordFn false ["if", "iff", "when", "whenever", "exactly", "to", "from", "by"] }
+  { fn := englishWordFn false ["if", "iff", "when", "whenever", "exactly", "precisely", "just", "to", "from", "by"] }
 
 open PrettyPrinter in
 @[combinator_parenthesizer englishWord, combinator_parenthesizer englishTitleWord,

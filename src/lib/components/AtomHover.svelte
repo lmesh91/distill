@@ -157,7 +157,7 @@
 		onmouseleave={scheduleClose}
 	>
 		<div class="atom-header">
-			<span class="atom-badge atom-badge-{info.kind}">{kindLabel[info.kind] ?? info.kind}</span>
+			<span class="atom-badge">{kindLabel[info.kind] ?? info.kind}</span>
 			<span class="atom-title">{info.title || info.leanName}</span>
 		</div>
 
@@ -260,29 +260,17 @@
 		margin-bottom: var(--space-2);
 	}
 
+	/* As in the card over the text (`editorDiagnostics.css`) */
 	.atom-badge {
 		flex: none;
 		padding: 1px 6px;
 		border-radius: 999px;
-		font-size: 0.7rem;
+		font-size: 0.68rem;
 		font-weight: var(--weight-bold);
 		letter-spacing: 0.04em;
 		text-transform: uppercase;
-		background: var(--color-surface-sunken);
-		color: var(--color-text-muted);
-		border: 1px solid var(--color-border-subtle);
-	}
-
-	.atom-badge-theorem {
-		background: var(--color-brand-soft);
+		background: color-mix(in srgb, var(--color-brand) 14%, transparent);
 		color: var(--color-brand);
-		border-color: transparent;
-	}
-
-	.atom-badge-definition {
-		background: var(--color-highlight, var(--color-brand-soft));
-		color: var(--color-on-highlight, #1b1b1f);
-		border-color: transparent;
 	}
 
 	.atom-title {

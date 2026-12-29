@@ -107,8 +107,14 @@ run_cmd
 
 -- The same in a proof, where the sentences after it are still read
 run_cmd
-  let errors ← errorsOf "  Let A be a set. Then A ⊆ A." "  Let x ∈ A.\n  Then x ∈ A by magic\n  Then x ∈ A."
-  unless errors.size == 1 && (errors[0]!.splitOn "This sentence cannot be read. Did you mean this?").length > 1 do throwError "{errors}"
+  let errors ← errorsOf "  Let A be a set. Then A ⊆ A." "  Let x ∈ A.\n  Then x is in in A\n  Then x ∈ A."
+  unless errors.size == 1 && (errors[0]!.splitOn "is not a word that is known here").length > 1 do throwError "{errors}"
+
+-- Without its full stop, it says the same as with it.
+run_cmd
+  let withStop ← errorsOf "  Let A be a set. Then A ⊆ A." "  Let x ∈ A.\n  Then x ∈ A by magic.\n  Then x ∈ A."
+  let without ← errorsOf "  Let A be a set. Then A ⊆ A." "  Let x ∈ A.\n  Then x ∈ A by magic\n  Then x ∈ A."
+  unless without.size == 1 && withStop.contains without[0]! do throwError "{withStop}\n{without}"
 
 run_cmd
   let errors ← errorsOf "  For all sets A and X, A ∩ X ⊆ X." "  Let X be a set.\n  Let x ∈ A ∩ X.\n  Then x ∈ X."

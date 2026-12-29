@@ -8,7 +8,7 @@
 	} from '@codemirror/view';
 	import { changeTo, viewChangeOf } from '$lib/editor/viewText';
 	import type { ViewChange } from '$lib/document/hybridDocument';
-	import { EditorState, Prec, type Line } from '@codemirror/state';
+	import { EditorState, Prec, type Line, type Text } from '@codemirror/state';
 	import { nextLine } from '$lib/richText/markdown';
 	import { defaultKeymap, indentLess, indentMore } from '@codemirror/commands';
 	import { pastedText } from '$lib/editor/latex';
@@ -30,6 +30,7 @@
 	import '$lib/styles/editorDiagnostics.css';
 	import '$lib/styles/comments.css';
 	import type { Verdict } from '$lib/document/status';
+	import { indentAfter, keywordFor, settledIndent } from '$lib/editor/englishIndent';
 	import { outline, setOutlines, shownAgain, type ProofOutline } from '$lib/editor/outline';
 	import { insertMenu } from '$lib/editor/insertMenu';
 	import { atomHover } from '$lib/editor/atomHover';
@@ -116,8 +117,36 @@
 		}));
 	}
 
-	const NESTED_OPEN_RE =
-		/^\s*(?:proof|distill\s+(?:theorem|lemma|def|example)\b.*|Case\b.*|We\s+show\s+both\s+inclusions\.|We\s+consider\s+two\s+cases\.|We\s+prove\s+both\b.*|First,\s+we\s+show\s+that\b.*|Next,\s+we\s+show\s+that\b.*|To\s+prove\b.*)$/i;
+	/** The lines above `line`, up to the beginning of the last declaration but one: no more can matter for where it begins. */
+	function linesAbove(line: Line, doc: Text): string[] {
+		const found: string[] = [];
+		for (let n = line.number - 1, seen = 0; n > 0 && seen < 2; n--) {
+			const { text } = doc.line(n);
+			found.unshift(text);
+			if (/^distill\b/.test(text)) seen++;
+		}
+		return found;
+	}
+
+	/** Moves a line to where it belongs once its first word says that, as with `Case 2:` after the steps of the first case. */
+	function settleWhileTyping(edView: EditorView, from: number, to: number, typed: string): boolean {
+		if (readonly || typed.length !== 1 || from !== to || edView.composing) return false;
+		const { doc } = edView.state;
+		const line = doc.lineAt(from);
+		if (from !== line.to || line.text.length > 40) return false;
+		const above = linesAbove(line, doc);
+		const written = line.text + typed;
+		const indent = settledIndent(above, written.trimEnd()) ?? settledIndent(above, written);
+		if (indent === null) return false;
+		const next = ' '.repeat(indent) + written.trimStart();
+		edView.dispatch({
+			changes: { from: line.from, to: line.to, insert: next },
+			selection: { anchor: line.from + next.length },
+			userEvent: 'input.type',
+			scrollIntoView: true
+		});
+		return true;
+	}
 
 	/** Backspace before the text of an indented line takes the line out one level. */
 	function outdentOnBackspace(edView: EditorView): boolean {
@@ -158,17 +187,20 @@
 		const text = line.text;
 		const role = edView.state.field(previewMetaField).lineRoles?.get(line.number - 1);
 		if (role?.kind === 'prose') return enterInText(edView, line, role.blockId);
-		const currentIndent = text.match(/^(\s*)/)?.[1] ?? '';
-		let nextIndent = currentIndent;
-		const beforeCursor = text.slice(0, sel.from - line.from).trimEnd();
-		if (NESTED_OPEN_RE.test(beforeCursor) || (beforeCursor.trim() && beforeCursor.endsWith(':'))) {
-			nextIndent = currentIndent + '  ';
-		} else if (text.trim() === '' && currentIndent.length >= 2) {
-			nextIndent = currentIndent.slice(0, -2);
-		}
+		const above = linesAbove(line, edView.state.doc);
+		const before = text.slice(0, sel.from - line.from);
+		// `proof` is only known to be the whole line now.
+		const written = (sel.from === line.to && keywordFor(above, before)) || before;
+		const settled = settledIndent(above, written);
+		const kept = settled === null ? written : ' '.repeat(settled) + written.trimStart();
+		const insert = `\n${' '.repeat(indentAfter(kept, text.slice(sel.from - line.from)))}`;
 		edView.dispatch({
-			changes: { from: sel.from, to: sel.to, insert: `\n${nextIndent}` },
-			selection: { anchor: sel.from + 1 + nextIndent.length }
+			changes: [
+				...(kept === before ? [] : [{ from: line.from, to: sel.from, insert: kept }]),
+				{ from: sel.from, to: sel.to, insert }
+			],
+			selection: { anchor: line.from + kept.length + insert.length },
+			scrollIntoView: true
 		});
 		return true;
 	}
@@ -222,6 +254,7 @@
 
 	onMount(() => {
 		if (!host) return;
+		const settling = EditorView.inputHandler.of(settleWhileTyping);
 		const sharedHistoryKeymap = Prec.highest(
 			keymap.of([
 				{
@@ -310,6 +343,7 @@
 				drawSelection(),
 				insertMenu,
 				outline,
+				settling,
 				sharedHistoryKeymap,
 				keymap.of(defaultKeymap),
 				EditorView.lineWrapping,

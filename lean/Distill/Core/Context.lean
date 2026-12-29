@@ -32,6 +32,7 @@ def relevantLCtx (lctx : LocalContext) (e : Expr) (also : Array FVarId := #[]) :
       used := collectFVars used d.type
       if let some v := d.value? (allowNondep := true) then used := collectFVars used v
     i := i + 1
-  return (declsInOrder lctx used.fvarIds).foldl (·.addDecl ·) {}
+  -- Lean looks up the full name of what is being proved, if that is one of them.
+  return (declsInOrder lctx used.fvarIds).foldl (·.addDecl ·) { auxDeclToFullName := lctx.auxDeclToFullName }
 
 end Distill.Core

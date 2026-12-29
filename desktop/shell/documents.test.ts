@@ -266,6 +266,32 @@ test('what is copied from a document that may not run stays what it is', async (
 	assert.equal(own.documents.originOf(id), 'file');
 });
 
+test('the author is told once of an older text of a file, and not each time that it is opened', async () => {
+	const path = join(folder, 'told-once.lean');
+	await writeFile(path, 'one');
+	const { documents, ...all } = setup(path);
+	const open = () => openFrom({ documents, ...all });
+	const versions = (id: string) =>
+		documents.stateOf(id)!.notices.flatMap((n) => (n.kind === 'version' ? [n.entry.id] : []));
+	const first = await open();
+	documents.hear(saying(first.id, 1, 'one, a long time ago', false));
+	await writeFile(path, 'two');
+	const second = await open();
+	assert.deepEqual(versions(second.id), [first.id]);
+	// Nobody has said that they know of it.
+	assert.deepEqual(versions((await open()).id), [first.id]);
+	const [notice] = documents.stateOf(second.id)!.notices;
+	documents.dismiss(notice);
+	assert.deepEqual(versions((await open()).id), []);
+	await writeFile(path, 'three');
+	assert.deepEqual(versions((await open()).id), []);
+	assert.ok(documents.list().some(({ id }) => id === first.id));
+	// It is something new if the author goes on with it.
+	await documents.openDraft(first.id);
+	documents.hear(saying(first.id, 2, 'one, and more', false));
+	assert.deepEqual(versions((await open()).id), [first.id]);
+});
+
 test('a file that is opened again is the same document, unless something else is in it', async () => {
 	const path = join(folder, 'again.lean');
 	await writeFile(path, 'one');

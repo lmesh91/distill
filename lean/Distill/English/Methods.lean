@@ -17,6 +17,11 @@ register_option distill.uncitedMethods : Bool := {
     method is then shown as a detail of the step."
 }
 
+register_option distill.namesClaim : Bool := {
+  defValue := false
+  descr := "Say which claim does not follow, in a sentence that makes several. Distill sets this itself."
+}
+
 register_option distill.directReasons : Bool := {
   defValue := false
   descr := "Do not prove a claim only from facts that contradict each other. Distill sets this itself \
@@ -48,6 +53,10 @@ private def isSumOf (claim : Expr) (facts : Array Expr) (close : MVarId → Tact
     for (u', v') in both.extract (i + 1) both.size do
       if ← (try holds (← mkAdd u u') (← mkAdd v v') catch _ => pure false) then return true
   return false
+
+/-- How often a proof has been refused since it would prove anything. Going back to an earlier state does not make it less, so whoever has looked for a
+direct reason in vain sees whether there was another one. -/
+initialize refusals : IO.Ref Nat ← IO.mkRef 0
 
 /-- Whether `close` closes `g` for a reason that is about the claim. From facts that contradict each other
 everything follows, but a writer who says "then a = 5" does not mean that. Where the facts do, it has to work
@@ -96,6 +105,7 @@ def closesDirectly (g : MVarId) (close : MVarId → TacticM Bool) : TacticM Bool
       if !(← provesAnything g) then if ← close g then return true
     start.restore
   let known ← g.withContext do (facts.extract 0 4).mapM fun f => do instantiateMVars (← f.getType)
+  refusals.modify (· + 1)
   let isSum ← g.withContext do
     (conjuncts (← instantiateMVars (← g.getType))).allM (isSumOf · (known ++ equations.filter (!known.contains ·)) close)
   if isSum then done.restore

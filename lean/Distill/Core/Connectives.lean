@@ -141,6 +141,23 @@ def isContrapositive (e p q : Expr) : MetaM Bool := do
   let .forallE _ x y _ ← whnfR e | return false
   return !y.hasLooseBVars && (← isContrary x q) && (← isContrary y p)
 
+/-- Whether `prop` says that something exists, and all that it says of that is known of objects that have names. -/
+def isKnownExample (prop : Expr) (known : Array Expr) : MetaM Bool := withNewMCtxDepth <| withReducible do
+  let mut body := prop.consumeMData
+  let mut found := false
+  while body.isAppOfArity ``Exists 2 do
+    let .lam _ T b _ := body.appArg! | break
+    body := (b.instantiate1 (← mkFreshExprMVar T)).consumeMData
+    found := true
+  unless found do return false
+  let rec parts (e : Expr) (depth : Nat) : List Expr := match depth, e.consumeMData.and? with
+    | depth + 1, some (p, q) => parts p depth ++ parts q depth
+    | _, _ => [e]
+  let known := known.toList.flatMap (parts · 8) |>.toArray
+  for part in parts body 8 do
+    unless ← known.anyM (isDefEq part ·) do return false
+  return !(← instantiateMVars body).hasExprMVar
+
 end Distill.Core
 
 /-- To show that `p` implies `q`, it is enough to show the contrapositive. -/

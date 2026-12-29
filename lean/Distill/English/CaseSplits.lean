@@ -169,36 +169,34 @@ private def findGoalWithFacts? (goals : List MVarId) (facts : Array Syntax) (obj
     if let some (fv, pattern) := found? then return some (i, fv, pattern)
   return none
 
-/-- Section elaborator for a case whose hypothesis is taken apart: `Case P and Q hold.` and
-`Case P and Q hold for some x.` -/
-private def elabCaseWithParts (headerRef : Syntax) (facts : Array Syntax) (objects : Array Name)
-    (childTacs : Array Syntax) : TacticM Unit := do
+/-- "Case 2" that is indented as if it were a part of "Case 1". People begin the next case while the first one is not finished, and an editor goes on with the
+indentation of the line before. -/
+private def checkCaseNumber (ref : Syntax) : TacticM Unit := do
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
-  let goals ← getGoals
-  if goals.isEmpty then
-    logWarningAt headerRef "The proof is complete before this case."
-    return ()
-  let some (idx, h, pattern) ← findGoalWithFacts? goals facts objects | do
-    let strs := facts.toList.map fun f => (f.reprint.getD "").trimAscii.toString
-    let forSome := if objects.isEmpty then "" else
-      s!" for some {" and ".intercalate (objects.toList.map toString)}"
-    throwErrorAt headerRef "no open case gives {" and ".intercalate strs}{forSome}"
-  let g := goals[idx]!
-  let lean := s!"obtain {pattern} := {(← g.withContext h.getUserName).eraseMacroScopes}"
-  let tac ← match Parser.runParserCategory (← getEnv) `tactic lean with
-    | .ok tac => pure tac
-    | .error e => throwErrorAt headerRef e
-  setGoals [g]
-  withEnableInfoTree false <| withoutRecover <| evalTactic tac
-  -- The facts can now be read where they hold, which is what hovering over them needs.
-  withMainContext do
-    for fact in facts do discard <| elabDistillProp fact
-    for d in ← getLCtx do
-      if objects.contains d.userName then noteName headerRef d.userName d.toExpr (isNew := true)
-  withRef headerRef (recordLeanTactic lean)
-  runCaseBranch headerRef (← getMainGoal) childTacs
-  setGoals (goals.take idx ++ goals.drop (idx + 1))
-  withRef headerRef (recordSectionWrapper (if idx > 0 then .custom `swapped_cdot #[] else .cdot))
+  let source := (← getFileMap).source
+  let map ← getFileMap
+  -- The clause can begin after "Case 2:".
+  let written := ref.getRange?.elim "" fun r => String.Pos.Raw.extract source (map.lineStart (map.toPosition r.start).line) r.stop
+  let words := (written.splitOn " ").dropWhile (·.toLower != "case") |>.drop 1
+  -- "Case 2 | n:" is about a 2, and "Case 2:" and "Case 2 (n is odd):" are numbers.
+  let some number := words.head?.bind fun w => do
+    let digits := (w.takeWhile Char.isDigit).toString
+    let after := (w.drop digits.length).toString
+    let isNumber := after.startsWith ":" || after.startsWith "." || (after.isEmpty && (words[1]?.getD "").startsWith "(")
+    if isNumber then digits.toNat? else none
+    | return
+  let level := (← getGoalTracking).caseNumbers
+  if let here :: around :: _ := level then
+    if here == 0 && number > 1 && around + 1 == number then
+      throwErrorAt ref "this is written as a part of Case {around}. Move it out to where \"Case {around}\" begins (Shift+Tab)"
+  modifyGoalTracking fun gt => { gt with caseNumbers := number :: gt.caseNumbers.drop 1 }
+
+/-- "P and Q" as one sentence. -/
+private def allOf (facts : Array Syntax) : Syntax :=
+  if facts.size == 1 then facts[0]! else
+    mkNode dpProp #[mkNode dpAnd (facts.foldl (init := #[]) fun items fact =>
+      let fact := if isGrammarNode fact then fact else mkNode dpTerm #[fact, mkNullNode]
+      if items.isEmpty then #[fact] else items ++ #[mkNullNode, fact])]
 
 /-- Conclude `P` from what is known in this case: after "Case 1: n is even", the other one can be "n is odd". -/
 private def sayInOtherWords (P : Expr) : TacticM Bool := withMainContext do
@@ -285,11 +283,50 @@ private def elabCaseHolds (headerRef propStx : Syntax) (childTacs : Array Syntax
     withRef headerRef (recordSectionWrapper (.custom `by_cases_branch #[toString hName, pStr, dir]))
 
 
+/-- Section elaborator for a case whose hypothesis is taken apart: `Case P and Q hold.` and
+`Case P and Q hold for some x.` -/
+private def elabCaseWithParts (headerRef : Syntax) (facts : Array Syntax) (objects : Array Name)
+    (childTacs : Array Syntax) : TacticM Unit := do
+  if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
+  let goals ← getGoals
+  if goals.isEmpty then
+    logWarningAt headerRef "The proof is complete before this case."
+    return ()
+  let mut found? ← findGoalWithFacts? goals facts objects
+  if found?.isNone && objects.isEmpty then
+    let P ← (← getMainGoal).withContext (elabDistillProp (allOf facts))
+    -- The case is one of a fact "P and Q, or R", or it is a case that the author makes.
+    if !(← withRef headerRef (openCases P)) then return ← elabCaseHolds headerRef (allOf facts) childTacs
+    found? ← findGoalWithFacts? (← getGoals) facts objects
+  let goals ← getGoals
+  let some (idx, h, pattern) := found? | do
+    let strs := facts.toList.map fun f => (f.reprint.getD "").trimAscii.toString
+    let forSome := if objects.isEmpty then "" else
+      s!" for some {" and ".intercalate (objects.toList.map toString)}"
+    throwErrorAt headerRef "no open case gives {" and ".intercalate strs}{forSome}"
+  let g := goals[idx]!
+  let lean := s!"obtain {pattern} := {(← g.withContext h.getUserName).eraseMacroScopes}"
+  let tac ← match Parser.runParserCategory (← getEnv) `tactic lean with
+    | .ok tac => pure tac
+    | .error e => throwErrorAt headerRef e
+  setGoals [g]
+  withEnableInfoTree false <| withoutRecover <| evalTactic tac
+  -- The facts can now be read where they hold, which is what hovering over them needs.
+  withMainContext do
+    for fact in facts do discard <| elabDistillProp fact
+    for d in ← getLCtx do
+      if objects.contains d.userName then noteName headerRef d.userName d.toExpr (isNew := true)
+  withRef headerRef (recordLeanTactic lean)
+  runCaseBranch headerRef (← getMainGoal) childTacs
+  setGoals (goals.take idx ++ goals.drop (idx + 1))
+  withRef headerRef (recordSectionWrapper (if idx > 0 then .custom `swapped_cdot #[] else .cdot))
+
 /-! ### Cases without indentation
 
 "Case 1: n is even. Then …" goes on until the next case, or until the goal is shown. -/
 
-@[distill_clause dcCaseNumber] def elabCaseNumber : ClauseElab := fun _ _ => do
+@[distill_clause dcCaseNumber] def elabCaseNumber : ClauseElab := fun ref _ => do
+  checkCaseNumber ref
   modifyGoalTracking fun gt => { gt with caseOpens? := some gt.currentStepIdx }
 
 /-- Begin the case where `fact` holds. The steps after it are about this case. -/
@@ -336,12 +373,9 @@ where
 
 @[distill_clause Move.case] def elabFlatCase : ClauseElab := onMove fun ref move _ => do
   let .case facts objects := move | throwUnsupportedSyntax
+  checkCaseNumber ref
   if objects.isEmpty then
-    let fact := if facts.size == 1 then facts[0]! else
-      mkNode dpProp #[mkNode dpAnd (facts.foldl (init := #[]) fun items fact =>
-        let fact := if isGrammarNode fact then fact else mkNode dpTerm #[fact, mkNullNode]
-        if items.isEmpty then #[fact] else items ++ #[mkNullNode, fact])]
-    withRef ref (elabClause (mkNode ``dcOpenCase #[mkAtom "", fact]))
+    withRef ref (elabClause (mkNode ``dcOpenCase #[mkAtom "", allOf facts]))
   else
     leaveFlatCase
     let goals ← getGoals
@@ -354,6 +388,7 @@ where
 
 @[distill_indented_section Move.case]
 def elabCase : IndentedBlockElab := fun headerRef childTacs => do
+  checkCaseNumber headerRef
   leaveFlatCase
   let some (facts, objects) := readHeader? (← getEnv) headerRef (fun
     | .case facts objects => some (facts, objects)

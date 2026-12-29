@@ -49,9 +49,15 @@ private partial def asCases (e : Expr) (isDeep : Bool) : MetaM Expr := do
   if isDeep then return mkOr (← asCases p isDeep) (← asCases q isDeep) else return mkOr p q
 where orOf? (e : Expr) : Option (Expr × Expr) := match_expr e with | Or p q => some (p, q) | _ => none
 
+/-- Whether `type` says that `claim` or something else holds. -/
+def isCaseOf (claim type : Expr) : MetaM Bool := do
+  let tree := ConnTree.ofVisible ``Or (← instantiateMVars type)
+  if tree matches .leaf _ then return false
+  tree.leaves.anyM fun leaf => withoutModifyingState (withReducible (isDefEq leaf claim))
+
 /-- If a fact says that `claim` or something else holds, split the goal into these cases. The fact can also be that something is in a union,
 which nobody has to say in other words before "Case 1: x ∈ A". -/
-def openCases (claim : Expr) : TacticM Bool := withMainContext do
+partial def openCases (claim : Expr) : TacticM Bool := withMainContext do
   -- After "Case 1: x ∈ B", the other case is that `x` is not in `B`, whatever it is called.
   let isOpen := (← getGoals).any (← getGoalTracking).caseBranchGoals.contains
   let facts ← (← getLCtx).decls.toArray.reverse.filterMap id |>.filterM fun d => return !d.isImplementationDetail && (← isProp d.type)
@@ -69,7 +75,17 @@ def openCases (claim : Expr) : TacticM Bool := withMainContext do
         modifyGoalTracking fun gt => { gt with caseCount? := none }
         splitDisjunction d.toExpr d.userName tree .above
         return true
-  return false
+  -- To show that "P or Q" is false, suppose it, and then these are the cases.
+  let g ← getMainGoal
+  let some refuted ← negated? (← instantiateMVars (← g.getType)) | return false
+  unless ← isCaseOf claim refuted do return false
+  -- "Hence it is not true that …" says it again after the cases.
+  modifyGoalTracking fun gt => { gt with generalGoals := gt.generalGoals.push g }
+  let h ← mkPropHypName refuted
+  let (_, g) ← g.intro h
+  replaceMainGoal [g]
+  recordMove `intro [("names", toString h)] .above
+  openCases claim
 
 /-- What the facts say, one part of "P and Q" at a time, with proofs and the Lean for them. -/
 partial def factParts : MetaM (Array (Expr × Expr × String)) := do

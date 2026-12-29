@@ -97,6 +97,39 @@ where
 private def knownBoth (P Q : Expr) : MetaM Phrase := do
   return say "We know that {P} and that {Q}." [("P", ← (← Formula.of P).asClaim), ("Q", ← (← Formula.of Q).asClaim)]
 
+/-- Two of the facts say opposite things: `P` and `¬P`, or what everybody knows to be so, as "n is even" and "n is odd". -/
+private def byOppositeFacts : TacticM (String × Phrase) := withMainContext do
+  let parts ← knownParts
+  for (type, pf, refutation) in parts do
+    let some P ← negated? type | continue
+    for (other, h, lean) in parts.reverse do
+      unless ← withReducible (isDefEq other P) do continue
+      (← getMainGoal).assign (mkApp pf h)
+      warnOfFactsFromAbove (mkApp pf h)
+      replaceMainGoal []
+      return (s!"exact {refutation} {lean}", ← knownBoth P type)
+  -- "n is even" and "n is odd"
+  for (type, pf, lean) in parts.reverse do
+    if (← negated? type).isSome then continue
+    for fact in ← factsFor (mkNot type) do
+      let found? ← withoutModifyingMCtx do
+        let refuted ← mkFreshExprMVar (mkNot type)
+        let asked ← try refuted.mvarId!.apply (← mkConstWithFreshMVarLevels fact) catch _ => return none
+        let mut leans := #[]
+        for g in asked do
+          let some (_, h, name) ← parts.findM? fun (t, _, _) => do withReducible (isDefEq t (← g.getType)) | return none
+          g.assign h
+          leans := leans.push (name, h, ← instantiateMVars (← g.getType))
+        return some (← instantiateMVars refuted, leans)
+      let some (refuted, leans) := found? | continue
+      (← getMainGoal).assign (mkApp refuted pf)
+      warnOfFactsFromAbove (mkApp refuted pf)
+      replaceMainGoal []
+      let args := String.join (leans.toList.map fun (name, _) => s!" {name}")
+      let other := (leans[0]?.map (·.2.2)).getD type
+      return (s!"exact {← unresolveNameGlobal fact}{args} {lean}", ← knownBoth type other)
+  throwError "no two facts say opposite things"
+
 /-- A known fact says `¬P`, and `P` is also known or takes one step to show. -/
 private def byContradictingFacts : TacticM (String × Phrase) := withMainContext do
   for (type, pf, refutation) in ← knownParts do
@@ -150,7 +183,7 @@ private def contradiction : AskingElab := fun ref move prefixReason steps => do
     recordLeanTactic "exfalso" .above
   let needed : Obligation :=
     { claim := mkConst ``False, facts, reason, solver? := some byContradictingFacts
-      asSaid? := if facts.isEmpty then none else some (byRefuting facts reason) }
+      asSaid? := some (if facts.isEmpty then byOppositeFacts else byRefuting facts reason) }
   needed.closeGoal ref steps
   followUps.forM elabClause
 

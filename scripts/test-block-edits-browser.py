@@ -123,6 +123,36 @@ def hover_glyph(page, line_text: str, glyph: str, nth: int = 0) -> str:
     return cards.first.inner_text()
 
 
+def hover_words(page, line_text: str, words: str) -> str:
+    """Hover `words` on the Document-view line containing `line_text`; return the card."""
+    point = page.evaluate(
+        """([lineText, words]) => {
+            for (const line of document.querySelectorAll('.english-editor .cm-line')) {
+                if (!line.textContent.includes(lineText)) continue;
+                const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+                for (let node; (node = walk.nextNode()); ) {
+                    const at = node.nodeValue.indexOf(words);
+                    if (at < 0) continue;
+                    const range = document.createRange();
+                    range.setStart(node, at);
+                    range.setEnd(node, at + words.length);
+                    const r = range.getBoundingClientRect();
+                    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+                }
+            }
+            return null;
+        }""",
+        [line_text, words],
+    )
+    assert point, f"No {words!r} on line {line_text!r}"
+    page.mouse.move(4, 4)
+    page.wait_for_selector(".cm-distill-hover-card", state="detached")
+    page.mouse.move(point["x"] - 1, point["y"])
+    page.mouse.move(point["x"], point["y"], steps=2)
+    page.wait_for_selector(".cm-distill-hover-card", timeout=4000)
+    return page.locator(".cm-distill-hover-card").first.inner_text()
+
+
 def type_realistic(page, text: str):
     """Type character-by-character with realistic 50-150 ms human inter-key delays."""
     for ch in text:
@@ -1103,11 +1133,14 @@ proof
             ]:
                 card = hover_glyph(page, line, glyph)
                 assert expected in card and "WARNING" not in card, f"{glyph}: {card}"
-            for line, glyph, first, second in [
-                ("Because", "∈", "WARNING", "belongs to"),
-                ("Since", "x", "ERROR", "x : α"),
+            # A message is about its own part of the sentence, and not about the formulas beside it.
+            card = hover_glyph(page, "Because", "∈")
+            assert "belongs to" in card and "WARNING" not in card, card
+            for hover, line, what, first, second in [
+                (hover_words, "Because", "union", "WARNING", "DEFINITION"),
+                (hover_glyph, "Since", "x", "ERROR", "x : α"),
             ]:
-                card = hover_glyph(page, line, glyph)
+                card = hover(page, line, what)
                 assert card.index(first) < card.index(second), f"Stacked card out of order: {card}"
                 boxes = page.evaluate("""() => {
                     const card = document.querySelector('.cm-distill-hover-card').getBoundingClientRect();
@@ -1165,7 +1198,7 @@ proof
             for height in (840, 560):
                 page.set_viewport_size({"width": 1280, "height": height})
                 time.sleep(0.4)
-                hover_glyph(page, "Because", "∩")
+                hover_words(page, "Because", "union")
                 fit = page.evaluate("""() => {
                     const c = document.querySelector('.cm-distill-hover-card'), r = c.getBoundingClientRect();
                     return { onScreen: r.top >= 0 && r.bottom <= innerHeight, whole: c.scrollHeight <= c.clientHeight };
@@ -1175,7 +1208,7 @@ proof
             for theme in ("light", "dark"):
                 page.emulate_media(color_scheme=theme)
                 time.sleep(0.4)
-                hover_glyph(page, "Because", "∩")
+                hover_words(page, "Because", "union")
                 time.sleep(0.2)
                 r = page.locator(".cm-distill-hover-card").bounding_box()
                 clip = {"x": r["x"] - 48, "y": r["y"] - 48, "width": r["width"] + 96, "height": r["height"] + 96}

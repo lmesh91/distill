@@ -161,8 +161,8 @@ def rounded? (e : Expr) : Option Rounded := do
 /-- What the author has to know. -/
 def Rounded.warning (r : Rounded) : String :=
   if r.isByZero then "this divides by 0. Lean has a value for that, and a reader has none." else
-  let whole := "nothing says which numbers are meant, so Lean takes whole numbers and rounds down. For the fraction, write "
-  let natural := "nothing says which numbers are meant, so Lean takes natural numbers, and none of them is negative. \
+  let whole := "nothing says which numbers are meant, so Distill takes whole numbers and rounds down. For the fraction, write "
+  let natural := "nothing says which numbers are meant, so Distill takes natural numbers, and none of them is negative. \
     For the integer, write "
   match r.isQuotient, r.values? with
   | true, some (a, b, c) => s!"{a} / {b} is {c} here: {whole}({a} : Rat) / {b}."

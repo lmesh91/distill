@@ -1,26 +1,36 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
+
 	let {
 		orientation,
 		label,
 		controls,
 		value,
 		onstart,
-		onmove
+		onmove,
+		onpress,
+		children
 	}: {
 		/** direction of the bar: vertical bars sit between columns, horizontal bars between rows */
 		orientation: 'horizontal' | 'vertical';
 		label: string;
 		/** id of the pane this handle resizes */
-		controls: string;
+		/** The id of the panel that it resizes, if there is one now */
+		controls?: string;
 		/** the controlled pane's size as a percentage of its group */
 		value: number;
 		onstart: () => void;
 		/** called with the distance in pixels moved since the last `onstart` */
 		onmove: (delta: number) => void;
+		/** It was pressed and not moved. */
+		onpress?: () => void;
+		/** what the bar shows instead of its grip */
+		children?: Snippet;
 	} = $props();
 
 	const keyboardStep = 16;
 	let origin = $state<number>();
+	let hasMoved = false;
 
 	function position(event: PointerEvent) {
 		return orientation === 'vertical' ? event.clientX : event.clientY;
@@ -31,11 +41,22 @@
 		event.preventDefault();
 		event.currentTarget.setPointerCapture(event.pointerId);
 		origin = position(event);
+		hasMoved = false;
 		onstart();
 	}
 
 	function onpointermove(event: PointerEvent) {
-		if (origin !== undefined) onmove(position(event) - origin);
+		if (origin === undefined) return;
+		const delta = position(event) - origin;
+		// A click is never quite still.
+		if (!hasMoved && Math.abs(delta) < 4) return;
+		hasMoved = true;
+		onmove(delta);
+	}
+
+	function onpointerup() {
+		if (origin !== undefined && !hasMoved) onpress?.();
+		stop();
 	}
 
 	function stop() {
@@ -43,6 +64,10 @@
 	}
 
 	function onkeydown(event: KeyboardEvent) {
+		if (onpress && ['Enter', ' '].includes(event.key)) {
+			event.preventDefault();
+			return onpress();
+		}
 		const keys =
 			orientation === 'vertical' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
 		const direction = keys.indexOf(event.key);
@@ -69,11 +94,16 @@
 	aria-valuemax={100}
 	{onpointerdown}
 	{onpointermove}
-	onpointerup={stop}
+	{onpointerup}
 	onlostpointercapture={stop}
 	{onkeydown}
+	onclick={(event) => {
+		// A screen reader presses without a pointer.
+		if (event.detail === 0) onpress?.();
+	}}
 >
-	<svg class="grip" viewBox="0 0 10 16" aria-hidden="true">
+	{@render children?.()}
+	<svg class="grip" class:beside={children !== undefined} viewBox="0 0 10 16" aria-hidden="true">
 		<circle cx="2" cy="2" r="1.2" /><circle cx="2" cy="8" r="1.2" /><circle
 			cx="2"
 			cy="14"
@@ -114,6 +144,11 @@
 
 	.resize-handle.vertical .grip {
 		transform: translate(-50%, -50%);
+	}
+
+	/* Under what the bar says */
+	.resize-handle.vertical .grip.beside {
+		top: 60%;
 	}
 
 	.resize-handle:hover .grip,

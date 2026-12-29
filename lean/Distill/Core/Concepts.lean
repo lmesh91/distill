@@ -667,7 +667,7 @@ def partsOfConcept (keyword form : String) : PartsOfWords := fun stx => do
         let xs ← addAutoBoundImplicits xs none
         let value ← levelMVarToParam (← instantiateMVars (← mkLambdaFVars xs (← instantiateMVars body)))
         return (value, (collectLevelParams {} value).params.toList)
-    if value.hasExprMVar then throwErrorAt stx[7] "Lean cannot tell what this means"
+    if value.hasExprMVar then throwErrorAt stx[7] "Distill cannot tell what this means"
     liftTermElabM (registerConcept wordClass? form none value levelParams plural? doc?)
 
 /-- `@[distill_noun "set"]`: see `Distill.Core.Concepts`. -/

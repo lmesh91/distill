@@ -120,7 +120,10 @@ private def hypAccountedFor (visible : String) (userName : Name) (tyStr : String
       ] ++ match tyClean.splitOn " → " with
         | [p, q] => [s!"if {p} then {q}", s!"if {p}, then {q}"]
         | _ => []
-      variants.any (hasSubCI vis ·)
+      -- "Since x ∈ A, x ∈ B, and …" says both parts of `x ∈ A ∧ x ∈ B`.
+      let parts := tyClean.splitOn " ∧ "
+      let areAllSaid := parts.length > 1 && !["∨", "→", "↔", "∃", "∀", "("].any (hasSubCI tyClean) && parts.all (hasSubCI vis)
+      areAllSaid || variants.any (hasSubCI vis ·)
 
 private def constAccountedFor (env : Environment) (visible : String) (c : Name) : Bool :=
   let short := match c with | .str _ tail => tail | _ => c.toString

@@ -663,6 +663,9 @@ def renderGoalContext
         else if (← try isClass? ty catch _ => pure none).isNone then
           objDecls := objDecls.push (ld.fvarId, nm, tyStr, ty, ld.value?)
       -- Fold bare carrier elements `x : α` into their membership hypothesis `x ∈ S` when present.
+      -- Once "a = 2k" is said of a `k`, "there is an integer k with a = 2k" says nothing more.
+      let known := propDecls.map fun (d : String × String × Expr) => d.2.2
+      propDecls ← propDecls.filterM fun (d : String × String × Expr) => return !(← isKnownExample d.2.2 known)
       let mut memMerged : Std.HashMap String String := {}
       for (fvObj, nm, _, ty, value?) in objDecls do
         if value?.isNone then

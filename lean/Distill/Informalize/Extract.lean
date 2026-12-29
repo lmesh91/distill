@@ -681,6 +681,8 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
             outRef.modify fun steps => match steps.back? with
               | some last => steps.pop.push { last with
                   recordedLeanTactics := last.recordedLeanTactics ++ more
+                  -- Code view shows the steps of a section and this around them.
+                  leanFrame? := last.leanFrame?.map fun frame => { frame with closer := frame.closer ++ more.flatMap fun line => (line.splitOn "\n").toArray }
                   generatedChildren := last.generatedChildren ++ details
                   mctxAfter := ti.mctxAfter, goalsAfter := ti.goalsAfter }
               | none => steps
@@ -792,7 +794,9 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
                 children := nestedChildren
                 parts := if isCombined then inside else #[]
                 nested := if isCombined then #[] else inside
-                generatedChildren := collectGeneratedChildren fm childSpans children
+                -- A detail that says the sentence again explains nothing.
+                generatedChildren := (collectGeneratedChildren fm childSpans children).filter fun detail =>
+                  onlyWords (detail.englishSource?.getD "") != onlyWords raw
                 recordedLeanTactics := recTactics
                 keepingAll?
                 leanFrame?

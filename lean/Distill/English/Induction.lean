@@ -147,7 +147,7 @@ scoped syntax (name := dcByInduction)
   let some object := said.find? (·.isIdent) | return
   let some (_, bases) := (← getGoalTracking).inductionObjects.find? (·.1 == object.getId.eraseMacroScopes)
     | throwErrorAt object "the induction is not on {object}"
-  let says (word : String) := (said.find? fun s => s matches .atom _ w && s.getAtomVal.trimAscii.toString.startsWith word).isSome
+  let says (word : String) := (said.find? fun s => s matches .atom .. && s.getAtomVal.trimAscii.toString.startsWith word).isSome
   if says "integer" && bases.contains "0" then throwErrorAt object "the induction is on a natural number, and not on every integer"
   pushInfoLeaf (.ofCustomInfo { stx := object, value := .mk ({ object := object.getId } : InductionOn) })
 

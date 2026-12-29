@@ -14,6 +14,9 @@ Any entry MUST include a written justification. -/
 def allowedMutableRefs : Array (Name × String) := #[
   (`Distill.English.SaidFacts.used,
     "A field, not a global: each calculation notes in its own which of its facts it has used."),
+  (`Distill.English.refusals,
+    "It only counts, and is compared with itself: if it has grown, a search is repeated that would otherwise be known to fail. Another proof at the \
+     same time can make it grow, and then a search is repeated for nothing, with the same result."),
   (`Distill.Informalize.known,
     "A cache by the identity of Lean's own objects (`ptrEq`): it can only give back what the same question about the same objects has given \
      before. Without it, each key at the end of a proof would try all steps above it again."),

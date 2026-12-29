@@ -79,8 +79,9 @@ where introduce : TacticM Unit := do
           | none => pure true
         if isSame && !(← isProp d.type) then return ()
       if ← nameStrongObject xId.getId type? then return ()
-      let tgtPp ← ppExpr targetWhnf
-      throwError m!"cannot introduce '{xId.getId}': goal '{tgtPp}' is not universally quantified"
+      let left ← inWords (← goal.getType)
+      throwError m!"this says nothing about all possible '{xId.getId}': it is left to show that {left}. To show something for every '{xId.getId}' on the \
+        way there, say what, as in \"We claim that for every {xId.getId}, …\", and introduce '{xId.getId}' in indented steps under that"
     if let some type := type? then
       let expectedTy ← Term.withoutErrToSorry <| Tactic.elabTerm type none
       if !(← isDefEq targetWhnf.bindingDomain! expectedTy) then

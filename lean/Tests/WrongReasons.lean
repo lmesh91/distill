@@ -61,14 +61,14 @@ run_cmd do
   rejects "sides that are something else" "theorem t (n : ℤ) (h : n = 0) : n + 1 = 1 - n := by
   Both sides are 0." "cannot see that this follows"
   rejects "sides that are not the same" "theorem t (n : ℤ) (h : n = 0) : n + 1 = n * n := by
-  Since n = 0, both sides are 1." "cannot see that this follows"
+  Since n = 0, both sides are 1." "cannot see that 'n * n = 1' follows"
   rejects "no sides" "theorem t (n : ℤ) (h : Even n) : Even n := by
   Both sides are 0." "there is nothing here that this could be about"
   rejects "one side" "theorem t (n : ℤ) (h : n = 0) : n + 1 = 1 - n := by
   The left side is 2." "cannot see that this follows"
   rejects "an object that does not work" "theorem t : ∃ n : ℤ, n + 3 = 2 * n ∧ ∀ m : ℤ, m + 3 = 2 * m → m = n := by
   First, n = 4 works.
-  To prove uniqueness, suppose m + 3 = 2 * m. Then m = 3." "needs a proof that n + 3 = 2 * n"
+  To prove uniqueness, suppose m + 3 = 2 * m. Then m = 3." "needs a proof that 'n + 3 = 2 * n'"
   rejects "not unique" "theorem t : ∃ n : ℤ, n * n = 4 ∧ ∀ m : ℤ, m * m = 4 → m = n := by
   First, n = 2 works.
   To prove uniqueness, suppose m * m = 4. Then m = 2." "cannot see that this follows"
@@ -85,7 +85,7 @@ run_cmd do
   rejects "the same argument for what is false" "theorem t (A B C : Set α) (h : A ⊆ C) : A ∪ B ⊆ C := by
   Let x ∈ A ∪ B. Then x ∈ A or x ∈ B.
   If x ∈ A, then x ∈ C.
-  The same argument applies if x ∈ B." "needs a proof that x ∈ C"
+  The same argument applies if x ∈ B." "needs a proof that 'x ∈ C'"
   rejects "the same argument as nothing" "theorem t (A B C : Set α) (h : A ⊆ C) (k : B ⊆ C) : A ∪ B ⊆ C := by
   Let x ∈ A ∪ B. Then x ∈ A or x ∈ B.
   The same argument applies if x ∈ B." "there is no case left"

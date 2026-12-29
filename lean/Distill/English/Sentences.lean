@@ -285,7 +285,7 @@ private def showAllCases (ref clause : Syntax) : TacticM Unit := do
     applyOrAssertClaim all found
     modifyGoalTracking fun gt => { gt with lastClaim? := last? }
 
-def elabSentBody (body : Syntax) : TacticM Unit := do
+partial def elabSentBody (body : Syntax) : TacticM Unit := do
   let last? := (← getGoalTracking).lastClaim?
   run body
   -- "If P, then …. Otherwise, …."
@@ -303,6 +303,11 @@ where
     let words := ((written.split fun c => !(c.isAlphanum || c == '_' || c == '\'')).toStringList.filter (!·.isEmpty)).eraseDups
     let isKnown ← words.filterM fun w => do
       return lctx.usesUserName (.mkSimple w) || !(← resolveGlobalName (.mkSimple w)).isEmpty
+    if let .ok sentence := Parser.runParserCategory (← getEnv) `distill_sentence (written.trimAscii.toString ++ ".") then
+      offerReading b (written.trimAscii.toString ++ ".")
+      logStepErrorAt b "End this sentence with a full stop"
+      -- It is clear what it says, so the rest is checked with it.
+      return ← run <| sentence[0].rewriteBottomUp fun stx => stx.setInfo (.fromRef b)
     let (suggestions, claim?) := suggestReadings (← getEnv) written (isKnown.contains ·)
     let makesSense (claim : Syntax) : TacticM Bool := do
       -- After the end of a proof, nobody knows any more what `m` was. Words that nobody knows are still no suggestion.

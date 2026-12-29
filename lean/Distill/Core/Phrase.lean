@@ -366,4 +366,9 @@ where
       | .math s latex? => .math (join s) latex?
       | part => part)
 
+/-- What a sentence says, without its spaces, signs and small words -/
+def onlyWords (sentence : String) : String :=
+  let words := (sentence.toLower.split fun (c : Char) => c.isWhitespace || [',', '.', ';', ':', '*'].contains c).toStringList.filter (!·.isEmpty)
+  String.join (words.filter (!["because", "since", "we", "have", "that", "then", "so", "hence", "therefore", "thus", "the", "a", "an", "of", "and"].contains ·))
+
 end Distill.Core

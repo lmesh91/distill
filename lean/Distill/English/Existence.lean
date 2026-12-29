@@ -68,7 +68,8 @@ private def recordUnsaid (before : LocalContext) (facts : Array Term) : TacticM 
     let said ← facts.flatMapM fun fact => return (ConnTree.ofVisible ``And (← elabFact fact)).leaves
     for d in ← getLCtx do
       if before.contains d.fvarId || d.isImplementationDetail || !(← isProp d.type) then continue
-      unless ← said.anyM fun fact => withoutModifyingState (isDefEq d.type fact) do
+      let isSaid (type : Expr) : TacticM Bool := said.anyM fun fact => withoutModifyingState (isDefEq type fact)
+      unless (← isSaid d.type) || (← (ConnTree.ofVisible ``And (← instantiateMVars d.type)).leaves.allM isSaid) do
         let fact ← (← Formula.of d.type).asFact
         recordImplicitDetail .unpack (say "We also know that {fact}." [("fact", fact)]) s!"-- {d.userName}"
 

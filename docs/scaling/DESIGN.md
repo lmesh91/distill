@@ -96,7 +96,7 @@ A document is translated command by command, and each command keeps its translat
 
 The translation of a document is an ordinary value. The editor holds a reference to the last one, sends it with the next `Distill.inspect`, and then releases it. There is no global state, and another client can leave the reference out.
 
-The whole document is still sent after every edit. For 50 short theorems that is about 1 MB, and most of the time of an update. Sending only what changed is the next step for files that are much longer.
+The whole document is still sent after every edit. For 50 short theorems that is about 1 MB, and most of the time of an update. Sending only what changed is the next step for files that are much longer. Lean keeps what it knows of the steps at the outer level of a proof, and repeats a whole block for an edit inside of it. In a proof of 35 lines with parts of 15, that is 6 to 10 seconds, so steps inside of blocks have to be kept, too.
 
 `lake exe distill FILE.lean` translates files without the editor, with the same functions: see [the command line](../command-line.md).
 
@@ -113,14 +113,19 @@ The whole document is still sent after every edit. For 50 short theorems that is
 ## 9. What comes next
 
 **First, before more coverage and before a beta: good English and good Lean have to be translations of each other.** What Distill writes is right, but
-a good English proof can become Lean that nobody would write, and a good Lean proof can become English that nobody would write. Three parts belong together:
+a good English proof can become Lean that nobody would write, and a good Lean proof can become English that nobody would write. Four parts belong together:
 
 - **One way to see more.** The outline, the steps that unfold and the details are three features for one wish. They become one: a proof is a tree. At
   the top are its main claims, below each claim the sentences that show it, below a sentence what it leaves to the reader, and at the bottom what
-  Lean did. A reader opens one level at a time, and an unproved step is never hidden.
+  Lean did. A reader opens one level at a time, and an unproved step is never hidden. The same holds for a word: the card of a definition
+  first says what it is for, then its exact definition, then the definitions behind that. "By the definition of …" shows which one was used, a contrapositive
+  is said, and a definition asks its author for the other ways to say it ("do not form", "is not").
 - **What automation did.** "By arithmetic" and "by routine steps" can be opened: for `omega`, the facts and by what each is multiplied; for `grobner`, the
   identity that proves the equation; for `simp`, the rewriting steps with their lemmas. That is a method of `proof_method`, so a library can
   explain its own tactics, and a tactic that cannot be explained says so.
+- **Automation that stays small.** A step is first shown by what the sentence names, then by logic alone (`English/Logic.lean`), and only then by a search. A search that finds
+  something that the sentence does not name says so. What is left of this: a search gets only the facts around the step and not all of a long proof, it has a
+  budget for each step, so the end of a long proof is as quick as its beginning, and hypotheses get names that say what they are.
 - **Idioms, both ways.** What a writer would say has a name in the library (`@[distill_fact]`: an integer that is not odd is even), and a step prefers it to a search. The
   other way round, a formula in a sentence never shows a word as a function: "`n` is even", not `Even(n)`. The measure is a set of proofs that were written well by people in
   both languages: how far the output is from what they wrote, next to whether it is right.
@@ -135,3 +140,7 @@ Then, in this order:
 6. **Larger tests**: whole files and projects, there and back.
 7. **An extension for VS Code.** Each document has three files: the mixed document, its Lean and its English. The mixed document is the source, and the other two are made from it. An edit to one of those goes through the same checks as on the website, and two edits that do not fit together are a conflict that the author resolves, never a silent choice. The logic in `src/lib/document` is shared.
 8. **Algorithms and models of software.** Programs need words of their own: pre- and postconditions, invariants of loops and recursions, why something ends, states and transitions, and running times. First binary search, insertion sort and Euclid's algorithm, then a small state machine such as a lock. This needs the inductive types of 3 and the projects of 5.
+
+**How work is organized after the merge.** Bugs and wishes are issues on GitHub, and `KNOWN_ISSUES.md` goes away. Each has a branch and a pull request of its own to a branch
+`dev`, which needs a green CI and an adversarial review by an agent, and no review by a person. A branch is deleted when it is merged. A person reviews what goes from `dev` to `main`.
+Testers who have not seen the guide type proofs from their head, with sentences and steps that are not finished, before each release.

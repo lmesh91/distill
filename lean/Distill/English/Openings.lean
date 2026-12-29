@@ -38,6 +38,11 @@ private def goToPart (name : Syntax) : TacticM Unit := do
 
 partial def elabDiscourse (d : Syntax) : TacticM ResolvedReason := do
   if d.isOfKind ``ddByReason then
+    -- "By contrapositive, suppose that n is odd" does something before what comes after it.
+    if ["contrapositive", "the contrapositive", "contraposition"].contains (phraseNodeToString d[2]).trimAscii.toString.toLower then
+      let sentence ← ofExcept (Parser.runParserCategory (← getEnv) `distill_clause "We prove the contrapositive")
+      elabClause (sentence.rewriteBottomUp fun stx => stx.setInfo (.fromRef d))
+      return .none
     resolveReasonPhrase d[2] (phraseNodeToString d[2]) (!d[1].isNone)
   else if d.isOfKind ``ddByDefinition then resolveReasonPhrase d[0] "definition" false
   else if d.isOfKind ``ddPart then

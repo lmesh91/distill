@@ -930,7 +930,7 @@ private partial def untypedObject? (e : Expr) : Option Name :=
     let some x := found | throw e
     let x := x.eraseMacroScopes
     let place := (stx.find? fun s => s.isIdent && s.getId.eraseMacroScopes == x).getD stx
-    throwErrorAt place "Lean cannot tell what kind of object '{x}' is. Say it, as in 'natural number {x}'"
+    throwErrorAt place "Distill cannot tell what kind of object '{x}' is. Say it, as in 'natural number {x}'"
 
 @[term_elab Distill.English.rankedTerm] def elabRanked : Term.TermElab := fun stx type? => do
   let rankOf (r : SyntaxNodeKind) : Nat := match r with | .num _ n => n | _ => 0
@@ -1619,7 +1619,7 @@ partial def said (predicate : Syntax) (subjects : Array Term) : TermElabM Term :
             if let some (its?, said) := other? then
               let its : MessageData := match its? with | some its => m!"is an element of {its} and not of {said}, so" | none => "is a formula and no new object, and"
               throwErrorAt predicate "'{s}' {its} this cannot be said in this way. Say that it is equal to one, as in 'there is m ∈ {said} with {s} = m'"
-          throwErrorAt predicate "this only says what type of object it is, which Lean knows already"
+          throwErrorAt predicate "this only says what kind of object it is, which is known already"
         let object ← match d.type? with
           | some type =>
             let among := term (mkNode ``amongTerm #[s.raw])

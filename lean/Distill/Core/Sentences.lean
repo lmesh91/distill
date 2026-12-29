@@ -535,6 +535,20 @@ where
     if !(← ps.allM isClear) then return none
     let said ← ps.mapM fun p => sayProp p (objectsLast := true)
     return some (said.tail.foldl (init := said.head!) fun (out p : Phrase) => out ++ ", and " ++ p)
+  /-- "(a is odd and b is even) or (a is even and b is odd)", with parentheses that say what belongs together. A statement without words is a formula. -/
+  mixed? (shape : Shape) (ps : List Expr) : MetaM (Option Phrase) := do
+    let other := if shape == .and then ``Or else ``And
+    unless ps.any (·.consumeMData.isAppOfArity other 2) do return none
+    unless ← ps.allM fun p => (parts other p).allM isSimple do return none
+    let words := if shape == .and then (" and ", " or ") else (" or ", " and ")
+    let join (word : String) : List Phrase → Phrase
+      | [] => ""
+      | p :: ps => ps.foldl (init := p) fun out p => out ++ word ++ p
+    let said ← ps.mapM fun p => do
+      (parts other p).mapM fun q => simple q (isPart := true)
+    let hasWords (p : Phrase) := p.text.any fun | .text s => s.toList.any Char.isAlpha | .atom .. => true | _ => false
+    unless said.any (·.any hasWords) do return none
+    return some <| join words.1 <| said.map fun inner => if inner.length > 1 then "(" ++ join words.2 inner ++ ")" else join words.2 inner
   /-- Words for a part of "if …, then …" that is put together itself, where the commas say where it ends. -/
   inside? (needsTypes : Bool) (e : Expr) : MetaM (Option Phrase) := do
     match ← shapeOf? e, e.consumeMData with
@@ -607,6 +621,7 @@ where
       return forEvery ("it is not the case that " ++ (← go needsTypes e.appArg!))
     | some shape, _ =>
       let ps := parts (if shape == .and then ``And else ``Or) e
+      if let some said ← mixed? shape ps then return forEvery said
       unless ← ps.dropLast.allM isSimple do
         let said ← formula e
         if shape == .and && vars.isEmpty && !(scope matches .if_ _) then

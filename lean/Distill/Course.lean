@@ -23,6 +23,8 @@ open Distill.English
 @[distill_name congruent] def Congruent (n a b : Int) : Prop := n ∣ a - b
 @[inherit_doc] scoped notation:50 a " ≡ " b " (mod " n ")" => Congruent n a b
 
+distill latex (Congruent n a b) "#a \\equiv #b \\pmod{#n}"
+
 distill adjective Even "even"
 distill adjective Odd "odd"
 distill noun Even "even number"

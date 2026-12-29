@@ -10,6 +10,7 @@
 	import OpenGuideDialog from '$lib/components/OpenGuideDialog.svelte';
 	import { SAMPLES } from '$lib/samples';
 	import StillToShow from '$lib/components/StillToShow.svelte';
+	import { notShownAt } from '$lib/editor/notShown';
 	import ResizeHandle from '$lib/components/ResizeHandle.svelte';
 	import { computeDocumentStatus, uncheckedNotes } from '$lib/document/status';
 	import { exportNote } from '$lib/document/verification';
@@ -138,6 +139,8 @@
 	let workspaceWidth = $state(0);
 	let splitLeftWidth = $state<number>();
 	let contextWidth = $state<number>();
+	/** The proof context is as wide as this, or closed. */
+	const narrowestContext = 260;
 	let splitStart = { left: 0, total: 0 };
 	let ctxStart = { right: 0, total: 0 };
 	let leftPaneEl = $state<HTMLDivElement>();
@@ -817,10 +820,15 @@
 	);
 
 	const mappedLeanDiagnostics = $derived(
-		mapDiagnosticsToView(uniqueDiagnostics, leanProj.hybridToViewLines, leanProj.lines, false)
+		mapDiagnosticsToView(uniqueDiagnostics, leanProj.hybridToViewLines, leanProj.lines)
 	);
 	const mappedEnglishDiagnostics = $derived(
-		mapDiagnosticsToView(uniqueDiagnostics, englishProj.hybridToViewLines, englishProj.lines, true)
+		mapDiagnosticsToView(
+			uniqueDiagnostics,
+			englishProj.hybridToViewLines,
+			englishProj.lines,
+			hybridSource.split('\n')
+		)
 	);
 
 	/** The colors of Lean's words, for the lines that Code view shows as they are written. */
@@ -1189,6 +1197,7 @@
 					{#if isPausing && !showContext && goalsLeft.length > 0}
 						<StillToShow
 							goals={goalsLeft}
+							notShown={notShownAt(inspection, cursorPos.line)}
 							bind:isFolded={isStillToShowFolded}
 							resolveAtom={(kind, leanName, title) =>
 								leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
@@ -1198,23 +1207,31 @@
 			{/if}
 		</div>
 
-		{#if showContext}
+		<!-- The same bar whether the panel is there or not, so that one movement can open it, close it and open it again. -->
+		<div class="context-edge" class:context-hairline={!showContext} class:has-errors={hasErrors}>
 			<ResizeHandle
 				orientation="vertical"
-				label="Resize Proof context panel"
-				controls="context-inspector"
-				value={30}
+				label={showContext ? 'Resize Proof context panel' : 'Show proof context and diagnostics'}
+				controls={showContext ? 'context-inspector' : undefined}
+				value={showContext ? 30 : 0}
 				onstart={() => {
 					ctxStart = {
-						right: contextPaneEl?.offsetWidth ?? 380,
+						right: showContext ? (contextPaneEl?.offsetWidth ?? 380) : 0,
 						total: workspaceWidth
 					};
 				}}
 				onmove={(delta) => {
-					contextWidth = Math.max(260, Math.min(ctxStart.total - 320, ctxStart.right - delta));
+					const wanted = ctxStart.right - delta;
+					showContext = wanted > narrowestContext / 2;
+					if (showContext)
+						contextWidth = Math.max(narrowestContext, Math.min(ctxStart.total - 320, wanted));
 				}}
+				onpress={showContext ? undefined : () => (showContext = true)}
+				children={showContext ? undefined : contextLabel}
 			/>
+		</div>
 
+		{#if showContext}
 			<aside
 				class="inspector"
 				id="context-inspector"
@@ -1266,22 +1283,14 @@
 					</div>
 				</section>
 			</aside>
-		{:else}
-			<!-- Proof context hairline rail when Proof context is hidden -->
-			<button
-				type="button"
-				class="context-hairline"
-				class:has-errors={hasErrors}
-				aria-label="Show proof context and diagnostics"
-				title="Show Proof context & Diagnostics"
-				onclick={() => (showContext = true)}
-			>
-				<span class="hairline-rule"></span>
-				<span class="hairline-label">Context</span>
-			</button>
 		{/if}
 	</div>
 </div>
+
+{#snippet contextLabel()}
+	<span class="hairline-rule"></span>
+	<span class="hairline-label">Context</span>
+{/snippet}
 
 <style>
 	.workbench {
@@ -1586,20 +1595,14 @@
 		color: var(--color-text-subtle);
 	}
 
-	.context-hairline {
-		position: relative;
-		width: 24px;
-		flex-shrink: 0;
-		border: none;
-		border-left: 1px solid var(--color-border-subtle);
-		background: transparent;
-		cursor: pointer;
+	.context-edge {
 		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		gap: 6px;
-		padding: 0;
+		flex-shrink: 0;
+	}
+
+	.context-hairline {
+		width: 24px;
+		border-left: 1px solid var(--color-border-subtle);
 		color: var(--color-text-subtle);
 		transition:
 			background 120ms ease,
@@ -1616,6 +1619,15 @@
 	.context-hairline.has-errors {
 		border-left: 2px solid var(--color-error, #b91c1c);
 		color: var(--color-error, #b91c1c);
+	}
+
+	.context-hairline > :global(.resize-handle) {
+		display: flex;
+		width: 100%;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
 	}
 
 	.hairline-rule {

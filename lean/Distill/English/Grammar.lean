@@ -76,7 +76,7 @@ private def remarkWords : Std.HashSet String := .ofList [
 
 /-- Words after "and" that start another step instead of another proposition. -/
 private def stepWords : Std.HashSet String := .ofList [
-  "therefore", "thus", "hence", "so", "let", "take", "fix", "suppose", "assume", "we"]
+  "therefore", "thus", "hence", "so", "let", "take", "fix", "suppose", "assume", "we", "contradiction"]
 
 /-- Words that can come after the names of some objects: "for every x, y such that P". -/
 private def afterNames : Std.HashSet String := .ofList [
@@ -429,6 +429,14 @@ where
       let next ← wordAt (← skipSpace (start + word))
       if next.length > 1 && !afterNames.contains next then return found
     let some next ← name? start | return found
+    -- "for some integer k, absurd." does not end in a second integer: beside a letter, a word at the end of a sentence is no name.
+    let isWord (stx : Syntax) := (stx.getId.toString.toList.takeWhile (·.isAlpha)).length > 1
+    let input := (← read).parser.inputString
+    let isPlural := parts[0]?.any fun first => (first.getPos?.map fun p =>
+      ((String.Pos.Raw.extract input 0 p).trimAsciiEnd.toString.endsWith "s")).getD false
+    if !isPlural && parts[0]?.any (fun first => first.isIdent && !isWord first) && next.stx.isIdent && isWord next.stx then
+      let rest ← skipSpace next.stop
+      if !(rest < (← read).limit) || (← sign? rest ".").isSome then return found
     -- "for every x, f a = b" and "for every x, we have that P": the list has ended before the comma.
     if and?.isNone then
       if stepWords.contains (← wordAt start) then return found
@@ -1942,9 +1950,24 @@ def beforeBarParser : Parser where
   fn := adaptUncacheableContextFn (fun c => { c with options := c.options.setBool `distill.noBar true }) (categoryParser `term 0).fn
   info := (categoryParser `term 0).info
 
-/-- Facts that something follows from, after "since". -/
+/-- The word before `p`: "Since" -/
+private partial def wordBefore (input : String) (p : String.Pos.Raw) : String :=
+  let last (p : String.Pos.Raw) := (p.prev input).get input
+  let rec back (p : String.Pos.Raw) (isPart : Char → Bool) := if p.byteIdx > 0 && isPart (last p) then back (p.prev input) isPart else p
+  let stop := back p (·.isWhitespace)
+  String.Pos.Raw.extract input (back stop (·.isAlpha)) stop
+
+/-- Facts that something follows from, after "since". In "Since P, Q, and R.", `Q` and `R` follow from `P`: a sentence that begins with its facts
+says something after them. -/
 def factsParser : Parser where
-  fn := readWith "a proposition" dpProp proposition (areFacts := true)
+  fn := readWith "a proposition" dpProp (areFacts := true) fun p => do
+    let readings ← proposition p
+    let input := (← read).parser.inputString
+    let isFirst := (wordBefore input p).front.isUpper
+    let limit := (← read).limit
+    let isAll (r : Reading) := ((String.Pos.Raw.extract input r.stop limit).trimAscii).isEmpty
+    let more := readings.filter fun r => r.stop.get input == ','
+    return if isFirst && !more.isEmpty && readings.any isAll then more else readings
   info := { firstTokens := .unknown }
 
 /-- What is said of the last subject: "is therefore odd" in "n = 2 * k + 1, and is therefore odd". The

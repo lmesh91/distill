@@ -45,7 +45,7 @@ example (P Q R : Prop) (h : P) (k : Q) : P ∧ Q ∨ P ∧ R := by
   Then P ∧ Q.
   Hence P ∧ Q ∨ P ∧ R.
 
-/-- error: 'b = c' does not follow by arithmetic from the facts given here. Say which facts it needs with "since", or add a step before it. -/
+/-- error: it does not follow by arithmetic from the facts given here that 'b = c'. Say which facts it needs with "since", or add a step before it. -/
 #guard_msgs(error, drop warning) in
 example (a b c : Nat) (h : a = b) : a = c := by
   We have a = b (since a = b) = c (by arithmetic).

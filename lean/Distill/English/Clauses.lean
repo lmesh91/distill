@@ -201,13 +201,13 @@ def elabProve : ClauseElab := onMove fun c move prefixReason => do
       unless isEnough do undo saved
       Core.setMessageLog messages
       matched := isEnough
+      -- "We claim that P. … This proves the claim. Hence Q."
+      if isEnough then modifyGoalTracking fun gt => { gt with generalGoals := gt.generalGoals.push goal }
     if !matched then
-      let pStr ← goals[0]!.withContext (ppExprOneLine pTy)
-      if goals.length == 1 then
-        let gStr ← goals[0]!.withContext (ppExprOneLine (← goals[0]!.getType))
-        throwErrorAt c m!"The current goal is {gStr}, not {pStr}."
-      else
-        throwErrorAt c m!"No open goal matches {pStr}."
+      let said ← goals[0]!.withContext (inWords pTy)
+      let left ← if goals.length > 1 then pure "none of what is left to show"
+        else goals[0]!.withContext do return s!"not what is left to show: {← inWords (← goals[0]!.getType)}"
+      throwErrorAt c m!"That {said} is {left}. To show it on the way there, put its steps under this sentence, with two more spaces before each (Tab)"
 
 @[distill_clause Move.split]
 def elabSplit : ClauseElab := onMove fun c move _ => do
@@ -260,7 +260,7 @@ def elabApply : ClauseElab := onMove fun c move prefixReason => do
 def elabDone : ClauseElab := fun c _ => do
   if (← getGoals).isEmpty then
     -- "This completes the proof" is how a proof ends.
-    unless hasWord c ["completes", "finishes", "concludes"] do
+    unless hasWord c ["completes", "finishes", "concludes", "proves"] do
       logWarningAt c "The proof is complete before this sentence."
   else
     let saved ← saveState
@@ -270,7 +270,10 @@ def elabDone : ClauseElab := fun c _ => do
       try evalTactic (← `(tactic| rfl)); recordLeanTactic "rfl"
       catch _ =>
         restoreState saved
-        withMainContext do throwErrorAt c "it is left to show that {← getMainTarget}, and nothing above says so"
+        -- "x ∈ A ∩ C. So we are done.", for `x ∈ A ∩ (B ∪ C)`: what the last claim is good for is found out at the end of the proof.
+        let isLast := (← (← getMainGoal).getDecl).lctx.lastDecl.map (·.fvarId)
+        unless isLast.isSome && isLast == (← getGoalTracking).lastClaim? do
+          withMainContext do throwErrorAt c "it is left to show that {← inWords (← getMainTarget)}, and nothing above says so"
 
 @[distill_clause Move.omit]
 def elabOmit : ClauseElab := fun c _ => do

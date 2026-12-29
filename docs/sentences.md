@@ -169,11 +169,12 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 - `(Let|Take|Fix) {objects} (be|to be|denote) [(any|two|three|four)] {description}`
 - `(Let|Take|Fix) {described} (be|denote) [any] {description}`
 - `(Suppose|Assume|We assume|Let us (suppose|assume)) [first] [that] {claim}`
-- `(For|To (show|prove)|By [way of]) (the contrapositive|contraposition) [,] (suppose|assume) [that] {claim}`
+- `(For|To (show|prove)|By [way of]) ([the] contrapositive|contraposition) [,] (suppose|assume) [that] {claim}`
 
 ### Claims
 
 - `[(Then|Thus|So|Hence|Therefore|Also|Now) [,]] (Because|Since|As|Given [that]|From|Combining|Together with) {facts} [,] [(we (have|get|obtain|conclude|deduce|know|see|find) [that]|we (can|may) write|it follows [that]|[(this|it)] {link})] {claim} [{reason}] {notes}`
+- `(Because|Since|As) {facts}, {reason}, [(we (have|get|obtain|conclude|see) [that])] {claim} {notes}`
 - `(Then|Thus|So|Hence|Therefore|Consequently|(Note|Notice|Observe|Recall|Claim) [that] |We [can] (have|conclude|obtain|get|know|see|note|observe|deduce) [that] |This (means|implies|gives|shows|yields) [that]|(In other words|That is),) [(,|:)] {claim} [{reason}] [[,] (since|because|as ) {facts}] {notes}`
 - `[(Then|Thus|So|Hence|Also|Now) [,]] [(Because|Since|As) {facts} [,]] {property} (gives|yields|implies|shows) [that] {claim} {notes}`
 - `(Substituting|Plugging|Putting) {sources} into {facts} [,] [(we (have|get|obtain|conclude|deduce|see|find) [that]|{link})] {claim} {notes}`
@@ -242,6 +243,7 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 - `(We [(will|shall)] (prove|show|establish|use)|It suffices to (prove|show|establish)) the contrapositive [(: |,) [that]] [{goal}]`
 - `We (argue|proceed|prove (this|it)) by (contraposition|contrapositive)`
 - `We use proof by (contraposition|contrapositive)`
+- `(By|Proof by) [the] (contraposition|contrapositive)`
 
 ### Cases
 
@@ -277,6 +279,7 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 ### Finishing
 
 - `We are done`
+- `(So|Thus|Hence|Therefore|Then|Now) [,] we are done`
 - `As (desired|required|claimed|needed|wanted)`
 - `(This|Which) (completes|finishes|concludes) the (proof|argument|induction)`
 - `This proves the (claim|theorem|lemma|proposition|result)`

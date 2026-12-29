@@ -215,12 +215,76 @@ private def caseOf (f : Name) (params : List String) (equation : Syntax) :
   if args.isEmpty then throwErrorAt left "expected '{f}' of something"
   `(Lean.Parser.Term.matchAltExpr| | $args,* => $right)
 
-/-- What a sentence defines, or `none` if the body is written in Lean. -/
-private def readDefinition? (body : Syntax) (binders : Array Binder) : CommandElabM (Option Defined) := do
+/-- A word as it is compared with a title: "evenly-even", "evenlyEven" and "Evenly evens" are the same. -/
+private def plainWords (words : List String) : List String :=
+  words.flatMap fun w => Id.run do
+    let mut parts := #[""]
+    let mut before := ' '
+    for c in w.toList do
+      if c == '-' || c == '_' || (c.isUpper && before.isLower) then parts := parts.push ""
+      if c != '-' && c != '_' then parts := parts.modify (parts.size - 1) (·.push c.toLower)
+      before := c
+    return (parts.toList.filter (!·.isEmpty)).map fun w => if w.length > 3 && w.endsWith "s" && !w.endsWith "ss" then (w.dropEnd 1).toString else w
+
+/-- The words of a definition without the objects -/
+private def meaningful (params words : List String) : List String :=
+  -- "and" in "a, b, and c"
+  let words := (words.zip (words.drop 1 ++ [""])).filterMap fun (w, next) => if ["and", "or"].contains w && params.contains next then none else some w
+  let small := ["a", "an", "the", "is", "are", ",", "called"] ++ if words.any ["is", "are"].contains then [] else ["form", "forms"]
+  words.filter fun w => !params.contains w && !small.contains w.toLower
+
+/-- Words that a title leaves out: "divisor" for "d is a divisor of n" and "evenly even" for "n is an evenly even number" -/
+private def isLeftOut (word : String) : Bool :=
+  ["to", "of", "by", "for", "with", "on", "in", "from", "between", "number", "integer", "set"].contains word
+
+/-- "n is even precisely if …", "n is clearly even if …" and "n is even and good if …" would all define a longer word than their author thinks, and "even"
+would go on to mean what a library says. No list of such words is ever complete. But an author who does mean a longer word, such as "primitive Pythagorean
+triple", has said so in the title. A phrase without a title has its words in quotation marks then. -/
+private def saysWhatTitleSays (env : Environment) (title params said : List String) : Bool := Id.run do
+  -- "congruent to r modulo b" is a known word as a whole. That gives it another meaning, and whoever uses it is asked which one is meant.
+  let phrase := ((said.dropWhile (!["is", "are"].contains ·)).drop 1).filter (!["a", "an", "the", "called"].contains ·)
+  let isWhole := [WordClass.adjective, .noun].any fun c =>
+    !(conceptsSaid env (phrase.foldl (init := c.key) fun key w => if params.contains w then nextSlot key else nextWord key w)).isEmpty
+  let before := said.takeWhile (!["is", "are"].contains ·)
+  if isWhole && before.all fun w => params.contains w || [",", "and", "an", "a"].contains w.toLower then return true
+  let said := meaningful params said
+  let named := plainWords title
+  if (plainWords said).length < 2 || (plainWords said).all named.contains then return true
+  let isKnown (words : List String) : Bool :=
+    !(findByPhrase env (" ".intercalate words)).isEmpty ||
+      -- Also the beginning of one, as "divides" is of "divides m"
+      [WordClass.adjective, .noun, .verb].any fun c => (getConcepts env).nodes.contains (words.foldl nextWord c.key)
+  let words := (said.flatMap (·.splitOn "-")).map (·.toLower)
+  let main := (plainWords said).filter (!isLeftOut ·)
+  -- "even for m" is a longer word than "even", and "divisor of m" is none.
+  if main.all named.contains && (main.length == words.length || !isKnown main || isKnown words) then return true
+  -- "an upper bound of S", where "upper bound" is known
+  if isKnown (if words.getLast? == some "of" then words.dropLast else words) then return true
+  for i in List.range words.length do
+    for n in List.range (words.length - i) do
+      let part := (words.drop i).take (n + 1)
+      if part.length < words.length && (isKnown part || isKnown (plainWords part)) then return false
+  return true
+
+/-- What a sentence defines, or `none` if the body is written in Lean. `title` has the words that the author calls it by. -/
+private def readDefinition? (body : Syntax) (binders : Array Binder) (title : List String) : CommandElabM (Option Defined) := do
   let params := explicitNames binders
   let words := definedWords body
-  if let some x := words.find? fun w => w.length == 1 && w != "a" && !params.contains w && (applied? params words).isNone then
+  if let some x := words.find? fun w => w.length == 1 && w != "a" && (w != "A" || params.contains w) && !params.contains w && (applied? params words).isNone then
     throwErrorAt body "nothing says what '{x}' is. Start with a line such as 'Let {x} be an integer.'"
+  -- What is defined would be "even only" or "always even", and "even" would go on to mean what it means in a library.
+  if words.getLast? == some "only" then throwErrorAt body "a definition says 'if' or 'if and only if', and not 'only if'"
+  let next := (words.dropWhile (!["is", "are"].contains ·)).drop 1
+  if let some w := next.head?.filter ["only", "then", "always", "also", "just", "simply", "never", "said", "thus", "hence", "therefore", "really", "truly", "indeed", "considered", "exactly", "precisely"].contains then
+    throwErrorAt body "'{w}' would be a part of the word that is defined. Leave it out: 'We say that n is even if …'"
+  if body.isOfKind ``ddbSay && !saysWhatTitleSays (← getEnv) title params words then
+    let said := " ".intercalate (meaningful params words)
+    -- Not an error: whoever has the definition from Lean, with a name of its own, means just this.
+    logWarningAt body m!"This defines '{said}', and a part of that has a meaning already, which it keeps. If '{said}' is meant, \
+      {if title.isEmpty then m!"write its words in quotation marks: 'distill phrase \"{formOf params words}\" …'" else m!"make it the title of the definition"}, and otherwise put \
+      only the new word before 'if'"
+  if (words.filter ["is", "are"].contains).length > 1 then
+    throwErrorAt body "define one word at a time, and put what it means after 'if'"
   -- The full stop comes last.
   let said := body[body.getNumArgs - 2]
   let proposition : CommandElabM Term := runTermElabM fun _ => Term.withAutoBoundImplicit <|
@@ -281,6 +345,11 @@ def introductionOf (objects : Syntax) : Syntax := mkNode ``dsLet #[mkAtom "Let "
 
 /-- "A group G is called abelian if …" as "Let G be a group. We say that G is abelian if …" -/
 private def withSubjectAbove (body : Syntax) : CommandElabM (Array Syntax × Syntax) := do
+  if body.isOfKind ``ddbPlain then
+    let n := body.getNumArgs
+    -- "n is called even if …"
+    let words := body[n - 5].getArgs.filter fun w => !((w.reprint.getD "").trimAscii.toString == "called")
+    return (#[], mkNode ``ddbSay #[mkAtom "We ", mkAtom "say ", mkNullNode, mkNullNode words, body[n - 4], body[n - 3], body[n - 2], body[n - 1]])
   unless body.isOfKind ``ddbCalled do return (#[], body)
   let line := introductionOf body[1]
   let d ← liftTermElabM (introduced #[] body[1])
@@ -323,6 +392,8 @@ private def withConditions (binders : Array Binder) : CommandElabM (Array Binder
   return binders.filter (!isCondition ·) ++ found
 
 def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper <| forAuthor do
+  -- Why there is no body has been said.
+  if stx[8].isMissing || (stx[8].hasMissing && ![``ddbTerm, ``ddbWhere, ``ddbMatch].contains stx[8].getKind) then throwAbortCommand
   let title := extractTitlePhrase stx[2]
   let titleName ← declNameOfTitle title (preserveSingleCase := true)
   let rawBinders : Array Binder := stx[3].getArgs.map (⟨·⟩)
@@ -332,7 +403,8 @@ def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onP
   let returnType? : Option Term := if stx[6].getNumArgs >= 2 then some ⟨stx[6][1]⟩ else none
   if let some word := body.find? fun s => s.isOfKind ``definedWord && (s.reprint.getD "").trimAscii.toString.toLower == "not" then
     throwErrorAt word "a definition says what a word means, and what is not so follows from it. Leave out 'not'"
-  let english? ← readDefinition? body binders
+  let named := (title ++ " " ++ ((preface.modifiers.show #[]).splitOn "-/").getLast!).split (fun (c : Char) => c.isWhitespace || ",;:()[]@\"".contains c) |>.toStringList.filter (!·.isEmpty)
+  let english? ← readDefinition? body binders named
   let defined ← match english? with
     | some d => match returnType?, d.type? with
       | some type, some _ => throwErrorAt type "the sentence says already what kind of thing this is. Leave out '{type}'"
@@ -415,7 +487,7 @@ def elabDistillDef : CommandElab := fun stx => elabDefinition stx {}
 /-- What the words of a `distill phrase` command are for. -/
 private def readWords (stx : Syntax) : CommandElabM (Option WordClass × String × Expr × List Name) := do
   let binders ← plainBinders stx[2].getArgs (explicitBinders := true)
-  let some { form? := some (wordClass?, form), binders, value := .inl value, .. } ← readDefinition? stx[3] binders
+  let some { form? := some (wordClass?, form), binders, value := .inl value, .. } ← readDefinition? stx[3] binders []
     | throwErrorAt stx[3] "expected a sentence such as 'We say that a and b are coprime if …'"
   let (value, levelParams) ← runTermElabM fun _ => Term.withoutErrToSorry <|
     Term.withAutoBoundImplicit <| Term.elabBinders binders fun xs => do

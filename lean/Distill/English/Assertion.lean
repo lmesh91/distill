@@ -319,13 +319,13 @@ def askInProof (claim : Syntax) (type? : Option Expr) (e : Expr) : TermElabM Uni
     let kinds := if type.isMVar then [``Nat] else kindsIn type
     if isGuessed && (around.isEmpty || around != kinds) then
       pushInfoLeaf (.ofCustomInfo { stx := claim, value := Dynamic.mk CitationWarning.mk })
-      logWarningAt claim m!"Nothing says what kind of number this is, so Lean takes {taken type}. Say it, as in '(3 : ℕ)' or '(3 : ℤ)'"
+      logWarningAt claim m!"Nothing says what kind of number this is, so Distill takes {taken type}. Say it, as in '(3 : ℕ)' or '(3 : ℤ)'"
     return
   let taken := (guessedNumbers.find? fun (n, _) => (e.find? fun e =>
     e.isBinding && e.bindingName!.eraseMacroScopes == x && (e.bindingDomain!.find? (·.isConstOf n)).isSome).isSome).elim "natural numbers" (·.2)
   let place := (claim.find? fun | .ident _ _ y _ => y.eraseMacroScopes == x | _ => false).getD claim
   pushInfoLeaf (.ofCustomInfo { stx := place, value := Dynamic.mk CitationWarning.mk })
-  logWarningAt place m!"Nothing says what kind of number {x} is, so Lean takes {taken}. Say it, as in \"{if isExists then "there is an integer" else "for every integer"} {x}\""
+  logWarningAt place m!"Nothing says what kind of number {x} is, so Distill takes {taken}. Say it, as in \"{if isExists then "there is an integer" else "for every integer"} {x}\""
 
 /-- Whether Lean is still looking for an operation on a set that has none. -/
 private def looksForOperation : TermElabM Bool := do

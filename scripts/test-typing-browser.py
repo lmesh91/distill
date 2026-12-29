@@ -551,6 +551,72 @@ def run_pasted_latex(page):
     page.wait_for_function("() => window.__distill.getToolbarStatus() === 'Verified'", timeout=15000)
 
 
+# A proof as somebody types it who does not think of its indentation, with the names that a textbook has for its parts.
+FROM_THE_HEAD = """distill definition even sum
+Let a and b be integers.
+We say that a and b form a even sum if a + b is even.
+
+distill lemma n squared plus n
+Let n be an integer. Then n^2 + n is even.
+Proof.
+Case 1: n is even.
+Then n = 2k for some integer k. So n^2 + n = 2(2k^2 + k).
+Case 2: n is odd.
+Then n = 2k + 1 for some integer k. Hence n = 5.
+So n^2 + n = 2(2k^2 + 3k + 1)."""
+
+
+def run_from_the_head(page):
+    """Nobody has to indent a case or a proof by hand, and a message is about the sentence that is wrong."""
+    page.evaluate(
+        "(code) => window.__distill.loadSource(code)",
+        "import Distill.Course\nopen Distill Distill.English\n\n",
+    )
+    page.get_by_role("button", name="Document", exact=True).click()
+    wait_answer(page)
+    put_cursor(page, "document", len(editor_state(page, "document")["lines"]) - 1)
+    for line in FROM_THE_HEAD.split("\n"):
+        type_text(page, line)
+        page.keyboard.press("Enter")
+    wait_answer(page)
+    lines = editor_state(page, "document")["lines"]
+    begin = lambda text: next(len(x) - len(x.lstrip()) for x in lines if x.strip().startswith(text))
+    assert begin("proof") == begin("distill lemma") == begin("distill def") == 0, lines
+    assert begin("Case 1") == begin("Case 2") == 2, lines
+    assert begin("So n^2") == 4, lines
+    wrong = page.locator(".english-editor .cm-lean-squiggle-error").all_inner_texts()
+    assert wrong and wrong[0].startswith("Hence") and "Then" not in "".join(wrong), wrong
+    # The word "a" is no variable, although there is one with that name.
+    line = page.locator(".english-editor .cm-line").filter(has_text="We say that").first
+    assert "form a even sum" in line.inner_text().replace("\n", " "), line.inner_text()
+
+
+def run_context_edge(page):
+    """The proof context opens and closes by dragging its edge, in one movement or in two."""
+    page.get_by_role("button", name="Document", exact=True).click()
+    edge = lambda: page.locator(".context-edge").bounding_box()
+    panel = page.locator("#context-inspector")
+    if panel.count():
+        page.get_by_role("button", name="Hide Context").click()
+    page.mouse.move(edge()["x"] + 8, 300)
+    page.mouse.down()
+    page.mouse.move(edge()["x"] - 60, 300, steps=5)
+    assert panel.count() == 0, "it opens only when there is room for it"
+    page.mouse.move(edge()["x"] - 400, 300, steps=8)
+    panel.wait_for()
+    page.mouse.move(1435, 300, steps=8)
+    assert panel.count() == 0, "it closes in the same movement"
+    page.mouse.move(1000, 300, steps=8)
+    page.mouse.up()
+    width = panel.bounding_box()["width"]
+    assert 380 < width < 480, width
+    page.get_by_role("button", name="Hide Context").click()
+    page.locator(".context-hairline [role=separator]").focus()
+    page.keyboard.press("Enter")
+    panel.wait_for()
+    page.get_by_role("button", name="Hide Context").click()
+
+
 def run_tests(only: str):
     failures = []
     with running_servers("typing") as url:
@@ -566,6 +632,8 @@ def run_tests(only: str):
             jobs.append(("definitions", lambda: run_definitions(page)))
             jobs.append(("pasted LaTeX", lambda: run_pasted_latex(page)))
             jobs.append(("hover words", lambda: run_hover_words(page)))
+            jobs.append(("from the head", lambda: run_from_the_head(page)))
+            jobs.append(("context edge", lambda: run_context_edge(page)))
             for name, job in jobs:
                 if only not in name:
                     continue

@@ -163,7 +163,7 @@ run_cmd do
   This is a contradiction." 3 "This step needs two facts that contradict each other."
   reject "another assumption" "theorem t (P Q : Prop) (h : P) : P := by
   Suppose, for contradiction, that ¬Q.
-  This is a contradiction." 2 "This step needs a proof that ¬Q."
+  This is a contradiction." 2 "This step needs a proof that 'Q' is false."
   reject "which assumption" "theorem t (P Q R : Prop) (h : P) (k : Q) (l : P → R) : R := by
   We prove the contrapositive.
   Therefore, R." 2 "It is not clear which assumption this is about."
@@ -213,7 +213,7 @@ run_cmd do
   Case P holds.
     Therefore, R.
   Case Q holds.
-    Therefore, R." 2 "This step needs a proof that P ∨ Q."
+    Therefore, R." 2 "This step needs a proof that 'P' or 'Q'."
 
 /-! ## Induction -/
 
@@ -268,8 +268,9 @@ run_cmd do
   accept "known already" "theorem t {α : Type} (P : α → Prop) (h : ∃ x, P x) (k : (∃ x, P x) → False) : False := by
   Choose a such that P a.
   Since ∃ x, P x, we have a contradiction."
-  reject "not shown" (theorem_ ++ "  We may assume, without loss of generality, that R a b.
-  Therefore, S a b.") 2 "This step needs a proof that S a b, given that"
+  reject "not shown" ("theorem t {α : Type} (R S : α → α → Prop) (a b : α) (total : ∀ x y, ¬R x y → R y x) (h : ∀ x y, R x y → S x y) : S a b := by
+" ++ "  We may assume, without loss of generality, that R a b.
+  Therefore, S a b.") 2 "This step needs a proof that 'S a b', given that"
   reject "about nothing" "theorem t (P Q : Prop) (h : Q) : Q := by
   Without loss of generality, suppose that P.
   Therefore, Q." 2 "This is not about any object"

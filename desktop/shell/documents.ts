@@ -66,6 +66,8 @@ interface Known {
 	content?: string;
 	/** The author saved it there, and did not only read it. */
 	isMine?: boolean;
+	/** The text of this document when the author was told of it and went on with a newer one of the same file. They are not told again. */
+	settled?: string;
 	/** What Distill has begun to write to a file. If it is in there, that was Distill, also if it could not say so any more. */
 	next?: { path: string; content: string; copy?: string };
 }
@@ -285,6 +287,19 @@ export function createDocuments(
 			timer.unref();
 		}
 		if (isBehind !== wasBehind) say();
+	}
+
+	/** The author goes on with the document `id`, and knows that there is an older text of its file. That stays in the list of drafts. */
+	function settleOther(id: string) {
+		const other = texts.get(id)?.other;
+		const older = other === undefined ? undefined : texts.get(other);
+		if (other === undefined || !older) return;
+		put(
+			documents,
+			other,
+			{ origin: 'file', ...documents.get(other), settled: digest(older.text) },
+			isInUse
+		);
 	}
 
 	/** Whose record may not be forgotten, however many there are. */
@@ -588,7 +603,11 @@ export function createDocuments(
 		const text = texts.get(id) ?? begun(id, source, form);
 		Object.assign(text, { form, now: { content, source }, wasSame: true, shownFrom: undefined });
 		// What somebody has only read is in the list, and nothing to speak of.
-		text.other = others.find((other) => !isAsItWas(other) || documents.get(other)?.isMine);
+		text.other = others.find(
+			(other) =>
+				(!isAsItWas(other) || documents.get(other)?.isMine) &&
+				documents.get(other)?.settled !== digest(texts.get(other)!.text)
+		);
 		text.closed.clear();
 		// One that has the same text as this one has nothing to add.
 		for (const other of same)
@@ -983,6 +1002,10 @@ export function createDocuments(
 				const told = [...failures].find(([, problem]) => problem === notice.problem);
 				if (told) failures.delete(told[0]);
 			} else text?.closed.add(nameOfNotice(notice, text.now));
+			if (notice.kind === 'version') {
+				settleOther(open!);
+				void remember();
+			}
 			say();
 		},
 

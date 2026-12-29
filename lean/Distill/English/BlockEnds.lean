@@ -14,10 +14,17 @@ namespace Distill.English
 open Lean Meta Elab Tactic Distill.Core
 
 /-- What is still to be shown, for the author. -/
-def formatRemainingGoals (prefixMsg : String) (remGoals : List MVarId) : MetaM MessageData := do
+def formatRemainingGoals (prefixMsg : String) (remGoals : List MVarId) (openCases : Std.HashSet MVarId := {}) : MetaM MessageData := do
   if let [g] := remGoals then if ← g.withContext do return (← whnfR (← instantiateMVars (← g.getType))).isConstOf ``False then
     return m!"{prefixMsg}: a contradiction is still to be found."
-  let parts ← remGoals.mapM fun rem => rem.withContext do inWords (← rem.getType)
+  -- After "Case 1: a and b are odd", what is left is often not about "Case 2: a and b are even", but about everything else.
+  let whereNot (g : MVarId) : MetaM String := g.withContext do
+    if !openCases.contains g then return ""
+    let last := (← getLCtx).decls.toList.reverse.filterMap id |>.filter (!·.isImplementationDetail)
+    let refuted ← (last.takeWhile (·.type.isAppOf ``Not)).mapM fun d => do inWords d.type.appArg!
+    if refuted.isEmpty then return ""
+    return s!", if it is not the case that {" or that ".intercalate refuted.reverse}"
+  let parts ← remGoals.mapM fun rem => return (← rem.withContext do inWords (← rem.getType)) ++ (← whereNot rem)
   match parts with
   | [remStr] => return m!"{prefixMsg}: it is left to show that {remStr}."
   | _ => return m!"{prefixMsg}: {parts.length} things are left to show ({"; ".intercalate parts})."
@@ -31,7 +38,7 @@ def admitUnfinishedGoals (ref : Syntax) (prefixMsg : String) (errorsBefore : Nat
   -- If the statement is not understood, that has been said, and nobody knows what is left to show.
   let isUnderstood ← remGoals.allM fun g => return !(← instantiateMVars (← g.getType)).hasSorry
   if isUnderstood && (← getGoalTracking).stepErrors == errorsBefore then
-    logWarningAt ref (← formatRemainingGoals prefixMsg remGoals)
+    logWarningAt ref (← formatRemainingGoals prefixMsg remGoals (← getGoalTracking).caseBranchGoals)
   for rem in remGoals do rem.admit
   setGoals []
 
@@ -48,6 +55,11 @@ private partial def fromParts? (claim : Expr) (before : LocalContext) : MetaM (O
     unless shown.all (·.isSome) do return none
     let shown := shown.filterMap id
     return some (mkAppN make (shown.map (·.1)), s!"⟨{", ".intercalate (shown.map (·.2.1)).toList}⟩", shown.map (·.2.2))
+  -- `x ∈ A ∩ B` is "x ∈ A and x ∈ B", in the words that every author uses for it.
+  let claim ← if claim.isAppOf ``Membership.mem then
+      let shown ← whnf claim
+      pure (if shown.isAppOfArity ``And 2 then shown else claim)
+    else pure claim
   let_expr And p q := claim | return none
   let some (hp, pName, ps) ← part? p | return none
   let some (hq, qName, qs) ← part? q | return none
@@ -68,12 +80,66 @@ where
         return some (mkFVar decl.fvarId, toString decl.userName.eraseMacroScopes, #[p])
     fromParts? p before
 
+/-- Whether one goal is left, and the last thing that the writer said is a claim. A proof that only says what is
+supposed has not finished, also if the rest is easy. -/
+def endsWithClaim : TacticM Bool := do
+  let [g] ← getGoals | return false
+  let some h := (← getGoalTracking).lastClaim? | return false
+  return (← g.getDecl).lctx.lastDecl.any (·.fvarId == h)
+
+/-- "Then x ∈ A ∩ B" shows `x ∈ (A ∩ B) ∪ (A ∩ C)`, and "Then b + c = a(k + m)" that `b + c = a j` for some `j`: the end of a proof does not say again what
+follows from its last claim by logic alone. -/
+private def finishByLogic (headerRef : Syntax) : TacticM Unit := do
+  let [g] ← getGoals | return ()
+  g.withContext do
+    let some last := (← getGoalTracking).lastClaim? | return ()
+    let some d := (← getLCtx).find? last | return ()
+    let target ← instantiateMVars (← g.getType)
+    if target.hasSorry then return ()
+    let shown ← (← Formula.of d.type).asClaim
+    -- Only from that claim: what else would be needed for it is a step that somebody has to write.
+    let fact := (d.toExpr, toString d.userName)
+    let some found ← (do
+      if let some (found, _) ← Logic.follows? (← sides target) #[fact] then return some found
+      if (← instantiateMVars d.type).isForall then forWhatIsKnown? d target else return none) | return ()
+    unless found.pf.containsFVar last do return ()
+    g.assign (← mkExpectedTypeHint found.pf target)
+    setGoals []
+    let lean := if found.lean.startsWith ".in" then s!"Or{found.lean}" else found.lean
+    withRef headerRef do
+      recordLeanTactic s!"exact {lean}" (place := .last)
+      recordImplicitDetail .detail (say "This holds because {part}." [("part", shown)]) s!"exact {lean}"
+where
+  /-- "Hence if not Q, then not P", where not Q has been supposed -/
+  forWhatIsKnown? (claim : LocalDecl) (target : Expr) : MetaM (Option Logic.Proof) := do
+    let (xs, _, conclusion) ← forallMetaTelescope (← instantiateMVars claim.type)
+    unless ← isDefEq conclusion target do return none
+    -- What has been known all along is not a step towards the end when it is said again.
+    if ← (← getLCtx).anyM fun h => return !h.isImplementationDetail && h.index < claim.index && (← withReducible (isDefEq h.type claim.type)) then
+      return none
+    let mut lean := toString claim.userName
+    for x in xs do
+      if ← isProp (← inferType x) then
+        let some known ← (← getLCtx).findDeclRevM? fun h => do
+            return if !h.isImplementationDetail && (← withReducible (isDefEq h.type (← inferType x))) then some h else none
+          | return none
+        unless ← isDefEq x known.toExpr do return none
+        lean := s!"{lean} {known.userName}"
+      else
+        let text ← ppExprOneLine (← instantiateMVars x)
+        lean := lean ++ (if text.contains ' ' then s!" ({text})" else s!" {text}")
+    let pf ← instantiateMVars (mkAppN claim.toExpr xs)
+    return if pf.hasExprMVar then none else some { pf, lean }
+  sides (e : Expr) : MetaM Expr := do
+    let shown ← whnf e
+    return if shown.isAppOfArity ``Or 2 then shown else e
+
 /-- To show `P and Q` it is enough to show each of them, and to show `P or Q` one of them, without
 repeating the whole at the end. When the steps of a block did that, finish it, and record how. -/
 def finishFromParts (headerRef : Syntax) (before : LocalContext) : TacticM Unit := do
   let [g] ← getGoals | return ()
   g.withContext do
-    let some (pf, term, parts) ← fromParts? (← g.getType) before | return ()
+    let some (pf, term, parts) ← fromParts? (← g.getType) before | if ← endsWithClaim then finishByLogic headerRef else return ()
     let shown ← parts.mapM fun part => do (← Formula.of part).asClaim
     g.assign pf
     setGoals []
@@ -115,13 +181,6 @@ def settleBothDirections (ref : Syntax) (before : LocalContext) : TacticM Unit :
       saved.restore (restoreInfo := true)
       Core.setMessageLog messages
 
-/-- Whether one goal is left, and the last thing that the writer said is a claim. A proof that only says what is
-supposed has not finished, also if the rest is easy. -/
-def endsWithClaim : TacticM Bool := do
-  let [g] ← getGoals | return false
-  let some h := (← getGoalTracking).lastClaim? | return false
-  return (← g.getDecl).lctx.lastDecl.any (·.fvarId == h)
-
 /-- At the end of a proof: "so a * b is odd", when it is to be shown that `a * b` is not even. The last claim says
 the same as the goal in other words, if each follows from the other in a routine step. -/
 def settleInOtherWords (ref : Syntax) : TacticM Unit := do
@@ -131,6 +190,9 @@ def settleInOtherWords (ref : Syntax) : TacticM Unit := do
     let some d := (← getLCtx).lastDecl | return ()
     let claim ← instantiateMVars d.type
     if !(← endsWithClaim) || target.hasSorry || claim.hasSorry then return ()
+    -- For "P or Q", the steps have to say which one holds: "x ∈ A, and x ∈ B or x ∈ C" is where a proof of `x ∈ (A ∩ B) ∪ (A ∩ C)` begins.
+    let isOr (e : Expr) := return (← whnf e).isAppOfArity ``Or 2
+    if (← isOr target) && !(← isOr claim) then return ()
     let saved ← saveState
     let messages ← Core.getMessageLog
     try
@@ -140,6 +202,10 @@ def settleInOtherWords (ref : Syntax) : TacticM Unit := do
         return ← withRef ref do
           applyOrAssertClaim target found
           recordImplicitDetail .detail (say "So {claim}." [("claim", shown)]) "-- arithmetic"
+      -- Two sentences about different objects do not say the same, and somebody who types a proof has such a last sentence most of the time.
+      let objects (e : Expr) : MetaM (Array FVarId) := (collectFVars {} e).fvarIds.filterM fun x => return !(← isProp (← x.getType))
+      let (about, aboutGoal) := (← objects claim, ← objects target)
+      unless target.isConstOf ``False || (about.all aboutGoal.contains && aboutGoal.all about.contains) do throwError "about something else"
       -- Without the other facts, both ways.
       let follows (given claim : Expr) : TacticM Unit := do
         let goal ← mkFreshExprSyntheticOpaqueMVar (mkForall (← mkFreshHypName) .default given claim)
@@ -199,6 +265,18 @@ def leaveFlatCase : TacticM Unit := do
   unless left.isEmpty do
     modifyGoalTracking fun gt => { gt with leftCases := gt.leftCases ++ left.toArray.map (·, ref) }
     unless others.isEmpty do recordLeanTactic "rotate_left" .above
+
+/-- "By Lemma 3, P or Q. Suppose that P. This is a contradiction." shows Q: a case that nobody has begun is done if what it supposes is the goal. -/
+def settleOpenCases (ref : Syntax) : TacticM Unit := do
+  let goals ← getGoals
+  let mut left := []
+  for g in goals do
+    if (← getGoalTracking).caseBranchGoals.contains g then
+      setGoals [g]
+      withRef ref finishKnownGoal
+      if (← getGoals).isEmpty then continue
+    left := left ++ [g]
+  setGoals left
 
 /-- Report the cases that nothing has finished. -/
 def admitLeftCases : TacticM Unit := do

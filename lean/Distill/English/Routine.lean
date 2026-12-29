@@ -685,9 +685,10 @@ be done without. Where this is called, the facts in context are those that the L
 partial def routine? (g : MVarId) : TacticM (Option Script) := do
   let start ← saveState
   let taken := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail) |>.map (·.userName)
-  -- A search that takes long has failed. What the sentence does next still has time.
+  -- A search that takes long has failed. What the sentence does next still has time. In all proofs of the tests, one that finds something needs less than
+  -- 18000, and most need less than 200.
   let limited := withCurrHeartbeats <|
-    withTheReader Core.Context (fun c => { c with maxHeartbeats := 60000 * 1000 }) (search g taken)
+    withTheReader Core.Context (fun c => { c with maxHeartbeats := 30000 * 1000 }) (search g taken)
   tryCatchRuntimeEx limited fun _ => do
     restoreState start
     return none

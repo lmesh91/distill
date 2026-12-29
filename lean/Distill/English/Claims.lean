@@ -82,7 +82,11 @@ partial def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : 
     replaceMainGoal []
     recordGoalClosed g
     unless isSame do keepAfterClosed g claimType res.pf
-    match res.recordedLean with
+    -- `exact by omega` is `omega`.
+    let found := match res.recordedLean with
+      | .inl t => if t.startsWith "by " && !t.contains '\n' then Sum.inr (t.drop 3).toString else Sum.inl t
+      | found => found
+    match found with
     | .inl t => recordMove `exact [("proof", t)]
     | .inr tac =>
       unless isCalledSo do recordLeanTactic s!"show {claim}"
@@ -114,6 +118,21 @@ partial def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : 
     let found := match res.recordedLean with | .inl t => t | .inr tac => byBlock tac
     recordMove `claim [("name", toString hypName), ("type", tyStr), ("proof", found)]
 
+/-- Whether `claim` says of all objects what `g` says of those that the statement introduced, with the same names and no other assumptions than it has -/
+private def isAboutAll (claim : Expr) (g : MVarId) : TacticM Bool := g.withContext do
+  let mut claim := (← instantiateMVars claim).consumeMData
+  unless claim.isForall do return false
+  let mut free := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail)
+  -- An assumption of the statement that the claim leaves out would make it say more than what was shown.
+  let mut left ← free.filterM fun d => isProp d.type
+  while claim.isForall do
+    let some d := free.find? (·.userName == claim.bindingName!) <|> left.find? (·.type == claim.bindingDomain!) | return false
+    unless ← withReducible (isDefEq d.type claim.bindingDomain!) do return false
+    free := free.filter (·.fvarId != d.fvarId)
+    left := left.filter (·.fvarId != d.fvarId)
+    claim := (claim.bindingBody!.instantiate1 d.toExpr).consumeMData
+  return left.isEmpty && (← withReducible (isDefEq claim (← instantiateMVars (← g.getType))))
+
 private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReason) :
     TacticM Unit := do
   let term ← distillPropToTerm propStx
@@ -124,6 +143,8 @@ private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReas
   for g in gt.rootGoal?.toArray ++ gt.generalGoals do
     if ((← getMCtx).findDecl? g).isSome && (← g.isAssigned) then
       if ← withReducible (isDefEq claimType (← instantiateMVars (← g.getType))) then return
+      -- "By induction, 2^n > n for all n", after a statement that begins with "Let n be a natural number."
+      if ← isAboutAll claimType g then return
   let mvar ← mkFreshExprSyntheticOpaqueMVar claimType
   let savedGoals ← getGoals
   setGoals [mvar.mvarId!]

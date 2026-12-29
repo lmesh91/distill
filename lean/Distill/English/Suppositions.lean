@@ -1,5 +1,7 @@
 import Distill.English.Automation
 import Distill.English.Splitting
+import Distill.English.KnownGoals
+import Distill.English.Construct
 
 /-!
 # Suppositions
@@ -166,6 +168,8 @@ private def supposeOpposite? (g : MVarId) (fact : Expr) : TacticM Bool := g.with
       let h ← mkPropHypName fact
       let (_, rest) ← (← contrapose g target.bindingDomain! target.bindingBody!).intro h
       recordLeanTactic s!"intro {h}"
+      let claim ← (← Formula.of (← mkArrow (← opposite target.bindingBody!) (← opposite target.bindingDomain!))).asClaim
+      recordImplicitDetail .detail (say "Here we show the contrapositive: {claim}." [("claim", claim)]) "-- the contrapositive"
       replaceMainGoal [rest]
       return true
   if !(← isDefEq fact (mkNot target)) then return false
@@ -392,6 +396,10 @@ partial def assumeOneProp (item : Syntax) (expected : Expr) :
     if ← checkExisting then return none
     if ← supposeOpposite? g expected then return none
     if ← restatesInductionHypothesis item expected then return none
+    -- "By Lemma 3, P or Q. Suppose that P. … This is a contradiction." looks at one case after another without saying so.
+    if ← (← getLCtx).decls.toArray.filterMap id |>.anyM fun d => return !d.isImplementationDetail && (← isCaseOf expected d.type) then
+      elabClause (mkNode ``dcOpenCase #[mkAtom "", item])
+      return none
     let said ← inWords expected
     if ← withReducible (isDefEq expected (← g.getType)) then
       throwErrorAt item "that {said} is what is to be shown, so the proof cannot suppose it"

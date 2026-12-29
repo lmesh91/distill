@@ -73,10 +73,27 @@ private def solve? (claim : Expr) (solver : TacticM α) : TacticM (Option (Expr 
     restoreState saved
     return none
 
+/-- The letter that "a = 2k and b = 2k for some integer k" uses for two objects, if there is a `k` for each, but nobody knows whether it is the same. -/
+private partial def sameLetter? (claim : Expr) : MetaM (Option Name) := do
+  let facts ← (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail) |>.mapM fun d => return (d.toExpr, toString d.userName)
+  let rec go (claim : Expr) (xs : Array Expr) : MetaM (Option Name) := do
+    if let (``Exists, #[T, .lam x _ body _]) := claim.consumeMData.getAppFnArgs then
+      return ← withLocalDeclD x T fun h => go (body.instantiate1 h) (xs.push h)
+    let parts := partsOf claim
+    let shared := xs.filter fun x => (parts.filter (·.containsFVar x.fvarId!)).size > 1
+    let some x := shared[0]? | return none
+    for part in parts do
+      let own ← (xs.filter fun x => part.containsFVar x.fvarId!).foldrM (init := part) fun x e => do mkAppM ``Exists #[← mkLambdaFVars #[x] e]
+      if (← Logic.follows? own facts).isNone then return none
+    return some (← x.fvarId!.getUserName).eraseMacroScopes
+  go claim #[]
+
 /-- What the writer still has to show. -/
 private def Obligation.ask (o : Obligation) : MetaM MessageData := do
-  let say (e : Expr) := return (← (← Formula.of e).phrase).source
-  let given ← o.given.toList.mapM fun (_, type) => return (← (← Formula.of type true).phrase).source
+  if let some x ← sameLetter? o.claim then
+    return m!"Each part of this follows, but perhaps not for the same '{x}'. Give the objects different names, as in \"a = 2k for some integer k, and b = 2m for some integer m\"."
+  let say (e : Expr) := inWords e
+  let given ← o.given.toList.mapM fun (_, type) => inWords type
   let given := if given.isEmpty then "" else s!", given that {" and that ".intercalate given}"
   let needed ← if o.claim.isConstOf ``False then pure "two facts that contradict each other"
     else pure s!"a proof that {← say o.claim}"

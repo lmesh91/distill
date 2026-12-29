@@ -69,7 +69,7 @@ run_cmd do
     "  Case Q holds.", "    Since Q, Q ∨ P.", "  Case Q holds.", "    Since Q, Q ∨ P."])
   expect o.errors.isEmpty s!"asked: unexpected errors {o.errors}"
   expect (o.warnings.length == 1 && o.warnings.all fun (line, text) =>
-    line == 7 && text.startsWith "This step needs a proof that Q ∨ Q.") s!"asked: {o.warnings}"
+    line == 7 && text.startsWith "This step needs a proof that 'Q' or 'Q'.") s!"asked: {o.warnings}"
   expect (statuses o == #[.partial_]) s!"asked: wrong status {repr (statuses o)}"
 
 -- An empty example is still reported, and at its own position.
