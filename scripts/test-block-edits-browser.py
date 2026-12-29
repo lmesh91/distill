@@ -1064,6 +1064,20 @@ proof"""
             print("[PASS] 17. Unfinished proofs: Incomplete in both views, placeholder never stored, replacing it finishes the proof")
 
             # ── 18. Hover: formula symbols, stacked sections, both views ──
+            # Every sign says what it stands for here, also + and =, and in words for a reader of mathematics.
+            page.evaluate("(src) => window.__distill.loadSource(src)", """import Distill
+open Distill Distill.English
+
+distill theorem signs
+  Let m and n be integers.
+  Then m * n + m = m * (n + 1).
+proof
+  By algebra, m * n + m = m * (n + 1).""")
+            page.wait_for_function("() => window.__distill.getDiagnostics().length === 0", timeout=30000)
+            wait_settled(page)
+            for glyph, expected in [("+", "sum of integers"), ("⋅", "product of integers"), ("=", "is equal to")]:
+                card = hover_glyph(page, "Then", glyph)
+                assert expected in card, f"{glyph}: {card}"
             hover_doc = """import Distill
 open Distill Distill.Set Distill.English
 

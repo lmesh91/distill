@@ -12,7 +12,7 @@ def sourceLineOf? (env : Environment) (declName : Name) : Option Nat :=
 
 /-- What the signs of Lean's core library are called, and what they say. Its own docstrings are for people who write Lean. -/
 private def plainWords : List (Name × String × String) := [
-  (``Membership.mem, "is an element of",
+  (``Membership.mem, "belongs to",
     "`x ∈ A` says that `x` is an element of `A`. A set is given by what is true of its elements: `x ∈ {n | P n}` says `P x`."),
   (``And, "and", "`P ∧ Q` says that both `P` and `Q` hold."),
   (``Or, "or", "`P ∨ Q` says that at least one of `P` and `Q` holds. Both can hold."),

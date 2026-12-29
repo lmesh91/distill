@@ -221,10 +221,14 @@ private def withOtherLetters (meaning : Expr) : TermElabM Expr := do
 /-- Whether `type` is one of relations -/
 private def goesToProp (type : Expr) : MetaM Bool := forallTelescopeReducing type fun _ to => return to.isProp
 
+/-- The tag of an error about words that fit, but whose condition is not known. -/
+private def missingCondition : Name := `Distill.missingCondition
+
 /-- The proof that what `c` is about is as its definition says: "congruent modulo 4" is only defined since 4 is positive. -/
 private def knownCondition (c : Concept) (condition : Expr) : TermElabM Expr := do
   try Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTermEnsuringType (← `(by grind)) condition
-  catch _ => throwError "'{c.words}' is only defined if {condition}, and nothing before this says so"
+  catch _ => throwError MessageData.tagged missingCondition <|
+    m!"'{c.words}' is only defined if {condition}, and nothing before this says so"
 
 /-- One concept, applied to subjects and to one filler for each slot. -/
 private def applyConcept (c : Concept) (subjects fillers : Array Syntax) : TermElabM Expr := do
@@ -405,6 +409,8 @@ private def elabConcept (node : Syntax) (subjects : Array Syntax) (anyFits := fa
       throwError "'{wordsOf node}' can mean {MessageData.joinSep meanings.toList " or "}. \
         Write that name to say which one"
     if let some e := found? then return e
+    -- The author's own word is meant, and not one of the same name in a library, which would say something else.
+    if let some e := errors.find? (·.toMessageData.hasTag (· == missingCondition)) then throw e
     if group.size == concepts.size then if let some e := errors[0]? then return ← misfit e
   throwError "'{wordsOf node}' has no meaning that fits here"
 
