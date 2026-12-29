@@ -123,9 +123,12 @@ a good English proof can become Lean that nobody would write, and a good Lean pr
 - **What automation did.** "By arithmetic" and "by routine steps" can be opened: for `omega`, the facts and by what each is multiplied; for `grobner`, the
   identity that proves the equation; for `simp`, the rewriting steps with their lemmas. That is a method of `proof_method`, so a library can
   explain its own tactics, and a tactic that cannot be explained says so.
-- **Automation that stays small.** A step is first shown by what the sentence names, then by logic alone (`English/Logic.lean`), and only then by a search. A search that finds
-  something that the sentence does not name says so. What is left of this: a search gets only the facts around the step and not all of a long proof, it has a
-  budget for each step, so the end of a long proof is as quick as its beginning, and hypotheses get names that say what they are.
+- **Automation that stays small.** This is what decides whether Distill scales to long proofs. Today a search can find a proof before the reason that was meant is
+  looked at, so a step passes without it, and the details then name facts that the author did not think of. A step is first shown by what the sentence names, then by
+  logic alone (`English/Logic.lean`), and only then by a search. A search that finds something that the sentence does not name says so. What is left:
+  - The reason that a sentence gives is tried by itself, before anything else, and what a search used instead is told apart from it.
+  - A search gets only the facts around the step, and not all of a long proof. It has a budget for each step, so the end of a long proof is as quick as its beginning.
+  - Measured on whole proofs that people wrote: how many steps are shown by what they name, how many by logic, and how many need a search. CI keeps the last number from growing.
 - **Idioms, both ways.** What a writer would say has a name in the library (`@[distill_fact]`: an integer that is not odd is even), and a step prefers it to a search. The
   other way round, a formula in a sentence never shows a word as a function: "`n` is even", not `Even(n)`. The measure is a set of proofs that were written well by people in
   both languages: how far the output is from what they wrote, next to whether it is right.
