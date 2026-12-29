@@ -373,10 +373,14 @@ def ownMeaning? (env : Environment) (theirs : Concept) : Option Concept := do
         let body := v.getLambdaBody
         body.getAppArgs.all (·.isBVar) && body.getAppFn.isConst && body.getAppFn.constName? == theirs.named?)
 
-/-- The words that a constant of a library, such as the one behind the sign `≡`, has there. `=`, `<`, `↔` and `∈` are no words: every reader knows them, also if a
-document says when two of its objects are "equal" or "equivalent", or what a number "contains". -/
+/-- The words that a constant of a library, such as the one behind the sign `≡`, has there. The signs of Lean itself are no words: every reader knows `=`,
+`<`, `⊆` and `*`, also if a document says what a "square" is or when two of its objects are "equivalent". These are declared with Lean, or they are operations of a
+class. -/
 def wordsOfSign (env : Environment) (c : Name) : Array Concept :=
-  if [``Eq, ``Ne, ``Iff, ``LT.lt, ``LE.le, ``GT.gt, ``GE.ge, ``Membership.mem].contains c || (env.getModuleIdxFor? c).isNone then #[] else
+  let isOfLean := match env.getModuleIdxFor? c with
+    | none => true
+    | some i => (env.header.moduleNames[i.toNat]?).any fun m => [`Init, `Std, `Lean].contains m.getRoot
+  if isOfLean || env.isProjectionFn c then #[] else
     let st := getConcepts env
     ((st.byHead.getD c #[]).filterMap st.byId.get?).filter (·.named? == some c)
 

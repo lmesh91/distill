@@ -118,6 +118,16 @@ distill theorem a sign that everybody knows
 proof
   By arithmetic, n = 1 if and only if n + 1 = 2.
 
+distill def squares
+  Let n be an integer. We define the square of n to be n * n.
+distill def containing
+  Let A be a set of integers and x be an integer. We say that A contains x if x ∈ A.
+#guard_msgs in
+distill theorem more signs
+  Let A and B be sets of integers. Suppose that A ⊆ B. Suppose that 2 * 3 ∈ A. Then 2 * 3 ∈ B.
+proof
+  Since 2 * 3 ∈ A and A ⊆ B, 2 * 3 ∈ B.
+
 distill def multiple
   Let m and n be integers. We say that n is divisible by m if there exists an integer k such that n = m * k.
 #guard_msgs in
