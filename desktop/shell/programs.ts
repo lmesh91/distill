@@ -59,6 +59,7 @@ export const reviewed = {
 	namingAttributes: [
 		'distillAdjectiveAttr',
 		'distillExtAttr',
+		'distillFactAttr',
 		'distillLatexAttr',
 		'distillNameAttr',
 		'distillNotationAttr',
