@@ -383,6 +383,8 @@ def nameTheorem (declName : Name) (used claim : Expr) : MetaM TheoremName := do
     let isShown := (env.getModuleIdxFor? declName).isNone && last.contains '_'
     let found ← if isShown then try resolveGlobalConst (mkIdent (.mkSimple last)) catch _ => pure [] else pure []
     pure (if found == [declName] then .named (last.replace "_" " ") else .leanName)
+  -- The reader has just read what it says, and the name leads back to it.
+  if lean matches .named _ then return lean
   let says ← instantiateMVars (← inferType used)
   if says.hasMVar || says.isForall || exprHasRawLeanConst env says then return lean
   if ← withReducible (isDefEq says claim) then return lean
@@ -396,7 +398,7 @@ def nameTheorem (declName : Name) (used claim : Expr) : MetaM TheoremName := do
 def cite? (declName : Name) (used claim : Expr) : MetaM (Option Citation) := do
   let env ← getEnv
   let some c := used.getAppFn.constName? | return none
-  if isObvious env c || ((findByDecl? env c).isNone && congruences.contains c) then return none
+  if isObvious env c || (isCommonFact env c && (findByDecl? env c).isNone) || ((findByDecl? env c).isNone && congruences.contains c) then return none
   if let some (definition, _) := declFromEqLikeName env c then
     if definition == ``Ne then return none
     let phrase := (findByDecl? env definition).elim (toString <| privateToUserName definition) (·.phrase)

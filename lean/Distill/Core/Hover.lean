@@ -10,6 +10,28 @@ open Lean Meta
 def sourceLineOf? (env : Environment) (declName : Name) : Option Nat :=
   (declRangeExt.find? (asyncMode := .local) env declName).map (·.range.pos.line)
 
+/-- What the signs of Lean's core library are called, and what they say. Its own docstrings are for people who write Lean. -/
+private def plainWords : List (Name × String × String) := [
+  (``Membership.mem, "is an element of",
+    "`x ∈ A` says that `x` is an element of `A`. A set is given by what is true of its elements: `x ∈ {n | P n}` says `P x`."),
+  (``And, "and", "`P ∧ Q` says that both `P` and `Q` hold."),
+  (``Or, "or", "`P ∨ Q` says that at least one of `P` and `Q` holds. Both can hold."),
+  (``Not, "not", "`¬P` says that `P` is false: from `P` follows a contradiction."),
+  (``Iff, "if and only if", "`P ↔ Q` says that `P` implies `Q` and `Q` implies `P`."),
+  (``Exists, "there exists", "`∃ x, P x` says that `P x` holds for at least one `x`."),
+  (``Eq, "is equal to", "`a = b` says that `a` and `b` are the same."),
+  (``Ne, "is not equal to", "`a ≠ b` says that `a = b` is false."),
+  (``LT.lt, "is less than", "`a < b` says that `a` is less than `b`."),
+  (``GT.gt, "is greater than", "`a > b` says the same as `b < a`."),
+  (``LE.le, "is at most", "`a ≤ b` says that `a` is less than or equal to `b`."),
+  (``GE.ge, "is at least", "`a ≥ b` says the same as `b ≤ a`."),
+  (``Dvd.dvd, "divides", "`a ∣ b` says that `b` is a multiple of `a`: there is a `k` with `b = a * k`."),
+  (``Prod, "product", "`A × B` is made of the pairs `(a, b)` of an element of `A` and an element of `B`."),
+  (``Function.comp, "composition", "`g ∘ f` first applies `f` and then `g`: `(g ∘ f)(x) = g(f(x))`.")]
+
+/-- What a sign of Lean's core library is called. -/
+def plainTitle? (declName : Name) : Option String := (plainWords.lookup declName).map (·.1)
+
 /-- Build rich hover metadata (`AtomInfo`) for a global constant (definition, theorem, axiom,
 or type), including its signature, definition body, docstring, and notations. A translation is kept when the
 text above it moves, so the line of the definition is not here. `sourceLineOf?` finds it. -/
@@ -23,6 +45,8 @@ def constHoverInfo (kind : AtomKind) (title : String) (declName : Name)
 where build (env : Environment) : MetaM AtomInfo := do
   let module? := (env.getModuleIdxFor? declName).bind fun i =>
     env.header.moduleNames[i.toNat]?.map toString
+  if let some (_, says) := plainWords.lookup declName then
+    return { kind, title, leanName? := some (toString declName), summary? := some says, module?, doc? := some says }
   let doc? ← findDocString? env declName
   let mut sig? : Option String := none
   let mut summary? : Option String := doc?
@@ -38,6 +62,11 @@ where build (env : Environment) : MetaM AtomInfo := do
       sig? := some s!"theorem {declName} : {tyStr}"
       if summary?.isNone then
         summary? := some s!"Theorem: ${tyStr}$"
+    | some (.inductInfo info) =>
+      -- A structure is described by its fields, and what makes it has no meaning of its own.
+      let ways ← if isStructure env declName then pure [] else info.ctors.mapM fun c => do
+        return s!"\n  | {c.componentsRev.head!} : {← ppExprClean ((saidBy? env c).map (·.type) |>.getD says.type)}"
+      sig? := some <| if ways.isEmpty then s!"{declName} : {tyStr}" else s!"inductive {declName} : {tyStr}{String.join ways}"
     | _ =>
       sig? := some s!"{declName} : {tyStr}"
   let nots := getNotationsForDecl env declName

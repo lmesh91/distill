@@ -9,6 +9,9 @@ import { typeset } from './typeset.ts';
 
 const SUBSCRIPTS = '₀₁₂₃₄₅₆₇₈₉';
 
+/** Signs that a formula shows as another character than the one that is typed. */
+const TYPESET_AS: Record<string, string> = { '*': '⋅', '-': '−' };
+
 /** Text as KaTeX shows it: subscripts become plain digits and invisible characters disappear. */
 export function displayedText(text: string): string {
 	return text
@@ -47,7 +50,7 @@ export function symbolAtGlyph(
 	variables: Iterable<string>
 ): { symbol: string; element: Element } | null {
 	const known = new Map(notationGlyphs());
-	for (const name of variables) known.set(displayedText(name), name);
+	for (const name of variables) known.set(TYPESET_AS[name] ?? displayedText(name), name);
 	const root = target.closest('.katex-html');
 	const matches: Array<{ symbol: string; element: Element }> = [];
 	for (let el: Element | null = target; el && el !== root; el = el.parentElement) {

@@ -262,8 +262,10 @@ def renderStatement (declName : Name) (declType : Expr) (role : String := "theor
     -- "Then" follows on from something. A claim by itself is stated by itself.
     let said ← sayProp body
     let said ← if said.hasWords then pure said else formulaPhrase body (← ppClaim body)
-    let claim := say "{claim}." [("claim", if introductions.isEmpty then said.capitalize else said)]
-    let sentences := introductions.push (if introductions.isEmpty then claim else "Then " ++ claim)
+    -- After "Let n be an integer.", that is "If n is even, …" and not "Then if n is even, …".
+    let isAlone := introductions.isEmpty || (said.source.startsWith "if " && introductions.back?.all (·.source.startsWith "Let "))
+    let claim := say "{claim}." [("claim", if isAlone then said.capitalize else said)]
+    let sentences := introductions.push (if isAlone then claim else "Then " ++ claim)
     let title := titleOf (← getEnv) declName currNs
     let hdr :=
       if role == "example" then "distill example"

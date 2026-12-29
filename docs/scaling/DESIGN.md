@@ -112,7 +112,20 @@ The whole document is still sent after every edit. For 50 short theorems that is
 
 ## 9. What comes next
 
-In this order:
+**First, before more coverage and before a beta: good English and good Lean have to be translations of each other.** What Distill writes is right, but
+a good English proof can become Lean that nobody would write, and a good Lean proof can become English that nobody would write. Three parts belong together:
+
+- **One way to see more.** The outline, the steps that unfold and the details are three features for one wish. They become one: a proof is a tree. At
+  the top are its main claims, below each claim the sentences that show it, below a sentence what it leaves to the reader, and at the bottom what
+  Lean did. A reader opens one level at a time, and an unproved step is never hidden.
+- **What automation did.** "By arithmetic" and "by routine steps" can be opened: for `omega`, the facts and by what each is multiplied; for `grobner`, the
+  identity that proves the equation; for `simp`, the rewriting steps with their lemmas. That is a method of `proof_method`, so a library can
+  explain its own tactics, and a tactic that cannot be explained says so.
+- **Idioms, both ways.** What a writer would say has a name in the library (`@[distill_fact]`: an integer that is not odd is even), and a step prefers it to a search. The
+  other way round, a formula in a sentence never shows a word as a function: "`n` is even", not `Even(n)`. The measure is a set of proofs that were written well by people in
+  both languages: how far the output is from what they wrote, next to whether it is right.
+
+Then, in this order:
 
 1. **A first course on proofs.** Someone who has never seen Lean can write their homework. A setting for beginners asks for every step, and one for readers with experience fills in the details, as now.
 2. **Agents as readers and writers.** An agent that writes a proof needs what a student needs, in a form that a program can read: `lake exe distill verify FILE --json` says what is verified, what is not and why, where that is, and which sentence was probably meant, as an edit that can be applied. The exit code can be relied on. A reference of the sentences that Distill reads is made from the grammar, with examples that CI checks, so it is never out of date. An MCP server offers the same functions. For agents that develop Distill, a change has to be checked in a few minutes: `AGENTS.md` and `scripts/dev` are a start, and shorter chains of imports come next.

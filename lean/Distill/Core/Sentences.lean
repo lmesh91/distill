@@ -40,7 +40,10 @@ def SaidConcept.named (c : SaidConcept) (names : List Phrase) : Phrase :=
 /-- What the reader sees when pointing at `label`, which are words for `c`. -/
 def Concept.hoverInfo (c : Concept) (label : String) : MetaM AtomInfo :=
   match c.decl? with
-  | some decl => constHoverInfo .definition label decl
+  | some decl => do
+    let info ← constHoverInfo .definition label decl
+    -- What a library says about its word is for readers. What Lean says about `Int` is for programmers.
+    return if c.doc?.isSome then { info with doc? := c.doc?, summary? := c.doc? } else info
   | none => return { kind := .definition, title := label, leanName? := some (toString c.id), doc? := c.doc? }
 
 mutual
@@ -679,6 +682,8 @@ private def sayMeaning? (name : Name) : MetaM (Option Phrase) := do
       let some said ← c.saidOf? body | return none
       return some (← sayMeaning body body said)
   let some (.defnInfo info) := definedAs? env name | return none
+  -- `x ∈ A` is a field of `A`, and not a definition.
+  if env.isProjectionFn name then return none
   lambdaTelescope info.value fun xs body => do
     -- What Lean makes of a recursive definition is not what its author wrote.
     if body.getUsedConstants.any fun c => isAuxRecursor env c || isRecCore env c || isMatcherCore env c then

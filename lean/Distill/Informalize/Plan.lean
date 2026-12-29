@@ -182,7 +182,6 @@ where
     let some h := proof.getAppArgs.back? | return false
     if !h.isFVar || !(← isProof h) then return false
     turnsAround proof.getAppArgs.pop (← inferType h) q
-  isContrary (a b : Expr) : MetaM Bool := return (← isDefEq a (mkNot b)) || (← isDefEq (mkNot a) b)
   /-- Whether one of these proofs says "not p if and only if not q". -/
   negatesBoth (proofs : Array Expr) (p q : Expr) : MetaM Bool :=
     proofs.anyM fun a => do
@@ -193,8 +192,7 @@ where
   turnsAround (proofs : Array Expr) (p q : Expr) : MetaM Bool :=
     proofs.anyM fun a => do
       if !(← isProof a) then return false
-      let .forallE _ x y _ ← whnfR (← instantiateMVars (← inferType a)) | return false
-      return !y.hasLooseBVars && (← isContrary x q) && (← isContrary y p)
+      isContrapositive (← instantiateMVars (← inferType a)) p q
   /-- `rintro rfl` uses an assumption `x = a` at once, so that is the only place where it can be seen. -/
   substituting (proof : Expr) (lctx : LocalContext) (after : MetavarDecl) (new : Expr) : MetaM (Option (Array (Move Formula Reason))) := do
     if !proof.consumeMData.isLambda then return none

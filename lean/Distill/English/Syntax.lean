@@ -1009,10 +1009,10 @@ end it: "the distance from x to y". -/
 scoped syntax (name := definedWord)
   (englishDefinedWord <|> atomic(&"to " notFollowedBy(&"be " <|> &"mean ")) <|> &"from ") : distill_defined_word
 /-- In a list of what a word is about: "a, b, and c are pairwise coprime" -/
-scoped syntax (name := definedComma) ", " : distill_defined_word
+syntax definedComma := ", "
 /-- "We say that n is even if there exists k such that n = 2 * k." -/
 scoped syntax (name := ddbSay)
-  "We " &"say " (&"that ")? distill_defined_word+
+  "We " &"say " (&"that ")? (distill_defined_word <|> definedComma)+
   ((&"exactly ")? (atomic("if " &"and " &"only " "if ") <|> "if " <|> &"iff " <|> &"when " <|> &"whenever "))
   distill_prop distillPeriod : distill_def_body
 /-- "An integer n is even if there exists k such that n = 2 * k.", "We say that an integer n is even if …" and "A group G is called abelian if …" -/

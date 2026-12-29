@@ -4,11 +4,8 @@ import Distill.Library.Base
 
 namespace Distill
 
-/-- A set `A` is a collection of elements of some universal type `α`.
-Membership is defined by a predicate that takes an element of type `α` and
-returns a proposition indicating whether the element belongs to the set, i.e.
-a proposition that `x ∈ A`.
--/
+/-- A set `A` is made of objects of one kind, such as integers. It is given by what is true of its elements: `x ∈ {n | P n}` says `P x`.
+Two sets are equal if they have the same elements. -/
 @[distill_name set]
 structure Set (α : Type u) where
   mem : α → Prop

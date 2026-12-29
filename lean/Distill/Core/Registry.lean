@@ -159,6 +159,10 @@ def factsFor (goal : Expr) : MetaM (Array Name) := do
 def isExtLemma (env : Environment) (declName : Name) : Bool :=
   (extRegistryExt.getState env).all.contains declName
 
+/-- Whether a library says that everybody knows this theorem, so that a proof does not name it. -/
+def isCommonFact (env : Environment) (declName : Name) : Bool :=
+  (factRegistryExt.getState env).all.contains declName
+
 /-- Return all notation/typeclass heads registered to unfold alongside `declName`. -/
 def getUnfoldAliases (env : Environment) (declName : Name) : Array Name :=
   (unfoldAliasExt.getState env).byDecl.getD declName #[]

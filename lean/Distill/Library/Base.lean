@@ -20,8 +20,11 @@ distill noun "object" (α : Type u) := α
 distill noun "proposition" := Prop
 /-- A proposition, which is true or false. -/
 distill noun "statement" := Prop
+/-- 0, 1, 2, 3, …: a natural number is 0, or it is one more than another natural number. -/
 distill noun Nat "natural number"
+/-- …, -2, -1, 0, 1, 2, …: an integer is a natural number `n`, or `-(n + 1)` for a natural number `n`. -/
 distill noun Int "integer"
+/-- A quotient `p / q` of an integer `p` and a natural number `q` that is not 0. Quotients such as `1 / 2` and `2 / 4` are one number. -/
 distill noun Rat "rational number"
 -- Before "function", which these are too.
 /-- Something that two objects can have to do with each other, such as being equal. -/

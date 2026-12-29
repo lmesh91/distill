@@ -11,14 +11,17 @@ open Lean Elab Command Distill.Core
 
 namespace Distill.Tests.Reasons
 
-def inspect (src : String) : CommandElabM DocumentInspection := do
+/-- What Distill finds in `src`, which has no errors, and what it says about it. -/
+def inspectWithMessages (src : String) : CommandElabM (DocumentInspection × MessageLog) := do
   let input := Parser.mkInputContext src "reasons.lean"
   let state := { Command.mkState (← getEnv) {} (Elab.async.set {} true) with infoState := { enabled := true } }
   let s ← IO.processCommands input {} state
   let s := s.commandState
   if s.messages.hasErrors then
     throwError "{← s.messages.toList.mapM (·.toString)}\n{src}"
-  Distill.inspectTreesWithMessages s.infoState.trees.toArray s.messages
+  return (← Distill.inspectTreesWithMessages s.infoState.trees.toArray s.messages, s.messages)
+
+def inspect (src : String) : CommandElabM DocumentInspection := return (← inspectWithMessages src).1
 
 /-- The English of the steps of each declaration in `src`, by name. -/
 def stepsOf (src : String) : CommandElabM (String → List String) := do

@@ -2,6 +2,7 @@ import Lean
 import Distill.Core.Document
 import Distill.Core.Registry
 import Distill.Core.Hover
+import Distill.Core.Sentences
 
 /-!
 # Distill.Informalize.Symbols
@@ -34,17 +35,10 @@ def SymbolTable.intern (table : SymbolTable) (key : String) (atom : MetaM AtomIn
 private def meaningOf (e : Expr) (head : Name) : MetaM Name :=
   return ((← resolveOverload? e).map (·.declName)).getD head
 
-/-- Plain names for notation from Lean's core library, which has no Distill concept name. -/
-private def coreTitles : List (Name × String) := [
-  (``Membership.mem, "belongs to"), (``And, "and"), (``Or, "or"), (``Not, "not"),
-  (``Iff, "if and only if"), (``Exists, "there exists"), (``Ne, "is not equal to"),
-  (``LE.le, "is at most"), (``GE.ge, "is at least"), (``Prod, "product"),
-  (``Function.comp, "composition")]
-
 private def constAtom (declName : Name) : MetaM AtomInfo := do
   if let some entry := findByDecl? (← getEnv) declName then
     return ← constHoverInfo .definition entry.phrase declName
-  let title? := coreTitles.lookup declName
+  let title? := plainTitle? declName
   let atom ← constHoverInfo .definition (title?.getD (toString declName)) declName
     (withSignature := title?.isNone)
   -- Core signatures are typeclass plumbing, and core docstrings go on to naming conventions and
@@ -85,6 +79,27 @@ private def operationAtom (key : String) (e : Expr) : MetaM (Option AtomInfo) :=
   -- Without a name that can be looked up: what Lean's library says about it is for whoever changes that library.
   return some { kind := .definition, title, summary? := some summary, leanSignature? := s!"{name} : {type} → {type} → {type}" }
 
+/-- What `+` means in `e`: a sum of integers, or what an author has defined, such as the sum of two points. -/
+private def arithmeticAtom? (e : Expr) : MetaM (Option (String × String × MetaM AtomInfo)) := do
+  let .const head _ := e.getAppFn | return none
+  let some (symbol, title, says) := (match head with
+    | ``HAdd.hAdd => some ("+", "sum", "`a + b` is the sum of `a` and `b`.")
+    | ``HSub.hSub => some ("-", "difference", "`a - b` is what is left of `a` if `b` is taken away.")
+    | ``HMul.hMul => some ("*", "product", "`a * b` is the product of `a` and `b`. It is also written without a sign, as in `2 k`.")
+    | ``HDiv.hDiv => some ("/", "quotient", "`a / b` is `a` divided by `b`.")
+    | ``HMod.hMod => some ("%", "remainder", "`a % b` is the remainder of `a` on division by `b`.")
+    | ``HPow.hPow => some ("^", "power", "`a ^ n` is the product of `n` factors `a`, and `a ^ 0 = 1`.")
+    | _ => none) | return none
+  let #[A, B, C, _, _, _] := e.getAppArgs | return none
+  if let some named ← resolveOverload? e then
+    return some (symbol, toString named.declName, constHoverInfo .definition named.phrase named.declName)
+  let types := " → ".intercalate (← [A, B, C].mapM (ppExprClean ·))
+  let elements ← match ← conceptOf? C [.type] with
+    | some kind => pure s!" of {kind.many.source}"
+    | none => pure ""
+  return some (symbol, s!"{symbol} : {types}", pure
+    { kind := .definition, title := title ++ elements, summary? := some says, leanSignature? := s!"{symbol} : {types}" })
+
 /-- What a conversion does, by its key in the formula. -/
 private def conversionAtom (e : Expr) : MetaM (Option AtomInfo) := do
   let some (_, a) ← conversion? e | return none
@@ -98,8 +113,17 @@ def collectSymbols (e : Expr) (table : SymbolTable) : MetaM (Array SymbolRef × 
   let state ← IO.mkRef (#[], table)
   let add (symbol key : String) (atom : MetaM AtomInfo) : MetaM Unit := do
     let (refs, table) ← state.get
-    if refs.any fun (r : SymbolRef) => r.symbol == symbol then return
     let (i, table) ← table.intern key atom
+    if let some known := refs.findIdx? (·.symbol == symbol) then
+      -- One formula with sums of integers and of natural numbers: the page cannot tell which one is under the pointer.
+      if refs[known]!.atom == i then return
+      let (one, other) := (table.atoms[refs[known]!.atom]!, table.atoms[i]!)
+      let (some a, some b) := (one.leanSignature?, other.leanSignature?) | return
+      if one.leanName?.isSome || other.leanName?.isSome || (b.splitOn "\n").any (a.splitOn "\n").contains then return
+      let (i, table) ← table.intern s!"{a}\n{b}" (pure { one with
+        title := (one.title.splitOn " of ").head!, leanSignature? := some s!"{a}\n{b}" })
+      state.set (refs.modify known fun r => { r with atom := i }, table)
+      return
     state.set (refs.push { symbol, atom := i }, table)
   Meta.forEachExpr (← instantiateMVars e) fun sub => do
     match sub with
@@ -128,6 +152,11 @@ def collectSymbols (e : Expr) (table : SymbolTable) : MetaM (Array SymbolRef × 
       if sub.isAppOfArity ``Not 1 && sub.appArg!.isAppOfArity ``Membership.mem 5 then
         let target ← meaningOf sub.appArg! ``Membership.mem
         add "∉" (toString target) (constAtom target)
+      if let some (symbol, key, atom) ← arithmeticAtom? sub then
+        return ← add symbol key atom
+      if let some symbol := [(``Eq, "="), (``LT.lt, "<"), (``GT.gt, ">"), (``Dvd.dvd, "∣")].lookup head then
+        let target ← meaningOf sub head
+        return ← add symbol (toString target) (constAtom target)
       let some entry ← findNotation? sub | return
       if entry.symbol.isEmpty then return
       let target ← meaningOf sub head

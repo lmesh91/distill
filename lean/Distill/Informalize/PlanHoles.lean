@@ -101,12 +101,25 @@ private def joinReduce (goal : Formula) (facts : Array Formula) (reason : Reason
     else (#[.reduce goal' { reason' with theorems } (facts ++ facts'.filter fun f => !facts.any f.same)], rest.extract 1)
   | _ => (#[.reduce goal reason facts], rest)
 
+/-- `suffices h : ¬q → ¬p from of_contrapositive h`: if `h` shows `p → q` by logic alone, the proof is by contrapositive, however that is written. -/
+private def isByContrapositive (goal enough why : Expr) : MetaM Bool := do
+  let .forallE _ p q _ := goal.consumeMData | return false
+  if q.hasLooseBVars || !(← isProp p) || !(← isContrapositive enough p q) then return false
+  let env ← getEnv
+  let isLogic (c : Name) := !isTheorem env c || #[``Distill.of_contrapositive, ``Classical.byContradiction, ``Decidable.byContradiction,
+    ``Decidable.of_not_not, ``Classical.not_not, ``Decidable.not_not, ``Decidable.not_imp_not, ``mt, ``Iff.mp, ``Iff.mpr, ``absurd].contains c
+  let usesFact := (collectFVars {} why).fvarIds.anyM fun x => do isProp (← x.getType)
+  return why.getUsedConstants.all isLogic && !(← usesFact)
+
 private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Option HolePlan) := do
   let proof := proof.consumeMData
   if let some (type, value, body) := named? proof then
     let rest := body.instantiate1 value
     -- `suffices h : P from …` leaves `P`, and `have h : P := …` shows it.
     if input.isOpen value && !input.isOpen body then
+      if ← isByContrapositive goal type (body.instantiate1 (mkConst ``True.intro)) then
+        let some rest ← planHole input type value | return none
+        return some { rest with steps := #[input.move (.contrapose (some (← Formula.of type)))] ++ rest.steps }
       if let some plan ← planHole input goal rest then return some plan
       -- Why it is enough takes a proof of its own.
       let why ← showKnown input (.forallE `this type goal .default) (.lam `this type body .default)

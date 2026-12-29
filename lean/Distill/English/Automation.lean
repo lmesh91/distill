@@ -974,6 +974,10 @@ private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedR
   let unsaid? := if !cited.parts.isEmpty || just.method?.isSome then none else
     reason?.bind fun (name, isDef) => if isDef then none else some name
   let above ← if size == .small then factsFromAbove just.pf named just.method?.isSome else pure #[]
+  -- "By the definition of a Pythagorean triple" says which fact is meant.
+  let above := above.filter fun fact => !cited.parts.any fun
+    | .definition _ declName _ => fact.consumeMData.isAppOf declName
+    | _ => false
   if unsaid?.isNone && above.isEmpty then return
   let facts := ", and that ".intercalate (← above.toList.mapM (inWords ·))
   let what : MessageData := match unsaid? with

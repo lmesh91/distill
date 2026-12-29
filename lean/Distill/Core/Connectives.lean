@@ -133,6 +133,14 @@ def writtenForField (field : Expr) (name : String) : MetaM String :=
     let hidden ← xs.filterM fun x => return !(← x.fvarId!.getBinderInfo).isExplicit
     return if hidden.isEmpty then name else name ++ String.join (List.replicate hidden.size " _")
 
+/-- Whether one of the two is the negation of the other. -/
+def isContrary (a b : Expr) : MetaM Bool := return (← isDefEq a (mkNot b)) || (← isDefEq (mkNot a) b)
+
+/-- Whether `e` says that "not q" implies "not p". -/
+def isContrapositive (e p q : Expr) : MetaM Bool := do
+  let .forallE _ x y _ ← whnfR e | return false
+  return !y.hasLooseBVars && (← isContrary x q) && (← isContrary y p)
+
 end Distill.Core
 
 /-- To show that `p` implies `q`, it is enough to show the contrapositive. -/
