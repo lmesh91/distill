@@ -62,11 +62,18 @@ test('leaving out the sign of a product never changes what a formula says', () =
 		'x = -2 * k',
 		'2 * e = 0 * x',
 		'0 * b',
-		'⊢ n = 2 * k',
+		'f 2 * k = 1',
+		'a + f 2 * k',
+		'g (k) 3 * j',
+		'h : n = 2 * k\n⊢ n = 2 * k',
 		'say `omega 2 * k`',
 		'have h : n = 2 * k := h'
 	])
 		assert.equal(inStyleOf('Then n^2=2k+1.', said), said);
 	assert.equal(inStyleOf('Then n = 2k.', 'a - 2 * k = 3 * (m + 2 * j)'), 'a - 2k = 3(m + 2j)');
+	assert.equal(
+		inStyleOf('Then n = 2k.', "2 * k = 1, and if 2 * k < 3 * j then '2 * k ∣ m'"),
+		"2k = 1, and if 2k < 3j then '2k ∣ m'"
+	);
 	assert.equal(inStyleOf('Then a is the 2nd one.', '2 * k'), '2 * k');
 });

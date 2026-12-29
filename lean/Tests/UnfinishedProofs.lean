@@ -213,7 +213,7 @@ run_cmd do
     let atom := o.inspection.symbolAtoms[r.atom]!
     (r.symbol, atom.leanName?.getD (atom.leanSignature?.getD ""))
   for expected in [("⊆", "Distill.Set.Subset"), ("∩", "Distill.Set.Intersection"),
-      ("\\", "Distill.Set.Diff"), ("∉", "Membership.mem"), ("A", "A : Set α"), ("x", "x : α")] do
+      ("\\", "Distill.Set.Diff"), ("∉", "NotMem"), ("A", "A : Set α"), ("x", "x : α")] do
     expect (meanings.contains expected) s!"missing {expected} in {meanings}"
   let latex := o.inspection.mathSpans.map (·.latex)
   expect (latex.contains "x \\notin A \\setminus B") s!"∉ not rendered: {latex}"

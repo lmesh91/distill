@@ -152,6 +152,8 @@ function openCard(view: EditorView): boolean {
 
 /** Close the card, however it was opened. */
 export function closeCard(view: EditorView): void {
+	// The card has the keyboard if it was opened with it.
+	if (document.activeElement?.closest('.cm-distill-hover-card')) view.focus();
 	view.dispatch({ effects: [closeHoverTooltips, pinCard.of(null)] });
 }
 
