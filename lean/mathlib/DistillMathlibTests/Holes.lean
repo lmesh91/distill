@@ -150,7 +150,7 @@ proof
     Since n = 3, it suffices to show that 3 < 5.
     By numerical computation, 3 < 5. -/
 #guard_msgs (info, drop warning) in
-explain (one_way) in
+explain in
 theorem swap_rfl {n : ℕ} : (n = 3 → n < 5) ∧ (n = 4 → 2 < n) := by
   constructor
   swap
