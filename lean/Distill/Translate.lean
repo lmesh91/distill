@@ -96,6 +96,10 @@ structure InspectParams where
   base? : Option (WithRpcRef TranslatedDocument) := none
   /-- Send a reference to this version, to be the next `base?`. The client has to release it. -/
   keep? : Option Bool := none
+  /-- Nobody reads the answer, so it has no formulas and no steps: only what each theorem means, and whether it is proved. -/
+  onlyChecked? : Option Bool := none
+  /-- Answer with what a reader need not wait for. `Distill.confirm` gives the rest. -/
+  draft? : Option Bool := none
   deriving RpcEncodable
 
 /-- A `DocumentInspection`, with the reference that `InspectParams.keep?` asks for. -/
@@ -123,9 +127,36 @@ def inspect (params : InspectParams) : RequestM (RequestTask InspectResult) := d
   let base := (params.base?.map (·.val)).getD {}
   RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, error?) => do
     let document ← base.update (snaps.toArray.map fun s => .of doc.meta.text s.stx s.cmdState)
-      (isFinished := error?.isNone)
+      (isFinished := error?.isNone) (isOnlyChecked := params.onlyChecked?.getD false) (isDraft := params.draft?.getD false)
     let document? ← if params.keep?.getD false then some <$> WithRpcRef.mk document else pure none
     return { inspection := document.inspection, document? }
+
+structure ConfirmParams where
+  /-- What `Distill.inspect` answered with `draft` -/
+  draft : WithRpcRef TranslatedDocument
+  deriving RpcEncodable
+
+/-- What was still open in a draft: the whole inspection if a step reads differently now, and otherwise only the account, since the rest is what the client has. -/
+structure ConfirmResult where
+  accounting : Accounting
+  isVerified : Bool
+  inspection? : Option DocumentInspection
+  document : WithRpcRef TranslatedDocument
+  deriving RpcEncodable
+
+/-- The rest of a draft. Only this can say that a document is verified. -/
+@[server_rpc_method]
+def confirm (params : ConfirmParams) : RequestM (RequestTask ConfirmResult) :=
+  RequestM.asTask do
+    let draft := params.draft.val
+    -- The next version may be there already.
+    RequestM.checkCancelled
+    let document ← draft.confirm
+    let inspection := document.inspection
+    -- Nobody hears of a reference that is made for an answer that is not sent, so nobody releases it.
+    RequestM.checkCancelled
+    return { accounting := inspection.accounting, isVerified := inspection.isVerified, document := ← WithRpcRef.mk document
+             inspection? := if draft.commands.any (·.isDraft) then some inspection else none }
 
 /-- Empty parameter payload for `Distill.translate`. -/
 structure TranslateParams where

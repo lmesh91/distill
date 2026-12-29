@@ -14,12 +14,20 @@ Any entry MUST include a written justification. -/
 def allowedMutableRefs : Array (Name × String) := #[
   (`Distill.English.SaidFacts.used,
     "A field, not a global: each calculation notes in its own which of its facts it has used."),
+  (`Distill.English.answers,
+    "A cache of searches for proofs. The key is all that a search can look at: the goal, the facts with their names, the options and what the \
+     document defines above. So it gives back what the same search has found before, and Lean checks the proof again."),
+  (`Distill.English.kept,
+    "What Lean knows after a step of a block, as it keeps that after each step of a proof. The key is all of the text up to there, and the state \
+     that the step began with."),
+  (`Distill.English.Kept.isChecked,
+    "A field, not a global: it says whether Lean has finished checking what a kept step has added, and only becomes true."),
   (`Distill.English.refusals,
     "It only counts, and is compared with itself: if it has grown, a search is repeated that would otherwise be known to fail. Another proof at the \
      same time can make it grow, and then a search is repeated for nothing, with the same result."),
   (`Distill.Informalize.known,
-    "A cache by the identity of Lean's own objects (`ptrEq`): it can only give back what the same question about the same objects has given \
-     before. Without it, each key at the end of a proof would try all steps above it again."),
+    "A cache of what a text of Lean does. The key is all that this depends on: the text, the goals with their facts before and after, the options and \
+     what the document defines above."),
   (``Distill.Core.RenderCache.formulas,
     "A field, not a global: each inspection creates its own cache and drops it when it is done."),
   (``Distill.Core.RenderCache.phrases,

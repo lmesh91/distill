@@ -398,7 +398,8 @@ command has to be the header of the file, which only imports. -/
 def DocumentFacts.update (base : DocumentFacts) (same : Nat) (commands : Array CommandToCount) (first? : Option Environment := none) : IO DocumentFacts := do
   let some last := commands.back? | return { base with commands := #[] }
   let some first := first? <|> commands[0]?.map (·.state.env) | return { base with commands := #[] }
-  let kept := (base.commands.take same).zipWith (fun facts c => { facts with line := c.line }) commands
+  -- Whether something was not read next to a command can change while Lean keeps the command.
+  let kept := (base.commands.take same).zip commands |>.takeWhile (fun (facts, c) => facts.hasErrors == c.hasErrors) |>.map fun (facts, c) => { facts with line := c.line }
   let kept := kept.takeWhile (·.isStillThere last.state.env)
   let known : Std.HashSet Name := kept.foldl (init := {}) fun all c => c.added.foldl (·.insert ·.1) all
   let mut added : Array (Array Name) := .replicate commands.size #[]

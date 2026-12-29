@@ -65,4 +65,7 @@ def Around.set (options : Options) (change : Around → Around) : Options :=
 /-- Read something where this has changed. -/
 def around [MonadWithOptions m] (change : Around → Around) (read : m α) : m α := withOptions (Around.set · change) read
 
+/-- What a document says above a proof, as a number. 0 is for a place that does not know, and nothing is kept there. -/
+register_option distill.above : Nat := { defValue := 0, descr := "(internal) what the document defines above this proof" }
+
 end Distill.Core

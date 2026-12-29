@@ -16,6 +16,7 @@ import {
 	type BlockDocument
 } from './hybridDocument.ts';
 import { buildPreviewMeta } from '../editor/livePreview.ts';
+import { walkAuthoredSteps } from './types.ts';
 import { checked, detailOf, leanStep, lineSpan, proofDocument } from './proofFixture.ts';
 
 test('English projection preserves induction and cases child steps', () => {
@@ -1609,4 +1610,53 @@ test('A law typed under a class that is written in Lean belongs to the class', (
 	}
 	const doubtful = { structuredFromLean: true, blocks: [prelude('top', top), block('use')] };
 	assert.equal(type(doubtful, 6, 0, [law]), null);
+});
+
+test('A case and the first step on its line stay two steps when Lean answers again', () => {
+	const src = 'theorem t : p ∧ q := by\n  constructor\n  · · exact hp\n  · exact hq';
+	const span = (startLine: number, startChar: number, endChar: number) => [
+		{ startLine, startChar, endLine: startLine, endChar }
+	];
+	const step = (id: string, leanSpans: object[], children: object[] = []) => ({
+		id,
+		origin: 'authored',
+		kind: children.length ? 'case' : 'close',
+		sourceMode: 'lean',
+		englishSource: `Step ${id}.`,
+		leanSource: 'exact h',
+		leanSpans,
+		children
+	});
+	const answer = {
+		schemaVersion: 2,
+		declarations: [
+			{
+				id: 't',
+				declName: 't',
+				role: 'theorem',
+				span: { startLine: 0, startChar: 0, endLine: 3, endChar: 12 },
+				bodySpan: { startLine: 1, startChar: 2, endLine: 3, endChar: 12 },
+				statement: [],
+				steps: [
+					step('split', span(1, 2, 13)),
+					step('one', span(2, 2, 14), [
+						step('inner', span(2, 4, 14), [step('first', span(2, 6, 14))])
+					]),
+					step('two', span(3, 2, 12), [step('second', span(3, 4, 12))])
+				]
+			}
+		]
+	} as any;
+	const idsIn = (doc: ReturnType<typeof createUnstructuredDocument>) => {
+		const ids: string[] = [];
+		walkAuthoredSteps(getDeclBlocks(doc)[0].steps, (st) => ids.push(st.id));
+		return ids;
+	};
+	const first = reconcileInspection(createUnstructuredDocument(src), answer, []);
+	const ids = idsIn(first);
+	assert.equal(ids.length, 6);
+	assert.equal(new Set(ids).size, 6);
+	const again = reconcileInspection(first, answer, []);
+	assert.deepEqual(idsIn(again), ids);
+	assert.deepEqual(idsIn(reconcileInspection(again, answer, [])), ids);
 });

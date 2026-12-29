@@ -64,6 +64,29 @@ export type EditorEvent =
 	| { type: 'docMutatedLocally'; nextDoc: BlockDocument }
 	| { type: 'offline'; message?: string };
 
+/**
+ * What was not checked in `before`, at the lines where it is in `after`. Notes about lines that have changed are left out:
+ * nobody knows yet whether they still hold, or whether this is the same document at all.
+ */
+function openQuestions(
+	accounting: DocumentInspection['accounting'],
+	before: string,
+	after: string
+): DocumentInspection['accounting'] {
+	if (!accounting) return undefined;
+	const [old, now] = [before.split('\n'), after.split('\n')];
+	const least = Math.min(old.length, now.length);
+	let above = 0;
+	while (above < least && old[above] === now[above]) above++;
+	let below = 0;
+	while (below < least - above && old.at(-1 - below) === now.at(-1 - below)) below++;
+	const unchecked = accounting.unchecked.flatMap((u) => {
+		if (u.line < above) return [u];
+		return u.line >= old.length - below ? [{ ...u, line: u.line + now.length - old.length }] : [];
+	});
+	return { ...accounting, unchecked, isVerified: false };
+}
+
 /** Create the initial editor state for a source string before Lean connects. */
 export function createEditorState(initialSource: string): EditorState {
 	const history = createBlockHistory(createUnstructuredDocument(initialSource));
@@ -256,19 +279,33 @@ function transition(state: EditorState, event: EditorEvent): EditorState {
 				// Ignore stale inspection result from an earlier document version.
 				return state;
 			}
+			const before = state.inspection;
+			if (event.inspection && !event.inspection.isDraft && before?.isDraft) {
+				const isSame = event.inspection.declarations === before.declarations;
+				// Lean has confirmed what is there already.
+				if (isSame && event.version === state.inspectedVersion)
+					return { ...state, inspection: event.inspection };
+			}
+			// What was not checked before is shown until it is known what is not checked now.
+			const inspection = event.inspection?.isDraft
+				? {
+						...event.inspection,
+						accounting: openQuestions(
+							before?.accounting,
+							state.lastInspectedSource,
+							serializeBlocks(state.history.present)
+						)
+					}
+				: event.inspection;
 			const serializedNow = serializeBlocks(state.history.present);
-			const reconciled = reconcileInspection(
-				state.history.present,
-				event.inspection,
-				state.diagnostics
-			);
+			const reconciled = reconcileInspection(state.history.present, inspection, state.diagnostics);
 			const nextPhase: EditorPhase = hasFatalDiagnostic(state.diagnostics) ? 'error' : 'ready';
 			const acceptedVersion = typeof event.version === 'number' ? event.version : state.docVersion;
 			return {
 				...state,
 				phase: nextPhase,
 				history: { ...state.history, present: reconciled },
-				inspection: event.inspection,
+				inspection,
 				inspectedVersion: acceptedVersion,
 				pendingAuthorView: null,
 				firstPaint: false,

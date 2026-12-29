@@ -234,6 +234,28 @@ export type DocumentInspection = {
 	accounting?: Accounting;
 	/** Whether the document is done, as Lean decides it. */
 	isVerified?: boolean;
+	/** What is to read is there, and Lean still confirms it: nothing can be said about what is checked. */
+	isDraft?: boolean;
+};
+
+/** The account of a document that Lean gives no account of. */
+const UNANSWERED: Accounting = {
+	isComplete: false,
+	obligations: 0,
+	unchecked: [
+		{
+			what: 'this document',
+			line: 0,
+			status: 'unverified',
+			reason: 'Lean did not answer whether everything in it is checked'
+		}
+	],
+	isVerified: false
+};
+
+/** What `Distill.confirm` says about a draft. There is an inspection only if something reads differently now. */
+type Confirmation = Pick<DocumentInspection, 'accounting' | 'isVerified'> & {
+	inspection?: DocumentInspection;
 };
 
 export type HypContext = {
@@ -294,54 +316,98 @@ type ResponseHandler = (message: {
 	result?: unknown;
 	error?: { code: number; message: string };
 }) => void;
-type Request = (method: string, params: unknown, onresponse: ResponseHandler) => void;
+type Request = (method: string, params: unknown, onresponse: ResponseHandler) => number;
 
 /** A reference to something that Lean keeps for this session until it is released. */
 type RpcRef = Record<string, unknown>;
+type Answer = Parameters<ResponseHandler>[0];
 
 /**
  * `Distill.inspect` for one document. Lean remembers the translation that it sent last, and
  * translates only what changed since then.
+ *
+ * With `onconfirmed`, the first answer is a draft with everything to read. What takes longer comes after it: whether the
+ * Lean for each step does that step, and the account of what is checked.
  */
 function documentInspector(
 	uri: string,
 	request: Request,
-	send: (method: string, params: unknown) => void
+	send: (method: string, params: unknown) => void,
+	/** Nobody reads the answer: it is about what each theorem means, and whether it is proved. */
+	onlyChecked = false
 ) {
-	let session: { id: string; waiting: number; last?: RpcRef; unused: RpcRef[] } | undefined;
+	let session:
+		| { id: string; last?: RpcRef; unused: RpcRef[]; named: Map<number, RpcRef | undefined> }
+		| undefined;
+	let confirming: number | undefined;
 
-	return (sessionId: string, isCurrent: () => boolean, onresponse: ResponseHandler) => {
+	return (
+		sessionId: string,
+		isCurrent: () => boolean,
+		onresponse: ResponseHandler,
+		onconfirmed?: ResponseHandler
+	) => {
 		// References belong to a session, and are gone with it.
-		if (session?.id !== sessionId) session = { id: sessionId, waiting: 0, unused: [] };
+		if (session?.id !== sessionId) session = { id: sessionId, unused: [], named: new Map() };
 		const current = session;
-		current.waiting++;
-		request(
-			'$/lean/rpc/call',
-			{
-				textDocument: { uri },
-				position: { line: 0, character: 0 },
-				sessionId,
-				method: 'Distill.inspect',
-				params: { keep: true, base: current.last }
-			},
-			(message) => {
-				current.waiting--;
-				const ref = (message.result as { document?: RpcRef } | null | undefined)?.document;
-				if (ref && isCurrent()) {
+		// Nobody needs to know any more what is checked of an earlier text.
+		if (confirming !== undefined) send('$/cancelRequest', { id: confirming });
+		confirming = undefined;
+
+		/** Release what no request that is under way can name. */
+		const release = () => {
+			const inUse = new Set([...current.named.values()]);
+			const refs = current.unused.filter((ref) => !inUse.has(ref));
+			if (refs.length === 0) return;
+			current.unused = current.unused.filter((ref) => inUse.has(ref));
+			send('$/lean/rpc/release', { uri, sessionId, refs });
+		};
+		const call = (
+			method: string,
+			ref: RpcRef | undefined,
+			params: Record<string, unknown>,
+			onanswer: (message: Answer, ref?: RpcRef) => void
+		) => {
+			const place = { textDocument: { uri }, position: { line: 0, character: 0 }, sessionId };
+			const id = request('$/lean/rpc/call', { ...place, method, params }, (message) => {
+				current.named.delete(id);
+				const made = (message.result as { document?: RpcRef } | null | undefined)?.document;
+				if (made && isCurrent()) {
 					if (current.last) current.unused.push(current.last);
-					current.last = ref;
-				} else if (ref) {
+					current.last = made;
+				} else if (made) {
 					// Lean stops checking a version when the next one arrives, so this can be half done.
-					current.unused.push(ref);
+					current.unused.push(made);
 				}
-				// A request that is still under way may name an older reference.
-				if (current.waiting === 0 && current.unused.length > 0) {
-					send('$/lean/rpc/release', { uri, sessionId, refs: current.unused });
-					current.unused = [];
-				}
-				onresponse(message);
-			}
-		);
+				release();
+				onanswer(message, made);
+			});
+			current.named.set(id, ref);
+			return id;
+		};
+		const confirm = (draft: RpcRef, retriesLeft = 1) => {
+			const id = call('Distill.confirm', draft, { draft }, (message) => {
+				// Another one has taken its place, or the session is a new one.
+				if (confirming !== id) return;
+				confirming = undefined;
+				const { error } = message;
+				if (error && error.code !== rpcNeedsReconnect && retriesLeft > 0 && isCurrent())
+					confirm(draft, retriesLeft - 1);
+				else onconfirmed?.(message);
+			});
+			confirming = id;
+		};
+		const params = {
+			keep: true,
+			base: current.last,
+			onlyChecked: onlyChecked || undefined,
+			draft: onconfirmed ? true : undefined
+		};
+		call('Distill.inspect', current.last, params, (message, ref) => {
+			// The draft is on its way to the page before anything else is asked.
+			onresponse(message);
+			if (onconfirmed && ref && isCurrent()) confirm(ref);
+		});
 	};
 }
 
@@ -427,10 +493,11 @@ export function connectLean(
 		const id = nextId++;
 		pending.set(id, onresponse);
 		send(method, params, id);
+		return id;
 	}
 
 	const inspectDocument = documentInspector(uri, request, send);
-	const inspectLeanView = documentInspector(leanViewUri, request, send);
+	const inspectLeanView = documentInspector(leanViewUri, request, send, true);
 
 	function stopKeepAlive() {
 		clearInterval(keepAlive);
@@ -581,6 +648,17 @@ export function connectLean(
 	function syncAfterCheck() {
 		if (!sessionId || checkedVersion !== version) return;
 		const requestedVersion = version;
+		let draft: DocumentInspection | undefined;
+		const tell = (inspection: DocumentInspection) => {
+			setActiveMathSpans(
+				inspection.mathSpans ?? [],
+				inspection.symbolAtoms ?? [],
+				inspection.wordSpans ?? []
+			);
+			if (inspection.notations) setActiveNotations(inspection.notations);
+			callbacks.oninspection?.(inspection, requestedVersion);
+			callbacks.ontranslation?.(inspection.lines);
+		};
 		if (callbacks.oninspection) {
 			inspectDocument(
 				sessionId,
@@ -594,15 +672,28 @@ export function connectLean(
 						callbacks.oninspection?.(null, requestedVersion);
 						callbacks.ontranslation?.(null);
 					} else {
+						// Without a reference, nothing more can be asked about it.
+						const isDraft = 'document' in (result as object) || undefined;
 						const inspection = stripOptionKeys<DocumentInspection>(result);
-						setActiveMathSpans(
-							inspection.mathSpans ?? [],
-							inspection.symbolAtoms ?? [],
-							inspection.wordSpans ?? []
-						);
-						if (inspection?.notations) setActiveNotations(inspection.notations);
-						callbacks.oninspection?.(inspection, requestedVersion);
-						callbacks.ontranslation?.(inspection.lines);
+						draft = { ...inspection, isVerified: false, isDraft };
+						tell(draft);
+					}
+				},
+				({ result, error }) => {
+					if (disposed || requestedVersion !== version || !draft) return;
+					if (error?.code === rpcNeedsReconnect) {
+						stopKeepAlive();
+						connectRpc();
+						return;
+					}
+					// Without an answer, nothing is verified, and nothing more comes.
+					const { accounting, isVerified, inspection } = result
+						? stripOptionKeys<Confirmation>(result)
+						: { accounting: UNANSWERED, isVerified: false, inspection: undefined };
+					if (inspection) tell(inspection);
+					else {
+						const confirmed = { ...draft, accounting, isVerified, isDraft: undefined };
+						callbacks.oninspection?.(confirmed, requestedVersion);
 					}
 				}
 			);

@@ -423,6 +423,9 @@
 	{#snippet diagnostics()}
 		<LeanResults
 			{status}
+			outcome={inspection?.isDraft && !leanDiagnostics.some((d) => d.severity === 1)
+				? 'checking'
+				: undefined}
 			diagnostics={leanDiagnostics}
 			onselect={(line, character) => {
 				if (langMode === 'english') langMode = 'both';

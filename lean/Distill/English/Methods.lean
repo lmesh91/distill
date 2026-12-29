@@ -1,4 +1,6 @@
+import Distill.Core.Letters
 import Distill.Core.Methods
+import Distill.English.Recall
 
 /-!
 # Running a method
@@ -120,7 +122,7 @@ def closesDirectly (g : MVarId) (close : MVarId → TacticM Bool) : TacticM Bool
 structure MethodRun where
   method : Method
   tactic : Syntax
-  deriving Inhabited
+  deriving Inhabited, TypeName
 
 /-! ## Filling in `facts` -/
 
@@ -195,6 +197,13 @@ private def closesGoal (tactic : Syntax) (heartbeats? : Option Nat) : TacticM Bo
 def runMethod? (method : Method) (facts : Array FVarId := #[]) (theorems : Array Name := #[])
     (heartbeats? : Option Nat := none) : TacticM (Option MethodRun) := do
   let g ← getMainGoal
+  -- Without a limit of its own, whether it finds something depends on the time that is left.
+  if heartbeats?.isNone then return ← search g
+  let tactics := method.tactics.map fun t => (t.reprint.getD (toString t))
+  let found? ← recalling s!"method {tactics} {theorems} {heartbeats?}" (facts.map (.fvar ·)) refusals g (search g)
+  if found?.isSome then setGoals []
+  return found?
+where search (g : MVarId) : TacticM (Option MethodRun) := do
   let nameOf (fact : FVarId) : TacticM (Option Ident) := g.withContext do
     let some d := (← getLCtx).find? fact | return none
     return if d.userName.hasMacroScopes then none else some (mkIdent d.userName)

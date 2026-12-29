@@ -191,9 +191,12 @@ private def placeComments (comments : Array (Option String × String)) (lines : 
     (above.filter (·.1 == i)).map (fun (_, comment) => indent ++ comment) |>.push line
   return (placed, others)
 
+private partial def isAdmitted (step : ExtractedStep) : Bool :=
+  step.hasSorry || (step.children ++ step.parts ++ step.nested).any isAdmitted
+
 /-- Informalize one `ExtractedDecl` into its `InteractiveDecl`, with canonical formalizable
-`Distill.English` source text. -/
-def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
+`Distill.English` source text. With `isOnlyChecked`, a theorem has nothing to read in it: only what it means, and whether it is proved. -/
+def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false) (isOnlyChecked : Bool := false)
     (extraNotations : Array NotationEntry := #[]) (before? : Option Environment := none)
     (group? : Option Group := none) : IO InteractiveDecl := do
   let attached :=
@@ -316,6 +319,15 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false)
       members
       steps := #[]
     }
+  else if isOnlyChecked then
+    return {
+      id := makeDocumentId (toString d.declName) [], declName := toString d.declName, title? := d.title?, role := d.role, span := d.span
+      headerOrigin := d.headerOrigin, isTermProof := d.isTermProof, endsUnfinished := d.endsUnfinished
+      meaning? := meaningOf? d.ctx.env d.declName d.declType
+      statement? := none, leanHeader? := none, fullEnglish? := none, steps := #[]
+      verification := VerificationSummary.fromCheck (stmtOk := !hasErrors) (proofOk := !hasErrors)
+        (hasSorry := d.hasSorry || d.steps.any isAdmitted) (hasGaps := d.hasOpenGoals || d.hasCitationWarning)
+        (hasDisallowedAxiom := !d.disallowedAxioms.isEmpty) (disallowedAxioms := d.disallowedAxioms) }
   else
     let statement (areMembers : Bool) : IO (Phrase × String) := do
       try d.ctx.runMetaM {} (withPrintingLimit <| renderStatement d.declName d.declType d.role d.ctx.currNamespace d.binderCount? areMembers)

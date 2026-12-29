@@ -229,7 +229,11 @@
 	});
 
 	/** Lean has said nothing final for a while. A document can keep it busy for ever, or end it without a word. */
-	const isWaiting = $derived(!isHeld && /^(Connecting|Checking)/.test(leanStatus));
+	const isWaiting = $derived(
+		!isHeld &&
+			(/^(Connecting|Checking)/.test(leanStatus) ||
+				(/^(Done|Ready)$/.test(leanStatus) && Boolean(editor.inspection?.isDraft)))
+	);
 	$effect(() => {
 		void editor.editSeq;
 		isSlow = false;
@@ -278,7 +282,6 @@
 		view: EditAuthorView,
 		{ isPasted = false }: ViewChange
 	) {
-		clearTimeout(deferredInspectTimer);
 		const prevSeq = editor.editSeq;
 		const before = hybridSource;
 		dispatch({ type: 'userEdited', view, nextDoc, now: Date.now() });
@@ -289,7 +292,10 @@
 				before,
 				serializeBlocks(editor.history.present)
 			);
-		if (editor.editSeq !== prevSeq) syncToLean(editor.lastSentSource);
+		if (editor.editSeq !== prevSeq) {
+			clearTimeout(deferredInspectTimer);
+			syncToLean(editor.lastSentSource);
+		}
 		pause.edited();
 	}
 
@@ -504,7 +510,8 @@
 		}
 		const prevEditor = editor;
 		dispatch({ type: 'inspectionArrived', inspection: nextInspection, version });
-		if (editor !== prevEditor) {
+		// A confirmation leaves the proof as it is.
+		if (editor.history !== prevEditor.history) {
 			goalTracker.refresh();
 		}
 	}
@@ -857,6 +864,7 @@
 		const isReady =
 			leanEditor !== undefined &&
 			hybrid.structuredFromLean &&
+			!editor.inspection?.isDraft &&
 			declBlocks.length > 0 &&
 			(leanStatus === 'Done' || leanStatus === 'Ready') &&
 			!declBlocks.some((d) =>
@@ -886,8 +894,10 @@
 					}))
 				),
 			isStructuredFromLean: () => hybrid.structuredFromLean,
-			/** Whether Lean's last answer is about the text as it is now. */
-			isCurrent: () => editor.inspectedVersion >= editor.docVersion,
+			/** Whether what the page shows is about the text as it is now. Lean can still be confirming it. */
+			isRead: () => editor.inspectedVersion >= editor.docVersion,
+			/** Whether Lean has said everything about the text as it is now. */
+			isCurrent: () => editor.inspectedVersion >= editor.docVersion && !editor.inspection?.isDraft,
 			getEnglishText: () => englishProj.text,
 			getLeanText: () => leanProj.text,
 			getStatus: () => leanStatus,
@@ -1259,7 +1269,9 @@
 								? leanViewStatus
 								: statusSummary.isRefused
 									? 'error'
-									: undefined}
+									: editor.inspection?.isDraft && !hasErrors
+										? 'checking'
+										: undefined}
 							diagnostics={viewMode === 'code'
 								? leanViewDiagnostics
 								: uniqueDiagnostics.length > 0

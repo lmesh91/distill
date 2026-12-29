@@ -158,6 +158,15 @@ test('computeDocumentStatus never reports Verified from an inspection of earlier
 	assert.equal(res.hybridVerified || res.leanViewVerified, false);
 });
 
+test('a draft is never verified, whatever it says', () => {
+	const { inspection } = baseInput();
+	const result = computeDocumentStatus({
+		...baseInput(),
+		inspection: { ...inspection!, isDraft: true }
+	});
+	assert.equal(result.docStatus, 'Checking…');
+});
+
 test('what is not shown can keep a document from being verified', () => {
 	const hidden = (over: object) => {
 		const inspection = makeInspection('verified');

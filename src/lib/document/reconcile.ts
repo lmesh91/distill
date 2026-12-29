@@ -9,6 +9,7 @@ import {
 	cloneBlockDocument,
 	leadingWhitespace,
 	makeBlockId,
+	getDeclBlocks,
 	walkAuthoredSteps,
 	type BlockDocument,
 	type DeclBlock,
@@ -375,6 +376,22 @@ export function reconcileInspection(
 	/** The step that starts on a line, from before this answer. */
 	const prevStepAt = (line: number): StepNode | undefined =>
 		source[line]?.isStart ? source[line].line.step : undefined;
+	/** What is around a step and has no text of its own, such as the case of `· exact h`. */
+	const around = new Map<string, StepNode>();
+	for (const d of getDeclBlocks(doc))
+		walkAuthoredSteps(d.steps, (st) => {
+			const first = st.children.find((c) => c.origin === 'authored');
+			if (first && st.rawLines.length === 0) around.set(first.id, st);
+		});
+	const isTaken = new Set<string>();
+	/** What a step without text of its own was before: the next one from the outside, around the step on this line. */
+	const prevAround = (line: number): StepNode | undefined => {
+		let found: StepNode | undefined;
+		for (let st = prevStepAt(line); st; st = around.get(st.id))
+			if (st.rawLines.length === 0 && !isTaken.has(st.id)) found = st;
+		if (found) isTaken.add(found.id);
+		return found;
+	};
 	const languageAt = (line: number) => source[line]?.line.language;
 	const slice = (from: number, to: number) => linesOfPieces(pieces, from, to);
 	const joinedAt = (line: number): { joined?: Joined } =>
@@ -594,7 +611,11 @@ export function reconcileInspection(
 						const needsDeep = depth > 0 && rawIndent.length <= parentIndent.length;
 						const displayIndent = needsDeep ? `${parentIndent}  ` : rawIndent;
 						const stepPath = [...parentPath, out.length];
-						const prev = prevStepAt(firstLine) ?? prevStepAt(g.startLine);
+						// The step that is inside of this one can begin on the same line.
+						const prev =
+							rawLines.length === 0
+								? prevAround(g.startLine)
+								: (prevStepAt(firstLine) ?? prevStepAt(g.startLine));
 						const stepId = prev?.id ?? makeBlockId('step');
 						const errMsg =
 							ownEndExcl > g.startLine ? findError(g.startLine, ownEndExcl) : undefined;

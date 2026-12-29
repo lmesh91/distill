@@ -1,3 +1,4 @@
+import Distill.English.Recall
 import Lean
 import Distill.Core.SomeNumber
 import Distill.Core.Concepts
@@ -1163,10 +1164,13 @@ def ignoreUnusedInEnglish : Lean.Linter.IgnoreFunction := fun _ stack _ =>
 /-- Elaborate a lowered declaration whose English proof warns about unfinished work on the step
 where it happens, dropping Lean's extra "declaration uses `sorry`" on the header. A literal Lean
 `sorry` in the `body` has no such step warning, so Lean's own is kept for it. -/
-private def elabEnglishProofDecl (declTag : Name) (cmd body : Syntax) : CommandElabM Unit := do
+private def elabEnglishProofDecl (declTag : Name) (cmd body : Syntax) (isPlain : Bool) : CommandElabM Unit := do
   let hasLeanSorry := (body.find? fun s =>
     s.isOfKind ``Lean.Parser.Term.sorry || s.isOfKind ``Lean.Parser.Tactic.tacticSorry).isSome
-  withScope (fun sc => { sc with opts := warn.sorry.set sc.opts hasLeanSorry }) do
+  let above := aboveKey (← getEnv) (← getFileName) (← getFileMap).source ((← getRef).getPos?.getD 0)
+  -- An attribute can depend on the proof.
+  if isPlain then liftCoreM (addProof body)
+  withScope (fun sc => { sc with opts := distill.above.set (warn.sorry.set sc.opts hasLeanSorry) above }) do
     elabExpandedIncremental declTag cmd
 
 /-- The tag of the warning that a statement does not say which numbers it is about. -/
@@ -1425,12 +1429,12 @@ private def elabDistillTheoremLike
     `(command| $(preface.written):declModifiers theorem $declId:ident $binders* : $concl := $byTerm)
   -- The parser has said what is wrong with half a sentence. What Lean makes of the rest is nobody's mistake.
   if stx.hasMissing then
-    withReader ({ · with snap? := none }) <| withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) <| elabEnglishProofDecl declTag cmd stx[5]
+    withReader ({ · with snap? := none }) <| withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) <| elabEnglishProofDecl declTag cmd stx[5] preface.start?.isNone
     modify ({ · with messages := messages ++ said })
-  else if !said.hasErrors then elabEnglishProofDecl declTag cmd stx[5] else
+  else if !said.hasErrors then elabEnglishProofDecl declTag cmd stx[5] preface.start?.isNone else
     -- Not step by step, since what is reported on the way cannot be changed any more.
     withReader ({ · with snap? := none }) <| withScope (fun sc => { sc with opts := Elab.async.set sc.opts false }) <|
-      elabEnglishProofDecl declTag cmd stx[5]
+      elabEnglishProofDecl declTag cmd stx[5] preface.start?.isNone
     -- Lean says once more what is wrong with the statement, and that there is no theorem for that reason.
     let map := (← read).fileMap
     let isInStatement (m : Message) : Bool := stx[3].getRange?.any fun r =>
@@ -1478,7 +1482,7 @@ private def elabDistillExampleLike (stx : Syntax) (preface : Preface := {}) : Co
   let cmd ← withRef stx[0] do
     let byTerm := mkByTerm stx[3] stx[4]
     `(command| $(preface.written):declModifiers example $binders* : $concl := $byTerm)
-  elabEnglishProofDecl ``distillExampleCmd cmd stx[4]
+  elabEnglishProofDecl ``distillExampleCmd cmd stx[4] preface.start?.isNone
   let type? ← try some <$> typeOfBinders binders concl catch _ => pure none
   if let some type := type? then
     checkNames stx[2] type

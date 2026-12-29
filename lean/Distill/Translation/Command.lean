@@ -353,6 +353,8 @@ structure CommandResult where
   extracted : Array ExtractedDecl
   /-- Notation that this command gives to definitions of the file. -/
   notations : Array (Name × NotationEntry)
+  /-- The Lean for some step is not confirmed yet: see `shownLean?`. -/
+  isDraft : Bool
 
 /-- The command that a tree is about. -/
 def commandOf? (tree : InfoTree) : Option Syntax :=
@@ -361,18 +363,21 @@ def commandOf? (tree : InfoTree) : Option Syntax :=
     | _ => acc).getLast?
 
 /-- Translate the command `tree`, whose first line is `line`. `extraNotations` is the notation that
-other commands of the file give to a definition, and `before?` is Lean's environment above the command. -/
+other commands of the file give to a definition, and `before?` is Lean's environment above the command. With `isOnlyChecked`, nobody
+reads it: there are no formulas and no steps. With `isDraft`, nobody waits for what `shownLean?` has to look at. -/
 def translateCommand (cache : RenderCache) (tree : InfoTree) (hasErrors : Bool)
     (extraNotations : Name → Array NotationEntry := fun _ => #[]) (line : Nat := 0) (before? : Option Environment := none)
-    (above : Array CommandAbove := #[]) (environmentAbove? : Nat → Option Environment := fun _ => none) : IO CommandResult := do
+    (above : Array CommandAbove := #[]) (environmentAbove? : Nat → Option Environment := fun _ => none) (isOnlyChecked : Bool := false)
+    (isDraft : Bool := false) : IO CommandResult := do
   let notations := extractFileNotations tree
+  let unconfirmed ← IO.mkRef false
   let tree ← cache.attach tree
-  let semanticTokens ← try extractSemanticTokens tree catch _ => pure #[]
-  let (mathSpans, symbols) ← try extractMathSpans tree catch _ => pure (#[], {})
-  let (wordSpans, symbols) ← try extractWordSpans tree symbols catch _ => pure (#[], symbols)
-  let extracted ← extractTree tree
+  let semanticTokens ← if isOnlyChecked then pure #[] else try extractSemanticTokens tree catch _ => pure #[]
+  let (mathSpans, symbols) ← if isOnlyChecked then pure (#[], {}) else try extractMathSpans tree catch _ => pure (#[], {})
+  let (wordSpans, symbols) ← if isOnlyChecked then pure (#[], symbols) else try extractWordSpans tree symbols catch _ => pure (#[], symbols)
+  let extracted ← extractTree tree (if isDraft then some unconfirmed else none)
   let declarations ← extracted.filterMapM fun d => do
-    let said ← informalizeDecl d (hasErrors := hasErrors) (extraNotations := extraNotations d.declName) (before? := before?)
+    let said ← informalizeDecl d (hasErrors := hasErrors) (isOnlyChecked := isOnlyChecked) (extraNotations := extraNotations d.declName) (before? := before?)
     -- Any other instance is Lean, as other commands are.
     let isSaid := d.role != "instance" || d.headerOrigin == .english || said.englishHeader?.any (· matches .exact ..)
     return if isSaid then some said else none
@@ -397,6 +402,6 @@ def translateCommand (cache : RenderCache) (tree : InfoTree) (hasErrors : Bool)
       pure <| if said.englishHeader?.any (· matches .exact ..) then some { above := group.written.size, whole := { said with leanHeader? }, hidden := group.operations.name } else none
   let translation : CommandTranslation :=
     { group?, named, declarations, semanticTokens, mathSpans, wordSpans, symbolAtoms := symbols.atoms }
-  return { translation := translation.shift (-line), extracted, notations }
+  return { translation := translation.shift (-line), extracted, notations, isDraft := ← unconfirmed.get }
 
 end Distill

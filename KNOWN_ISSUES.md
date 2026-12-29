@@ -35,7 +35,7 @@ What to work on first is in the [roadmap](docs/scaling/DESIGN.md#9-what-comes-ne
 - **"It suffices to show that P" with steps under it:** write the steps below it without more indentation.
 - **Names of cases and theorems:** "Case 1a", "Subcase 1.1" and "By the previous theorem" are not read. Cases inside of a case begin with `Case 1` again, and a theorem has the name after `distill theorem`.
 - **A relation in words:** `Let R be the relation on ℤ defined by x R y if and only if 5 divides x - y.` is read, and "such that x R y if and only if …" needs "for all integers x and y" in front.
-- **Time in long proofs:** an edit inside of a long part of a proof checks that whole part again, which can take several seconds. Lean goes on in the background, and typing is not slowed down.
+- **Time in long proofs:** the sentences below an edit are read again, and in a long proof that can take a few seconds. The sentence at the cursor is checked first, Lean goes on in the background, and typing is not slowed down.
 - **The largest and the smallest:** "There is no largest integer." is not read. Write `There is no integer N such that n ≤ N for every integer n.`
 - **The step of an induction in words:** "Assume the statement holds for n = k. We show it for n = k + 1." is not read. Write the formula: `Suppose 2^k > k. … Then 2^(k+1) > k + 1.`
 - **Letters without a kind:** "If a divides b and b divides c, then a divides c." needs `Let a, b, and c be integers.` first, and until it has that, each sentence of its proof has an error of its own.

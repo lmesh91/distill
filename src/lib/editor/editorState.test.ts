@@ -251,3 +251,40 @@ test('all remaining transitions: inspectionStarted, docMutatedLocally, classifyL
 	s = reduceEditorState(s, { type: 'docMutatedLocally', nextDoc: mutated });
 	assert.equal(s.history.present, mutated);
 });
+
+test('a confirmation changes only the verdict, and an open question stays until it is answered', () => {
+	const arrived = (state: ReturnType<typeof createEditorState>, inspection: DocumentInspection) =>
+		reduceEditorState(state, { type: 'inspectionArrived', inspection, version: 0 });
+	const unchecked = [{ what: 'a', line: 0, status: 'partial', reason: 'b' }] as never[];
+	const verdict = { isComplete: true, obligations: 1, unchecked, isVerified: false };
+	const first = arrived(createEditorState(SAMPLE_SRC), {
+		...SAMPLE_INSPECTION,
+		accounting: verdict
+	});
+	const draft = { ...SAMPLE_INSPECTION, isDraft: true };
+	const shown = arrived(first, draft);
+	assert.equal(shown.inspection?.isDraft, true);
+	assert.deepEqual(shown.inspection?.accounting?.unchecked, unchecked);
+	// A note stays with its line, and none is left of a line that has changed, or of another document.
+	const noted = (before: string, line: number, after: string) => {
+		const start = arrived(createEditorState(before), {
+			...SAMPLE_INSPECTION,
+			accounting: { ...verdict, unchecked: [{ what: 'a', line } as never] }
+		});
+		const state = reduceEditorState(start, {
+			type: 'docMutatedLocally',
+			nextDoc: createUnstructuredDocument(after)
+		});
+		return arrived(state, draft).inspection!.accounting!.unchecked.map((u) => u.line);
+	};
+	assert.deepEqual(noted('a\nb\nc\n', 2, 'a\nnew\nb\nc\n'), [3]);
+	assert.deepEqual(noted('a\nb\nc\n', 0, 'a\nnew\nb\nc\n'), [0]);
+	assert.deepEqual(noted('a\nb\nc\n', 1, 'a\nB\nc\n'), []);
+	const done = { ...verdict, unchecked: [], isVerified: true };
+	const confirmed = arrived(shown, { ...draft, isDraft: undefined, accounting: done });
+	assert.equal(confirmed.inspection?.accounting?.isVerified, true);
+	assert.equal(confirmed.history, shown.history);
+	// If something reads differently, the document is read again.
+	const other = arrived(shown, { ...SAMPLE_INSPECTION, declarations: [], accounting: done });
+	assert.notEqual(other.history, shown.history);
+});

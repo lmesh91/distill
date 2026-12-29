@@ -1,3 +1,4 @@
+import Distill.English.Resume
 import Distill.English.Automation
 import Distill.English.ForGranted
 import Distill.English.Sentences
@@ -248,7 +249,7 @@ private def withoutNewVariables (x : TacticM α) : TacticM α :=
 
 /-- Run a step of a block. If a Lean tactic fails, report it there and go on with the next step, as
 after an English sentence that fails. -/
-def evalStep (step : Syntax) : TacticM Unit := withoutNewVariables do
+def evalStep (step : Syntax) : TacticM Unit := withoutNewVariables <| resuming step do
   let goals ← getGoals
   let saved ← saveState
   -- `try` in `TacticM` would also undo the errors that the tactic has reported.
@@ -420,14 +421,14 @@ def elabStrayIndent (headerSent : Syntax) (childTacs : Array Syntax)
   if isOpening then
     if let [g] := (← getGoals).filter (!others.contains ·) then
       setGoals [g]
-      for child in childTacs do evalTactic child
+      for child in childTacs do resuming child (evalTactic child)
       -- What is known by now finishes the goal, as at the end of a proof.
       unless (← getGoals).isEmpty do
         let atEnd := mkNode ``dtEndOfProofCheck #[]
         withTacticInfoContext atEnd (withRef atEnd (finishKnownGoal (byParts := true)))
       setGoals ((← getGoals) ++ others)
-    else for child in childTacs do evalTactic child
-  else for child in childTacs do evalTactic child
+    else for child in childTacs do resuming child (evalTactic child)
+  else for child in childTacs do resuming child (evalTactic child)
   if isSplit == true then
     let mine := (← getGoals).filter (!others.contains ·)
     unless mine.isEmpty do
@@ -482,7 +483,7 @@ private partial def elabSentenceWithSteps (sentence : Syntax) (steps : Array Syn
     -- This is no step, so nothing else is recorded for it.
     let isName ← tryCatch (onlyNamesCase (mainClause sentence[0]))
       fun e => do logStepErrorAt sentence e.toMessageData; return true
-    if isName then for step in steps do evalTactic step
+    if isName then for step in steps do resuming step (evalTactic step)
     else match findIndentedSectionHandler? (← getEnv) sentence[0] with
       | some (_, handler) => runSectionHandler sentence handler steps
       | none => elabStrayIndent sentence steps

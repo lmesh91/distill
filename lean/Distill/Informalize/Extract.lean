@@ -618,7 +618,7 @@ private def leanOfBlock (fm : FileMap) (block : Syntax) (steps : Array Extracted
 
 /-- Collect all atomic `ExtractedStep`s from an `InfoTree` using container recursion and
 atomic-tactic pruning so internal macro expansions are not duplicated. -/
-partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array ExtractedStep) := do
+partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : Option (IO.Ref Bool) := none) : IO (Array ExtractedStep) := do
   -- What is elaborated twice counts once, except in the parts of `t <;> s`: there `s` runs on every goal.
   let seenRef ← IO.mkRef ({} : Std.HashSet ((Nat × Nat × Nat × Nat) × List MVarId))
   let inPartsRef ← IO.mkRef false
@@ -770,7 +770,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) : IO (Array Extr
               let (recTactics, keepingAll?) ← if !isWhole then pure (recTactics, none) else do
                 let text := "\n".intercalate recTactics.toList
                 if (text.splitOn "sorry").length > 1 then pure (recTactics, none) else
-                  let shown? ← shownLean? ctx ti.mctxBefore ti.mctxAfter ti.goalsBefore goalsAfter text
+                  let shown? ← shownLean? ctx ti.mctxBefore ti.mctxAfter ti.goalsBefore goalsAfter text unconfirmed?
                   -- Nothing is left out in silence.
                   let some shown := shown? | pure (#[s!"{unsaidStep}{" ".intercalate ((raw.split Char.isWhitespace).toStringList.filter (!·.isEmpty))}"], none)
                   pure (if shown.text == text then recTactics else #[shown.text], shown.keepingAll?.map (shown.usedUp, ·))
@@ -1263,13 +1263,13 @@ private partial def cannotBeSaid (step : ExtractedStep) : Bool :=
 
 /-- Extract all declarations (`theorem`, `lemma`, `example`, `def`, `structure`, `inductive`)
 and their atomic proof steps from one command `InfoTree`. -/
-def extractTree (tree : InfoTree) : IO (Array ExtractedDecl) := do
+def extractTree (tree : InfoTree) (unconfirmed? : Option (IO.Ref Bool) := none) : IO (Array ExtractedDecl) := do
   let some ctx := commandContext? tree | return #[]
   -- Lean goes on with half a sentence, and puts something in the place of the rest. The page has the author's text then, and nothing else.
   if hasUnreadEnglish tree then return #[]
   let env := ctx.env
   let fm := ctx.fileMap
-  let steps := withLaterNames (withTermProofs tree fm (← extractAtomicSteps tree fm))
+  let steps := withLaterNames (withTermProofs tree fm (← extractAtomicSteps tree fm unconfirmed?))
   let outerOpenGoals := treeHasOpenByGoals tree
   -- A step that the page cannot say in Lean may not be what Lean has checked, so the whole is not verified.
   let outerCitationWarn := (← doubtIn? tree).isSome || steps.any cannotBeSaid

@@ -1,4 +1,6 @@
 import Distill.Core.Phrase
+import Distill.Core.Around
+import Distill.Core.Situation
 
 /-!
 # The Lean that is shown for an English step does that step
@@ -100,26 +102,38 @@ private def keepingAll (text : String) : String :=
     | [start, rest] => if start.trimAscii.isEmpty && !rest.startsWith "(" then s!"{start}rcases id {rest}" else line
     | _ => line
 
-private unsafe def sameObjectUnsafe {α : Type} (a b : α) : BaseIO Bool := return ptrEq a b
+/-- The same goals with the same facts, before a step and after it, below the same definitions. Everything that `leftBy?` and `leftIn` look at is in it. -/
+private structure Asked where
+  text : String
+  options : String
+  before : Array Situation
+  after : Array Situation
 
-/-- `true` only if `a` and `b` are the same object in memory. -/
-@[implemented_by sameObjectUnsafe]
-private opaque sameObject {α : Type} (a b : α) : BaseIO Bool
+private def Asked.hash (a : Asked) : UInt64 :=
+  (a.before ++ a.after).foldl (init := mixHash (Hashable.hash a.text) (Hashable.hash a.options)) fun h s => mixHash h s.hash
 
-/-- What came out for a step. While somebody types at the end of a proof, Lean keeps what it knows of the steps above, and then the step from `before`
-to `after` is the same object as last time. -/
-private structure Known where
-  before : MetavarContext
-  after : MetavarContext
-  goals : List MVarId
-  shown? : Option ShownLean
+private def Asked.same (a b : Asked) : Bool :=
+  let all (xs ys : Array Situation) := xs.size == ys.size && (xs.zip ys).all fun (x, y) => x.same y
+  a.text == b.text && a.options == b.options && all a.before b.before && all a.after b.after
 
-/-- By the text of the step. The second map is from longer ago, and what nobody asks for goes away with it. -/
-private initialize known : IO.Ref (Std.HashMap String (List Known) × Std.HashMap String (List Known)) ← IO.mkRef ({}, {})
+/-- `none` if it cannot be asked twice. -/
+private def asked? (ctx : ContextInfo) (before after : MetavarContext) (goalsBefore goalsAfter : List MVarId) (text : String) : IO (Option Asked) := do
+  if distill.above.get ctx.options == 0 then return none
+  let all (mctx : MetavarContext) (goals : List MVarId) : IO (Option (Array Situation)) := do
+    let found ← ({ ctx with mctx }).runMetaM {} <| goals.toArray.mapM Situation.of?
+    return if found.all (·.isSome) then some (found.filterMap (·.map (·.1))) else none
+  let some before ← all before goalsBefore | return none
+  let some after ← all after goalsAfter | return none
+  -- What is said about the place of a sentence is for reading its formulas, and this is Lean.
+  return some { text, options := s!"{distill.around.set ctx.options false} {ctx.currNamespace} {ctx.openDecls}", before, after }
 
-private def remember (text : String) (entry : Known) : IO Unit := known.modify fun (new, old) =>
-  let (new, old) := if new.size ≥ 400 then ({}, new) else (new, old)
-  (new.insert text (entry :: (new.getD text []).take 7), old)
+/-- What came out for a step. Below an edit, Lean checks all steps again, and most of them do the same as before. The second map is from longer ago, and what
+nobody asks for goes away with it. -/
+private initialize known : IO.Ref (Std.HashMap UInt64 (Asked × ShownLean) × Std.HashMap UInt64 (Asked × ShownLean)) ← IO.mkRef ({}, {})
+
+private def remember (asked : Asked) (shown : ShownLean) : IO Unit := known.modify fun (new, old) =>
+  let (new, old) := if new.size ≥ 1000 then ({}, new) else (new, old)
+  (new.insert asked.hash (asked, shown), old)
 
 /-- See `shownLean?`. -/
 private def shownLeanNow? (ctx : ContextInfo) (before after : MetavarContext) (goalsBefore goalsAfter : List MVarId) (text : String) : IO (Option ShownLean) := do
@@ -141,16 +155,25 @@ private def shownLeanNow? (ctx : ContextInfo) (before after : MetavarContext) (g
   let some written ← (try ({ ctx with mctx := after }).runMetaM {} (writtenOut? goal) catch _ => pure none) | return none
   return if (← missing? written) == some #[] then some { text := written } else none
 
-/-- `text` if it does what the step from `before` to `after` did, and otherwise something that does. -/
-def shownLean? (ctx : ContextInfo) (before after : MetavarContext) (goalsBefore goalsAfter : List MVarId) (text : String) : IO (Option ShownLean) := do
+/-- `text` if it does what the step from `before` to `after` did, and otherwise something that does. With `unconfirmed?`, nobody waits for Lean: if the answer is
+not known, it is `text`, and `unconfirmed?` becomes true. -/
+def shownLean? (ctx : ContextInfo) (before after : MetavarContext) (goalsBefore goalsAfter : List MVarId) (text : String) (unconfirmed? : Option (IO.Ref Bool) := none) :
+    IO (Option ShownLean) := do
+  let look : IO (Option ShownLean) := do
+    let some unconfirmed := unconfirmed? | shownLeanNow? ctx before after goalsBefore goalsAfter text
+    unconfirmed.set true
+    return some { text }
+  let some asked ← asked? ctx before after goalsBefore goalsAfter text | look
   let (new, old) ← known.get
-  for entry in new.getD text [] ++ old.getD text [] do
-    if (← sameObject entry.before before) && (← sameObject entry.after after) && entry.goals == goalsBefore then
-      -- What is asked for again stays.
-      unless new.contains text do remember text entry
-      return entry.shown?
-  let shown? ← shownLeanNow? ctx before after goalsBefore goalsAfter text
-  remember text { before, after, goals := goalsBefore, shown? }
+  let key := asked.hash
+  if let some (asked', shown) := new[key]? <|> old[key]? then if asked'.same asked then
+    -- What is asked for again stays.
+    unless new.contains key do remember asked shown
+    return some shown
+  let shown? ← look
+  if unconfirmed?.isSome then return shown?
+  -- A proof that is written out in full is not in the question.
+  if let some shown := shown? then if shown.text == text then remember asked shown
   return shown?
 
 end Distill.Informalize

@@ -78,11 +78,14 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 		leanViewStatus,
 		structuredFromLean,
 		inspection,
-		inspectionIsCurrent,
+		inspectionIsCurrent: isOfThisText,
 		hybridSource,
 		lastEditAt,
 		leanViewInspection = null
 	} = input;
+
+	// Lean still confirms a draft, and until then it is as if there were no answer.
+	const inspectionIsCurrent = isOfThisText && !inspection?.isDraft;
 
 	const hybridErrorCount = leanDiagnostics.filter((d) => d.severity === 1).length;
 	const leanViewErrorCount = leanViewDiagnostics.filter((d) => d.severity === 1).length;
@@ -161,7 +164,7 @@ export function computeDocumentStatus(input: DocumentStatusInput): DocumentStatu
 		unchecked,
 		hybridVerified,
 		leanViewVerified,
-		isRefused: inspectionIsCurrent && declarations.some((d) => d.verification?.status === 'error'),
+		isRefused: isOfThisText && declarations.some((d) => d.verification?.status === 'error'),
 		disagreements,
 		docHasErrors,
 		awaitingInitialInspection,

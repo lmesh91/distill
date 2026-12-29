@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { connectLean, suggestionsFrom, type Diagnostic } from './client.ts';
+import {
+	connectLean,
+	suggestionsFrom,
+	type Diagnostic,
+	type DocumentInspection
+} from './client.ts';
 import { headerOf } from './header.ts';
 
 function setup() {
@@ -228,12 +233,20 @@ test('Distill.inspect names the last translation as its base, and releases the o
 			method: '$/lean/fileProgress',
 			params: { textDocument: { uri: 'file:///Scratch.lean', version }, processing: [] }
 		});
-	const calls = () => sent.filter((m) => m.method === '$/lean/rpc/call');
+	const callsOf = (method: string) =>
+		sent.filter((m) => m.method === '$/lean/rpc/call' && m.params.method === method);
+	const calls = () => callsOf('Distill.inspect');
+	const confirms = () => callsOf('Distill.confirm');
 	const released = () => sent.filter((m) => m.method === '$/lean/rpc/release');
 	const answer = (call: number, p: number) =>
 		receive({
 			id: calls()[call].id,
 			result: { schemaVersion: 2, declarations: [], semanticTokens: [], lines: [], document: { p } }
+		});
+	const confirm = (call: number, p: number) =>
+		receive({
+			id: confirms()[call].id,
+			result: { accounting: {}, isVerified: true, document: { p } }
 		});
 	const connect = (sessionId: string) => {
 		const request = sent.filter((m) => m.method === '$/lean/rpc/connect').at(-1)!;
@@ -244,30 +257,146 @@ test('Distill.inspect names the last translation as its base, and releases the o
 	receive({ id: 0, result: {} });
 	connect('sess-1');
 	check(1);
-	assert.deepEqual(calls()[0].params.params, { keep: true });
-	answer(0, 1);
+	assert.deepEqual(calls()[0].params.params, { keep: true, draft: true });
+	answer(0, 0);
+	assert.deepEqual(confirms()[0].params.params, { draft: { p: 0 } });
 	assert.equal(released().length, 0);
+	// What is confirmed takes the place of the draft.
+	confirm(0, 1);
+	assert.deepEqual(released()[0].params.refs, [{ p: 0 }]);
 
 	// Two requests that are under way at once both name the first translation.
 	client.update('import Distill\n');
 	check(2);
 	client.update('import Distill\n\n');
 	check(3);
-	assert.deepEqual(calls()[1].params.params, { keep: true, base: { p: 1 } });
-	assert.deepEqual(calls()[2].params.params, { keep: true, base: { p: 1 } });
+	assert.deepEqual(calls()[1].params.params, { keep: true, base: { p: 1 }, draft: true });
+	assert.deepEqual(calls()[2].params.params, { keep: true, base: { p: 1 }, draft: true });
 	// The first answer is about a version that Lean may have stopped checking, so it is no base.
 	answer(1, 2);
-	assert.equal(released().length, 0);
+	assert.deepEqual(released()[1].params.refs, [{ p: 2 }]);
+	assert.equal(confirms().length, 1, 'nobody asks about a version that is gone');
 	answer(2, 3);
-	assert.deepEqual(released()[0].params.refs, [{ p: 2 }, { p: 1 }]);
+	assert.deepEqual(released()[2].params.refs, [{ p: 1 }]);
 
 	// A new session knows nothing of the references of the old one.
 	client.update('import Distill\n\n\n');
 	check(4);
-	assert.deepEqual(calls()[3].params.params, { keep: true, base: { p: 3 } });
+	// The text has changed before the draft was confirmed. The next version can build on the draft all the same.
+	confirm(1, 4);
+	assert.deepEqual(released()[3].params.refs, [{ p: 4 }]);
+	assert.deepEqual(calls()[3].params.params, { keep: true, base: { p: 3 }, draft: true });
 	receive({ id: calls()[3].id, error: { code: -32900, message: 'Outdated RPC session' } });
 	connect('sess-2');
-	assert.deepEqual(calls()[4].params.params, { keep: true });
+	assert.deepEqual(calls()[4].params.params, { keep: true, draft: true });
+	client.dispose();
+});
+
+test('a draft is shown at once, and only its confirmation can verify the document', () => {
+	const sent: { id?: number; method: string; params: Record<string, unknown> }[] = [];
+	const told: DocumentInspection[] = [];
+	const socket = {
+		readyState: WebSocket.OPEN,
+		send: (data: string) => sent.push(JSON.parse(data)),
+		close: () => {}
+	} as unknown as WebSocket;
+	const client = connectLean(socket, 'import Distill', {
+		onstatus: () => {},
+		ondiagnostics: () => {},
+		oninspection: (inspection) => told.push(inspection!)
+	});
+	const receive = (message: unknown) =>
+		socket.onmessage?.call(socket, new MessageEvent('message', { data: JSON.stringify(message) }));
+	const answer = (method: string, message: object) =>
+		receive({ id: sent.findLast((m) => m.params?.method === method)!.id, ...message });
+	const check = (version: number) =>
+		receive({
+			method: '$/lean/fileProgress',
+			params: { textDocument: { uri: 'file:///Scratch.lean', version }, processing: [] }
+		});
+	const draft = { schemaVersion: 2, declarations: [], semanticTokens: [], lines: [] };
+	const verdict = { accounting: { isVerified: true, unchecked: [] }, isVerified: true };
+	socket.onopen?.call(socket, new Event('open'));
+	receive({ id: 0, result: {} });
+	receive({
+		id: sent.find((m) => m.method === '$/lean/rpc/connect')!.id,
+		result: { sessionId: 'sess-1' }
+	});
+	check(1);
+	// Even if the draft said so itself
+	answer('Distill.inspect', { result: { ...draft, isVerified: true, document: { p: 1 } } });
+	assert.equal(told.length, 1);
+	assert.equal(told[0].isDraft, true);
+	assert.equal(told[0].isVerified, false);
+	answer('Distill.confirm', { result: { ...verdict, document: { p: 2 } } });
+	assert.equal(told.length, 2);
+	assert.equal(told[1].isDraft, undefined);
+	assert.equal(told[1].isVerified, true);
+	assert.equal(told[1].declarations, told[0].declarations);
+
+	// Something reads differently after all.
+	client.update('import Distill\n');
+	check(2);
+	answer('Distill.inspect', { result: { ...draft, document: { p: 3 } } });
+	const inspection = { ...draft, ...verdict, lines: [{ line: 1 }] };
+	answer('Distill.confirm', { result: { ...verdict, inspection, document: { p: 4 } } });
+	assert.equal(told.at(-1)!.lines.length, 1);
+	assert.equal(told.at(-1)!.isDraft, undefined);
+
+	// A confirmation of a text that is gone says nothing.
+	client.update('import Distill\n\n');
+	check(3);
+	answer('Distill.inspect', { result: { ...draft, document: { p: 5 } } });
+	client.update('import Distill\n\n\n');
+	const before = told.length;
+	answer('Distill.confirm', { result: { ...verdict, document: { p: 6 } } });
+	assert.equal(told.length, before);
+
+	// Without an answer, nothing more comes, and nothing is verified.
+	check(4);
+	answer('Distill.inspect', { result: { ...draft, document: { p: 7 } } });
+	answer('Distill.confirm', { error: { code: -32603, message: 'no' } });
+	assert.equal(told.at(-1)!.isDraft, true, 'it is asked once more');
+	answer('Distill.confirm', { error: { code: -32603, message: 'no' } });
+	assert.equal(told.at(-1)!.isDraft, undefined);
+	assert.equal(told.at(-1)!.isVerified, false);
+	assert.match(told.at(-1)!.accounting!.unchecked[0].reason, /did not answer/);
+
+	// The same text is checked twice, such as when its document is opened again. The first confirmation is stopped, and says nothing.
+	client.update('import Distill -- again');
+	check(5);
+	answer('Distill.inspect', { result: { ...draft, document: { p: 20 } } });
+	const first = sent.findLast((m) => m.params?.method === 'Distill.confirm')!.id;
+	receive({
+		method: '$/lean/fileProgress',
+		params: { textDocument: { uri: 'file:///Scratch.lean', version: 5 }, processing: [{ kind: 1 }] }
+	});
+	const inspections = () => sent.filter((m) => m.params?.method === 'Distill.inspect').length;
+	const askedBefore = inspections();
+	client.update('import Distill -- again');
+	assert.equal(inspections(), askedBefore + 1);
+	answer('Distill.inspect', { result: { ...draft, document: { p: 21 } } });
+	const count = sent.length;
+	receive({ id: first, error: { code: -32800, message: 'stopped' } });
+	assert.ok(!sent.slice(count).some((m) => m.params?.method === 'Distill.confirm'));
+	answer('Distill.confirm', { result: { ...verdict, document: { p: 22 } } });
+	assert.equal(told.at(-1)!.isVerified, true);
+
+	// While somebody types, one confirmation is open at most, and nothing old is kept.
+	for (let version = 6; version < 10; version++) {
+		client.update('import Distill\n'.padEnd(20 + version, '\n'));
+		check(version);
+		answer('Distill.inspect', { result: { ...draft, document: { p: version } } });
+	}
+	const asked = sent.filter((m) => m.params?.method === 'Distill.confirm').map((m) => m.id);
+	const stopped = sent.filter((m) => m.method === '$/cancelRequest').map((m) => m.params.id);
+	assert.deepEqual(stopped.slice(-3), asked.slice(-4, -1));
+	for (const id of asked.slice(-4, -1))
+		receive({ id, error: { code: -32800, message: 'stopped' } });
+	const released = sent
+		.filter((m) => m.method === '$/lean/rpc/release')
+		.flatMap((m) => m.params.refs);
+	assert.deepEqual(released.slice(-3), [{ p: 6 }, { p: 7 }, { p: 8 }]);
 	client.dispose();
 });
 
