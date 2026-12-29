@@ -63,6 +63,7 @@ test('leaving out the sign of a product never changes what a formula says', () =
 		'2 * e = 0 * x',
 		'0 * b',
 		'f 2 * k = 1',
+		"f' 2 * k = 1",
 		'a + f 2 * k',
 		'g (k) 3 * j',
 		'h : n = 2 * k\n⊢ n = 2 * k',

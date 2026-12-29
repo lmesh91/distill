@@ -144,7 +144,8 @@ def collectSymbols (e : Expr) (table : SymbolTable) : MetaM (Array SymbolRef × 
     let (i, table) ← table.intern key atom
     if let some known := refs.findIdx? (·.symbol == symbol) then
       -- One formula with sums of integers and of natural numbers: the page cannot tell which one is under the pointer.
-      if refs[known]!.atom == i then return
+      -- What `⊆` is between two things that Lean has not told apart yet is no second meaning.
+      if refs[known]!.atom == i || !["+", "-", "*", "/", "%", "^", "<", ">", "≤", "≥", "∣"].contains symbol then return
       let (one, other) := (table.atoms[refs[known]!.atom]!, table.atoms[i]!)
       let lines (s? : Option String) := (s?.elim [] (·.splitOn "\n")).filter (!·.isEmpty)
       -- What has been joined already stays so.

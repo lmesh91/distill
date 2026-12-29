@@ -356,19 +356,28 @@ private def Concept.telling (c : Concept) : List String :=
     | .word w => if isLink w.toLower then none else some w.toLower
     | .slot _ => none
 
-/-- A document that defines "congruent" has one meaning for it, and `e` takes the one that a library has: by another form of the word, by a sign such as `≡`, or
-for other objects. Nobody would see that these are two. Returns what the document defines and what is used here. -/
-def twoMeanings? (env : Environment) (e : Expr) : Option (Concept × Concept) := do
+/-- The declaration that `c` is only another name for: `Congruent` for "congruent to b modulo n", and nothing for "positive", which is `0 < n`. -/
+private def Concept.named? (c : Concept) : Option Name :=
+  let body := c.value.getLambdaBody
+  if body.isApp && body.getAppArgs.all (·.isBVar) then body.getAppFn.constName? else none
+
+/-- A document that defines "congruent" has one meaning for it, and `theirs` is the same word with the meaning that a library gives it: in another form, or for
+other objects. Nobody would see that these are two. Returns what the document defines. -/
+def ownMeaning? (env : Environment) (theirs : Concept) : Option Concept := do
+  guard <| theirs.sense != .type && !theirs.isLocal env && !theirs.telling.isEmpty
   let st := getConcepts env
-  let conceptsOf (d : Name) := ((st.byHead.getD d #[]).filterMap st.byId.get?).filter (·.sense != .type)
-  let used := e.getUsedConstants.filter fun c => st.byHead.contains c && (env.getModuleIdxFor? c).isSome
-  guard !used.isEmpty
-  let own := (declaredHere env).filter st.byHead.contains
-  used.findSome? fun c => (conceptsOf c).findSome? fun theirs =>
-    own.findSome? fun d =>
-      -- A definition can say itself that it means the same.
-      if ((definedAs? env d).bind (·.value?)).any (·.getUsedConstants.contains c) then none else
-        ((conceptsOf d).find? fun mine => !mine.telling.isEmpty && mine.telling == theirs.telling).map (·, theirs)
+  (declaredHere env).findSome? fun d => ((st.byHead.getD d #[]).filterMap st.byId.get?).find? fun mine =>
+    mine.sense != .type && mine.decl? == some d && mine.telling == theirs.telling &&
+      -- A definition can say itself that it is the same.
+      !(((definedAs? env d).bind (·.value?)).any fun v =>
+        let body := v.getLambdaBody
+        body.isApp && body.getAppArgs.all (·.isBVar) && body.getAppFn.constName? == theirs.named?)
+
+/-- The word that a constant of a library, such as the one behind the sign `≡`, has there. -/
+def wordOfSign? (env : Environment) (c : Name) : Option Concept := do
+  guard (env.getModuleIdxFor? c).isSome
+  let st := getConcepts env
+  ((st.byHead.getD c #[]).filterMap st.byId.get?).find? (·.named? == some c)
 
 /-- What a concept is called, without what fills its slots: "upper bound" for "upper bound of S". -/
 def Concept.words (c : Concept) : String :=

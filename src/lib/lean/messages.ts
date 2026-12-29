@@ -63,7 +63,7 @@ export const isUnfinished = (message: string): boolean =>
  * not `n / 2k`, and `f 2 * k` is not `f 2k`. `2e` and `0x` begin a number for Lean.
  */
 const NUMBER_FIRST =
-	/(?<=^|[([{|',]\s?|[=≠<>≤≥+∣∈∧∨→↔¬]\s?|\s-\s|(?<![\p{L}\p{N}_])(?:that|and|or|if|then|since|so|by|to|modulo|is)\s)(?!\d+ \* [eE](?![\p{L}\p{N}_'])|0 \* )(\d+) \* (?=\(|\p{L}(?![\p{L}\p{N}_']))/giu;
+	/(?<=^|[([{|,]\s?|(?<![\p{L}\p{N}_'])'|[=≠<>≤≥+∣∈∧∨→↔¬]\s?|\s-\s|(?<![\p{L}\p{N}_])(?:that|and|or|if|then|since|so|by|to|modulo|is)\s)(?!\d+ \* [eE](?![\p{L}\p{N}_'])|0 \* )(\d+) \* (?=\(|\p{L}(?![\p{L}\p{N}_']))/giu;
 
 /**
  * `text` with its formulas as `source` has them: `2k` and `n^2` for somebody who writes that, and otherwise `2 * k` and `n ^ 2`, which is how

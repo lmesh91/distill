@@ -80,14 +80,14 @@ def shifted (n : Int) (k : Int := by exact 1) : Prop := n = k
 /-! `Distill.Course` has "n and r are congruent modulo b" and `n ≡ r (mod b)`, and this document has a word of its own. It says which of the two is meant
 in every way to say it, and a reader who sees both would not know. -/
 
-/-- warning: this document defines 'congruent to … modulo …', and what is said here is 'congruent -/
+/-- warning: this document defines 'congruent to … modulo …', and this is 'congruent -/
 #guard_msgs (warning, substring := true, drop error) in
 distill theorem two forms
   1 and 5 are congruent modulo 4.
 proof
   By routine steps, 1 and 5 are congruent modulo 4.
 
-/-- warning: this document defines 'congruent to … modulo …', and what is said here is 'congruent -/
+/-- warning: this document defines 'congruent to … modulo …', and this is 'congruent -/
 #guard_msgs (warning, substring := true, drop error) in
 distill theorem a sign
   1 ≡ 5 (mod 4).
@@ -100,6 +100,15 @@ distill theorem minus one
   Let p be an integer. Suppose that p > 4. Then p is congruent to 1 modulo p - 1.
 proof
   We have p = (p - 1) * 1 + 1. So p is congruent to 1 modulo p - 1 by definition.
+
+-- "Positive" is a word for `0 < n` in the library. Only the word has two meanings then, and not the sign.
+distill def positive
+  Let n be an integer. We say that n is positive if n > 0.
+#guard_msgs in
+distill theorem no word
+  Let m and n be integers. Suppose that m < n. Then m + 1 ≤ n.
+proof
+  Then m + 1 ≤ n by arithmetic.
 
 -- One reason for all equations of a chain, and what is known is the whole chain
 distill theorem a chain

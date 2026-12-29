@@ -105,22 +105,34 @@ def unexpectedDifferencesIn (tree : InfoTree) : IO (Array (Syntax × Unexpected)
       unless isWritten || found.any (fun (other, u') => u == u' && other.getRange? == place.getRange?) do found := found.push (place, u)
   return found
 
-/-- The claims in English that use a word of a library, where the document has defined the same word. -/
+/-- The words in English, and the claims with a sign, that have the meaning of a library where the document defines the same word. -/
 def twoMeaningsIn (tree : InfoTree) : Array (Syntax × String) := Id.run do
+  let ask (mine theirs : Concept) : String :=
+    s!"this document defines '{mine.wordsAndSlots}', and this is '{theirs.wordsAndSlots}' of a library, which can mean something else. Say it as the \
+      document defines it. If it is about other objects, define it for those, too, or call it something else."
+  let commands := tree.collectNodesBottomUp fun _ info _ acc => match info with
+    | .ofCommandInfo ci => ci.stx :: acc
+    | _ => acc
+  let ranges := (commands.toArray.flatMap sentencesOf).filterMap (·.getRange? (canonicalOnly := true))
+  let isSaid (stx : Syntax) := (stx.getRange? (canonicalOnly := true)).any fun r => ranges.any fun s => s.start ≤ r.start && r.stop ≤ s.stop
   let found := tree.collectNodesBottomUp fun ctx info _ acc => match info with
-    | .ofCustomInfo { stx, value } => match value.get? English.ClaimRead with
-      | some c => match twoMeanings? ctx.env (instantiateMVarsCore ctx.mctx c.claim).1 with
-        | some (mine, theirs) => (stx, s!"this document defines '{mine.wordsAndSlots}', and what is said here is '{theirs.wordsAndSlots}' of a library, \
-            which can mean something else. Say it as the document defines it.") :: acc
-        | none => acc
-      | none => acc
+    | .ofCustomInfo { stx, value } => Id.run do
+      unless isSaid stx do return acc
+      if let some use := value.get? ConceptUse then
+        if let some theirs := conceptById? ctx.env use.id then
+          if let some mine := ownMeaning? ctx.env theirs then return (stx, ask mine theirs) :: acc
+      if let some c := value.get? English.ClaimRead then
+        for name in (instantiateMVarsCore ctx.mctx c.claim).1.getUsedConstants do
+          if let some theirs := wordOfSign? ctx.env name then
+            if let some mine := ownMeaning? ctx.env theirs then return (stx, ask mine theirs) :: acc
+      return acc
     | _ => acc
   let mut out := #[]
-  for (stx, why) in found do
-    -- A sentence is read as a whole and in parts.
-    let some r := stx.getRange? | continue
-    unless out.any fun (s, _) => s.getRange?.any fun s => (s.start ≤ r.start && r.stop ≤ s.stop) || (r.start ≤ s.start && s.stop ≤ r.stop) do
-      out := out.push (stx, why)
+  -- Each word is asked about once, where it is said first. A sentence is read as a whole and in parts, and a part says more about where that is.
+  let start (stx : Syntax) := (stx.getRange?.map (·.start.byteIdx)).getD 0
+  let length (stx : Syntax) := (stx.getRange?.map fun r => r.stop.byteIdx - r.start.byteIdx).getD 0
+  for (stx, why) in found.toArray.qsort fun (a, _) (b, _) => start a < start b || (start a == start b && length a < length b) do
+    unless out.any (·.2 == why) do out := out.push (stx, why)
   return out
 
 /-- Why a command is not verified, although Lean accepts it: something in it may not say what Lean took it to say, or was not
