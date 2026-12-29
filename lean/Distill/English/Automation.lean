@@ -619,6 +619,26 @@ private def howToShow? (claim : Expr) : MetaM (Option MessageData) := do
     if isPlain A && isPlain B then return m!"A proper subset has two parts: 'We show that {A} ⊆ {B}. …', and then 'We show that {A} ≠ {B}. …'"
   return none
 
+/-- A routine step. If it takes many facts apart, look whether those of the last two sentences are enough: "This is a contradiction" is about what
+was just said, and neither the Lean for it nor its reader should have to go through everything above. -/
+private def runBriefRoutine? (g : MVarId) : TacticM (Option MethodRun) := do
+  let before ← saveState
+  let some run ← runRoutine? g | return none
+  let lines (run : MethodRun) : TacticM Nat := return ((← run.print).splitOn "\n").length
+  let [_, _, above] := (← getGoalTracking).knownBefore | return some run
+  if (← lines run) < 4 then return some run
+  let found ← saveState
+  restoreState before
+  let old ← g.withContext do
+    (← getLCtx).decls.toArray.filterMap id |>.filterMapM fun d => do
+      return if !d.isImplementationDetail && above.contains d.fvarId && (← isProp d.type) then some d.fvarId else none
+  let recent ← g.tryClearMany old
+  setGoals [recent]
+  if let some shorter ← runRoutine? recent then
+    if (← lines shorter) < (← lines run) then return some shorter
+  restoreState found
+  return some run
+
 /-- Three-layer justification engine on a single metavariable `mvarId`. -/
 private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
     (mvarId : MVarId) : TacticM Justified := do
@@ -764,7 +784,7 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
           closed := run?.isSome
         -- 5: definitions, objects that are known to exist, and algebra
         if !closed && distill.uncitedMethods.get (← getOptions) then
-          let run? ← runRoutine? (← getMainGoal)
+          let run? ← runBriefRoutine? (← getMainGoal)
           method? := run?
           closed := run?.isSome
         if !closed then

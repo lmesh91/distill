@@ -1,5 +1,4 @@
 import Distill.Course
-import Tests.Reasons
 
 /-!
 # Good English becomes good Lean
@@ -24,23 +23,22 @@ private def leanOf (preamble : String) (doc : DocumentInspection) : String :=
 
 private def preamble := "import Distill.Course\nset_option distill.stepSize \"small\"\nopen Distill Distill.English\n"
 
-/-- What a file says after its preamble. -/
-private def bodyOf (file : String) : CommandElabM String := do
-  let text ← IO.FS.readFile (folder / file)
-  unless text.startsWith preamble do throwError "{file} does not begin with\n{preamble}"
-  return (text.drop preamble.length).toString
-
-private def withoutImport := (preamble.splitOn "\n" |>.drop 1 |> "\n".intercalate)
-
-run_cmd do
-  let (english, messages) ← Reasons.inspectWithMessages (withoutImport ++ (← bodyOf "workshop-in-english.lean"))
-  for m in messages.toList do throwError "{← m.toString}"
-  let lean := leanOf preamble english
+private unsafe def checkUnsafe : IO Unit := do
+  let env ← importDistill #[`Distill, `Distill.Course]
+  let read (file : String) : IO CheckedFile := do
+    let checked ← checkFile env (folder / file)
+    for m in checked.messages.toList do throw <| IO.userError (← m.toString)
+    return checked
+  let lean := leanOf preamble (← (← read "workshop-in-english.lean").inspection)
   let file := folder / "workshop-in-lean.lean"
   if (← IO.getEnv "DISTILL_UPDATE").isSome then IO.FS.writeFile file lean
   unless lean == (← IO.FS.readFile file) do
-    throwError "the Lean of the workshop has changed. Read it, and if it is as good as it was, run this file with DISTILL_UPDATE=1:\n{lean}"
+    throw <| IO.userError s!"the Lean of the workshop has changed. Read it, and if it is as good as it was, run this file with DISTILL_UPDATE=1:\n{lean}"
   -- It stands by itself.
-  discard <| Reasons.inspect (withoutImport ++ (← bodyOf "workshop-in-lean.lean"))
+  discard <| read "workshop-in-lean.lean"
+
+@[implemented_by checkUnsafe] private opaque check : IO Unit
+
+#eval check
 
 end Distill.Tests.GoodLean
