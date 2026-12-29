@@ -1,4 +1,6 @@
 import Distill.Course
+-- Both take several GB, so one after the other.
+import Tests.Accounting
 
 /-!
 # Good English becomes good Lean
