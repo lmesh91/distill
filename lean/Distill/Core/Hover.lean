@@ -14,6 +14,7 @@ def sourceLineOf? (env : Environment) (declName : Name) : Option Nat :=
 private def plainWords : List (Name × String × String) := [
   (``Membership.mem, "belongs to",
     "`x ∈ A` says that `x` is an element of `A`. A set is given by what is true of its elements: `x ∈ {n | P n}` says `P x`."),
+  (`NotMem, "does not belong to", "`x ∉ A` says that `x` is not an element of `A`."),
   (``And, "and", "`P ∧ Q` says that both `P` and `Q` hold."),
   (``Or, "or", "`P ∨ Q` says that at least one of `P` and `Q` holds. Both can hold."),
   (``Not, "not", "`¬P` says that `P` is false: from `P` follows a contradiction."),
@@ -28,6 +29,10 @@ private def plainWords : List (Name × String × String) := [
   (``Dvd.dvd, "divides", "`a ∣ b` says that `b` is a multiple of `a`: there is a `k` with `b = a * k`."),
   (``Prod, "product", "`A × B` is made of the pairs `(a, b)` of an element of `A` and an element of `B`."),
   (``Function.comp, "composition", "`g ∘ f` first applies `f` and then `g`: `(g ∘ f)(x) = g(f(x))`.")]
+
+/-- What a sign says that means something else for each kind of object, if these are no numbers: only whoever defined it knows. -/
+def signOf (symbol type : String) : AtomInfo :=
+  { kind := .definition, title := s!"{symbol} for {type}", summary? := some s!"What `{symbol}` means was defined together with `{type}`." }
 
 /-- What a sign of Lean's core library is called. -/
 def plainTitle? (declName : Name) : Option String := (plainWords.lookup declName).map (·.1)

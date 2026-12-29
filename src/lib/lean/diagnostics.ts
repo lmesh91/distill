@@ -1,13 +1,12 @@
 import {
-	EditorState,
 	Facet,
 	StateEffect,
 	StateField,
 	type Extension,
 	type Text
 } from '@codemirror/state';
-import { closeHoverTooltips, Decoration, EditorView, type DecorationSet } from '@codemirror/view';
-import { hoverCard, hoverProvider } from '../editor/hoverCard.ts';
+import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
+import { closeCard, hoverCard, hoverProvider } from '../editor/hoverCard.ts';
 import { renderSegments } from '../richText/render.ts';
 import type { Segment } from '../richText/parse.ts';
 import type { Diagnostic } from './client';
@@ -146,8 +145,15 @@ function renderFixes(fixes: Fix[]): HTMLElement {
 	return list;
 }
 
+const keyOf = (d: ResolvedDiagnostic): string => `${d.severity}:${d.line}:${d.message}`;
+
+/** The editor that an open card is about. */
+const viewOf = new WeakMap<HTMLElement, EditorView>();
+
 function renderDiagnostic(item: ResolvedDiagnostic, view: EditorView): HTMLElement {
 	const row = document.createElement('div');
+	row.dataset.problem = keyOf(item);
+	viewOf.set(row, view);
 	row.className = `cm-lean-diag-row cm-lean-diag-${item.severity}`;
 	const header = document.createElement('div');
 	header.className = 'cm-lean-diag-header';
@@ -185,18 +191,18 @@ const diagnosticHover = hoverProvider.of((view, pos) =>
 			from: d.from,
 			to: d.to,
 			rank: SEVERITY_RANK[d.severity],
-			key: `${d.severity}:${d.message}`,
+			key: keyOf(d),
 			render: () => renderDiagnostic(d, view)
 		}))
 );
 
-/** A card with a problem goes when Lean has read the corrected text, and has nothing against it any more. */
-const closeWhenSolved = EditorState.transactionExtender.of((tr) => {
-	const news = tr.effects.find((e) => e.is(setDiagnostics));
-	if (!news) return null;
-	const left = new Set(news.value.map((d: Diagnostic) => d.message));
-	const isSolved = tr.startState.field(diagnosticField).raw.some((d) => !left.has(d.message));
-	return isSolved ? { effects: closeHoverTooltips } : null;
+/** A card goes when Lean has read the corrected text, and has nothing against it any more. The card of another problem stays. */
+const closeWhenSolved = EditorView.updateListener.of(({ view, state, transactions }) => {
+	if (!transactions.some((tr) => tr.effects.some((e) => e.is(setDiagnostics)))) return;
+	const left = new Set(state.field(diagnosticField).resolved.map(keyOf));
+	const rows = [...document.querySelectorAll<HTMLElement>('.cm-lean-diag-row')];
+	if (rows.some((row) => viewOf.get(row) === view && !left.has(row.dataset.problem ?? '')))
+		queueMicrotask(() => closeCard(view));
 });
 
 /** Wavy underlines for Lean diagnostics, explained in the shared hover card. */

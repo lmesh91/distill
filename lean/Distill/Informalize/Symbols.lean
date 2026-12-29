@@ -79,6 +79,16 @@ private def operationAtom (key : String) (e : Expr) : MetaM (Option AtomInfo) :=
   -- Without a name that can be looked up: what Lean's library says about it is for whoever changes that library.
   return some { kind := .definition, title, summary? := some summary, leanSignature? := s!"{name} : {type} → {type} → {type}" }
 
+/-- Whether `type` is one of the kinds of numbers that everybody knows. -/
+private def isOfNumbers (type : Expr) : Bool := [``Nat, ``Int, ``Rat, `Real].any type.consumeMData.isConstOf
+
+/-- What `<` and `∣` mean in `e`. -/
+private def orderAtom? (head : Name) (e : Expr) : MetaM (Option AtomInfo) := do
+  let some symbol := [(``LT.lt, "<"), (``GT.gt, ">"), (``LE.le, "≤"), (``GE.ge, "≥"), (``Dvd.dvd, "∣")].lookup head | return none
+  let some type := e.getAppArgs[0]? | return none
+  if isOfNumbers type || (← resolveOverload? e).isSome then return none
+  return some (signOf symbol (← ppExprClean type))
+
 /-- What `+` means in `e`: a sum of integers, or what an author has defined, such as the sum of two points. -/
 private def arithmeticAtom? (e : Expr) : MetaM (Option (String × String × MetaM AtomInfo)) := do
   let .const head _ := e.getAppFn | return none
@@ -89,16 +99,34 @@ private def arithmeticAtom? (e : Expr) : MetaM (Option (String × String × Meta
     | ``HDiv.hDiv => some ("/", "quotient", "`a / b` is `a` divided by `b`.")
     | ``HMod.hMod => some ("%", "remainder", "`a % b` is the remainder of `a` on division by `b`.")
     | ``HPow.hPow => some ("^", "power", "`a ^ n` is the product of `n` factors `a`, and `a ^ 0 = 1`.")
-    | _ => none) | return none
+    | _ => none) | return ← negative?
   let #[A, B, C, _, _, _] := e.getAppArgs | return none
   if let some named ← resolveOverload? e then
     return some (symbol, toString named.declName, constHoverInfo .definition named.phrase named.declName)
   let types := " → ".intercalate (← [A, B, C].mapM (ppExprClean ·))
+  let known := [A, B, C].all isOfNumbers
+  if !known then
+    return some (symbol, s!"{symbol} : {types}", return { signOf symbol (← ppExprClean A) with leanSignature? := s!"{symbol} : {types}" })
+  let says := if head == ``HPow.hPow && !B.consumeMData.isConstOf ``Nat then
+      says ++ " For a negative exponent, `a ^ (-n)` is `1 / a ^ n`." else says
+  -- Differences and quotients of whole numbers are not what a reader expects.
+  if let some atom ← (operationKey? e).bindM (operationAtom · e) then
+    return some (symbol, s!"{symbol} : {types}", pure { atom with leanSignature? := s!"{symbol} : {types}" })
   let elements ← match ← conceptOf? C [.type] with
     | some kind => pure s!" of {kind.many.source}"
     | none => pure ""
   return some (symbol, s!"{symbol} : {types}", pure
     { kind := .definition, title := title ++ elements, summary? := some says, leanSignature? := s!"{symbol} : {types}" })
+
+where
+  /-- The sign in `-c` looks like the one in `a - c`. -/
+  negative? : MetaM (Option (String × String × MetaM AtomInfo)) := do
+    let (``Neg.neg, #[A, _, _]) := e.getAppFnArgs | return none
+    let type ← ppExprClean A
+    let signature := s!"- : {type} → {type}"
+    if !isOfNumbers A then return some ("-", signature, pure { signOf "-" type with leanSignature? := signature })
+    return some ("-", signature, pure { kind := .definition, title := "negative of a number", summary? := some "`-a` is the number with `a + -a = 0`."
+                                        leanSignature? := signature })
 
 /-- What a conversion does, by its key in the formula. -/
 private def conversionAtom (e : Expr) : MetaM (Option AtomInfo) := do
@@ -120,8 +148,9 @@ def collectSymbols (e : Expr) (table : SymbolTable) : MetaM (Array SymbolRef × 
       let (one, other) := (table.atoms[refs[known]!.atom]!, table.atoms[i]!)
       let (some a, some b) := (one.leanSignature?, other.leanSignature?) | return
       if one.leanName?.isSome || other.leanName?.isSome || (b.splitOn "\n").any (a.splitOn "\n").contains then return
+      let both (f : AtomInfo → String) (link : String) := if f one == f other then f one else f one ++ link ++ f other
       let (i, table) ← table.intern s!"{a}\n{b}" (pure { one with
-        title := (one.title.splitOn " of ").head!, leanSignature? := some s!"{a}\n{b}" })
+        title := both (·.title) ", or ", summary? := some (both (·.summary?.getD "") " "), leanSignature? := some s!"{a}\n{b}" })
       state.set (refs.modify known fun r => { r with atom := i }, table)
       return
     state.set (refs.push { symbol, atom := i }, table)
@@ -150,10 +179,11 @@ def collectSymbols (e : Expr) (table : SymbolTable) : MetaM (Array SymbolRef × 
       if let some key ← conversionKey? sub then
         if let some atom ← conversionAtom sub then add s!"says:{key}" s!"says:{key}" (pure atom)
       if sub.isAppOfArity ``Not 1 && sub.appArg!.isAppOfArity ``Membership.mem 5 then
-        let target ← meaningOf sub.appArg! ``Membership.mem
-        add "∉" (toString target) (constAtom target)
+        add "∉" "∉" (constAtom `NotMem)
       if let some (symbol, key, atom) ← arithmeticAtom? sub then
         return ← add symbol key atom
+      if let some atom ← orderAtom? head sub then
+        return ← add (atom.title.splitOn " ").head! atom.title (pure atom)
       if let some symbol := [(``Eq, "="), (``LT.lt, "<"), (``GT.gt, ">"), (``Dvd.dvd, "∣")].lookup head then
         let target ← meaningOf sub head
         return ← add symbol (toString target) (constAtom target)

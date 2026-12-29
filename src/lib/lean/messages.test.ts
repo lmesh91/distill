@@ -52,3 +52,21 @@ test('a proof that is not finished is no mistake', () => {
 	assert.ok(isUnfinished('This case is not finished'));
 	assert.ok(!isUnfinished('This leaves to the reader why n is even. Say it in more detail'));
 });
+
+test('leaving out the sign of a product never changes what a formula says', () => {
+	for (const said of [
+		'm = n / 2 * k',
+		'a % 2 * k',
+		'a * 2 * k',
+		'k^2 * 2 * j',
+		'x = -2 * k',
+		'2 * e = 0 * x',
+		'0 * b',
+		'⊢ n = 2 * k',
+		'say `omega 2 * k`',
+		'have h : n = 2 * k := h'
+	])
+		assert.equal(inStyleOf('Then n^2=2k+1.', said), said);
+	assert.equal(inStyleOf('Then n = 2k.', 'a - 2 * k = 3 * (m + 2 * j)'), 'a - 2k = 3(m + 2j)');
+	assert.equal(inStyleOf('Then a is the 2nd one.', '2 * k'), '2 * k');
+});

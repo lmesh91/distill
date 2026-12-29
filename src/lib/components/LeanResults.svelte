@@ -160,6 +160,14 @@
 		background: var(--color-error);
 	}
 
+	.item.todo {
+		border-left-color: var(--color-text-muted);
+	}
+
+	.item.todo .badge {
+		background: var(--color-text-muted);
+	}
+
 	.item.warning .badge {
 		background: var(--color-warning);
 	}

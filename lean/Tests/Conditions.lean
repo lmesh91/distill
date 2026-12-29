@@ -30,9 +30,9 @@ proof
 /-! `Distill.Course` has congruences, too, for any modulus. They are not what the author of `congruence` means. -/
 
 /--
-error: 'congruent' is only defined if 0 < b, and nothing before this says so
+error: 'congruent' is only defined if 0 < b. Say so in a sentence before this one
 ---
-error: 'congruent' is only defined if 0 < b, and nothing before this says so
+error: 'congruent' is only defined if 0 < b. Say so in a sentence before this one
 -/
 #guard_msgs in
 distill lemma not said
@@ -54,6 +54,36 @@ distill theorem the smallest
   3, 4 and 5 form a Pythagorean triple.
 proof
   We have 3^2 + 4^2 = 5^2 by computation. So 3, 4 and 5 form a Pythagorean triple by definition.
+
+-- Of anything, and also if the condition is not said last
+distill def primish
+  Let p be an integer with p > 1.
+  We say that p is primish if p ≠ 4.
+
+distill theorem of a sum
+  Let p be an integer. Suppose that p > 4. Then p + 1 is primish.
+proof
+  Then p + 1 is primish by definition.
+
+distill def gap
+  Let m and n be integers such that m < n. Let x be an integer.
+  We say that x is inside m and n if m < x and x < n.
+/-- info: fun x => gap 1 3 x : Int → Prop -/
+#guard_msgs in #check fun x => gap 1 3 x
+
+-- What Lean fills in is only left out if it is a proof.
+@[distill_phrase "{n} is shifted by {k}"]
+def shifted (n : Int) (k : Int := by exact 1) : Prop := n = k
+/-- info: shifted 3 7 : Prop -/
+#guard_msgs in #check shifted 3 7
+
+/-! "n and r are congruent modulo b" is in `Distill.Course`, and this document has a word of its own. -/
+
+/-- error: this document defines 'congruent to … modulo …' -/
+#guard_msgs (error, substring := true) in
+distill theorem two words
+  1 is congruent to 5 modulo 4 and 1 and 5 are congruent modulo 4.
+proof
 
 -- One reason for all equations of a chain, and what is known is the whole chain
 distill theorem a chain

@@ -309,15 +309,18 @@ private def withImplicit (binders : Array Binder) (form : String) : CommandElabM
     let (x, type) := nameAndType b
     if follows.contains x.getId then `(bracketedBinder| {$x : $type}) else return b
 
-/-- "Let b be a positive integer": whoever uses the words does not say why `b` is positive, so Lean has to find it. -/
+/-- "Let b be a positive integer": whoever uses the words does not say why `b` is positive, so Lean has to find it. That goes after all objects, since
+Lean can only leave out the last arguments. -/
 private def withConditions (binders : Array Binder) : CommandElabM (Array Binder) := do
   let conditions ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun xs => xs.filterMapM fun x => do
     let d ← x.fvarId!.getDecl
     if ← isProp d.type then return some d.userName else return none
-  binders.mapM fun b => do
-    if !b.raw.isOfKind ``Lean.Parser.Term.explicitBinder || b.raw[1].getNumArgs != 1 then return b
+  let isCondition (b : Binder) := b.raw.isOfKind ``Lean.Parser.Term.explicitBinder && b.raw[1].getNumArgs == 1 &&
+    conditions.contains (nameAndType b).1.getId
+  let found ← (binders.filter isCondition).mapM fun b => do
     let (x, type) := nameAndType b
-    if conditions.contains x.getId then `(bracketedBinder| ($x : $type := by grind)) else return b
+    `(bracketedBinder| ($x : $type := by grind))
+  return binders.filter (!isCondition ·) ++ found
 
 def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper <| forAuthor do
   let title := extractTitlePhrase stx[2]

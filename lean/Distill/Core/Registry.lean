@@ -153,15 +153,16 @@ def extLemmasFor (goal : Expr) : MetaM (Array Name) := do
 
 /-- The lemmas registered with `@[distill_fact]` that can apply to `goal`. -/
 def factsFor (goal : Expr) : MetaM (Array Name) := do
-  lemmasFor (factRegistryExt.getState (← getEnv)) goal
+  let env ← getEnv
+  return (← lemmasFor (factRegistryExt.getState env) goal).filter fun n => (env.getModuleIdxFor? n).isSome
 
 /-- Whether `declName` is registered with `@[distill_ext]`. -/
 def isExtLemma (env : Environment) (declName : Name) : Bool :=
   (extRegistryExt.getState env).all.contains declName
 
-/-- Whether a library says that everybody knows this theorem, so that a proof does not name it. -/
+/-- Whether a library says that everybody knows this theorem, so that a proof does not name it. What the document itself proves has to be named. -/
 def isCommonFact (env : Environment) (declName : Name) : Bool :=
-  (factRegistryExt.getState env).all.contains declName
+  (env.getModuleIdxFor? declName).isSome && (factRegistryExt.getState env).all.contains declName
 
 /-- Return all notation/typeclass heads registered to unfold alongside `declName`. -/
 def getUnfoldAliases (env : Environment) (declName : Name) : Array Name :=

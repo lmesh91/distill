@@ -102,6 +102,11 @@
 	color: var(--color-warning);
 }
 
+.cm-lean-diag-todo .cm-lean-diag-badge {
+	background: var(--color-surface-sunken);
+	color: var(--color-text-muted);
+}
+
 .cm-distill-hover-sig {
 	margin: 4px 0;
 	padding: 5px 7px;

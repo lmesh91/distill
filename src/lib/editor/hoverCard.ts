@@ -150,6 +150,11 @@ function openCard(view: EditorView): boolean {
 	return true;
 }
 
+/** Close the card, however it was opened. */
+export function closeCard(view: EditorView): void {
+	view.dispatch({ effects: [closeHoverTooltips, pinCard.of(null)] });
+}
+
 /** The shared hover card. Safe to include from several extensions; CodeMirror keeps one copy. */
 export const hoverCard: Extension = [
 	typeof document !== 'undefined'

@@ -54,18 +54,38 @@ export function messageSegments(message: string): Segment[] {
 	return out;
 }
 
-/** Whether a message only says that something is still to be written. Nothing that is there is wrong then. */
+/** Whether a message only says that a proof goes on. What is there is right, as far as it goes. */
 export const isUnfinished = (message: string): boolean =>
-	/^\s*(?:This (?:proof|part|case)|the induction) is not finished/.test(message);
+	/^\s*This (?:proof|part|case) is not finished/.test(message);
+
+/**
+ * A number at the beginning of a product. Elsewhere, leaving out the sign says something else: `n / 2 * k` is not `n / 2k`. `2e` and `0x` begin a
+ * number for Lean.
+ */
+const NUMBER_FIRST =
+	/(?<![\p{L}\p{N}_.^*/%⋅·-])(?<![*/%^⋅·] )(?!\d+ \* [eE](?![\p{L}\p{N}_'])|0 \* )(\d+) \* (?=\(|\p{L}(?![\p{L}\p{N}_']))/gu;
 
 /**
  * `text` with its formulas as `source` has them: `2k` and `n^2` for somebody who writes that, and otherwise `2 * k` and `n ^ 2`, which is how
- * Distill writes. It reads both.
+ * Distill writes. It reads both. Lean does not, so code stays as it is.
  */
 export function inStyleOf(source: string, text: string): string {
-	let out = text;
-	if (/(?<![\p{L}\p{N}_.])\d+[\p{L}(]/u.test(source) && !source.includes('*'))
-		out = out.replace(/(?<![\p{L}\p{N}_.^]|\^ )(\d+) \* (?=\(|\p{L}(?![\p{L}\p{N}_']))/gu, '$1');
-	if (/\S\^\S/.test(source) && !source.includes(' ^ ')) out = out.replaceAll(' ^ ', '^');
-	return out;
+	const isShort =
+		/(?<![\p{L}\p{N}_.])\d+(?:\p{L}(?![\p{L}\p{N}])|\()/u.test(source) && !source.includes('*');
+	const isTight = /\S\^\S/.test(source) && !source.includes(' ^ ');
+	const styled = (part: string) => {
+		const out = isShort ? part.replace(NUMBER_FIRST, '$1') : part;
+		return isTight ? out.replaceAll(' ^ ', '^') : out;
+	};
+	return text
+		.split('\n')
+		.map((line) =>
+			/⊢|:=/.test(line)
+				? line
+				: line
+						.split(/(`[^`]*`)/)
+						.map((part, i) => (i % 2 ? part : styled(part)))
+						.join('')
+		)
+		.join('\n');
 }

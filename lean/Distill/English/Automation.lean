@@ -591,8 +591,8 @@ private def justifyByMethod (factExprs : Array Expr) (reason : ResolvedReason) (
   if methods.any (·.unfolds) then
     if let some run ← runRoutine? mvarId then
       return some { pf := ← instantiateMVars (.mvar mvarId), script, defs, method? := run }
-  let claim ← mvarId.withContext do ppExprOneLine (← mvarId.getType)
-  throwErrorAt stx "'{claim}' does not follow by {phrase} from the facts given here. Say which \
+  let claim ← mvarId.withContext do inWords (← mvarId.getType)
+  throwErrorAt stx "{claim} does not follow by {phrase} from the facts given here. Say which \
     facts it needs with \"since\", or add a step before it."
 
 /-- How a proof about sets begins, for a claim that needs one: nobody can look that up while a sentence is not accepted. -/
@@ -995,8 +995,10 @@ private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedR
     reason?.bind fun (name, isDef) => if isDef then none else some name
   let above ← if size == .small then factsFromAbove just.pf named just.method?.isSome else pure #[]
   -- "By the definition of a Pythagorean triple" says which fact is meant.
+  let isOf (declName : Name) (type : Expr) := type.consumeMData.isAppOf declName
+  let known ← (← getLCtx).decls.toArray.filterMap id |>.mapM fun d => instantiateMVars d.type
   let above := above.filter fun fact => !cited.parts.any fun
-    | .definition _ declName _ => fact.consumeMData.isAppOf declName
+    | .definition _ declName _ => isOf declName fact && (known.filter (isOf declName)).size == 1
     | _ => false
   if unsaid?.isNone && above.isEmpty then return
   let facts := ", and that ".intercalate (← above.toList.mapM (inWords ·))

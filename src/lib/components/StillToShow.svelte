@@ -20,36 +20,37 @@
 	const shown = $derived(facts.slice(-6));
 </script>
 
-{#if goal && goal.targetEnglish.length > 0 && isFolded}
-	<button type="button" class="still-to-show folded" onclick={() => (isFolded = false)}>
-		Still to show ▴
-	</button>
-{:else if goal && goal.targetEnglish.length > 0}
-	<aside class="still-to-show" aria-label="What is left to show">
+{#if goal && goal.targetEnglish.length > 0}
+	<aside class="still-to-show" class:folded={isFolded} aria-label="What is left to show">
+		<!-- One button for both, so that the keyboard stays where it is. -->
 		<button
 			type="button"
-			class="close"
-			aria-label="Fold"
-			title="Fold"
-			onclick={() => (isFolded = true)}>▾</button
+			class="fold"
+			aria-expanded={!isFolded}
+			title={isFolded ? 'Open' : 'Fold'}
+			onclick={() => (isFolded = !isFolded)}
 		>
-		{#if shown.length > 0}
-			<h3>You know</h3>
-			<ul>
-				{#if facts.length > shown.length}
-					<li class="more">{facts.length - shown.length} more above</li>
-				{/if}
-				{#each shown as item (item.id)}
-					<li><RichText parts={item.text} {resolveAtom} /></li>
-				{/each}
-			</ul>
-		{/if}
-		<h3>Still to show</h3>
-		<p class="target"><RichText parts={goal.targetEnglish} {resolveAtom} /></p>
-		{#if goals.length > 1}
-			<p class="more">
-				and then {goals.length - 1} more {goals.length === 2 ? 'part' : 'parts'} of the proof
-			</p>
+			{isFolded ? 'Still to show ▴' : '▾'}{#if !isFolded}<span class="for-readers">Fold</span>{/if}
+		</button>
+		{#if !isFolded}
+			{#if shown.length > 0}
+				<h3>You know</h3>
+				<ul>
+					{#if facts.length > shown.length}
+						<li class="more">{facts.length - shown.length} more above</li>
+					{/if}
+					{#each shown as item (item.id)}
+						<li><RichText parts={item.text} {resolveAtom} /></li>
+					{/each}
+				</ul>
+			{/if}
+			<h3>Still to show</h3>
+			<p class="target"><RichText parts={goal.targetEnglish} {resolveAtom} /></p>
+			{#if goals.length > 1}
+				<p class="more">
+					and then {goals.length - 1} more {goals.length === 2 ? 'part' : 'parts'} of the proof
+				</p>
+			{/if}
 		{/if}
 	</aside>
 {/if}
@@ -76,13 +77,22 @@
 
 	.folded {
 		width: auto;
-		padding: var(--space-1) var(--space-3);
-		color: var(--color-text-muted);
-		cursor: pointer;
+		padding: 0;
 	}
 
-	.folded:hover {
-		color: var(--color-text);
+	.folded .fold {
+		float: none;
+		margin: 0;
+		padding: var(--space-1) var(--space-3);
+		font-size: var(--text-sm);
+	}
+
+	.for-readers {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
 	}
 
 	h3 {
@@ -112,7 +122,7 @@
 		color: var(--color-text-muted);
 	}
 
-	.close {
+	.fold {
 		float: right;
 		margin: -4px -4px 0 0;
 		padding: 0 6px;
@@ -124,7 +134,7 @@
 		cursor: pointer;
 	}
 
-	.close:hover {
+	.fold:hover {
 		color: var(--color-text);
 	}
 

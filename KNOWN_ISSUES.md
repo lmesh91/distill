@@ -2,10 +2,10 @@
 
 What to work on first is in the [roadmap](docs/scaling/DESIGN.md#9-what-comes-next): English and Lean that are right, but that nobody would write.
 
-- **What automation did:** a step "by arithmetic", "by algebra" or "by routine steps" says which facts it used, but not how `omega`, `grobner` or `simp` got from them to the claim. "Show details" goes one level deep, and it is separate from the outline and from the steps that unfold.
+- **What automation did:** a step "by arithmetic", "by algebra" or "by routine steps" says which facts it used, but not how `omega`, `grobner` or `simp` got from them to the claim. The details of a step (▸) go one level deep, and they are separate from the outline and from the steps that unfold.
 - **Lean that was found by a search:** where the library has no name for a fact, the Lean of a step can unfold definitions and take facts apart, as in `dsimp only [congruence] at h; obtain ⟨_, h⟩ := h; omega`. For your own definitions, state such a fact as a lemma and cite it, and the Lean is one line.
 - **Lean said in English:** a proof that uses `simp` or logic without words can be read back with formulas such as `¬Even n → ¬Even (n ^ 2)` or `(¬∃ x, n = 2 * x) ↔ ∀ x, ¬n = 2 * x` in it. It is right, but nobody would write it.
-- **Cards for signs:** pointing at a sign says what it stands for. In a formula that adds integers and natural numbers, the card of `+` names both. A card does not lead on to the definitions that it mentions.
+- **Cards for signs:** in a formula that adds integers and natural numbers, the card of `+` names both. A card does not lead on to the definitions that it mentions.
 - **Tuples and products of many factors:** "(a, b, c) is a Pythagorean triple" is not read. Write "a, b, and c form a Pythagorean triple", in the definition, too. "n₁n₂…nₖ" is not read either: define the product by recursion.
 - **Obtaining an object:** `obtain ⟨x, hx⟩ := h` is only explained as part of a case split. By itself it is shown as Lean, although English can do the same with `Suppose there exists x such that x ∈ A.`
 - **Case splits:** English can state two to six cases. A case can be taken apart into objects and facts, but no further: `rcases h with ⟨x, hx | hx⟩` is shown as Lean.

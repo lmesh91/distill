@@ -221,17 +221,33 @@ private def withOtherLetters (meaning : Expr) : TermElabM Expr := do
 /-- Whether `type` is one of relations -/
 private def goesToProp (type : Expr) : MetaM Bool := forallTelescopeReducing type fun _ to => return to.isProp
 
-/-- The tag of an error about words that fit, but whose condition is not known. -/
-private def missingCondition : Name := `Distill.missingCondition
+/-- The tag of an error that says what is wrong with a word that has been understood, so that no other meaning is tried. -/
+private def saysWhy : Name := `Distill.saysWhy
 
 /-- The proof that what `c` is about is as its definition says: "congruent modulo 4" is only defined since 4 is positive. -/
 private def knownCondition (c : Concept) (condition : Expr) : TermElabM Expr := do
+  -- In `p + 1`, Lean decides only at the end what `1` is, and `grind` needs to know.
+  Term.synthesizeSyntheticMVarsNoPostponing
+  let condition ← instantiateMVars condition
   try Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTermEnsuringType (← `(by grind)) condition
-  catch _ => throwError MessageData.tagged missingCondition <|
-    m!"'{c.words}' is only defined if {condition}, and nothing before this says so"
+  catch _ => throwError MessageData.tagged saysWhy <|
+    m!"'{c.words}' is only defined if {condition}. Say so in a sentence before this one"
+
+/-- "n is congruent to r modulo b" is the author's own, and "n and r are congruent modulo b" is in a library, where it can mean something else. Nobody
+would see that these are two words. -/
+private def checkOwnWord (c : Concept) : TermElabM Unit := do
+  let env ← getEnv
+  if c.isLocal env || c.mainWords.isEmpty then return
+  let st := getConcepts env
+  let own? := (declaredHere env).findSome? fun d => ((st.byHead.getD d #[]).filterMap st.byId.get?).find? fun own =>
+    own.sense != .type && own.mainWords == c.mainWords && own.singular.filter (· matches .word _) != c.singular.filter (· matches .word _)
+  if let some own := own? then
+    throwError MessageData.tagged saysWhy
+      m!"this document defines '{own.wordsAndSlots}', and '{c.wordsAndSlots}' is from a library, where it can mean something else. Write it as the document does"
 
 /-- One concept, applied to subjects and to one filler for each slot. -/
 private def applyConcept (c : Concept) (subjects fillers : Array Syntax) : TermElabM Expr := do
+  checkOwnWord c
   let levels ← c.levelParams.mapM fun _ => mkFreshLevelMVar
   let value := (← withOtherLetters c.value).instantiateLevelParams c.levelParams levels
   let (args, infos, _) ← forallMetaTelescope (← inferType value)
@@ -372,6 +388,7 @@ private def elabConcept (node : Syntax) (subjects : Array Syntax) (anyFits := fa
   if concepts.isEmpty then throwError "{unknownWords env node (isNoun := false)}"
   -- If a word does not fit, say that, and not which instance Lean did not find.
   let misfit (e : Exception) : TermElabM Expr := do
+    if e.toMessageData.hasTag (· == saysWhy) then throw e
     let mut said := #[]
     for x in subjects ++ slots.flatMap (·.items) do
       match ← attempt (Term.elabTerm x none) with
@@ -410,7 +427,7 @@ private def elabConcept (node : Syntax) (subjects : Array Syntax) (anyFits := fa
         Write that name to say which one"
     if let some e := found? then return e
     -- The author's own word is meant, and not one of the same name in a library, which would say something else.
-    if let some e := errors.find? (·.toMessageData.hasTag (· == missingCondition)) then throw e
+    if let some e := errors.find? (·.toMessageData.hasTag (· == saysWhy)) then throw e
     if group.size == concepts.size then if let some e := errors[0]? then return ← misfit e
   throwError "'{wordsOf node}' has no meaning that fits here"
 

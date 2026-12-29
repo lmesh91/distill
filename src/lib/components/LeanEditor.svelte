@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isUnfinished } from '$lib/lean/messages';
 	import '$lib/styles/editorDiagnostics.css';
 	import { onMount, type Snippet } from 'svelte';
 	import {
@@ -125,7 +126,9 @@
 		Boolean(leanViewDisagreements?.different.length || leanViewDisagreements?.unknown.length)
 	);
 	const errorCount = $derived(activeDiagnostics.filter((d) => d.severity === 1).length);
-	const warningCount = $derived(activeDiagnostics.filter((d) => d.severity === 2).length);
+	const warnings = $derived(activeDiagnostics.filter((d) => d.severity === 2));
+	const warningCount = $derived(warnings.filter((d) => !isUnfinished(d.message)).length);
+	const isStillWritten = $derived(warnings.length > warningCount);
 
 	function lineStarts(doc: Text, lines: number[]) {
 		return lines.filter((line) => line <= doc.lines).map((line) => doc.line(line).from);
@@ -571,7 +574,7 @@
 					>Not compared</span
 				>
 			{/if}
-			{#if errorCount > 0 || warningCount > 0}
+			{#if errorCount > 0 || warnings.length > 0}
 				<button
 					type="button"
 					class="diag-pill"
@@ -585,6 +588,9 @@
 					{#if errorCount > 0 && warningCount > 0}·{/if}
 					{#if warningCount > 0}
 						{warningCount} {warningCount === 1 ? 'warning' : 'warnings'}
+					{/if}
+					{#if isStillWritten}
+						{errorCount + warningCount > 0 ? '· not finished' : 'Not finished'}
 					{/if}
 				</button>
 			{:else if leanViewStatus !== undefined}

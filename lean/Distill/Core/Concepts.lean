@@ -347,6 +347,13 @@ def namesOfWords (env : Environment) (namespaces : List (List Name)) (words : Li
 def Concept.isLocal (env : Environment) (c : Concept) : Bool :=
   c.decl?.any fun d => (env.getModuleIdxFor? d).isNone
 
+/-- The word that a concept is about: "congruent" in "congruent to r modulo b" as well as in "{m} and {n} are congruent modulo b". -/
+def Concept.mainWords (c : Concept) : List String :=
+  let isLink (w : String) := ["to", "modulo", "mod", "with"].contains w
+  let start := c.singular.toList.dropWhile fun | .slot _ => true | .word w => ["and", "is", "are", ",", ", and"].contains w
+  let words := start.takeWhile (· matches .word _) |>.filterMap fun | .word w => some w | _ => none
+  (words.reverse.dropWhile isLink).reverse
+
 /-- What a concept is called, without what fills its slots: "upper bound" for "upper bound of S". -/
 def Concept.words (c : Concept) : String :=
   let words := c.singular.toList.filterMap fun
@@ -688,7 +695,7 @@ initialize registerBuiltinAttribute {
 
 /-! ## In Lean -/
 
-open PrettyPrinter.Delaborator SubExpr in
+open PrettyPrinter PrettyPrinter.Delaborator SubExpr in
 /-- `congruent n 1 4`, without the proof that 4 is positive: Lean finds it again when it reads this, and it would print the proof as `⋯`, which it
 cannot read. -/
 @[delab app]
@@ -696,16 +703,14 @@ def delabWithoutFound : Delab := do
   let e ← getExpr
   let .const f _ := e.getAppFn | failure
   unless (getConcepts (← getEnv)).byHead.contains f do failure
-  -- How many of the last arguments Lean finds
-  let rec found (e : Expr) (type : Expr) : Nat := Id.run do
-    let mut type := type
-    let mut count := 0
-    for _ in e.getAppArgs do
-      let .forallE _ t b _ := type | return 0
-      count := if t.isAppOf ``autoParam then count + 1 else 0
-      type := b
-    return count
-  let count := found e (← getConstInfo f).type
+  if ← getPPOption getPPExplicit then failure
+  -- How many of the last arguments are proofs that Lean finds. An object that it fills in is a part of what is said.
+  let mut type := (← getConstInfo f).type
+  let mut count := 0
+  for a in e.getAppArgs do
+    let .forallE _ t b _ := type | failure
+    count := if t.isAppOf ``autoParam && (← isProof a) then count + 1 else 0
+    type := b
   if count == 0 then failure
   match ← delabApp with
   | `($f $args*) => if args.size > count then `($f $(args.extract 0 (args.size - count))*) else failure
