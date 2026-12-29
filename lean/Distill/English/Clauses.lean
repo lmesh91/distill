@@ -85,7 +85,7 @@ private def reduceTo (ref : Syntax) (move : Move Syntax SaidReason) (prefixReaso
               let hFact : ResolvedFact := {
                 stx := ref, prop := newGoalType, pf := mkFVar hFVar, fvarIds := #[hFVar]
               }
-              let res ← proveClaimWithAudit target (#[hFact] ++ resolvedExtra) effReason
+              let res ← withOptions (distill.usesAllCited.set · true) <| proveClaimWithAudit target (#[hFact] ++ resolvedExtra) effReason
               bodyMVar.assign res.pf; pure res.recordedLean
             setGoals savedG; pure rp
           catch e => setGoals savedG; throw e

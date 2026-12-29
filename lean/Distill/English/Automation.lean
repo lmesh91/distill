@@ -753,7 +753,10 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
           let facts ← allFactExprs.filterMapM fun f => do
             unless f.isFVar do return none
             return some (f, toString (← f.fvarId!.getUserName))
-          Logic.follows? (← (← getMainGoal).getType) facts
+          -- "Since n = 4, it suffices to show that 2 < 4": there is a proof without the second, and that is not the one that was meant.
+          let isStrict := distill.usesAllCited.get (← getOptions)
+          let found? ← Logic.follows? (← (← getMainGoal).getType) facts
+          return found?.filter fun (found, _) => !isStrict || factExprs.all fun f => !f.isFVar || found.pf.containsFVar f.fvarId!
         else pure none
       if ← tryDirectMatch factExprs .none (← getMainGoal) then
         recordedParts := #[]

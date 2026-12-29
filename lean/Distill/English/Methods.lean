@@ -28,6 +28,11 @@ register_option distill.directReasons : Bool := {
     where it looks for a reason, and says so if there is no other."
 }
 
+register_option distill.usesAllCited : Bool := {
+  defValue := false
+  descr := "Look for a proof by logic that uses every fact that a sentence gives. Distill sets this itself for 'it suffices to show'."
+}
+
 private partial def conjuncts (e : Expr) : Array Expr :=
   match e.consumeMData.and? with | some (p, q) => conjuncts p ++ conjuncts q | none => #[e.consumeMData]
 

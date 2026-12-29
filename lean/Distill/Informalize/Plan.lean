@@ -808,8 +808,17 @@ private partial def annotateAdmittedSteps
           (st.goalsBefore.head?.bind fun g => st.mctxBefore.findDecl? g).map (·.lctx) |>.getD {}
         let lctxA :=
           (st.goalsAfter.head?.bind fun g => st.mctxAfter.findDecl? g).map (·.lctx) |>.getD lctxB
-        for nd in newlyIntroducedDeclsPlan lctxB lctxA do
-          curMap := curMap.insert nd.fvarId stepDeps
+        -- The steps of a case know what it supposes, and nobody else does. Then the goal after it is another case, and what that supposes does not come
+        -- from this one, whatever is missing here. A claim with steps under it is no case: its fact is put into the goal by itself.
+        let within? := st.children[0]?.bind fun c => (c.goalsBefore.head?.bind fun g => c.mctxBefore.findDecl? g).map (·.lctx)
+        let isSplit := (st.goalsBefore.head?.bind (st.mctxAfter.eAssignment.find? ·)).any (·.consumeMData.getAppFn.isConst)
+        let isCase := isSplit && within?.any fun within => within.any fun d => !d.isImplementationDetail && !lctxB.contains d.fvarId && !lctxA.contains d.fvarId
+        -- But it depends on what the fact that is split depends on.
+        let split? := st.goalsBefore.head?.bind (st.mctxAfter.eAssignment.find? ·)
+        let known := if isCase then (split?.map (collectAdmittedDepsFor curMap ·)).getD #[] else stepDeps
+        if !known.isEmpty then
+          for nd in newlyIntroducedDeclsPlan lctxB lctxA do
+            curMap := curMap.insert nd.fvarId known
     out := out.push { ps with children := kids, admittedDeps := deps }
     i := i + 1
   return (out, curMap)

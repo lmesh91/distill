@@ -624,6 +624,31 @@ theorem r6_parse_sug {α : Type} (A : Set α) : A ⊆ A := by
       if !lastStep.verifiedGivenAdmitted.contains 1 then
         throwError s!"FAIL: expected verifiedGivenAdmitted to contain step 1, got: {lastStep.verifiedGivenAdmitted}"
 
+  -- A case does not depend on what is missing in the case before it, and what comes after a claim with a gap in its steps does.
+  let caseAdmSrc := String.intercalate "\n" [
+    "open Distill Distill.English",
+    "theorem af2_case (P Q R : Prop) (h : P ∨ Q) (hq : Q → R) : R := by",
+    "  Case 1: P.",
+    "    Then R.",
+    "  Case 2: Q.",
+    "    Then R.",
+    "theorem af2_claim (P Q R : Prop) (hp : P) (hq : Q → R) : R := by",
+    "  We claim that Q.",
+    "    Then Q.",
+    "  Since Q, R.",
+    "theorem af2_split (P Q R : Prop) (hp : P → R) (hq : Q → R) : R := by",
+    "  Then P or Q.",
+    "  Case 1: P.",
+    "    Then R.",
+    "  Case 2: Q.",
+    "    Then R."
+  ]
+  let (caseAdmInsp, _) ← elabAndInspect caseAdmSrc "af2_case.lean"
+  let #[some inCase, some afterClaim, some afterGap] := caseAdmInsp.declarations.map (·.steps.back?) | throwError "FAIL: af2_case has no steps"
+  unless inCase.verifiedGivenAdmitted.isEmpty do throwError s!"FAIL: Case 2 should not depend on Case 1, got: {inCase.verifiedGivenAdmitted}"
+  if afterGap.verifiedGivenAdmitted.isEmpty then throwError "FAIL: a case of something that was not shown has to say so"
+  if afterClaim.verifiedGivenAdmitted.isEmpty then throwError "FAIL: a step after a claim with a gap has to say so"
+
   -- Inferred cited fact emits validated Distill-grammar English detail
   let detSrc := String.intercalate "\n" [
     "open Distill Distill.English",
