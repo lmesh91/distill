@@ -77,13 +77,29 @@ def shifted (n : Int) (k : Int := by exact 1) : Prop := n = k
 /-- info: shifted 3 7 : Prop -/
 #guard_msgs in #check shifted 3 7
 
-/-! "n and r are congruent modulo b" is in `Distill.Course`, and this document has a word of its own. -/
+/-! `Distill.Course` has "n and r are congruent modulo b" and `n ≡ r (mod b)`, and this document has a word of its own. It says which of the two is meant
+in every way to say it, and a reader who sees both would not know. -/
 
-/-- error: this document defines 'congruent to … modulo …' -/
-#guard_msgs (error, substring := true) in
-distill theorem two words
-  1 is congruent to 5 modulo 4 and 1 and 5 are congruent modulo 4.
+/-- warning: this document defines 'congruent to … modulo …', and what is said here is 'congruent -/
+#guard_msgs (warning, substring := true, drop error) in
+distill theorem two forms
+  1 and 5 are congruent modulo 4.
 proof
+  By routine steps, 1 and 5 are congruent modulo 4.
+
+/-- warning: this document defines 'congruent to … modulo …', and what is said here is 'congruent -/
+#guard_msgs (warning, substring := true, drop error) in
+distill theorem a sign
+  1 ≡ 5 (mod 4).
+proof
+  By routine steps, 1 ≡ 5 (mod 4).
+
+-- The proof of the condition is nothing that a reader has to understand.
+#guard_msgs in
+distill theorem minus one
+  Let p be an integer. Suppose that p > 4. Then p is congruent to 1 modulo p - 1.
+proof
+  We have p = (p - 1) * 1 + 1. So p is congruent to 1 modulo p - 1 by definition.
 
 -- One reason for all equations of a chain, and what is known is the whole chain
 distill theorem a chain

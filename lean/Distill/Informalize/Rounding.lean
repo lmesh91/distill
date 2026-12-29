@@ -84,6 +84,11 @@ def unexpectedDifferencesIn (tree : InfoTree) : IO (Array (Syntax × Unexpected)
     -- Only with everything that the sentence says around it
     if (claims ++ others).any fun (_, _, _, _, s) => isIn r s && r != s then continue
     let (lctx, e) := withKnownUniverses ctx.mctx lctx e
+    -- A proof that Lean found for the claim, such as that `b` is positive in "congruent modulo b", can be a theorem that it made for that, and that is
+    -- not in the environment yet where the claim was read. Which proof it is makes no difference.
+    let e := e.replace fun part => match part.getAppFn with
+      | .const c _ => if ctx.env.contains c then none else some (mkConst ``True.intro)
+      | _ => none
     let here ← try ctx.runMetaM lctx (withCurrHeartbeats (unexpectedIn e)) catch _ => pure #[{ why := .unknown, whole := "", left := "", right := "" }]
     for u in here do
       -- The smallest piece of text that says it
@@ -100,11 +105,30 @@ def unexpectedDifferencesIn (tree : InfoTree) : IO (Array (Syntax × Unexpected)
       unless isWritten || found.any (fun (other, u') => u == u' && other.getRange? == place.getRange?) do found := found.push (place, u)
   return found
 
+/-- The claims in English that use a word of a library, where the document has defined the same word. -/
+def twoMeaningsIn (tree : InfoTree) : Array (Syntax × String) := Id.run do
+  let found := tree.collectNodesBottomUp fun ctx info _ acc => match info with
+    | .ofCustomInfo { stx, value } => match value.get? English.ClaimRead with
+      | some c => match twoMeanings? ctx.env (instantiateMVarsCore ctx.mctx c.claim).1 with
+        | some (mine, theirs) => (stx, s!"this document defines '{mine.wordsAndSlots}', and what is said here is '{theirs.wordsAndSlots}' of a library, \
+            which can mean something else. Say it as the document defines it.") :: acc
+        | none => acc
+      | none => acc
+    | _ => acc
+  let mut out := #[]
+  for (stx, why) in found do
+    -- A sentence is read as a whole and in parts.
+    let some r := stx.getRange? | continue
+    unless out.any fun (s, _) => s.getRange?.any fun s => (s.start ≤ r.start && r.stop ≤ s.stop) || (r.start ≤ s.start && s.stop ≤ r.stop) do
+      out := out.push (stx, why)
+  return out
+
 /-- Why a command is not verified, although Lean accepts it: something in it may not say what Lean took it to say, or was not
 used. The author has been told where. -/
 def doubtIn? (tree : InfoTree) : IO (Option String) := do
   if let some (_, r) := (roundedIn tree)[0]? then return some r.warning
   if let some (_, u) := (← unexpectedDifferencesIn tree)[0]? then return some u.warning
+  if let some (_, why) := (twoMeaningsIn tree)[0]? then return some why
   let isWarned := tree.foldInfo (init := false) fun _ info found => found || match info with
     | .ofCustomInfo { value, .. } => (value.get? CitationWarning).isSome
     | _ => false
@@ -117,6 +141,7 @@ def roundingLinter : Linter where
     for tree in (← get).infoState.trees do
       for (stx, r) in roundedIn tree do logWarningAt stx r.warning
       for (stx, u) in ← unexpectedDifferencesIn tree do logWarningAt stx u.warning
+      for (stx, why) in twoMeaningsIn tree do logWarningAt stx why
 
 initialize addLinter roundingLinter
 

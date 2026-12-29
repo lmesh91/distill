@@ -1069,10 +1069,10 @@ proof"""
 open Distill Distill.English
 
 distill theorem signs
-  Let m and n be integers.
-  Then m * n + m = m * (n + 1).
+  Let m be an integer.
+  Then m * m + m = m * (m + 1).
 proof
-  By algebra, m * n + m = m * (n + 1).""")
+  By algebra, m * m + m = m * (m + 1).""")
             page.wait_for_function("() => window.__distill.getDiagnostics().length === 0", timeout=30000)
             wait_settled(page)
             for glyph, expected in [("+", "sum of integers"), ("⋅", "product of integers"), ("=", "is equal to")]:

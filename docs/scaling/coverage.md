@@ -1,6 +1,6 @@
 # Coverage
 
-<!-- baseline: sentences = 478, statements = 53, proofs = 69, documents = 40, accepted documents = 41, theorems explained = 2957, declarations stated = 155, gallery sentences without a mistake = 592 -->
+<!-- baseline: sentences = 478, statements = 53, proofs = 69, documents = 40, accepted documents = 41, theorems explained = 2957, declarations stated = 155, gallery sentences without a mistake = 591 -->
 
 Made by `lake exe survey --write` in `lean/`. CI runs `lake exe survey --check`, which fails when one of these numbers gets worse, when something stops working that is not in `gaps.txt`, and when anything at all is misread.
 
@@ -112,7 +112,7 @@ The 116 steps that are shown as Lean:
 
 ## What a reader would stumble over
 
-Of the 592 statements and steps that Distill shows for `scripts/survey/gallery`, 0 have something that is not mathematical English.
+Of the 591 statements and steps that Distill shows for `scripts/survey/gallery`, 0 have something that is not mathematical English.
 
 | Mistake | Times |
 | --- | --- |

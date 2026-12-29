@@ -274,7 +274,7 @@ theorem contraposed (n : ℕ) (f : ℕ → ℕ) (h : ∀ n, f n < f (n + 1)) : �
 
 /-- info: distill theorem contraposed implication
   Let n be a natural number.
-  Then if n ^ 2 < 9 then n < 3.
+  If n ^ 2 < 9 then n < 3.
 proof
   We prove the contrapositive: if 3 ≤ n then 9 ≤ n ^ 2.
   Suppose that 3 ≤ n.
@@ -348,7 +348,7 @@ theorem multiples {a b c d : ℝ} (h : a = b) (h' : c = d) : a * d + c = b * c +
 /-- info: distill theorem unnamed instance
   Let A be a square matrix of size 2 over ℝ.
   Let inst : Invertible A.
-  Then if A = 1 then 1 = A.
+  If A = 1 then 1 = A.
 proof
   Suppose that A = 1.
   Since A = 1, 1 = A. -/

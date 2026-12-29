@@ -233,21 +233,8 @@ private def knownCondition (c : Concept) (condition : Expr) : TermElabM Expr := 
   catch _ => throwError MessageData.tagged saysWhy <|
     m!"'{c.words}' is only defined if {condition}. Say so in a sentence before this one"
 
-/-- "n is congruent to r modulo b" is the author's own, and "n and r are congruent modulo b" is in a library, where it can mean something else. Nobody
-would see that these are two words. -/
-private def checkOwnWord (c : Concept) : TermElabM Unit := do
-  let env ← getEnv
-  if c.isLocal env || c.mainWords.isEmpty then return
-  let st := getConcepts env
-  let own? := (declaredHere env).findSome? fun d => ((st.byHead.getD d #[]).filterMap st.byId.get?).find? fun own =>
-    own.sense != .type && own.mainWords == c.mainWords && own.singular.filter (· matches .word _) != c.singular.filter (· matches .word _)
-  if let some own := own? then
-    throwError MessageData.tagged saysWhy
-      m!"this document defines '{own.wordsAndSlots}', and '{c.wordsAndSlots}' is from a library, where it can mean something else. Write it as the document does"
-
 /-- One concept, applied to subjects and to one filler for each slot. -/
 private def applyConcept (c : Concept) (subjects fillers : Array Syntax) : TermElabM Expr := do
-  checkOwnWord c
   let levels ← c.levelParams.mapM fun _ => mkFreshLevelMVar
   let value := (← withOtherLetters c.value).instantiateLevelParams c.levelParams levels
   let (args, infos, _) ← forallMetaTelescope (← inferType value)

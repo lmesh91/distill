@@ -32,7 +32,7 @@ private def plainWords : List (Name × String × String) := [
 
 /-- What a sign says that means something else for each kind of object, if these are no numbers: only whoever defined it knows. -/
 def signOf (symbol type : String) : AtomInfo :=
-  { kind := .definition, title := s!"{symbol} for {type}", summary? := some s!"What `{symbol}` means was defined together with `{type}`." }
+  { kind := .definition, title := s!"{symbol} for {type}", summary? := some s!"What `{symbol}` means depends on `{type}`: whoever defined that has said it." }
 
 /-- What a sign of Lean's core library is called. -/
 def plainTitle? (declName : Name) : Option String := (plainWords.lookup declName).map (·.1)

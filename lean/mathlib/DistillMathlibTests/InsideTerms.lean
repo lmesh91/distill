@@ -54,7 +54,7 @@ theorem long_part (a b : ℝ) (f : ℝ → ℝ) (h : ∀ x, f x = a) (k : ∀ x,
 -- The proof after `by` is under the binder of `suffices`, where its variables are bound.
 /-- info: distill theorem under a binder
   Let a and b be real numbers.
-  Then if |a - b| ≤ 1 / 10 then |a - b| ≤ 1 / 5.
+  If |a - b| ≤ 1 / 10 then |a - b| ≤ 1 / 5.
 proof
   Suppose that |a - b| ≤ 1 / 10.
   We show that if |a - b| ≤ 1 / 10 + 0 then |a - b| ≤ 1 / 5.

@@ -1,10 +1,4 @@
-import {
-	Facet,
-	StateEffect,
-	StateField,
-	type Extension,
-	type Text
-} from '@codemirror/state';
+import { Facet, StateEffect, StateField, type Extension, type Text } from '@codemirror/state';
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
 import { closeCard, hoverCard, hoverProvider } from '../editor/hoverCard.ts';
 import { renderSegments } from '../richText/render.ts';

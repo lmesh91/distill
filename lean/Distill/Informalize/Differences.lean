@@ -151,9 +151,23 @@ partial def unexpectedIn (e : Expr) : MetaM (Array Unexpected) := do
     let here ← match ← surprise? e with
       | some why => pure #[{ why, whole := ← print e, left := ← print (args[4]?.getD args.back!), right := ← print ((divisor? e).getD args.back!) }]
       | none => pure #[]
-    return here ++ (← args.flatMapM fun a => do if (← isClass? (← inferType a)).isSome then return #[] else unexpectedIn a)
+    -- A reader does not see what Lean finds: instances, and that `b` is positive in "congruent modulo b". Such a proof can also be a theorem that is
+    -- not there yet where the claim was read, so nobody can ask for its type.
+    let found ← foundByTactic e
+    return here ++ (← args.zipIdx.flatMapM fun (a, i) => do
+      if found.contains i || (← isClass? (← inferType a)).isSome then return #[] else unexpectedIn a)
   | _ => return #[]
 where
+  /-- The places of the proofs that Lean finds by `:= by …`. -/
+  foundByTactic (e : Expr) : MetaM (Array Nat) := do
+    let some info := e.getAppFn.constName?.bind (← getEnv).findConstVal? | return #[]
+    let mut type := info.type
+    let mut places := #[]
+    for a in e.getAppArgs, i in [0:e.getAppNumArgs] do
+      let .forallE _ t b _ := type | return places
+      if let (``autoParam, #[asked, _]) := t.getAppFnArgs then if ← isProp asked then places := places.push i
+      type := b.instantiate1 a
+    return places
   partsOf (sign : Name) (e : Expr) : List Expr := match e.consumeMData.app2? sign with
     | some (p, q) => partsOf sign p ++ partsOf sign q
     | none => [e]

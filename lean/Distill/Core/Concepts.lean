@@ -347,12 +347,28 @@ def namesOfWords (env : Environment) (namespaces : List (List Name)) (words : Li
 def Concept.isLocal (env : Environment) (c : Concept) : Bool :=
   c.decl?.any fun d => (env.getModuleIdxFor? d).isNone
 
-/-- The word that a concept is about: "congruent" in "congruent to r modulo b" as well as in "{m} and {n} are congruent modulo b". -/
-def Concept.mainWords (c : Concept) : List String :=
-  let isLink (w : String) := ["to", "modulo", "mod", "with"].contains w
-  let start := c.singular.toList.dropWhile fun | .slot _ => true | .word w => ["and", "is", "are", ",", ", and"].contains w
-  let words := start.takeWhile (· matches .word _) |>.filterMap fun | .word w => some w | _ => none
-  (words.reverse.dropWhile isLink).reverse
+/-- What a concept is about, however it is said: "congruent" for "congruent to r modulo b" and for "{m} and {n} are congruent modulo b", and "even"
+for "even number". -/
+private def Concept.telling (c : Concept) : List String :=
+  let isLink (w : String) : Bool := !w.any Char.isAlpha || ["a", "an", "the", "and", "is", "are", "be", "has", "have", "each", "other", "to", "with", "modulo", "mod",
+    "from", "by", "of", "as", "in", "on", "number", "integer"].contains w
+  c.singular.toList.filterMap fun
+    | .word w => if isLink w.toLower then none else some w.toLower
+    | .slot _ => none
+
+/-- A document that defines "congruent" has one meaning for it, and `e` takes the one that a library has: by another form of the word, by a sign such as `≡`, or
+for other objects. Nobody would see that these are two. Returns what the document defines and what is used here. -/
+def twoMeanings? (env : Environment) (e : Expr) : Option (Concept × Concept) := do
+  let st := getConcepts env
+  let conceptsOf (d : Name) := ((st.byHead.getD d #[]).filterMap st.byId.get?).filter (·.sense != .type)
+  let used := e.getUsedConstants.filter fun c => st.byHead.contains c && (env.getModuleIdxFor? c).isSome
+  guard !used.isEmpty
+  let own := (declaredHere env).filter st.byHead.contains
+  used.findSome? fun c => (conceptsOf c).findSome? fun theirs =>
+    own.findSome? fun d =>
+      -- A definition can say itself that it means the same.
+      if ((definedAs? env d).bind (·.value?)).any (·.getUsedConstants.contains c) then none else
+        ((conceptsOf d).find? fun mine => !mine.telling.isEmpty && mine.telling == theirs.telling).map (·, theirs)
 
 /-- What a concept is called, without what fills its slots: "upper bound" for "upper bound of S". -/
 def Concept.words (c : Concept) : String :=

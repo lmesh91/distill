@@ -146,11 +146,14 @@ def collectSymbols (e : Expr) (table : SymbolTable) : MetaM (Array SymbolRef × 
       -- One formula with sums of integers and of natural numbers: the page cannot tell which one is under the pointer.
       if refs[known]!.atom == i then return
       let (one, other) := (table.atoms[refs[known]!.atom]!, table.atoms[i]!)
-      let (some a, some b) := (one.leanSignature?, other.leanSignature?) | return
-      if one.leanName?.isSome || other.leanName?.isSome || (b.splitOn "\n").any (a.splitOn "\n").contains then return
+      let lines (s? : Option String) := (s?.elim [] (·.splitOn "\n")).filter (!·.isEmpty)
+      -- What has been joined already stays so.
+      if ((one.title.splitOn ", or ").contains other.title) then return
       let both (f : AtomInfo → String) (link : String) := if f one == f other then f one else f one ++ link ++ f other
-      let (i, table) ← table.intern s!"{a}\n{b}" (pure { one with
-        title := both (·.title) ", or ", summary? := some (both (·.summary?.getD "") " "), leanSignature? := some s!"{a}\n{b}" })
+      let signature := "\n".intercalate (lines one.leanSignature? ++ lines other.leanSignature?)
+      let title := both (·.title) ", or "
+      let (i, table) ← table.intern s!"{symbol} {title} {signature}" (pure { one with
+        leanName? := none, title, summary? := some (both (·.summary?.getD "") " "), leanSignature? := if signature.isEmpty then none else some signature })
       state.set (refs.modify known fun r => { r with atom := i }, table)
       return
     state.set (refs.push { symbol, atom := i }, table)
