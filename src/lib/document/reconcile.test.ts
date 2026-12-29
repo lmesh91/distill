@@ -1660,3 +1660,58 @@ test('A case and the first step on its line stay two steps when Lean answers aga
 	assert.deepEqual(idsIn(again), ids);
 	assert.deepEqual(idsIn(reconcileInspection(again, answer, [])), ids);
 });
+
+test('A case that takes over a line above it does not take over the step inside of it', () => {
+	const src = 'theorem t : P := by\n  simp at h\n    more\n  · exact hp';
+	const answer = (endLine: number) =>
+		({
+			schemaVersion: 2,
+			declarations: [
+				{
+					id: 't',
+					declName: 't',
+					role: 'theorem',
+					span: { startLine: 0, startChar: 0, endLine: 3, endChar: 12 },
+					bodySpan: { startLine: 1, startChar: 2, endLine: 3, endChar: 12 },
+					statement: [],
+					steps: [
+						{
+							id: 'simp',
+							origin: 'authored',
+							kind: 'step',
+							sourceMode: 'lean',
+							leanSpans: [{ startLine: 1, startChar: 2, endLine, endChar: 8 }],
+							children: []
+						},
+						{
+							id: 'case',
+							origin: 'authored',
+							kind: 'case',
+							sourceMode: 'lean',
+							leanSpans: [{ startLine: 3, startChar: 2, endLine: 3, endChar: 12 }],
+							children: [
+								{
+									id: 'inner',
+									origin: 'authored',
+									kind: 'close',
+									sourceMode: 'lean',
+									leanSpans: [{ startLine: 3, startChar: 4, endLine: 3, endChar: 12 }],
+									children: []
+								}
+							]
+						}
+					]
+				}
+			]
+		}) as any;
+	const idsIn = (doc: ReturnType<typeof createUnstructuredDocument>) => {
+		const ids: string[] = [];
+		walkAuthoredSteps(getDeclBlocks(doc)[0].steps, (st) => ids.push(st.id));
+		return ids;
+	};
+	const first = reconcileInspection(createUnstructuredDocument(src), answer(2), []);
+	const before = idsIn(first);
+	const after = idsIn(reconcileInspection(first, answer(1), []));
+	assert.equal(new Set(after).size, after.length);
+	assert.deepEqual(after.slice(-2), before.slice(-2));
+});

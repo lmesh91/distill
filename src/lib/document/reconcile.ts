@@ -384,12 +384,20 @@ export function reconcileInspection(
 			if (first && st.rawLines.length === 0) around.set(first.id, st);
 		});
 	const isTaken = new Set<string>();
+	/** What a step was before. Each one can only be one step now, so no two of them ever have the same id. */
+	const claim = (st: StepNode | undefined): StepNode | undefined => {
+		if (!st || isTaken.has(st.id)) return undefined;
+		isTaken.add(st.id);
+		return st;
+	};
 	/** What a step without text of its own was before: the next one from the outside, around the step on this line. */
 	const prevAround = (line: number): StepNode | undefined => {
 		let found: StepNode | undefined;
-		for (let st = prevStepAt(line); st; st = around.get(st.id))
+		const seen = new Set<string>();
+		for (let st = prevStepAt(line); st && !seen.has(st.id); st = around.get(st.id)) {
+			seen.add(st.id);
 			if (st.rawLines.length === 0 && !isTaken.has(st.id)) found = st;
-		if (found) isTaken.add(found.id);
+		}
 		return found;
 	};
 	const languageAt = (line: number) => source[line]?.line.language;
@@ -503,7 +511,7 @@ export function reconcileInspection(
 		} else if (isTermProof && bodyStart < bodyEndExcl) {
 			const rawLines = slice(bodyStart, bodyEndExcl);
 			const indent = leadingWhitespace(rawLines[0] ?? '') || '  ';
-			const prev = prevStepAt(bodyStart);
+			const prev = claim(prevStepAt(bodyStart));
 			const errMsg = findError(bodyStart, bodyEndExcl);
 			const vga = collectAdmittedDeps(rawSteps);
 			const stepId = prev?.id ?? makeBlockId('term');
@@ -612,10 +620,11 @@ export function reconcileInspection(
 						const displayIndent = needsDeep ? `${parentIndent}  ` : rawIndent;
 						const stepPath = [...parentPath, out.length];
 						// The step that is inside of this one can begin on the same line.
-						const prev =
-							rawLines.length === 0
-								? prevAround(g.startLine)
-								: (prevStepAt(firstLine) ?? prevStepAt(g.startLine));
+						const hasOwnText = ownEndExcl > g.startLine;
+						const prev = claim(
+							(rawLines.length > 0 ? prevStepAt(firstLine) : undefined) ??
+								(hasOwnText ? prevStepAt(g.startLine) : prevAround(g.startLine))
+						);
 						const stepId = prev?.id ?? makeBlockId('step');
 						const errMsg =
 							ownEndExcl > g.startLine ? findError(g.startLine, ownEndExcl) : undefined;
@@ -753,7 +762,7 @@ export function reconcileInspection(
 							if (pieces.joined[cursor]) above.rawLines[above.rawLines.length - 1] += lineText;
 							else above.rawLines.push(lineText);
 						} else if (waitingFrom === undefined && lineText.trim() !== '·') {
-							const prev = prevStepAt(cursor);
+							const prev = claim(prevStepAt(cursor));
 							const errMsg = findError(cursor, cursor + 1);
 							out.push(
 								makeAuthoredNode({
