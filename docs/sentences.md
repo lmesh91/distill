@@ -188,8 +188,8 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 
 ### Calculations
 
-- `[(Then|Thus|So|Hence|Therefore|Consequently|(Note|Observe) [that] |We [can] (have|conclude|obtain|get|know|see|note|observe|deduce|compute|calculate) [that] |This (means|implies|gives|shows|yields) [that]|(In other words|That is),) [(,|:)] ] {calculation}`
-- `(Since|Because|As) {facts}, [we (have|get|obtain|see) [that]] {calculation}`
+- `[(Then|Thus|So|Hence|Therefore|Consequently|(Note|Observe) [that] |We [can] (have|conclude|obtain|get|know|see|note|observe|deduce|compute|calculate) [that] |This (means|implies|gives|shows|yields) [that]|(In other words|That is),) [(,|:)] ] {calculation} [{reason}]`
+- `(Since|Because|As) {facts}, [we (have|get|obtain|see) [that]] {calculation} [{reason}]`
 - `Applying (this|the) [(inclusion|lemma|result|fact|claim)] to {terms} {link} {claim} {notes}`
 
 ### What is left to show
