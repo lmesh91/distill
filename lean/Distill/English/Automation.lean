@@ -1,3 +1,4 @@
+import Distill.English.Leaner
 import Distill.English.FalseFor
 import Distill.English.Laws
 import Distill.English.Logic
@@ -957,6 +958,10 @@ where
   hasName (name line : String) : Bool :=
     (line.split fun c => !isIdRest c).toStringList.contains name
 
+private def leanest (claim : Expr) : Sum String String → TacticM (Sum String String)
+  | .inl term => return .inl term
+  | .inr tactics => .inr <$> leaner claim tactics
+
 /-- What a detail gives as the reason for a proof, and whether it is "the definition of" that. -/
 private def Justified.reason? (just : Justified) (cited : ResolvedReason) (exprs : Array Expr)
     (claimType : Expr) : MetaM (Option (String × Bool)) := do
@@ -1169,7 +1174,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
     let pf := just.pf
     auditReason claimType reason pf
     recordAdmittedDependency pf
-    let recordedLean ← just.lean
+    let recordedLean ← leanest claimType (← just.lean)
     let usesFacts := !(← usedFacts pf).isEmpty
     if usesFacts || (just.method?.isSome && reason.method?.isNone) then
       recordUnsaid .justification just reason {} claimType stateBefore recordedLean
@@ -1231,7 +1236,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
   for ld in usedDecls (← getLCtx) finalPf do
     if !ld.isImplementationDetail && !citedFvs.contains ld.fvarId then
       if ← isProp ld.type then hasUncitedHyp := true
-  let recordedLean ← just.lean cited
+  let recordedLean ← leanest claimType (← just.lean cited)
   if hasUncitedHyp || (just.method?.isSome && reason.method?.isNone) then
     recordUnsaid .justification just reason citedFvs claimType stateBefore recordedLean (said := facts.map (·.prop))
   return { pf := finalPf, usedFVars := usedFinal, usedDefs := just.defs, recordedLean }

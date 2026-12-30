@@ -107,3 +107,30 @@ test('nothing is shown after the page is left', async () => {
 	await settle();
 	assert.equal(state().goal, null);
 });
+
+test('each tactic of one sentence is a place of its own', async () => {
+	const { tracker, asked, settle, state } = setup();
+	const inLean = (line: number): Place => ({
+		line: 3,
+		character: 2,
+		inLean: { line, character: 2, text: 'a' }
+	});
+	tracker.moved(inLean(10));
+	await settle();
+	asked[0].answer(goalAt(asked[0].place));
+	await settle();
+	assert.ok(state().goal);
+	// The sentence is the same, and the tactic is another one.
+	tracker.moved(inLean(11));
+	assert.equal(state().goal, null);
+	await settle();
+	assert.equal(asked.length, 2);
+	// Lean has checked it now.
+	tracker.refreshInLean();
+	assert.equal(asked.length, 3);
+	tracker.moved({ line: 3, character: 2 });
+	await settle();
+	assert.equal(asked.length, 4);
+	tracker.refreshInLean();
+	assert.equal(asked.length, 4);
+});

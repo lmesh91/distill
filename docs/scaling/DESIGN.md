@@ -115,13 +115,16 @@ An answer comes in two parts. `Distill.inspect` gives a draft with everything to
 ## 9. What comes next
 
 **First, before more coverage and before a beta: good English and good Lean have to be translations of each other.** What Distill writes is right, but
-a good English proof can become Lean that nobody would write, and a good Lean proof can become English that nobody would write. Four parts belong together:
+a good English proof can become Lean that nobody would write, and a good Lean proof can become English that nobody would write. Five parts belong together:
 
 - **One way to see more.** The outline, the steps that unfold and the details are three features for one wish. They become one: a proof is a tree. At
   the top are its main claims, below each claim the sentences that show it, below a sentence what it leaves to the reader, and at the bottom what
   Lean did. A reader opens one level at a time, and an unproved step is never hidden. The same holds for a word: the card of a definition
   first says what it is for, then its exact definition, then the definitions behind that. "By the definition of …" shows which one was used, a contrapositive
   is said, and a definition asks its author for the other ways to say it ("do not form", "is not").
+  A start: a sentence whose only detail said it again now opens to the parts of the proof that was found. "Then b, a, and c form a primitive Pythagorean triple
+  because a, b, and c do" has b² + a² = c², which follows from a² + b² = c² by arithmetic, and that no integer d > 1 divides all three. What is left: every step
+  has the same levels, whether a sentence, a tactic or a search made it, and a level that says nothing new is skipped.
 - **What automation did.** "By arithmetic" and "by routine steps" can be opened: for `omega`, the facts and by what each is multiplied; for `grobner`, the
   identity that proves the equation; for `simp`, the rewriting steps with their lemmas. That is a method of `proof_method`, so a library can
   explain its own tactics, and a tactic that cannot be explained says so.
@@ -134,6 +137,15 @@ a good English proof can become Lean that nobody would write, and a good Lean pr
 - **Idioms, both ways.** What a writer would say has a name in the library (`@[distill_fact]`: an integer that is not odd is even), and a step prefers it to a search. The
   other way round, a formula in a sentence never shows a word as a function: "`n` is even", not `Even(n)`. The measure is a set of proofs that were written well by people in
   both languages: how far the output is from what they wrote, next to whether it is right.
+- **There and back, without a change.** English that becomes Lean and is read back has to say the same, step by step, and what is translated once more must not change any more: E → L → E' → L'
+  with L' = L and E' = E'' for every document that is verified. This is an invariant and not a wish: CI takes every proof in the repository there and back, and a random edit of it, and the number of steps
+  that change can only fall. Today a proof of 45 steps (the theorem of primitive Pythagorean triples) has 160 lines of Lean, and comes back with 200 lines of English and unresolved steps. What broke:
+  - A calculation (`calc … _ = …`) and a `have … := by` lose their continuation lines, which stay as Lean in the middle of the English.
+  - The search behind one sentence comes back as a proof of its own ("By Distill.exists_eq_mul_add and …"). What a sentence left to automation has to stay one sentence, with the search below it.
+  - `obtain`, `Take j = k2` and "there exists an integer y such that" are said again, though the author wrote "for some integers j and k".
+  - Cases, claims and "It suffices to show" come back with other words and another indentation, and a formula in a statement falls back to `Odd a ∧ Even b` where a sentence was.
+  - An `example` of what is lost: "We now show that c is odd" became "Because …, we have that c is odd", since the names of the author's sentences are not in the Lean.
+    The Lean can carry what only the English knows (the wording of a step, as an attribute or a comment that Distill checks), but the way back has to work without it, for Lean that people wrote.
 
 Then, in this order:
 

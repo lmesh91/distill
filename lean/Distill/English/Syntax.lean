@@ -912,10 +912,10 @@ def distillProofBlock : Parser where
 
 @[combinator_parenthesizer distillProofBlock]
 def distillProofBlock.parenthesizer : PrettyPrinter.Parenthesizer :=
-  PrettyPrinter.Parenthesizer.visitToken
+  Lean.Parser.Tactic.tacticSeq.parenthesizer
 @[combinator_formatter distillProofBlock]
 def distillProofBlock.formatter : PrettyPrinter.Formatter :=
-  PrettyPrinter.Formatter.visitAtom Name.anonymous
+  Lean.Parser.Tactic.tacticSeq.formatter
 
 
 /-! ## 6. Statement Lines & `distill` Declaration Commands -/

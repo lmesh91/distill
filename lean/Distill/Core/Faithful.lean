@@ -131,9 +131,11 @@ def Faithful.words? (value : Expr) (source : String) (parts : PartsOfWords) : Me
 
 /-! ## Whole declarations -/
 
-/-- The constants that are in `env` and not in `before`. -/
+/-- The constants that are in `env` and not in `before`. Both are asked in the same way: `Environment.contains` does not know what Lean adds for the proofs above
+while it checks them at the same time, such as `foo._proof_1`. -/
 private def addedTo (before env : Environment) : Array Name :=
-  env.constants.foldStage2 (fun names n _ => if before.contains n then names else names.push n) #[]
+  let old := before.constants
+  env.constants.foldStage2 (fun names n _ => if old.contains n then names else names.push n) #[]
 
 /-- Read the declaration `name` again, where it was made: `before` is the environment without it. This says how much of it the
 text gives back. What attributes do cannot be compared, so `hasModifiers` says whether the command has those that it

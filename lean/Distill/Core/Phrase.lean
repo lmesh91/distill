@@ -367,8 +367,10 @@ where
       | part => part)
 
 /-- What a sentence says, without its spaces, signs and small words -/
-def onlyWords (sentence : String) : String :=
+def onlyWordsOf (sentence : String) : List String :=
   let words := (sentence.toLower.split fun (c : Char) => c.isWhitespace || [',', '.', ';', ':', '*'].contains c).toStringList.filter (!·.isEmpty)
-  String.join (words.filter (!["because", "since", "we", "have", "that", "then", "so", "hence", "therefore", "thus", "the", "a", "an", "of", "and"].contains ·))
+  words.filter (!["because", "since", "we", "have", "that", "then", "so", "hence", "therefore", "thus", "the", "a", "an", "of", "and"].contains ·)
+
+@[inherit_doc onlyWordsOf] def onlyWords (sentence : String) : String := String.join (onlyWordsOf sentence)
 
 end Distill.Core

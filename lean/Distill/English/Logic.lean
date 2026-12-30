@@ -1,6 +1,7 @@
 import Distill.Core.Registry
 import Distill.Core.Connectives
 import Distill.Core.Concepts
+import Distill.Core.Methods
 import Distill.English.Script
 
 /-!
@@ -252,19 +253,21 @@ private partial def proveStep? (goal : Expr) (known : Array Known) (depth : Nat)
     let ways := #[none] ++ comparisons.map some
     for way in ways do
       spend
-      let g ← mkFreshExprSyntheticOpaqueMVar goal
-      let facts ← way.toList.mapM fun k => mkExpectedTypeHint k.proof.pf k.type
-      let isShown ← (try calculate facts g.mvarId!; pure true catch _ => pure false : MetaM Bool)
-      unless isShown do continue
-      let lean ← match way with
-        | none => pure "by omega"
-        | some k => do
-          -- `omega` does not see what a word of the document means.
-          let isWord := (← instantiateMVars (← inferType k.proof.pf)) != k.type
-          let said ← ppExprOneLine k.type
-          pure <| if isWord then s!"by have : {said} := {k.proof.lean}; omega"
-            else if k.proof.lean.contains '.' then s!"by have := {k.proof.lean}; omega" else "by omega"
-      return some { pf := ← instantiateMVars g, lean, isAtom := false }
+      let lean? ← way.mapM fun k => return (k, (← instantiateMVars (← inferType k.proof.pf)) != k.type || k.proof.lean.contains '.')
+      let byOmega (facts : List Expr) : MetaM (Option Expr) := do
+        let g ← mkFreshExprSyntheticOpaqueMVar goal
+        try calculate facts g.mvarId!; return some (markMethod ``Lean.Parser.Tactic.omega (← instantiateMVars g)) catch _ => return none
+      match lean? with
+      | none =>
+        if let some pf ← byOmega [] then return some { pf, lean := "by omega", isAtom := false }
+      | some (k, false) =>
+        if let some pf ← byOmega [k.proof.pf] then return some { pf, lean := "by omega", isAtom := false }
+      | some (k, true) =>
+        -- `omega` does not see what a word of the document means, so this part of the fact is a step of its own, in the proof as in its text.
+        let some body ← withLocalDeclD `this k.type fun h => do (← byOmega [h]).mapM fun pf => return pf.abstract #[h] | continue
+        let isWord := (← instantiateMVars (← inferType k.proof.pf)) != k.type
+        let said ← if isWord then pure s!" : {← ppExprOneLine k.type}" else pure ""
+        return some { pf := .letE `this k.type k.proof.pf body true, lean := s!"by have{said} := {k.proof.lean}; omega", isAtom := false }
   return none
 
 /-- A fact "for all x, if P, then Q", for the objects of the goal. -/

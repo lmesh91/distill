@@ -271,6 +271,8 @@ export type EnglishContextItem = {
 	text: TextPart[];
 	isProp: boolean;
 	leanNames: string[];
+	/** Later facts say it, too. A list in English alone leaves it out. */
+	isSuperseded?: boolean;
 };
 
 export type GoalContext = {
@@ -545,31 +547,38 @@ export function connectLean(
 
 	function rpcCall<M extends keyof DistillRpcContract>(
 		method: M,
-		params: DistillRpcContract[M]['params']
+		params: DistillRpcContract[M]['params'],
+		/** The document that is asked about: the author's, or the Lean of Code view, which Lean checks by itself. */
+		isAboutLeanView = false
 	): Promise<DistillRpcContract[M]['result'] | null> {
+		const session = isAboutLeanView ? leanViewSessionId : sessionId;
+		const versionNow = () => (isAboutLeanView ? leanViewVersion : version);
 		return new Promise((resolve) => {
-			if (disposed || !sessionId || socket.readyState !== WebSocket.OPEN) {
+			if (disposed || !session || socket.readyState !== WebSocket.OPEN) {
 				resolve(null);
 				return;
 			}
-			const requestedVersion = version;
+			const requestedVersion = versionNow();
 			request(
 				'$/lean/rpc/call',
 				{
-					textDocument: { uri },
+					textDocument: { uri: isAboutLeanView ? leanViewUri : uri },
 					position: { line: 0, character: 0 },
-					sessionId,
+					sessionId: session,
 					method,
 					params
 				},
 				({ result, error }) => {
-					if (disposed || requestedVersion !== version) {
+					if (disposed || requestedVersion !== versionNow()) {
 						resolve(null);
 						return;
 					}
 					if (error?.code === rpcNeedsReconnect) {
-						stopKeepAlive();
-						connectRpc();
+						if (isAboutLeanView) leanViewSessionId = undefined;
+						else {
+							stopKeepAlive();
+							connectRpc();
+						}
 						resolve(null);
 					} else if (error) {
 						resolve(null);
@@ -597,6 +606,15 @@ export function connectLean(
 					send('$/lean/rpc/keepAlive', { uri: leanViewUri, sessionId: leanViewSessionId });
 			}, keepAliveMs);
 			syncAfterCheck();
+		});
+	}
+
+	/** Open a session for the Lean of Code view. */
+	function connectLeanView(then: (isConnected: boolean) => void) {
+		request('$/lean/rpc/connect', { uri: leanViewUri }, ({ result, error }) => {
+			if (!disposed && !error && result)
+				leanViewSessionId = (result as { sessionId: string }).sessionId;
+			then(!disposed && !error && !!result);
 		});
 	}
 
@@ -631,15 +649,11 @@ export function connectLean(
 		if (leanViewSessionId) {
 			runInspect();
 		} else {
-			request('$/lean/rpc/connect', { uri: leanViewUri }, ({ result, error }) => {
+			connectLeanView((isConnected) => {
 				if (disposed || requestedVersion !== leanViewVersion) return;
-				if (error || !result) {
-					const hasErrDiag = leanViewDiags.some((d) => d.severity === 1);
-					sayLeanViewStatus(hasErrDiag ? 'error' : 'idle');
-					return;
-				}
-				leanViewSessionId = (result as { sessionId: string }).sessionId;
-				runInspect();
+				if (isConnected) return runInspect();
+				const hasErrDiag = leanViewDiags.some((d) => d.severity === 1);
+				sayLeanViewStatus(hasErrDiag ? 'error' : 'idle');
 			});
 		}
 	}
@@ -843,6 +857,23 @@ export function connectLean(
 				return null;
 			}
 			return rpcCall('Distill.goalAt', { line, character });
+		},
+		/** The same for a place in the Lean of Code view. `null` if Lean does not have `leanText` yet. */
+		async goalInLeanView(
+			leanText: string,
+			line: number,
+			character: number
+		): Promise<GoalAtResult | null> {
+			const ask = async () =>
+				leanText === leanViewCode && leanViewSessionId
+					? rpcCall('Distill.goalAt', { line, character }, true)
+					: null;
+			const answer = await ask();
+			// A session ends while the computer sleeps, and nothing else asks for a new one as long as the text is the same.
+			const isLost = !leanViewSessionId && leanViewCheckedVersion === leanViewVersion;
+			if (answer || !isLost || leanText !== leanViewCode || !opened) return answer;
+			if (disposed || socket.readyState !== WebSocket.OPEN) return null;
+			return (await new Promise<boolean>(connectLeanView)) ? ask() : null;
 		},
 		/** On-demand hover resolution for a definition, theorem, or tactic atom (cached per version). */
 		async resolveAtom(kind: AtomKind, leanName: string, title: string): Promise<AtomInfo | null> {

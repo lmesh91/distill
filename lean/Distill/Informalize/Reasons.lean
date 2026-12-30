@@ -337,7 +337,10 @@ where
   look (e : Expr) : StateRefT Support MetaM Unit := do
     match e with
     | .mdata _ inner =>
-      if (methodOfProof? (← getEnv) e).isNone then visit inner else onlyFacts (visit inner)
+      if (methodOfProof? (← getEnv) e).isNone then return ← visit inner
+      -- What `omega` does inside can be long, and only the facts that it starts from are of interest.
+      let facts := (collectFVars {} (← instantiateMVars inner)).fvarIds
+      if ← facts.anyM fun x => return (← x.getDecl).isAuxDecl then onlyFacts (visit inner) else facts.forM (add ∘ .fvar)
     | .proj _ _ e => visit e
     | .fvar _ | .mvar _ => add e
     | .const .. | .app .. =>
@@ -470,6 +473,16 @@ def hidesTheorems (declName : Name) (claim proof : Expr) (reason : Reason) : Met
     if isTacticProof e && (methodOfProof? env e).isNone then some (mkConst ``True.intro) else none
   let (_, named) ← analyzeProofTerm declName (← getLCtx) claim written
   return reason.theorems.size > named.theorems.size + 3
+
+/-- A part of a fact that says "P and Q" in so many words, or such parts together. A reader sees it there. What a definition says is not visible, so
+taking a part of that is a step. -/
+partial def isVisiblePart (e : Expr) : MetaM Bool := do
+  if let (``And.intro, #[_, _, a, b]) := e.consumeMData.getAppFnArgs then return (← isVisiblePart a) && (← isVisiblePart b)
+  let inner? := match e.consumeMData with
+    | .proj ``And _ inner => some inner
+    | e => if e.isAppOfArity ``And.left 3 || e.isAppOfArity ``And.right 3 then some e.appArg! else none
+  let some inner := inner? | return e.consumeMData.isFVar
+  return (← instantiateMVars (← inferType inner)).consumeMData.isAppOf ``And && (← isVisiblePart inner)
 
 /-- Whether a proof needs no step of its own: a fact, or a theorem that is used without any. Neither
 does a comparison of numbers, such as `0 < 1`, that a tactic checked. -/

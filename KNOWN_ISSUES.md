@@ -39,5 +39,7 @@ What to work on first is in the [roadmap](docs/scaling/DESIGN.md#9-what-comes-ne
 - **The largest and the smallest:** "There is no largest integer." is not read. Write `There is no integer N such that n ≤ N for every integer n.`
 - **The step of an induction in words:** "Assume the statement holds for n = k. We show it for n = k + 1." is not read. Write the formula: `Suppose 2^k > k. … Then 2^(k+1) > k + 1.`
 - **Letters without a kind:** "If a divides b and b divides c, then a divides c." needs `Let a, b, and c be integers.` first, and until it has that, each sentence of its proof has an error of its own.
+- **There and back:** a long proof in English that is turned into Lean, and that Lean into English again, does not come back as it was: steps are said in other words, there are more of them, and some stay in Lean. What breaks and what
+  is planned is in `docs/scaling/DESIGN.md` ("There and back, without a change"). Nothing that is wrong becomes verified on the way.
 - **One of several facts at once:** "either n is even or n is odd" is read as a claim, and "(a, b) or (c, d)" needs parentheses around the parts: `(a is odd and b is even) or (a is even and b is odd)`.
 - **Facts that contradict each other:** if n is even and n is odd, then `m is even` follows with a warning that says why, and `m is not even` without one.

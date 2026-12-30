@@ -139,6 +139,80 @@ private def justify (declName : Name) (step : ExtractedStep) : IO (Option (Move 
     if facts.isEmpty && reason.isNone then return none
     return some <| .claim #[← Formula.of claim] (← facts.mapM (Formula.of ·)) reason .plain (closes := false)
 
+/-- Without the `id` around a fact, which only tells Lean how to read its type. Around a proof it is a step: "by the definition". -/
+private partial def withoutHints (proof : Expr) : Expr :=
+  proof.replace fun e => do
+    guard (e.isAppOfArity ``id 2)
+    let inner := withoutHints e.appArg!
+    guard (isFact inner)
+    return inner
+where
+  isFact (e : Expr) : Bool :=
+    e.isFVar || ((e.isAppOfArity ``And.left 3 || e.isAppOfArity ``And.right 3) && isFact e.appArg!)
+
+/-- Whether a person would write a proof in this way: it takes facts apart, puts them together, and uses theorems, assumptions and `omega`. What `simp` and
+`cases` leave behind is a proof for Lean, whose parts say nothing. -/
+private partial def isWrittenLikeAProof (e : Expr) : MetaM Bool := do
+  if (tacticOfProof? e).isSome then return true
+  match e with
+  | .mdata _ e => isWrittenLikeAProof e
+  | .proj ``And _ e => isWrittenLikeAProof e
+  | .lam .. => lambdaTelescope e fun _ body => isWrittenLikeAProof body
+  | .letE n t v b _ =>
+    if !(← isProp t) || !(← isWrittenLikeAProof v) then return false
+    withLocalDeclD n t fun x => isWrittenLikeAProof (b.instantiate1 x)
+  | _ =>
+    let head := e.getAppFn
+    let env ← getEnv
+    if let .const c _ := head then
+      if c.isInternalDetail || rewritingLemmas.contains c || isTacticInternal env c || isAuxRecursor env c || isNoConfusion env c ||
+        (← isRec c) || c == ``Decidable.byContradiction then return false
+    else if !head.isFVar then return false
+    e.getAppArgs.allM fun a => do
+      if ← isProof a then isWrittenLikeAProof a else
+        -- An object that Lean has chosen has no name.
+        return (a.find? fun a => [``Exists.choose, ``Classical.choose, ``Classical.choice, ``Classical.epsilon].any a.isConstOf).isNone
+
+/-- Whether a step gives as a reason what it claims. -/
+private partial def isCircular (step : PlannedStep) : Bool :=
+  (match step.action with
+    | .move (.claim claims facts ..) => claims.any fun c => facts.any (·.expr == c.expr)
+    | _ => false) || step.children.any isCircular
+
+/-- The Lean of a step with others inside is what these have. To print it again at each level takes longer than everything else. -/
+private partial def withoutWholes (step : PlannedStep) : PlannedStep :=
+  if step.children.isEmpty then step else { step with source := .written "", children := step.children.map withoutWholes }
+
+/-- What a sentence leaves to the reader. If all that was recorded for it is one claim, the proof that was found still has its parts: what a definition asks for, and why each of that holds. They are read like the proof of any other term. -/
+private def detailsOf (declName : Name) (step : ExtractedStep) : IO (Array PlannedStep) := do
+  if step.generatedChildren.size > 1 || step.generatedChildren.any (!·.children.isEmpty) || !step.children.isEmpty || step.hasSorry then return #[]
+  let some proof := step.assignedExpr? | return #[]
+  let some before := step.goalsBefore.head?.bind step.mctxBefore.findDecl? | return #[]
+  ({ step.ctx with mctx := step.mctxAfter }).runMetaM before.lctx do
+    let proof ← instantiateMVars proof
+    let made := extractHaveProof? proof
+    if made.isNone && !step.goalsAfter.isEmpty && step.goalsAfter.length ≥ step.goalsBefore.length then return #[]
+    let proof := made.getD proof
+    if proof.hasExprMVar then return #[]
+    let claim ← instantiateMVars (← if made.isSome then inferType proof else pure before.type)
+    -- One sentence can make two claims, and what was recorded can be about the other one.
+    if let some detail := step.generatedChildren[0]? then
+      let said := (← (← Formula.of claim).asClaim).source
+      let sentence := detail.englishSource?.getD ""
+      unless [s!"that {said}.", s!"that {said} by "].any (fun s => (sentence.splitOn s).length > 1) do return #[]
+    -- A fact that the sentence names is passed to the proof.
+    let proof := readableProof (← getEnv) (withoutHints (← Core.betaReduce proof))
+    if ← isVisiblePart proof then return #[]
+    unless ← isWrittenLikeAProof proof do return #[]
+    -- A reader who wants to know how `omega` calculates can open the claim that it proves elsewhere. For every detail, that takes too long.
+    let steps ← withOptions (fun o => distill.traces.set (distill.fieldsAsMembership.set o true) false) <| planExprProof (← getEnv) declName step.span claim proof
+    -- The sentence itself says what is shown.
+    let inside := match steps with
+      | #[whole] => whole.children
+      | _ => steps
+    if inside.size < 2 || !inside.all (·.isExplained) || inside.any isCircular then return #[]
+    return inside.mapIdx fun i (s : PlannedStep) => { withoutWholes s with idx := i, origin := .generated, folded := true }
+
 /-- A step that leaves one goal, if it shows the goal in part, argues by contradiction, or changes
 nothing that a reader sees. -/
 private def planOneGoal (step : ExtractedStep) :
@@ -406,7 +480,8 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
       if step.hasSorry && (raw == "Proof omitted." || raw == "proof omitted.") then .move .omit
       else .english raw
     let justification? ← try justify declName step catch _ => pure none
-    return #[{ mkStep act (children := ← planKids) (sourceMode := .english) with justification? }]
+    let details ← try detailsOf declName step catch _ => pure #[]
+    return #[{ mkStep act (children := ← planKids) (sourceMode := .english) with justification?, details }]
   if !step.children.isEmpty && isBranchContainerKind step.stxKind then
     return #[mkStep (.branch target?) (children := ← planKids)]
   if step.hasSorry && step.children.isEmpty then

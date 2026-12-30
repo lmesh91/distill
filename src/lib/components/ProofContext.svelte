@@ -1,5 +1,6 @@
 <script lang="ts">
 	import RichText from '$lib/components/RichText.svelte';
+	import { isNotShown, neededFacts } from '$lib/editor/notShown';
 	import type {
 		AtomInfo,
 		AtomKind,
@@ -15,6 +16,7 @@
 		loading = false,
 		status = '',
 		langMode = 'both',
+		notShown = new Set(),
 		heading = 'Proof context',
 		headingId,
 		resolveAtom,
@@ -24,6 +26,8 @@
 		loading?: boolean;
 		status?: string;
 		langMode?: 'both' | 'english' | 'lean';
+		/** The names of facts that a step only claims. */
+		notShown?: Set<string>;
 		heading?: string;
 		headingId?: string;
 		resolveAtom?: (kind: AtomKind, leanName: string, title: string) => Promise<AtomInfo | null>;
@@ -71,7 +75,7 @@
 	}
 
 	function getEnglishItems(goal: GoalContext): EnglishContextItem[] {
-		const raw =
+		const raw: EnglishContextItem[] =
 			goal.englishItems && goal.englishItems.length > 0
 				? goal.englishItems
 				: cleanHypotheses(goal)
@@ -82,7 +86,8 @@
 							isProp: h.isProp,
 							leanNames: [h.name]
 						}));
-		return raw.map((item) => ({ ...item, text: sanitizeParts(item.text) }));
+		const items = langMode === 'english' ? neededFacts(raw, notShown) : raw;
+		return items.map((item) => ({ ...item, text: sanitizeParts(item.text) }));
 	}
 
 	function isLeanSynced(hyp: HypContext): boolean {
@@ -204,7 +209,13 @@
 														onmouseleave={clearHighlight}
 													>
 														<span class="english-line">
-															<RichText parts={item.text} {resolveAtom} {theoremLevels} />
+															<RichText
+																parts={item.text}
+																{resolveAtom}
+																{theoremLevels}
+															/>{#if isNotShown(item, notShown)}<span class="not-shown"
+																	>&nbsp;(not shown yet)</span
+																>{/if}
 														</span>
 													</li>
 												{/each}
@@ -227,7 +238,13 @@
 										{#each englishItems as item (item.id)}
 											<li>
 												<span class="english-line">
-													<RichText parts={item.text} {resolveAtom} {theoremLevels} />
+													<RichText
+														parts={item.text}
+														{resolveAtom}
+														{theoremLevels}
+													/>{#if isNotShown(item, notShown)}<span class="not-shown"
+															>&nbsp;(not shown yet)</span
+														>{/if}
 												</span>
 											</li>
 										{/each}
@@ -320,6 +337,10 @@
 		font-size: var(--text-xs);
 		color: var(--color-text-muted);
 		font-variant-numeric: tabular-nums;
+	}
+
+	.not-shown {
+		color: var(--color-text-muted);
 	}
 
 	.status-text {

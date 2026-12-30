@@ -363,6 +363,68 @@ def check_context(page):
     print("[PASS] the proof context belongs to the cursor and the text as they are now")
 
 
+def check_context_of_tactics(page):
+    """In Code view the context belongs to the tactic, and in Document view it is a shorter one, of the sentence."""
+    load(page, (CASES / "context-of-tactics.lean").read_text())
+    show(page, "code")
+    lines = ty.editor_state(page, "code")["lines"]
+    text = "\n".join(lines)
+    # A definition is Lean, even below a proof that Lean checks at the same time.
+    assert "def pythagorean_triple" in text and "distill def" not in text, text
+    if page.get_by_role("button", name="Hide Context").count() == 0:
+        page.locator(".context-hairline, [title*='ontext']").last.click()
+    panel = page.locator(".context-slot")
+    panel.wait_for()
+
+    def shown_at(view: str, line: int, wanted: list[str], unwanted: list[str]):
+        ty.put_cursor(page, view, line)
+        shown_at_cursor(view, line, wanted, unwanted)
+
+    def shown_at_cursor(view: str, line: int, wanted: list[str], unwanted: list[str]):
+        got = ""
+        for _ in range(40):
+            time.sleep(0.25)
+            # Above the facts is the line that the cursor is in.
+            got = panel.inner_text().split("CONTEXT")[-1]
+            if all(w in got for w in wanted) and not any(u in got for u in unwanted):
+                return
+        raise AssertionError(f"{view}, line {line}: wanted {wanted} without {unwanted}, but the context is:\n{got}")
+
+    at = next(i for i, line in enumerate(lines) if "obtain ⟨" in line)
+    # One sentence became several tactics: in the middle of them, one fact is taken apart and the claim is not proved.
+    shown_at("code", at, ["a = 2 * k", "⊢ Even (a ^ 2) ∧ Even (b ^ 2)"], [])
+    first = next(i for i, line in enumerate(lines) if "have" in line and i < at and lines[i + 1].strip().startswith("obtain"))
+    name = lines[first].split("have", 1)[1].split(":")[0].strip()
+    shown_at("code", first, ["h1 : Even a", "⊢ Even (a ^ 2) ∧ Even (b ^ 2)"], [f"{name} :"])
+    ty.put_cursor(page, "code", at)
+    time.sleep(1)
+    # Without the Lean, the same place is one of the author's sentence, whose goal is another one.
+    show(page, "document")
+    shown_at_cursor("document", at, ["are even", "+b\n"], ["=2k\n"])
+    source = ty.source_of(page).split("\n")
+    claim = next(i for i, line in enumerate(source) if line.startswith("  Then a, b, and c form"))
+    # Whoever knows that this is a triple knows the equation. Next to Lean every fact stays, since a tactic can name it.
+    shown_at("document", claim, ["form a Pythagorean triple", "is odd"], ["=c\n"])
+    show(page, "split")
+    shown_at("split-document", claim, ["form a Pythagorean triple", "=c\n"], [])
+    show(page, "code")
+    # After an edit Lean checks this text again, and then the panel is right without another move of the cursor.
+    ty.put_cursor(page, "code", at)
+    ty.type_text(page, " ")
+    shown_at_cursor("code", at, ["a = 2 * k", "⊢ Even (a ^ 2) ∧ Even (b ^ 2)"], [])
+    # The button takes the focus, and the cursor is where it was.
+    page.locator("button[title^=\"Undo\"]").first.click()
+    settle(page)
+    shown_at_cursor("code", at, ["a = 2 * k", "⊢ Even (a ^ 2) ∧ Even (b ^ 2)"], [])
+    load(page, (CASES / "only-claimed.lean").read_text())
+    show(page, "document")
+    source = ty.source_of(page).split("\n")
+    claim = next(i for i, line in enumerate(source) if line.startswith("  Then n is odd."))
+    # Lean refuses the claim, so it takes the place of nothing that is known.
+    shown_at("document", claim, ["or", "(not shown yet)"], [])
+    print("[PASS] the context belongs to each tactic in Code view, and is short in Document view")
+
+
 def forget_drafts(page):
     page.goto(URL.rsplit("/", 1)[0] + "/robots.txt")
     page.evaluate("() => { localStorage.clear(); sessionStorage.clear(); }")
@@ -1198,6 +1260,7 @@ CHECKS = {
     "meaning": check_meaning,
     "new line at the end": check_new_line_at_end,
     "context": check_context,
+    "context of tactics": check_context_of_tactics,
     "prose": check_prose,
     "comments": check_comments,
     "unknown command": check_unknown_command,

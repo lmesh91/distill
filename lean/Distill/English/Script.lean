@@ -1,5 +1,6 @@
 import Distill.Core.Connectives
 import Distill.Core.Context
+import Distill.Core.Methods
 import Distill.Core.Phrase
 
 /-!
@@ -417,7 +418,8 @@ def textOfProof? (proof claim : Expr) : MetaM (Option String) := do
   return none
 
 partial def formatCleanProofTerm (e : Expr) : MetaM String := do
-  let e := stripDistillCites (← instantiateMVars e)
+  let e := readableProof (← getEnv) (stripDistillCites (← instantiateMVars e))
+  if (tacticOfProof? e).isSome then return s!"({← ppExprOneLine e})"
   if e.isAppOfArity ``And.intro 4 then
     let args := e.getAppArgs
     return s!"⟨{← formatCleanProofTerm args[2]!}, {← formatCleanProofTerm args[3]!}⟩"

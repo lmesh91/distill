@@ -50,6 +50,8 @@ structure PlannedStep where
   generatedChildren : Array InteractiveStep := #[]
   children : Array PlannedStep := #[]
   groupedChildren : Array PlannedStep := #[]
+  /-- What a sentence leaves to the reader, from the proof that Distill has found for it. -/
+  details : Array PlannedStep := #[]
   /-- What automation did inside the step, for a reader who opens it. -/
   trace : Array (Move Formula Reason) := #[]
   /-- Why an English claim holds, if its author does not say. -/

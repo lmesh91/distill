@@ -10,7 +10,16 @@ import type { GoalAtResult } from '../lean/client.ts';
 export interface Place {
 	line: number;
 	character: number;
+	/** Where it is in the Lean that the page shows, and in which text. Many lines of that can belong to one sentence. */
+	inLean?: { line: number; character: number; text: string };
 }
+
+const isSameLine = (a: Place, b: Place) => a.line === b.line && a.inLean?.line === b.inLean?.line;
+const isSamePlace = (a: Place, b: Place) =>
+	isSameLine(a, b) &&
+	a.character === b.character &&
+	a.inLean?.character === b.inLean?.character &&
+	a.inLean?.text === b.inLean?.text;
 
 export interface GoalState {
 	/** `null` while nothing is known, and where there is no proof. */
@@ -25,6 +34,10 @@ export interface GoalTracker {
 	edited(): void;
 	/** Lean has checked the text: ask about the place of the cursor now. */
 	refresh(): void;
+	/** Lean has checked the Lean that the page shows: ask again if the cursor is in it. */
+	refreshInLean(): void;
+	/** Whether the place is in the Lean that the page shows. */
+	isInLean(): boolean;
 	dispose(): void;
 }
 
@@ -37,13 +50,13 @@ export function createGoalTracker(options: {
 }): GoalTracker {
 	const { ask, version, onchange, delayMs = 110 } = options;
 	let place: Place | undefined;
-	let shown: { goal: GoalAtResult; line: number } | undefined;
+	let shown: { goal: GoalAtResult; place: Place } | undefined;
 	let latest = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let disposed = false;
 
 	const show = (goal: GoalAtResult | null, loading: boolean) => {
-		shown = goal && place ? { goal, line: place.line } : undefined;
+		shown = goal && place ? { goal, place } : undefined;
 		onchange({ goal, loading });
 	};
 
@@ -67,10 +80,10 @@ export function createGoalTracker(options: {
 
 	return {
 		moved(next) {
-			if (place?.line === next.line && place.character === next.character) return;
+			if (place && isSamePlace(place, next)) return;
 			place = next;
 			forget();
-			if (shown && shown.line !== next.line) show(null, true);
+			if (shown && !isSameLine(shown.place, next)) show(null, true);
 			timer = setTimeout(() => void request(), delayMs);
 		},
 		edited() {
@@ -81,6 +94,12 @@ export function createGoalTracker(options: {
 			forget();
 			void request();
 		},
+		refreshInLean() {
+			if (!place?.inLean) return;
+			forget();
+			void request();
+		},
+		isInLean: () => place?.inLean !== undefined,
 		dispose() {
 			disposed = true;
 			forget();

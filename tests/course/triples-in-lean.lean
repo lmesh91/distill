@@ -109,8 +109,7 @@ def primitive_pythagorean_triple (x : Int) (y : Int) (z : Int) : Prop :=
 theorem theorem_of_primitive_pythagorean_triples {a b c : Int} (h1 : primitive_pythagorean_triple a b c) : (Odd a ∧ Even b ∨ Even a ∧ Odd b) ∧ Odd c := by
   have h2 : Odd a ∧ Even b ∨ Even a ∧ Odd b := by
     suffices h2 : ¬(Odd a ∧ Odd b ∨ Even a ∧ Even b) by
-      simp only [Distill.Odd, Distill.Even] at *
-      simp only [exists_or, Distill.exists_eq_mul, Distill.exists_eq_mul_add] at h2 ⊢
+      simp only [Distill.Odd, Distill.Even, Distill.exists_eq_mul, Distill.exists_eq_mul_add] at h2 ⊢
       omega
     intro h2
     rcases h2 with h3 | h4

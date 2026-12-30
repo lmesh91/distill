@@ -10,6 +10,7 @@
 	import LevelLayout from '$lib/components/LevelLayout.svelte';
 	import LevelComplete from '$lib/components/LevelComplete.svelte';
 	import ProofContext from '$lib/components/ProofContext.svelte';
+	import { notShownAt } from '$lib/editor/notShown';
 	import RichText from '$lib/components/RichText.svelte';
 	import SaveStatus from '$lib/components/SaveStatus.svelte';
 	import ProofCheckStatus from '$lib/components/ProofCheckStatus.svelte';
@@ -413,6 +414,7 @@
 			loading={goalLoading}
 			{status}
 			{langMode}
+			notShown={notShownAt(inspection, goalAt?.line ?? 0)}
 			heading="Proof context"
 			resolveAtom={(kind, leanName, title) =>
 				leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}

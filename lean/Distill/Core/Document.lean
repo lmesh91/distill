@@ -272,6 +272,8 @@ structure EnglishContextItem where
   text : RichText
   isProp : Bool
   leanNames : Array String
+  /-- Later facts say it, too, so a list in English alone can leave it out: see `superseded`. -/
+  isSuperseded : Bool := false
   deriving Inhabited, Repr, FromJson, ToJson
 
 /-- Rendered Lean and English proof state for a single tactic goal (`MVarId`). -/

@@ -1,5 +1,6 @@
 import Lean
 import Distill.Core.StepRender
+import Distill.Core.Superseded
 import Distill.Core.LeanForms
 import Distill.Core.Operations
 import Distill.Informalize.Extract
@@ -446,6 +447,15 @@ private def sayUnexplained (tactic : String) (goal? : Option Formula) (branches 
       if branches.any (!·.gives.facts.isEmpty) then "{lean} Goal before: {goal}."
       else "{lean} Goal before: {goal}. Goals after: {left}.") slots
 
+/-- `h.choose` or `S.carrier`: a dot between two letters, and not after a sentence -/
+private def hasDottedName (sentence : String) : Bool :=
+  (sentence.splitOn ".").zip ((sentence.splitOn ".").drop 1) |>.any fun (before, after) =>
+    before.toList.getLast?.any (·.isAlphanum) && after.toList.head?.any (·.isAlpha)
+
+/-- Whether something inside is said with a formula of logic or with a name from Lean, since there are no words for it. -/
+private partial def isHalfInWords (step : InteractiveStep) : Bool :=
+  (step.englishSource?.getD "").any (['∧', '∨', '∃', '∀', '¬'].contains ·) || hasDottedName (step.englishSource?.getD "") || step.children.any isHalfInWords
+
 /-- Render a `PlannedStep` (and recursively all its children) into an `InteractiveStep` with
 persistent IDs, `anchorHash`, UI `RichText`, canonical `englishSource?`, and `leanSource?`. -/
 partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : PlannedStep)
@@ -471,7 +481,17 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     | _, _ => pure none
   let genChildren ← enrichGeneratedChildren stepId sp0 pstep.generatedChildren pstep.primaryStep? why?
   let baseChildren := if !renderedChildren.isEmpty then renderedChildren else renderedGrouped
-  let allChildren := baseChildren ++ genChildren
+  let details ← pstep.details.mapM fun d => renderPlannedStep declName ctx d (path ++ [97])
+  -- A sentence with formulas of logic in it has no words for something, and then the author's own sentence says more.
+  let details := if details.any isHalfInWords then #[] else details
+  -- A detail that only says the sentence again gives way to them. One that names the facts has them inside.
+  let words (text : String) := (onlyWordsOf text).mergeSort
+  let explained := match genChildren, details with
+    | #[one], details => if details.isEmpty then #[one] else
+      if words (one.englishSource?.getD "") == words (pstep.primaryStep?.elim "" (·.rawSource)) then details
+      else #[{ one with children := one.children ++ details, hasExpansion := true }]
+    | others, details => others ++ details
+  let allChildren := baseChildren ++ explained
   let goalFp :=
     match pstep.primaryStep? with
     | some st => s!"{st.goalsBefore.length}->{st.goalsAfter.length}"
@@ -663,9 +683,8 @@ def renderGoalContext
         else if (← try isClass? ty catch _ => pure none).isNone then
           objDecls := objDecls.push (ld.fvarId, nm, tyStr, ty, ld.value?)
       -- Fold bare carrier elements `x : α` into their membership hypothesis `x ∈ S` when present.
-      -- Once "a = 2k" is said of a `k`, "there is an integer k with a = 2k" says nothing more.
-      let known := propDecls.map fun (d : String × String × Expr) => d.2.2
-      propDecls ← propDecls.filterM fun (d : String × String × Expr) => return !(← isKnownExample d.2.2 known)
+      -- Once "a = 2k" is said of a `k`, "there is an integer k with a = 2k" says nothing more. Where the Lean stands beside it, it is there all the same.
+      let isOld ← superseded (propDecls.map fun (d : String × String × Expr) => d.2.2)
       let mut memMerged : Std.HashMap String String := {}
       for (fvObj, nm, _, ty, value?) in objDecls do
         if value?.isNone then
@@ -692,18 +711,18 @@ def renderGoalContext
           groupNames := groupNames.insert tyStr ((groupNames.getD tyStr #[]).push nm)
       let mut engItems : Array EnglishContextItem := #[]
       let addItem (arr : Array EnglishContextItem) (pfx : String) (text : RichText)
-          (isProp : Bool) (leanNames : Array String) :=
-        arr.push { id := s!"{pfx}-{arr.size}", text, isProp, leanNames }
+          (isProp : Bool) (leanNames : Array String) (isSuperseded := false) :=
+        arr.push { id := s!"{pfx}-{arr.size}", text, isProp, leanNames, isSuperseded }
       for tyStr in groupOrder do
         let names := groupNames.getD tyStr #[]
         if let some ty := groupTypes[tyStr]? then
           engItems := addItem engItems "obj" (← renderEnglishVarGroup names ty) false names
       for (nm, value) in valuedObjs do
         engItems := addItem engItems "let" (mathPhrase nm ++ " = " ++ (← formulaPhrase value)).text false #[nm]
-      for (hNm, _, prop) in propDecls do
+      for (hNm, _, prop) in propDecls, isOld in isOld do
         let linked : Array String := memMerged.toList.foldl (init := #[hNm]) fun acc (v, owner) =>
           if owner == hNm then acc.push v else acc
-        engItems := addItem engItems "hyp" (← sayProp prop).text true linked
+        engItems := addItem engItems "hyp" (← sayProp prop).text true linked isOld
       let targetStr ← ppExprClean md.type
       let target ← if md.type.isConstOf ``False then pure ("a contradiction" : Phrase) else sayProp md.type
       return {

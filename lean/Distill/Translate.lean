@@ -193,18 +193,22 @@ structure GoalAtResult where
 
 /-- Find the innermost non-container tactic covering 0-based `(line, character)` across `trees`
 and render its before/after goal contexts. Falls back to the narrowest tactic on the same line
-when the cursor sits outside any exact tactic span. -/
+when the cursor sits outside any exact tactic span.
+
+A step can have others below it, such as a claim with its proof, or cases. On its own lines, nothing of that has been said yet, so what comes after them is what the steps inside
+begin with, and not what is known once everything is proved. -/
 def goalAtTrees (trees : Array InfoTree) (line character : Nat) : IO GoalAtResult := do
   let targetPos : Position := { line := line + 1, column := character }
   let mut exactMatches : Array (Nat × ContextInfo × TacticInfo) := #[]
   let mut lineMatches : Array (Nat × ContextInfo × TacticInfo) := #[]
+  let mut below : Array (ContextInfo × TacticInfo) := #[]
   for tree in trees do
     let some rootCtx := commandContext? tree | continue
     let fm := rootCtx.fileMap
     let nodes := tree.collectNodesBottomUp fun ci info _ acc =>
       match info with
       | .ofTacticInfo ti =>
-        if isContainerTacticKind ti.stx.getKind then acc
+        if isContainerTacticKind ti.stx.getKind || ti.stx.isToken "by" then acc
         else
           let s? := ti.stx.getPos? (canonicalOnly := true)
           let e? := ti.stx.getTailPos? (canonicalOnly := true)
@@ -220,20 +224,45 @@ def goalAtTrees (trees : Array InfoTree) (line character : Nat) : IO GoalAtResul
               targetPos.line < ep.line ||
               (targetPos.line == ep.line && targetPos.column ≤ ep.column + 1)
             if afterStart && beforeEnd then
-              (true, spanLen, ci, ti) :: acc
+              (some true, spanLen, ci, ti) :: acc
             else if sp.line == targetPos.line then
-              (false, spanLen, ci, ti) :: acc
+              (some false, spanLen, ci, ti) :: acc
+            -- The bracket at the end of `rw [a, b]` is no step.
+            else if sp.line > targetPos.line && !ti.goalsBefore.isEmpty && !ti.stx.isAtom then
+              (none, spanLen, ci, ti) :: acc
             else acc
           | _, _ => acc
       | _ => acc
     for (isExact, spanLen, ci, ti) in nodes do
-      if isExact then exactMatches := exactMatches.push (spanLen, ci, ti)
-      else lineMatches := lineMatches.push (spanLen, ci, ti)
+      match isExact with
+      | some true => exactMatches := exactMatches.push (spanLen, ci, ti)
+      | some false => lineMatches := lineMatches.push (spanLen, ci, ti)
+      | none => below := below.push (ci, ti)
   let candidates := if !exactMatches.isEmpty then exactMatches else lineMatches
   let sorted := (candidates.toList.mergeSort (·.1 ≤ ·.1)).toArray
   let some (_, ci, ti) := sorted[0]? | return { found := false, line, character }
   let goalsBefore ← ti.goalsBefore.toArray.filterMapM (renderGoalContext ci ti.mctxBefore ·)
-  let goalsAfter ← ti.goalsAfter.toArray.filterMapM (renderGoalContext ci ti.mctxAfter ·)
+  let start (t : TacticInfo) : Nat := (t.stx.getPos?.getD 0).byteIdx
+  let stop (t : TacticInfo) : Nat := (t.stx.getTailPos?.getD 0).byteIdx
+  -- Its first line can have a tactic of its own, with what it says and nothing below.
+  let fm := ci.fileMap
+  let whole := candidates.foldl (init := stop ti) fun last (_, _, t) => if (editorPosition fm ⟨start t⟩).line == targetPos.line then max last (stop t) else last
+  let inside := (below.filter fun (_, t) => start ti < start t && stop t ≤ whole).toList.mergeSort fun (_, a) (_, b) =>
+    start a < start b || (start a == start b && stop a ≥ stop b)
+  -- What they begin with: the goals of the outermost steps that none of them has left for a later one. Two cases have one each.
+  let mut begins : Array (ContextInfo × MetavarContext × MVarId) := #[]
+  let mut left : Std.HashSet MVarId := {}
+  let mut outer? : Option (Nat × Nat) := none
+  for (ci, t) in inside do
+    let isOuter := outer?.all fun outer => outer == (start t, stop t) || outer.2 ≤ start t
+    unless isOuter do continue
+    outer? := some (start t, stop t)
+    for g in t.goalsBefore do
+      unless left.contains g do begins := begins.push (ci, t.mctxBefore, g)
+      left := left.insert g
+    left := left.insertMany t.goalsAfter
+  let goalsAfter ← if begins.isEmpty then ti.goalsAfter.toArray.filterMapM (renderGoalContext ci ti.mctxAfter ·) else
+    begins.filterMapM fun (ci, mctx, g) => renderGoalContext ci mctx g
   let raw := syntaxSourceString ti.stx
   let firstLine := (raw.splitOn "\n").headD raw
   return { found := true, line, character, tactic? := some firstLine, goalsBefore, goalsAfter }

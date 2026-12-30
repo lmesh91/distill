@@ -98,7 +98,9 @@ partial def planCompoundClose (env : Environment) (declName : Name)
   -- "f x = f x" goes without saying, unless it is a part of what we show.
   let proofArgs := if valClean.isAppOf ``And.intro then proofArgs else proofArgs.filter fun (_, aTy) =>
     !(aTy.eq?.any fun (_, x, y) => x == y) && !(aTy.heq?.any fun (_, x, _, y) => x == y)
-  let steps ← proofArgs.filterM fun (a, _) => return !(← isTrivialProofArg a)
+  -- A part of "P and Q" is a step where the parts are what we show, and otherwise a reader sees it in the fact.
+  let isParts := valClean.isAppOf ``And.intro
+  let steps ← proofArgs.filterM fun (a, _) => return !(← isTrivialProofArg a) && (isParts || !(← isVisiblePart a))
   if steps.isEmpty then return none
   -- What is left uses the claims of these steps, which stand for their proofs.
   let claimed ← steps.mapM fun (a, aTy) => return (a, ← mkFreshExprMVar aTy)
@@ -113,7 +115,8 @@ partial def planCompoundClose (env : Environment) (declName : Name)
     if let some nested := nested? then
       children := children.push nested
       prevShape? := none
-    else if isUnsupportedTerm env a then
+    -- `have h : p := …; …` has steps too.
+    else if isUnsupportedTerm env a || a.consumeMData.isLet then
       children := children.push (← planPart env declName span aTy a children.size)
       prevShape? := none
     else

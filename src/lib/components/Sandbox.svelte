@@ -218,8 +218,15 @@
 	});
 
 	const goalTracker = createGoalTracker({
-		ask: (place) =>
-			leanEditor?.goalAt(place.line, place.character) ?? Promise.resolve<GoalAtResult | null>(null),
+		async ask({ line, character, inLean }) {
+			// One sentence can be many tactics, and whoever reads the Lean asks about one of them.
+			// Until Lean has checked that, and where it does not have this text, the sentence is what can be asked about.
+			const between =
+				inLean && leanViewStatus !== 'checking'
+					? await leanEditor?.goalInLeanView(inLean.text, inLean.line, inLean.character)
+					: null;
+			return between?.found ? between : ((await leanEditor?.goalAt(line, character)) ?? null);
+		},
 		version: () => editor.docVersion,
 		onchange: ({ goal, loading }) => {
 			// The place is said as the view that the cursor is in counts it.
@@ -531,8 +538,29 @@
 		const hybridLine = leanProj.viewToHybridLine[pos.line] ?? pos.line;
 		cursorPos = { line: hybridLine, character: pos.character };
 		cursorView = pos;
-		goalTracker.moved(cursorPos);
+		// A problem can be opened in Lean that is not on the screen.
+		if (viewMode === 'document') goalTracker.moved(cursorPos);
+		else goalTracker.moved({ ...cursorPos, inLean: { ...pos, text: leanProj.text } });
 	}
+
+	// An undo with the button, or a translation while the author is in another window, moves the lines around a cursor that nobody has touched.
+	$effect(() => {
+		void leanProj.text;
+		untrack(() => {
+			if (goalTracker.isInLean()) leanEditor?.reportCursor();
+		});
+	});
+
+	// The cursor stays where it was when the Lean goes away, and then the place is one of the author's own text.
+	$effect(() => {
+		if (viewMode !== 'document') return;
+		untrack(() => {
+			if (!goalTracker.isInLean()) return;
+			const line = englishProj.hybridToViewLines.get(cursorPos.line)?.[0];
+			if (line !== undefined) cursorView = { line, character: 0 };
+			goalTracker.moved(cursorPos);
+		});
+	});
 
 	function handleHoverEnglishLine(viewLine: number | null) {
 		hoveredHybridLine = viewLine === null ? null : (englishProj.viewToHybridLine[viewLine] ?? null);
@@ -856,6 +884,11 @@
 			leanViewInspection = null;
 			if (status === 'idle') leanViewDiagnostics = [];
 		}
+	});
+
+	// What is between the tactics of Code view is known once Lean has checked them.
+	$effect(() => {
+		if (leanViewStatus !== 'checking') untrack(() => goalTracker.refreshInLean());
 	});
 
 	// Check the Lean of Code view by itself whenever it settles.
@@ -1255,6 +1288,7 @@
 						resolveAtom={(kind, leanName, title) =>
 							leanEditor?.resolveAtom(kind, leanName, title) ?? Promise.resolve(null)}
 						langMode={viewMode === 'document' ? 'english' : viewMode === 'code' ? 'lean' : 'both'}
+						notShown={notShownAt(inspection, cursorPos.line)}
 					/>
 				</section>
 

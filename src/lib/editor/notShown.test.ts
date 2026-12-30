@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { notShownAt } from './notShown.ts';
-import type { DocumentInspection } from '../lean/client.ts';
+import { neededFacts, notShownAt } from './notShown.ts';
+import type { DocumentInspection, EnglishContextItem } from '../lean/client.ts';
 
 test('knows what a proof only claims', () => {
 	const step = (leanSource: string, admitted = true, children: unknown[] = []) => ({
@@ -25,4 +25,17 @@ test('knows what a proof only claims', () => {
 	assert.deepEqual([...notShownAt(inspection, 11)], ['h4']);
 	assert.equal(notShownAt(inspection, 20).size, 0);
 	assert.equal(notShownAt(null, 1).size, 0);
+});
+
+test('a fact that is only claimed makes no other one superfluous', () => {
+	const item = (name: string, isSuperseded: boolean): EnglishContextItem => ({
+		id: name,
+		text: [],
+		isProp: true,
+		leanNames: [name],
+		isSuperseded
+	});
+	const items = [item('h1', true), item('h2', false)];
+	assert.deepEqual(neededFacts(items, new Set()), [items[1]]);
+	assert.deepEqual(neededFacts(items, new Set(['h2'])), items);
 });

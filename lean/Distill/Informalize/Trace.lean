@@ -53,8 +53,14 @@ private def traceSupport (input : TraceInput) : MetaM (Array (Move Formula Reaso
   let step := .claim #[← Formula.of claim] facts { theorems } .plain (closes := true)
   return if reason.theorems.size > maxTheorems then #[step, .shortened] else #[step]
 
+register_option distill.traces : Bool := {
+  defValue := true
+  descr := "Say what automation did inside of a step."
+}
+
 /-- What the tactic did that made this proof, or nothing if the proof has no more to say. -/
 def traceProof (input : TraceInput) : MetaM (Array (Move Formula Reason)) := do
+  unless distill.traces.get (← getOptions) do return #[]
   if let some kind := tacticOfProof? input.proof then
     for read in traceAttr.getValues (← getEnv) kind do
       let moves ← try read input catch _ => pure #[]

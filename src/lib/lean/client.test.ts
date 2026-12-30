@@ -591,6 +591,50 @@ test('another connection goes on with higher versions, and says what to try when
 	client.dispose();
 });
 
+test('a session for Code view that has expired is opened again by the next question', async () => {
+	const sent: { id?: number; method: string; params?: { uri?: string; method?: string } }[] = [];
+	const socket = {
+		readyState: WebSocket.OPEN,
+		send: (data: string) => sent.push(JSON.parse(data)),
+		close: () => {}
+	} as unknown as WebSocket;
+	const client = connectLean(socket, 'import Distill', {
+		onstatus: () => {},
+		ondiagnostics: () => {},
+		oninspection: () => {}
+	});
+	const receive = (message: unknown) =>
+		socket.onmessage?.call(socket, new MessageEvent('message', { data: JSON.stringify(message) }));
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+	const answer = async (method: string, body: object) => {
+		await settle();
+		const { id } = sent.findLast((m) => m.method === method)!;
+		receive({ id, ...body });
+		await settle();
+	};
+	socket.onopen?.call(socket, new Event('open'));
+	receive({ id: 0, result: {} });
+	const text = 'example : True := trivial';
+	client.verifyLeanView(text);
+	const textDocument = { uri: 'file:///LeanView.lean', version: 1 };
+	receive({ method: '$/lean/fileProgress', params: { textDocument, processing: [] } });
+	await answer('$/lean/rpc/connect', { result: { sessionId: '1' } });
+	await answer('$/lean/rpc/call', { result: { declarations: [] } });
+	const connects = () => sent.filter((m) => m.method === '$/lean/rpc/connect').length;
+	const before = connects();
+	const asked = client.goalInLeanView(text, 0, 5);
+	await answer('$/lean/rpc/call', { error: { code: -32900, message: 'expired' } });
+	assert.equal(connects(), before + 1);
+	await answer('$/lean/rpc/connect', { result: { sessionId: '2' } });
+	await answer('$/lean/rpc/call', { result: { found: true } });
+	assert.equal((await asked)?.found, true);
+	// Lean has another text, so nothing is asked.
+	const calls = sent.length;
+	assert.equal(await client.goalInLeanView('example : 1 = 1 := rfl', 0, 5), null);
+	assert.equal(sent.length, calls);
+	client.dispose();
+});
+
 test('when the check of Code view has failed, asking for it again says so', () => {
 	const sent: { id?: number; method: string }[] = [];
 	const states: string[] = [];

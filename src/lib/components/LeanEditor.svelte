@@ -417,6 +417,15 @@
 		editor.scrollDOM.scrollTop = Math.max(0, block.top - 24);
 	}
 
+	/** The proof context at a place of the Lean that is shown here, between the tactics that a sentence became. */
+	export function goalInLeanView(
+		leanText: string,
+		line: number,
+		character: number
+	): Promise<GoalAtResult | null> {
+		return runtime ? runtime.goalInLeanView(leanText, line, character) : Promise.resolve(null);
+	}
+
 	export function goalAt(line: number, character: number): Promise<GoalAtResult | null> {
 		return runtime ? runtime.goalAt(line, character) : Promise.resolve(null);
 	}
@@ -475,6 +484,11 @@
 	/** Independently elaborate the generated Lean view on `file:///LeanView.lean`. */
 	export function verifyLeanView(leanText: string) {
 		runtime?.verifyLeanView(leanText);
+	}
+
+	/** Say where the cursor is. After text that came from the document, it is still at the same words, on another line. */
+	export function reportCursor() {
+		if (editor) emitCursor(editor.state);
 	}
 
 	/** Update the displayed Lean CodeMirror text without sending an echo edit to Lean LSP. */

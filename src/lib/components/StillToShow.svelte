@@ -1,5 +1,6 @@
 <script lang="ts">
 	import RichText from '$lib/components/RichText.svelte';
+	import { isNotShown, neededFacts } from '$lib/editor/notShown';
 	import type { AtomInfo, AtomKind, GoalContext } from '$lib/lean/client';
 
 	/** What is known and what is left to show at the cursor, in English, for an author who has paused. */
@@ -19,7 +20,12 @@
 
 	const goal = $derived(goals[0]);
 	/** The newest facts are the ones that the author is working with. */
-	const facts = $derived((goal?.englishItems ?? []).filter((item) => item.text.length > 0));
+	const facts = $derived(
+		neededFacts(
+			(goal?.englishItems ?? []).filter((item) => item.text.length > 0),
+			notShown
+		)
+	);
 
 	/** What is new is at the end. */
 	function atItsEnd(list: HTMLElement) {
@@ -49,11 +55,8 @@
 				<ul tabindex="0" aria-label="What you know" {@attach atItsEnd}>
 					{#each facts as item (item.id)}
 						<li>
-							<RichText
-								parts={item.text}
-								{resolveAtom}
-							/>{#if item.leanNames.some((n) => notShown.has(n))}<span class="more"
-									>&nbsp;(not shown yet)</span
+							<RichText parts={item.text} {resolveAtom} />{#if isNotShown(item, notShown)}<span
+									class="more">&nbsp;(not shown yet)</span
 								>{/if}
 						</li>
 					{/each}

@@ -39,9 +39,30 @@ structure Formula where
   origin? : Option FactOrigin := none
   deriving Inhabited
 
+register_option distill.fieldsAsMembership : Bool := {
+  defValue := false
+  descr := "Say a field of a structure as membership, if that is what membership means there."
+}
+
+/-- `A.mem x` as `x ∈ A`: a field of a structure that says of each object whether it is in it. What a definition says shows the field, and no author has written it.
+What an author has written about the field itself stays, so this is only for proofs that were found. The formula itself is another one then, and everything that is
+made of it, its source and its LaTeX, says the same. -/
+private def withMembership (e : Expr) : MetaM Expr := do
+  unless distill.fieldsAsMembership.get (← getOptions) do return e
+  let env ← getEnv
+  Meta.transform e (post := fun e => do
+    let some info := e.getAppFn.constName?.bind env.getProjectionFnInfo? | return .continue
+    if info.fromClass || e.getAppNumArgs != info.numParams + 2 then return .continue
+    try
+      unless ← isProp e do return .continue
+      let said ← mkAppM ``Membership.mem #[e.appFn!.appArg!, e.appArg!]
+      return if ← withNewMCtxDepth <| withReducibleAndInstances <| isDefEq said e then .done said else .continue
+    catch _ => return .continue)
+
 /-- The formula `e`, where we are now. -/
-def Formula.of (e : Expr) (inWords : Bool := false) : MetaM Formula :=
-  return { expr := withoutDefaults (← instantiateMVars e), lctx := ← getLCtx, mctx := ← getMCtx, inWords }
+def Formula.of (e : Expr) (inWords : Bool := false) : MetaM Formula := do
+  let e ← withMembership (← instantiateMVars e)
+  return { expr := withoutDefaults e, lctx := ← getLCtx, mctx := ← getMCtx, inWords }
 
 /-- Two formulas of one proof are the same if they are the same expression. -/
 def Formula.same (a b : Formula) : Bool := a.expr == b.expr

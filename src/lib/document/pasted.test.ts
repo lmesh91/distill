@@ -102,6 +102,12 @@ test('a file of Lean that is typed line by line keeps all of its code', () => {
 	}
 });
 
+test('words in a string are not the line that opens Distill', () => {
+	const string = 'def s := "\nopen Distill\n"';
+	const doc = added(empty(true), `import Distill\n\n${string}\n\ndistill theorem x\n  1 = 1.`);
+	assert.ok(serializeBlocks(doc).includes(string), serializeBlocks(doc));
+});
+
 test('what is pasted is the same document before and after Lean has answered', () => {
 	const pastes = [
 		'theorem ok : True := trivial\n#guard 1 = 2',

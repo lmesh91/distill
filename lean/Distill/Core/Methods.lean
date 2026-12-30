@@ -150,6 +150,43 @@ def methodOfProof? (env : Environment) (proof : Expr) : Option Method :=
     | _ => methodOfProof? env inner
   | _ => proof.getAppFn.consumeMData.constName?.bind (methodExplaining? env)
 
+/-- A lemma that a tactic has made for itself, such as `x._proof_3` or `x._simp_1`. Its number says only how many there were before it. -/
+private def isMadeByTactic : Name → Bool
+  | .str _ last => last.startsWith "_"
+  | _ => false
+
+/-- A proof as a reader can follow it: with what a tactic's own lemmas prove in their place, and with a mark where `omega` found it, which is lost when a search puts
+proofs together. -/
+partial def readableProof (env : Environment) (proof : Expr) : Expr :=
+  mark <| proof.replace fun e => do
+    let .const c levels := e.getAppFn | none
+    guard (isMadeByTactic c)
+    let info ← env.find? c
+    let value ← info.value? (allowOpaque := true)
+    return readableProof env (value.instantiateLevelParams info.levelParams levels |>.beta e.getAppArgs)
+where
+  isInside (e : Expr) := (e.find? fun e => e.constName?.any (`Lean.Omega).isPrefixOf).isSome
+  mark (proof : Expr) : Expr :=
+    if !isInside proof then proof else proof.replace fun e =>
+      if e.isAppOfArity ``Decidable.byContradiction 3 && isInside e.appArg! then some (markMethod ``Lean.Parser.Tactic.omega e) else none
+
+open PrettyPrinter PrettyPrinter.Delaborator SubExpr in
+/-- A proof that `omega` has found is read as `by omega`, and not as what `omega` does inside. That is only known of a tactic that a method
+runs without any arguments. -/
+@[delab mdata]
+def delabMarked : Delab := do
+  let e ← getExpr
+  let some tactic := tacticOfProof? e | failure
+  if ← getPPOption getPPExplicit then failure
+  let some method := methodExplaining? (← getEnv) tactic | failure
+  let some written := method.tactics.find? fun t => t.isOfKind tactic && atoms t == 1 | failure
+  `(by $(⟨written⟩):tactic)
+where
+  atoms : Syntax → Nat
+    | .node _ _ args => args.attach.foldl (fun n ⟨a, _⟩ => n + atoms a) 0
+    | .missing => 0
+    | _ => 1
+
 /-! ## The command -/
 
 declare_syntax_cat distill_method_option

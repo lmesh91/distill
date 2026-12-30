@@ -530,7 +530,11 @@ export function sourceLines(doc: BlockDocument): SourceLine[] {
 	);
 
 	if (needsOpen && !hasActiveDistillEnglishOpen(textOf(out)) && !hasOwnOpen(textOf(out))) {
-		const openIdx = out.findIndex((l) => l.text.trim() === 'open Distill');
+		// Inside of a string or a comment, the same words are the author's text.
+		const code = codeOf(textOf(out));
+		const openIdx = out.findIndex(
+			(l, i) => code[i] === 'open Distill' && l.text.trim() === 'open Distill'
+		);
 		if (openIdx >= 0)
 			out[openIdx] = {
 				...out[openIdx],
