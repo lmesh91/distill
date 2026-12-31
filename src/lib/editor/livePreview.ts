@@ -748,7 +748,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 						: ' cm-distill-member-intro'
 					: '';
 				addHangingLine(builder, line, `${bodyCls}${codeCls}${memberCls}${hlClass}`, {
-					above: role.intro && isStill && new SaidWidget(role.intro, true)
+					above: isStill && role.intro ? new SaidWidget(role.intro, true) : undefined
 				});
 				if (isSaid) {
 					const indentLen = text.length - text.trimStart().length;

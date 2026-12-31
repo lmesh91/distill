@@ -461,7 +461,7 @@ def check_details(page):
     source.click()
     page.keyboard.press("Home")
     READ = """() => { const { view } = (el => el.cmTile ?? el.cmView)(document.querySelector('.english-editor .cm-content'));
-      const words = (s) => s.toLowerCase().replace(/[^a-z ]/g, '').split(' ').filter((w) => w.length > 3).join(' ');
+      const words = (s) => s.toLowerCase().replace(/definition|theorem|lemma/g, ' $& ').replace(/[^a-z ]/g, '').split(' ').filter((w) => w.length > 3).join(' ');
       return [...document.querySelectorAll('.english-editor .cm-line')].map((line) => {
         const copy = line.cloneNode(true);
         copy.querySelectorAll('.cm-distill-katex, button').forEach((e) => e.remove());
