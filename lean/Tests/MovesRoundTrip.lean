@@ -13,7 +13,7 @@ open Lean Meta Elab Command Distill Distill.Core Distill.English
 
 /-- A move with its formulas written out, for comparing. Manners and reasons only change the words
 around a claim, so they are left out. Sums are not in the samples until English proofs can have them
-(issue #237). -/
+(issue #231). -/
 private def describe (show_ : φ → String) : Move φ ρ → String
   | .introduce items => "introduce " ++ " | ".intercalate (items.toList.map fun
     | .object x none => show_ x

@@ -1,42 +1,41 @@
 #!/usr/bin/env python3
 """Whether the change that is merged into `dev` is the one that was reviewed.
 
-    review.py record "what the review found"   after a review without blockers: an empty commit that says so
-    review.py check BASE                       what CI asks: is there such a commit for exactly this change?
+    review.py record "what the review found"   after a review of HEAD without blockers: an empty commit that says so
+    review.py check BASE                       what CI asks: has exactly this been reviewed?
 
-The record names the change by a hash of its diff, and not by a commit. So a merge of `dev` into the branch, or a rebase,
-does not ask for another review, and one changed character does. Only docs/REVIEWS.md can change after the review.
+The record names the commit that was reviewed. After it, nothing may have changed but docs/REVIEWS.md and what came with a
+merge of `dev` that Git could do by itself. A conflict that somebody has resolved needs another review, and so does a
+rebase, since the reviewed commit is gone then. So merge `dev` into a branch, and do not rebase it.
 It is a statement of the author, as a signature is. It shows a review that was forgotten, not one that was made up."""
 
-import hashlib
 import re
 import subprocess
 import sys
 
-LEDGER = "docs/REVIEWS.md"
-TRAILER = re.compile(r"^AI-review: ([0-9a-f]{64}) no blocker$", re.MULTILINE)
+EVERYTHING_ELSE = ["--", ":(top)", ":(top,exclude)docs/REVIEWS.md"]
+TRAILER = re.compile(r"^AI-review: ([0-9a-f]{40}) no blocker$", re.MULTILINE)
 
 
-def git(*args: str) -> bytes:
-    return subprocess.run(["git", *args], capture_output=True, check=True).stdout
+def run(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], capture_output=True, text=True)
 
 
-def change(base: str, head: str = "HEAD") -> str:
-    """A hash of what `head` changes since it left `base`. Where in a file a change is, is not a part of it."""
-    start = git("merge-base", base, head).decode().strip()
-    settings = ["-c", "diff.noprefix=false", "-c", "diff.mnemonicPrefix=false", "-c", "core.quotePath=true"]
-    diff = git(
-        *settings, "diff", "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
-        "--diff-algorithm=myers", "-U3", start, head, "--", ".", f":(exclude){LEDGER}",
-    )
-    # Changed lines begin with "+", "-" or " ", so these two are never a part of a file.
-    lines = [b"@@" if line.startswith(b"@@ ") else line for line in diff.split(b"\n") if not line.startswith(b"index ")]
-    return hashlib.sha256(b"\n".join(lines)).hexdigest()
+def git(*args: str) -> str:
+    done = run(*args)
+    if done.returncode != 0:
+        sys.exit(f"git {' '.join(args[:3])}: {done.stderr.strip()}")
+    return done.stdout.strip()
 
 
-def is_reviewed(base: str, head: str = "HEAD") -> bool:
-    messages = git("log", "--format=%B", f"{base}..{head}").decode()
-    return change(base, head) in TRAILER.findall(messages)
+def is_what_was_reviewed(reviewed: str, start: str) -> bool:
+    """Whether HEAD is `reviewed`, with `start` merged into it by Git alone."""
+    if run("merge-base", "--is-ancestor", reviewed, "HEAD").returncode != 0:
+        return False
+    merged = run("merge-tree", "--write-tree", reviewed, start)
+    if merged.returncode != 0:
+        return False
+    return run("diff", "--quiet", "--no-ext-diff", "--ignore-submodules=none", merged.stdout.split()[0], "HEAD", *EVERYTHING_ELSE).returncode == 0
 
 
 def main() -> int:
@@ -47,16 +46,19 @@ def main() -> int:
         if git("status", "--porcelain"):
             print("Commit first: the review is about what is committed.")
             return 1
-        message = f"Review: {sys.argv[2]}\n\nAI-review: {change('origin/dev')} no blocker"
-        git("commit", "--allow-empty", "-m", message)
-        print(git("log", "-1", "--format=%h %s").decode().strip())
+        git("commit", "--allow-empty", "-m", f"Review: {sys.argv[2]}\n\nAI-review: {git('rev-parse', 'HEAD')} no blocker")
+        print(git("log", "-1", "--format=%h %s"))
         return 0
-    if is_reviewed(sys.argv[2]):
+    # What of `dev` is in this branch
+    start = git("merge-base", sys.argv[2], "HEAD")
+    records = TRAILER.findall(git("log", "--format=%B", f"{start}..HEAD"))
+    if any(is_what_was_reviewed(reviewed, start) for reviewed in records):
         print("This change is the one that was reviewed.")
         return 0
+    print("The branch has changed since its review." if records else "No review is recorded.")
     print(
-        "No review is recorded for this change as it is now. Let an agent with a fresh context attack it "
-        "(AGENTS.md, \"Review before a merge\"), and then run: python3 scripts/dev/review.py record \"what it found\""
+        'Let an agent with a fresh context attack the change as it is now (AGENTS.md, "Review before a merge"), and then run\n'
+        '    python3 scripts/dev/review.py record "what it found"'
     )
     return 1
 

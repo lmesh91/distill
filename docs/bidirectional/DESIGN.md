@@ -102,6 +102,10 @@ An answer comes in two parts. `Distill.inspect` gives a draft with everything to
 
 `lake exe distill FILE.lean` translates files without the editor, with the same functions: see [the command line](../command-line.md).
 
+**Measured on 26 December 2026**, on two cores: a statement takes about 0.03 s, and most steps of a proof between 0.05 and 0.6 s. Lean checks the proofs of a file at the same time, and nothing in Distill waits for a proof above (`Core/Lookup.lean`). Lean with Distill has 1.7 GB of memory, but 1.5 GB of that are files that all processes share, so each further person needs about 130 MB. Words are looked up in an index, so more of them do not slow down the parser. `scripts/dev/measure.py` measures what a person waits for.
+
+A statement is read several times to find out which kinds of numbers Lean has taken by itself (`unsaidNumbers`). That is kept, since it is the check that nothing is taken for granted.
+
 ## 7. Reading and writing at different levels
 
 - **Step size** is a setting of a document (`set_option distill.stepSize`): how much a step may leave unsaid. `"large"` (the default) shows it as a detail. `"small"` is for a first course on proofs, and the File menu has it as "Nothing: explain every step", next to the other two. It points out facts that were said further above and that a step uses without naming them, theorems without a name, and steps that are more than one idea. It does not point out what the last two sentences said, a calculation, or the value of a variable, because nobody who grades homework would. `"medium"` does the same without the facts. No step size changes what is proved.

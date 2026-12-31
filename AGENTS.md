@@ -59,9 +59,9 @@ The target is less than 2.5 minutes of blocked time for each commit, with the sa
 
 Work begins at `dev`, on a branch of its own, and ends in a pull request to `dev`:
 
-1. `scripts/dev/ci.sh push` sends the branch and opens a draft pull request, which starts CI. Go on with the next piece. A newer push cancels the run before it.
+1. `scripts/dev/ci.sh push` sends the branch and opens a pull request, which starts CI. Go on with the next piece. A newer push cancels the run before it.
 2. `scripts/dev/ci.sh status` shows the pull requests and what CI says.
-3. `scripts/dev/ci.sh land` merges the pull request into `dev`, and only a commit whose CI is green, with the review in it. If `dev` has moved, merge it into the branch and let CI run again. Never force-push `dev`, and never push to `main`: a person approves what goes there.
+3. `scripts/dev/ci.sh land` merges the pull request into `dev`, and only a commit whose CI is green, with the review in it. If `dev` has moved, merge it into the branch, without a rebase, and let CI run again. Never force-push `dev`, and never push to `main`: a person approves what goes there.
 
 Before a build, compile the file that you changed by itself: `lake env lean Distill/….lean` takes seconds. A new module should import only what it uses, since every module after it waits for its imports: `scripts/dev/imports.py` shows the longest chain.
 
@@ -69,7 +69,7 @@ Before a build, compile the file that you changed by itself: `lake env lean Dist
 
 ## Review before a merge
 
-**Nothing is merged into `dev` before a reviewer that did not write it has tried to break it.** A change is reviewed as a whole, once it is committed and the light suites pass. A draft can be pushed before, so that CI and the reviewer work at the same time. When the review has no blocker left, `scripts/dev/review.py record "what it found"` says so in a commit, and CI checks that this is about the change as it is now.
+**Nothing is merged into `dev` before a reviewer that did not write it has tried to break it.** A change is reviewed as a whole, once it is committed and the light suites pass. The pull request can be opened before, so that CI and the reviewer work at the same time. When the review has no blocker left, `scripts/dev/review.py record "what it found"` says so in a commit, and CI checks that this is about the change as it is now. That commit starts CI once more, so push it together with the last fixes.
 
 1. Start an agent with a fresh context. It gets what the change is meant to do, `CONSTITUTION.md` and the diff. **It does not get the author's reasons why the change is right**, what was tried, or which cases the author has thought of. It works in a copy of its own (`/tmp/review-TOPIC`) and changes nothing in the worktrees.
    The reviewers take turns with these roles. A change to how English is understood gets the second one always, one to what an author can write gets the third one too, and a large change gets two:

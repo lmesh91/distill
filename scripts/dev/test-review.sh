@@ -1,27 +1,37 @@
 #!/bin/bash
-# test-review.sh: whether review.py notices a change after the review, and only then. In a repository of its own.
+# test-review.sh: whether review.py notices every change after a review, and only those. In a repository of its own.
 set -eu
 review=$(cd "$(dirname "$0")" && pwd)/review.py
 temp=$(mktemp -d); trap 'rm -rf "$temp"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 cd "$temp"; git init -q -b dev; mkdir docs
-seq 1 40 > a; echo x > b; echo ledger > docs/REVIEWS.md; git add .; git commit -qm start
-git update-ref refs/remotes/origin/dev dev; git checkout -qb topic
+block() { printf 'job:\n  a: 1\n  v: %s\n  b: 2\n' "$1"; }
+seq 1 40 > a; { block no; block no; } > same; echo x > b; echo ledger > docs/REVIEWS.md; echo doc > docs/other.md; git add .; git commit -qm start
+dev() { git update-ref refs/remotes/origin/dev dev; }
+dev; git checkout -qb topic
 yes() { python3 "$review" check origin/dev > /dev/null || { echo "FAILED: $1 should count as reviewed"; exit 1; }; }
 no() { if python3 "$review" check origin/dev > /dev/null; then echo "FAILED: $1 should not count as reviewed"; exit 1; fi; }
 commit() { git add -A; git commit -qm "$1"; }
-sed -i 's/^20$/twenty/' a; commit change; no "a change without a review"
-python3 "$review" record "nothing" > /dev/null; yes "the reviewed change"
-echo more >> docs/REVIEWS.md; commit ledger; yes "a line in the ledger"
-git checkout -q dev; sed -i '1i zero' a; echo y > c; commit other; git update-ref refs/remotes/origin/dev dev
-git checkout -q topic; git merge -q dev -m merge; yes "a merge of dev"
-sed -i 's/^twenty$/  twenty/' a; commit space; no "a change of spaces"
-git reset -q --hard HEAD~1; yes "the change without that"
-printf '\0\1' > d; commit binary; no "a new binary file"
-python3 "$review" record "nothing" > /dev/null; yes "the binary file"
-printf '\0\2' > d; commit binary2; no "another content of a binary file"
-git reset -q --hard HEAD~1; mkdir lean; echo z > lean/x; chmod +x lean/x; commit new; no "a new file"
-python3 "$review" record "nothing" > /dev/null; yes "the new file"; chmod -x lean/x; commit mode; no "another mode of a file"
-git reset -q --hard HEAD~1; echo dirty >> b
+record() { python3 "$review" record "nothing" > /dev/null; }
+back() { git reset -q --hard "$good"; yes "the change without that"; }
+no "nothing at all"
+sed -i 's/^20$/twenty/' a; sed -i '3s/no/yes/' same; commit change; no "a change without a review"
+record; good=$(git rev-parse HEAD); yes "the reviewed change"
+echo more >> docs/REVIEWS.md; commit ledger; yes "a line in the ledger"; back
+echo more >> docs/other.md; commit docs; no "another file in docs/"; mkdir -p sub; (cd sub && no "another file, seen from a folder"); back
+sed -i '3s/yes/no/;7s/no/yes/' same; commit moved; no "the same edit in another place"; back
+sed -i 's/^twenty$/  twenty/' a; commit space; no "a change of spaces"; back
+sed -i 's/$/\r/' b; commit crlf; no "other line ends"; back
+git mv b c; commit renamed; no "a new name"; back
+printf '\0\1' > d; commit binary; no "a new binary file"; back
+chmod +x b; commit mode; no "another mode of a file"; back
+# What comes with dev: near the change, a new name for a changed file, and a conflict.
+git checkout -q dev; sed -i 's/^18$/eighteen/' a; echo y > e; git mv same other; commit other; dev
+git checkout -q topic; yes "a branch behind dev"; git merge -q dev -m merge > /dev/null; yes "a merge of dev"
+echo extra >> e; git commit -qa --amend --no-edit; no "an edit inside of the merge"; git reset -q --hard HEAD~1; git reset -q --hard "$good"
+git checkout -q dev; sed -i 's/^20$/20 and more/' a; commit conflict; dev; git checkout -q topic
+git merge -q dev -m merge > /dev/null 2>&1 || { git checkout -q --ours a; commit resolved; }; no "a conflict that somebody has resolved"
+record; yes "the resolved conflict after another review"
+git reset -q --hard "$good"; echo dirty >> b
 if python3 "$review" record "nothing" > /dev/null; then echo "FAILED: recorded with changes that are not committed"; exit 1; fi
 echo "review.py notices every change after a review."

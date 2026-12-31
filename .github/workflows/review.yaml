@@ -1,0 +1,35 @@
+name: Review
+
+# What goes to `dev` has been attacked by an agent that did not write it. A person reviews what goes from there to `main`.
+# This is a workflow of its own because it has to run again when a pull request gets another target (`edited`), and CI does not.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  ai-review:
+    name: AI review
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          # The branch itself, and not its merge with `dev`.
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      # Not skipped for other targets: for the rules of a branch, a job that was skipped has passed.
+      - name: Is this change the one that was reviewed?
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          if [[ "$BASE" != dev ]]; then
+            echo "Only a pull request to dev needs this."
+            exit
+          fi
+          git fetch -q https://github.com/lmesh91/distill refs/heads/dev
+          python3 scripts/dev/review.py check FETCH_HEAD

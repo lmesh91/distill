@@ -1,20 +1,25 @@
 #!/bin/bash
-# ci.sh push      send this branch, and open a draft pull request to `dev` if it has none. That starts CI
+# ci.sh push      send this branch, and open a pull request to `dev` if it has none. That starts CI
 # ci.sh status    the open pull requests to `dev`, and what CI says about each
 # ci.sh land      merge the pull request of this branch into `dev`, if CI is green for exactly this commit
 . "$(dirname "$0")/common.sh"
 { # Read as a whole, since the file can be edited while it runs.
 REPO=lmesh91/distill
 TARGET=dev
+cd "$ROOT" || exit 1
 branch=$(git branch --show-current)
 
-# passed COMMIT: "status conclusion" of the check that all others lead to
-passed() {
-	gh api "repos/$REPO/commits/$1/check-runs?check_name=CI%20passed&per_page=1" --jq '.check_runs[0] | select(.) | "\(.status) \(.conclusion)"'
+# result COMMIT CHECK: "status conclusion" of its last run. "CI passed" is the check that all others lead to.
+result() {
+	gh api -X GET "repos/$REPO/commits/$1/check-runs" -f check_name="$2" --jq '.check_runs[0] | select(.) | "\(.status) \(.conclusion)"'
 }
 # pull BRANCH: the number of its open pull request to `dev`
 pull() {
-	gh api "repos/$REPO/pulls?state=open&base=$TARGET&head=${REPO%%/*}:$1" --jq '.[0].number // empty'
+	gh api -X GET "repos/$REPO/pulls" -f state=open -f base="$TARGET" -f head="${REPO%%/*}:$1" --jq '.[0].number // empty'
+}
+# GitHub starts no CI for a pull request with a conflict, and does not say so.
+conflict() {
+	[[ "$(gh api "repos/$REPO/pulls/$1" --jq .mergeable)" = false ]]
 }
 own_branch() {
 	case $branch in
@@ -25,6 +30,7 @@ own_branch() {
 case $1 in
 push)
 	own_branch
+	[[ "$(git remote get-url origin)" == *"$REPO"* ]] || { echo "This is for branches in $REPO. From a fork, open the pull request to $TARGET on GitHub."; exit 1; }
 	[[ -z "$(git status --porcelain)" ]] || { echo "Commit first."; exit 1; }
 	# CI needs ten minutes to say this.
 	python3 scripts/make-reference.py --check && python3 scripts/dev/imports.py --check || exit 1
@@ -37,21 +43,26 @@ push)
 	number=$(pull "$branch")
 	if [[ -z "$number" ]]; then
 		number=$(gh api "repos/$REPO/pulls" -f title="$(git log -1 --format=%s "$(git rev-list "origin/$TARGET..HEAD" | tail -1)")" -f head="$branch" \
-			-f base="$TARGET" -f body="$(cat .github/PULL_REQUEST_TEMPLATE.md)" -F draft=true --jq .number) || exit 1
+			-f base="$TARGET" -f body="$(cat .github/PULL_REQUEST_TEMPLATE.md)" --jq .number) || exit 1
 		echo "Opened #$number. Fill in its description."
 	fi
-	echo "https://github.com/$REPO/pull/$number" ;;
+	echo "https://github.com/$REPO/pull/$number"
+	if conflict "$number"; then echo "It has a conflict with $TARGET, so CI does not start. Merge $TARGET into $branch."; exit 1; fi ;;
 status)
 	gh api "repos/$REPO/pulls?state=open&base=$TARGET&per_page=30" --jq '.[] | "\(.number)\t\(.head.sha)\t\(.head.ref)\t\(.title)"' |
 		while IFS=$'\t' read -r number commit name title; do
-			echo "#$number $name ${commit:0:7}: $(passed "$commit" || true) — $title"
+			ci=$(result "$commit" "CI passed")
+			if [[ -z "$ci" ]] && conflict "$number"; then ci="has a conflict, so CI does not start"; fi
+			review=$(result "$commit" "AI review")
+			echo "#$number $name ${commit:0:7}: CI ${ci:-is running}, review ${review:-is not checked yet} — $title"
 		done ;;
 land)
 	own_branch
 	number=$(pull "$branch")
 	[[ -n "$number" ]] || { echo "$branch has no pull request to $TARGET."; exit 1; }
 	commit=$(git rev-parse HEAD)
-	run=$(passed "$commit")
+	if conflict "$number"; then echo "#$number has a conflict with $TARGET. Merge $TARGET into $branch."; exit 1; fi
+	run=$(result "$commit" "CI passed")
 	[[ "$run" = "completed success" ]] || { echo "CI is not green for ${commit:0:7}: ${run:-it has not finished}"; exit 1; }
 	git fetch -q origin "$TARGET" || exit 1
 	git merge-base --is-ancestor "origin/$TARGET" "$commit" || { echo "$TARGET has moved. Merge it into $branch, and let CI run again."; exit 1; }

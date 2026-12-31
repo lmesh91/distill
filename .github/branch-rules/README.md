@@ -11,4 +11,6 @@ GitHub does not read these files. Somebody with admin rights applies the rules o
 gh api -X PUT repos/lmesh91/distill/branches/dev/protection --input .github/branch-rules/dev.json
 ```
 
-or under Settings → Branches: require a pull request with 0 approvals, require the check "CI passed" and an up-to-date branch, and allow neither force pushes nor deletion. Without the last one, GitHub deletes `dev` when it is merged into `main`.
+or under Settings → Branches: require a pull request with 0 approvals, require the checks "CI passed" and "AI review" and an up-to-date branch, and allow neither force pushes nor deletion. Without the last one, GitHub deletes `dev` when it is merged into `main`.
+
+The rules of `main` do not ask for CI. Whoever approves looks at it, and at the packages of the desktop app, which are tested in a pull request from `dev`.
