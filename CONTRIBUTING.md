@@ -16,14 +16,21 @@ The most serious mistake that Distill can make is a **sentence that says somethi
 
 Good places to begin:
 
-| What                                            | Where                                                                                                                 |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| A word for something, such as "disjoint"        | One line in `lean/Distill/Course.lean` or `lean/Distill/Library/Base.lean`: `distill adjective "disjoint from {B}" …` |
-| Another way to say a step of a proof            | One line in `lean/Distill/English/Wordings.lean`                                                                      |
-| A proof from a course that should be read as is | `lean/Tests/OrdinaryHomework.lean`                                                                                    |
-| What it cannot do yet                           | [Known issues](KNOWN_ISSUES.md), and [what will hold it back](docs/scaling/BOTTLENECKS.md)                            |
+| What                                            | Where                                                                                                                                                                                                           |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A word for something, such as "disjoint"        | One line in `lean/Distill/Course.lean` or `lean/Distill/Library/Base.lean`: `distill adjective "disjoint from {B}" …`                                                                                           |
+| Another way to say a step of a proof            | One line in `lean/Distill/English/Wordings.lean`                                                                                                                                                                |
+| A proof from a course that should be read as is | `lean/Tests/OrdinaryHomework.lean`                                                                                                                                                                              |
+| What it cannot do yet                           | [Known limits](https://github.com/lmesh91/distill/issues?q=is%3Aissue+is%3Aopen+label%3A%22known+limit%22), and [the roadmap](https://github.com/lmesh91/distill/issues?q=is%3Aissue+is%3Aopen+label%3Aroadmap) |
 
 A new word or wording also works the other way round, from Lean to English, or a test says so.
+
+### Branches
+
+- Begin at `dev`, and open the pull request to `dev`. One issue, one branch, one pull request. The branch is deleted when it is merged.
+- `dev` needs green CI and a review by an AI agent that did not write the change, and no approval by a person. [How the review works](AGENTS.md#review-before-a-merge).
+- `main` gets what is on `dev`, and a person approves that. Use "Create a merge commit" there, so that both branches keep one history.
+- An issue has one label for its area, and `known limit` or `roadmap`. What comes first has `next`.
 
 ### Before a pull request
 
@@ -36,6 +43,6 @@ npm run build && npm run test:browser
 
 - Each fix has a test that failed before it.
 - No test, threshold or picture is changed to make something pass. If a picture has to change, show the new one in the pull request.
-- Try to break it: write the sentences next to yours, and see that Lean says the same as the English. [The guidelines](AGENTS.md#review-before-a-push) have a list of ways to attack a change that have found something before.
+- Try to break it: write the sentences next to yours, and see that Lean says the same as the English. [The guidelines](AGENTS.md#review-before-a-merge) have a list of ways to attack a change that have found something before.
 
 What you contribute is under the [Apache License 2.0](LICENSE), like the rest.

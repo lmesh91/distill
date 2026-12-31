@@ -1,15 +1,17 @@
 name: CI
 
+# A branch is checked by its pull request, once for each push. A draft is enough.
 on:
   push:
-  pull_request:
     branches:
       - main
+      - dev
+  pull_request:
 
-# On `ci/*`, a new push makes the run before it pointless. Everywhere else every run ends: `github.run_id` is a group of its own.
+# In a pull request, a new push makes the run before it pointless. On `main` and `dev` every run ends: `github.run_id` is a group of its own.
 concurrency:
-  group: ${{ startsWith(github.ref, 'refs/heads/ci/') && github.ref || github.run_id }}
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/ci/') }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
@@ -266,3 +268,46 @@ jobs:
           for file in DistillMathlib/Gallery.lean DistillMathlib/Gallery/*.lean; do
             lake env ../.lake/build/bin/survey proofread "$file" --check || exit 1
           done
+
+  # What goes to `dev` has been attacked by an agent that did not write it. A person reviews what goes from there to `main`.
+  ai-review:
+    if: github.event_name == 'pull_request' && github.base_ref == 'dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          # The branch itself, and not its merge with `dev`.
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Test the check
+        run: scripts/dev/test-review.sh
+
+      - name: Is this change the one that was reviewed?
+        run: python3 scripts/dev/review.py check origin/dev
+
+  # The one check that the rules of a branch ask for, so they need no list of jobs.
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [checks, browser, desktop, lean, mathlib, ai-review]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Every job has passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          NEEDS_REVIEW: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os, sys
+          results = {job: need["result"] for job, need in json.loads(os.environ["RESULTS"]).items()}
+          if os.environ["NEEDS_REVIEW"] != "true" and results["ai-review"] == "skipped":
+              del results["ai-review"]
+          failed = {job: result for job, result in results.items() if result != "success"}
+          print(failed or "Every job has passed.")
+          sys.exit(bool(failed))
+          PYTHON

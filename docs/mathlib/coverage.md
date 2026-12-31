@@ -5,7 +5,7 @@ the function behind `Distill.inspect`, with the names and methods of `DistillMat
 
 A proof is **fully explained** if none of its steps is shown as Lean. That only says that Distill found
 words. **Nothing checked that they are right**, and a step whose reason got lost can count as explained
-(see item 20 of REQUESTS.md). The last column leaves out proofs that cite a theorem by its Lean
+(see issue #236). The last column leaves out proofs that cite a theorem by its Lean
 name, because it has none in English. Theorems made by `@[to_additive]` and `@[to_dual]`
 (11287 here) are not counted, since nobody wrote their proofs.
 

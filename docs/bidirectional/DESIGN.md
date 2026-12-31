@@ -1,6 +1,6 @@
-# Design for scaling Distill
+# Design: a subject is data
 
-How Distill grows from sets to undergraduate mathematics and Mathlib without new machinery for every subject. Read [ARCHITECTURE.md](../bidirectional/ARCHITECTURE.md) first.
+How Distill grows from sets to undergraduate mathematics and Mathlib without new machinery for every subject. Read [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
 The rule behind everything here: **a subject is data**. A library says what its concepts are called, which sentences they appear in, and which tactics prove its routine facts. The core turns that data into both directions. If a subject needs code, the core is missing something general.
 
@@ -114,67 +114,4 @@ An answer comes in two parts. `Distill.inspect` gives a draft with everything to
 
 ## 9. What comes next
 
-**First, before more coverage and before a beta: good English and good Lean have to be translations of each other.** What Distill writes is right, but
-a good English proof can become Lean that nobody would write, and a good Lean proof can become English that nobody would write. Five parts belong together:
-
-- **One way to see more.** The outline, the steps that unfold and the details are three features for one wish. They become one: a proof is a tree. At
-  the top are its main claims, below each claim the sentences that show it, below a sentence what it leaves to the reader, and at the bottom what
-  Lean did. A reader opens one level at a time, and an unproved step is never hidden. The same holds for a word: the card of a definition
-  first says what it is for, then its exact definition, then the definitions behind that. "By the definition of …" shows which one was used, a contrapositive
-  is said, and a definition asks its author for the other ways to say it ("do not form", "is not").
-  A start: a sentence whose only detail said it again now opens to the parts of the proof that was found. "Then b, a, and c form a primitive Pythagorean triple
-  because a, b, and c do" has b² + a² = c², which follows from a² + b² = c² by arithmetic, and that no integer d > 1 divides all three. What is left: every step
-  has the same levels, whether a sentence, a tactic or a search made it, and a level that says nothing new is skipped.
-  First after the merge: **details are worked out when a reader opens the step**, and not with every check. The translation then says only whether a step has details, and
-  the proof that was found stays with Lean until it is asked for. What tells an author that a step is too large or uses something unsaid is still checked with every
-  step. The page already asks Lean for details that were not sent (`expandStep`), so this is that path for all of them, with the same text on an edit and on a second opening.
-  A good example of how that reads is this [informalization of a proof from Rudin](https://kmill.github.io/informalization/rudin.html), which Logan pointed to:
-  a step that is closed says so ("One can see that E is open."), and opening it turns the same sentence into "Claim: E is open." with its proof under it, set off by a
-  line at the side. So the words change with the level, nothing is said twice, and the closed text is a proof that reads well. Every opened step can be closed where it
-  starts, and there is one button for all of them. A small mark between two sentences shows what is known and what is left to show there.
-  The test for this is Putnam 2024 A1 (`lean/Tests/Putnam2024A1.lean`). The short proof there is accepted, and a grader would still ask for more in four places:
-  why gcd(a, b, c) = 1 can be assumed (both sides have the factor d^n), why 3 divides a and c (only 0 and 1 are squares modulo 3), why b^n is even (the other two terms
-  are), and why a^n is (4 divides b^n, since n ≥ 2). So the details of these steps have to say exactly that, in words, and a setting for how large a step may be has to
-  be able to ask the author for it.
-- **What automation did.** "By arithmetic" and "by routine steps" can be opened: for `omega`, the facts and by what each is multiplied; for `grobner`, the
-  identity that proves the equation; for `simp`, the rewriting steps with their lemmas. That is a method of `proof_method`, so a library can
-  explain its own tactics, and a tactic that cannot be explained says so.
-- **Automation that stays small.** This is what decides whether Distill scales to long proofs. Today a search can find a proof before the reason that was meant is
-  looked at, so a step passes without it, and the details then name facts that the author did not think of. A step is first shown by what the sentence names, then by
-  logic alone (`English/Logic.lean`), and only then by a search. A search that finds something that the sentence does not name says so. What is left:
-  - The reason that a sentence gives is tried by itself, before anything else, and what a search used instead is told apart from it.
-  - A search gets only the facts around the step, and not all of a long proof. It has a budget for each step, so the end of a long proof is as quick as its beginning.
-  - Measured on whole proofs that people wrote: how many steps are shown by what they name, how many by logic, and how many need a search. CI keeps the last number from growing.
-- **Idioms, both ways.** What a writer would say has a name in the library (`@[distill_fact]`: an integer that is not odd is even), and a step prefers it to a search. The
-  other way round, a formula in a sentence never shows a word as a function: "`n` is even", not `Even(n)`. The measure is a set of proofs that were written well by people in
-  both languages: how far the output is from what they wrote, next to whether it is right.
-- **"Let n be a positive integer", and then a^n.** This can be read and is written back as `a^n`. In Lean it is `a ^ n.toNat`, and Distill asks if nothing says that n ≥ 0.
-  What is left: automation has to calculate with it, `a^(n+1) = a^n * a`, and `n = 2k` in the exponent. Reading `n` as a natural number instead is no way out, since
-  `n - 2` would then be 0 for n = 1.
-- **What is to be shown is not taken for known.** Distill knows that b is even if b^2 is, and a proof can use it on the way to something. But "b^2 is even. Therefore b is
-  even." would be the whole of an exercise, so there it asks for the reason. This was found by the student proofs with mistakes in them, which the new automation had accepted.
-  The same question comes with each thing that automation learns: whether a step may use it in silence depends on what the proof is about.
-- **There and back, without a change.** English that becomes Lean and is read back has to say the same, step by step, and what is translated once more must not change any more: E → L → E' → L'
-  with L' = L and E' = E'' for every document that is verified. This is an invariant and not a wish: CI takes every proof in the repository there and back, and a random edit of it, and the number of steps
-  that change can only fall. Today a proof of 45 steps (the theorem of primitive Pythagorean triples) has 160 lines of Lean, and comes back with 200 lines of English and unresolved steps. What broke:
-  - A calculation (`calc … _ = …`) and a `have … := by` lose their continuation lines, which stay as Lean in the middle of the English.
-  - The search behind one sentence comes back as a proof of its own ("By Distill.exists_eq_mul_add and …"). What a sentence left to automation has to stay one sentence, with the search below it.
-  - `obtain`, `Take j = k2` and "there exists an integer y such that" are said again, though the author wrote "for some integers j and k".
-  - Cases, claims and "It suffices to show" come back with other words and another indentation, and a formula in a statement falls back to `Odd a ∧ Even b` where a sentence was.
-  - An `example` of what is lost: "We now show that c is odd" became "Because …, we have that c is odd", since the names of the author's sentences are not in the Lean.
-    The Lean can carry what only the English knows (the wording of a step, as an attribute or a comment that Distill checks), but the way back has to work without it, for Lean that people wrote.
-
-Then, in this order:
-
-1. **A first course on proofs.** Someone who has never seen Lean can write their homework. A setting for beginners asks for every step, and one for readers with experience fills in the details, as now.
-2. **Agents as readers and writers.** An agent that writes a proof needs what a student needs, in a form that a program can read: `lake exe distill verify FILE --json` says what is verified, what is not and why, where that is, and which sentence was probably meant, as an edit that can be applied. The exit code can be relied on. A reference of the sentences that Distill reads is made from the grammar, with examples that CI checks, so it is never out of date. An MCP server offers the same functions. For agents that develop Distill, a change has to be checked in a few minutes: `AGENTS.md` and `scripts/dev` are a start, and shorter chains of imports come next.
-3. **Definitions as a textbook has them.** The sentences come from [definitions that a textbook could have](../../tests/textbook/definitions.md), and not from what Lean's declarations look like. A set with operations and laws ("A field is a set K with binary operations + and \* such that for all a, b, c ∈ K:") and inductive rules go both ways. Next: "A point consists of integers x and y.", structures that extend others, and **several declarations in Lean that are one definition for a reader**, such as a structure of operations, the instances that give them symbols, and a class of laws. One text then stands for all of them, and only if reading it makes all of them again. The older sentences, "It has an integer x.", go once the new ones cover them.
-4. **Coverage** of course material, Lean's library and Mathlib.
-5. **Projects with several files**, with imports, and with concepts that one file defines and another uses.
-6. **Larger tests**: whole files and projects, there and back.
-7. **An extension for VS Code.** Each document has three files: the mixed document, its Lean and its English. The mixed document is the source, and the other two are made from it. An edit to one of those goes through the same checks as on the website, and two edits that do not fit together are a conflict that the author resolves, never a silent choice. The logic in `src/lib/document` is shared.
-8. **Algorithms and models of software.** Programs need words of their own: pre- and postconditions, invariants of loops and recursions, why something ends, states and transitions, and running times. First binary search, insertion sort and Euclid's algorithm, then a small state machine such as a lock. This needs the inductive types of 3 and the projects of 5.
-
-**How work is organized after the merge.** Bugs and wishes are issues on GitHub, and `KNOWN_ISSUES.md` goes away. Each has a branch and a pull request of its own to a branch
-`dev`, which needs a green CI and an adversarial review by an agent, and no review by a person. A branch is deleted when it is merged. A person reviews what goes from `dev` to `main`.
-Testers who have not seen the guide type proofs from their head, with sentences and steps that are not finished, before each release.
+The [roadmap](https://github.com/lmesh91/distill/issues?q=is%3Aissue+is%3Aopen+label%3Aroadmap) is in the issues. What comes first has the label `next`.
