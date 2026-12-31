@@ -1,4 +1,5 @@
 import type {
+	ProofPart,
 	Diagnostic,
 	DocumentInspection,
 	InteractiveDecl,
@@ -267,6 +268,15 @@ function sentencesOf(
 		];
 	});
 	return found.length > 0 ? found : undefined;
+}
+
+/** What stands above the parts that a step makes, by the id of the step */
+function leadsOf(parts: ProofPart[] = [], out = new Map<string, string>()): Map<string, string> {
+	for (const { steps, lead, children } of parts) {
+		if (lead.length > 0) out.set(steps[0], flattenTextParts(lead));
+		leadsOf(children, out);
+	}
+	return out;
 }
 
 /** `details`, folded as the reader left them, and with what was loaded for them. */
@@ -584,6 +594,7 @@ export function reconcileInspection(
 			// step says what comes of them, so their lines belong to it.
 			const isAccepted =
 				iDecl.verification?.status !== 'error' && findError(declStart, nextDeclStart) === undefined;
+			const leads = leadsOf(iDecl.parts);
 			const buildLevel = (
 				levelItems: InteractiveStep[],
 				rangeStart: number,
@@ -616,6 +627,10 @@ export function reconcileInspection(
 
 				let cursor = rangeStart;
 				let gi = 0;
+				/** "We show both directions" is a level of its own above the directions, so it is no detail. */
+				const isLead = (detail: StepNode, items: InteractiveStep[]) =>
+					detail.kind === 'split' &&
+					items.some((i) => leads.get(i.id) === flattenTextParts(detail.richText ?? []));
 				/** The first line, right above `cursor`, that waits for the step that it belongs to. */
 				let waitingFrom: number | undefined;
 				while (cursor < rangeEndExcl) {
@@ -724,7 +739,8 @@ export function reconcileInspection(
 									)
 								: [];
 						const prevGen = prev?.children.filter((c) => c.origin === 'generated') ?? [];
-						const fresh = buildGeneratedChildren(said, stepId);
+						const sent = buildGeneratedChildren(said, stepId);
+						const fresh = sent.filter((d) => !isLead(d, g.items));
 						const isUnchanged = prev?.rawLines.join('\n') === rawLines.join('\n');
 						// Details that were loaded when the reader asked for them are not in this answer.
 						const genChildren =
@@ -752,9 +768,11 @@ export function reconcileInspection(
 							leanStepId: primary.id,
 							sentences: sentencesOf(g.items, hybridLines, firstLine, ownEndExcl),
 							// What is inside a step can be on the page already.
-							hasExpansion: saidHere.some(
-								({ step }) => step.hasExpansion && !step.children?.some(isAuthoredVisible)
-							),
+							hasExpansion:
+								fresh.length === sent.length &&
+								saidHere.some(
+									({ step }) => step.hasExpansion && !step.children?.some(isAuthoredVisible)
+								),
 							hybridSpan: {
 								startLine: firstLine,
 								startChar: 0,

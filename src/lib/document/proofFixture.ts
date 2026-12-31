@@ -1,5 +1,5 @@
 /** Small proofs as Lean returns them, for tests. */
-import type { InteractiveStep, VerificationSummary } from '$lib/lean/client';
+import type { InteractiveDecl, InteractiveStep, VerificationSummary } from '$lib/lean/client';
 import {
 	createUnstructuredDocument,
 	reconcileInspection,
@@ -53,7 +53,8 @@ export const proofDocument = (
 	lines: string[],
 	steps: InteractiveStep[],
 	verification: VerificationSummary = checked,
-	before: BlockDocument = createUnstructuredDocument(lines.join('\n'))
+	before: BlockDocument = createUnstructuredDocument(lines.join('\n')),
+	more: Partial<InteractiveDecl> = {}
 ): BlockDocument =>
 	reconcileInspection(
 		before,
@@ -72,7 +73,8 @@ export const proofDocument = (
 					headerOrigin: 'lean',
 					englishHeader: 'distill theorem t\n  Then P.',
 					verification,
-					steps
+					steps,
+					...more
 				}
 			]
 		},

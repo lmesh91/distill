@@ -481,10 +481,36 @@
 	width: var(--shift);
 	background: repeating-linear-gradient(
 		to right,
-		var(--color-border) 0 2px,
+		var(--color-border-subtle) 0 2px,
 		transparent 2px var(--step)
 	);
 	pointer-events: none;
+}
+
+/* The bar of a part begins below its heading, so the heading lies over it. */
+.english-editor .cm-editor .cm-distill-part-above {
+	position: relative;
+}
+
+.english-editor .cm-editor .cm-distill-part-above::before {
+	content: '';
+	position: absolute;
+	inset: 0 auto 0 calc(var(--more) - 24px);
+	width: 24px;
+	background: var(--color-surface);
+}
+
+.english-editor .cm-editor .cm-distill-part-btn {
+	position: relative;
+	background: var(--color-surface);
+}
+
+/* CodeMirror puts an empty image next to a widget, for the cursor. Next to a block it would be a row of its own. */
+.english-editor
+	.cm-editor
+	.cm-line:has(.cm-distill-part-row, .cm-distill-lean-below)
+	> .cm-widgetBuffer {
+	position: absolute;
 }
 
 .english-editor .cm-editor .cm-distill-part-lead,
