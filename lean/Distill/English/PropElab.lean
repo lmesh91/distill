@@ -335,18 +335,25 @@ private def onlyOne? (xs : Array (TermElabM Expr)) (tooMany : Array Expr → Ter
   let shape (e : Expr) : Expr := e.replaceLevel fun | .mvar _ => some .zero | _ => none
   let mut good : Array (Expr × Term.SavedState) := #[]
   let mut errors := #[]
+  let hasConversion (e : Expr) (s : Term.SavedState) : TermElabM Bool := do
+    let before ← saveState
+    s.restore
+    let found ← (← instantiateMVars e).getUsedConstants.anyM fun c => return (← getCoeFnInfo? c).any (·.type == .coe)
+    before.restore
+    return found
+  -- "a divides b" for a natural number and an integer is about what is known to be these. It must not decide that `a` and `b` are.
+  let isAboutUnknown (e : Expr) : TermElabM Bool :=
+    (collectFVars {} e).fvarIds.anyM fun x => return (← instantiateMVars (← x.getType)).hasExprMVar
   for x in xs do
     match ← attempt x with
     | .error e => errors := errors.push e
-    | .ok (e, s) => unless good.any (shape ·.1 == shape e) do good := good.push (e, s)
+    | .ok (e, s) =>
+      if good.any (shape ·.1 == shape e) then continue
+      if (← isAboutUnknown e) && (← hasConversion e s) then continue
+      good := good.push (e, s)
   -- `gcd` of natural numbers is meant as it is, and not as that of the integers that they are, too.
   if good.size > 1 then
-    let straight ← good.filterM fun (e, s) => do
-      let before ← saveState
-      s.restore
-      let hasConversion ← (← instantiateMVars e).getUsedConstants.anyM fun c => return (← getCoeFnInfo? c).any (·.type == .coe)
-      before.restore
-      return !hasConversion
+    let straight ← good.filterM fun (e, s) => return !(← hasConversion e s)
     unless straight.isEmpty do good := straight
   let some (e, s) := good[0]? | return (none, errors)
   if good.size > 1 then tooMany (good.map (·.1))
@@ -1870,7 +1877,11 @@ syntax (name := englishTerm) "distill_english% " inBracesParser : term
 the statement has, and where that has none, the only ones left are `Type`, `Type 1`, …, so the claim is about the first. -/
 private def settleUniverses (claim : Expr) : TermElabM Unit := do
   unless (← Term.getLevelNames).isEmpty do return
-  for u in (collectLevelMVars {} (← instantiateMVars claim)).result do assignLevelMVar u .zero
+  -- What was there before the claim is not for it to settle.
+  let mut known : CollectLevelMVars.State := {}
+  for d in ← getLCtx do known := collectLevelMVars known (← instantiateMVars d.type)
+  for u in (collectLevelMVars {} (← instantiateMVars claim)).result do
+    unless known.result.contains u do assignLevelMVar u .zero
 
 /-- Elaborate a proposition in the current tactic context. -/
 def elabDistillProp (stx : Syntax) : TacticM Expr := withMainContext do

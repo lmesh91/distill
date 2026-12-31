@@ -410,10 +410,21 @@ partial def sayProp (e : Expr) (objectsLast : Bool := false) : MetaM Phrase := d
 where
   /-- "1 and n are coprime" can be about natural numbers and about integers: a library has these words for both. -/
   isOfSeveralKinds (e : Expr) : MetaM Bool := do
-    let st := getConcepts (← getEnv)
+    let env ← getEnv
+    let st := getConcepts env
+    -- `Nat.Coprime` is only about natural numbers. `x ∈ s`, `a < b` and `¬P` are said in the same way of everything, and what stands beside them says of what.
+    let isOfOneKind (c : Name) := Id.run do
+      let some info := env.find? c | return false
+      let mut type := info.type
+      while true do
+        let .forallE _ T rest bi := type | break
+        let T := T.consumeMData
+        if bi.isExplicit && !T.hasLooseBVars && !T.isProp && (T.getAppFn.isConst || T.isForall) then return true
+        type := rest
+      return false
     return e.getUsedConstants.any fun c => (st.byHead.getD c #[]).any fun id =>
       match st.byId[id]? with
-      | some said => said.sense != .type && !([``Eq, ``Dvd.dvd].contains c) && (withWords st said).any fun other => headKey other.value.getLambdaBody != c
+      | some said => said.sense != .type && isOfOneKind c && (withWords st said).any fun other => headKey other.value.getLambdaBody != c
       | none => false
   withWords (st : ConceptState) (c : Concept) : Array Concept := st.byId.fold (init := #[]) fun found _ other =>
     if other.singular == c.singular && other.id != c.id then found.push other else found

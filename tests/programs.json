@@ -31,6 +31,7 @@
 		"attribute [run_builtin_parser_attribute_hooks] f",
 		"attribute [local command_parser] f",
 		"@[distill_clause x] def f := 1",
+		"@[distill_reduction] def f := g",
 		"@[some_new_attribute] def f := 1",
 		"attribute /- -/ [init f] g",
 		"attribute -- x\n[init f] g",

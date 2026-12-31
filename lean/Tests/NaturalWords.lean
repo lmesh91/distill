@@ -202,6 +202,22 @@ distill theorem with another name
 proof
   Let c = b. Then c is even. So b is even.
 
+-- What shows a part together with another fact does not end it: the author still says it.
+distill theorem subset and intersection
+  Let A and B be sets. Then A ⊆ B if and only if A ∩ B = A.
+proof
+  First, suppose that A ⊆ B. We show that A ∩ B = A.
+  Clearly A ∩ B ⊆ A. If x ∈ A, then x ∈ B, so x ∈ A ∩ B. Hence A ⊆ A ∩ B.
+  Conversely, suppose that A ∩ B = A. Let x ∈ A. Then x ∈ A ∩ B, so x ∈ B.
+
+-- A natural number can divide an integer, but that does not say that `a` is one and `b` the other.
+/-- error: nothing above says what 'a' is -/
+#guard_msgs (substring := true) in
+distill theorem of which kind
+  Suppose a divides b. Then a divides 2 * b.
+proof
+  Then a divides 2 * b.
+
 namespace Own
 -- "Square" is a name that an author can want.
 structure Square where
