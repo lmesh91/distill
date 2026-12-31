@@ -62,6 +62,8 @@ structure ExtractedStep where
   /-- The Lean around the steps of an indented English section. -/
   leanFrame? : Option SectionFrame := none
   admittedDeps : Array Nat := #[]
+  /-- The sentence says which case comes next. -/
+  isCaseHeading : Bool := false
   hasTermInfo : Bool := false
   hasNestedTactic : Bool := false
   /-- `cases … with`: `goalsAfter` are the goals of the alternatives, which are the next steps. -/
@@ -801,6 +803,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
                 keepingAll?
                 leanFrame?
                 admittedDeps := collectAdmittedDeps children
+                isCaseHeading := !(collectOwnCustomInfo CaseHeading fm childSpans children).isEmpty
                 hasTermInfo := hasTerm
                 hasNestedTactic := hasNestedTac
               })

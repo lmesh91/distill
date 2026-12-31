@@ -172,7 +172,8 @@ private def findGoalWithFacts? (goals : List MVarId) (facts : Array Syntax) (obj
 
 /-- "Case 2" that is indented as if it were a part of "Case 1". People begin the next case while the first one is not finished, and an editor goes on with the
 indentation of the line before. -/
-private def checkCaseNumber (ref : Syntax) : TacticM Unit := do
+private def beginCase (ref : Syntax) : TacticM Unit := do
+  pushInfoLeaf (.ofCustomInfo { stx := ref, value := Dynamic.mk CaseHeading.mk })
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
   let source := (← getFileMap).source
   let map ← getFileMap
@@ -327,7 +328,7 @@ private def elabCaseWithParts (headerRef : Syntax) (facts : Array Syntax) (objec
 "Case 1: n is even. Then …" goes on until the next case, or until the goal is shown. -/
 
 @[distill_clause dcCaseNumber] def elabCaseNumber : ClauseElab := fun ref _ => do
-  checkCaseNumber ref
+  beginCase ref
   modifyGoalTracking fun gt => { gt with caseOpens? := some gt.currentStepIdx }
 
 /-- Begin the case where `fact` holds. The steps after it are about this case. -/
@@ -377,7 +378,7 @@ where
 
 @[distill_clause Move.case] def elabFlatCase : ClauseElab := onMove fun ref move _ => do
   let .case facts objects := move | throwUnsupportedSyntax
-  checkCaseNumber ref
+  beginCase ref
   if objects.isEmpty then
     withRef ref (elabClause (mkNode ``dcOpenCase #[mkAtom "", allOf facts]))
   else
@@ -392,7 +393,7 @@ where
 
 @[distill_indented_section Move.case]
 def elabCase : IndentedBlockElab := fun headerRef childTacs => do
-  checkCaseNumber headerRef
+  beginCase headerRef
   leaveFlatCase
   let some (facts, objects) := readHeader? (← getEnv) headerRef (fun
     | .case facts objects => some (facts, objects)

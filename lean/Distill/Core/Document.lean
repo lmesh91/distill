@@ -390,6 +390,10 @@ structure AdmittedDependency where
   stepIndices : Array Nat
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
 
+/-- `CustomInfo` marker of a sentence that says which case comes next, such as "Case 1: n = 2." -/
+structure CaseHeading where
+  deriving Inhabited, Repr, BEq, TypeName
+
 /-- `CustomInfo` marker recording an unused-citation warning inside an English proof step. -/
 structure CitationWarning where
   deriving Inhabited, Repr, BEq, TypeName
@@ -552,6 +556,24 @@ structure InteractiveStep where
 partial def allSteps (steps : Array InteractiveStep) : Array InteractiveStep :=
   steps.flatMap fun s => #[s] ++ allSteps s.children
 
+/-- Steps next to each other that show one of several goals, such as a direction or a case. The author has written them below each other, and what they
+have in common is only in the goals of Lean. See `Distill.Informalize.Parts`. -/
+structure ProofPart where
+  /-- The ids of its steps, in order, with those of `children`. -/
+  steps : Array String
+  /-- The first step says what the part is about, as "Case 1: n = 2." does. Then `shown` and `announced` say only what follows. -/
+  hasHeading : Bool := false
+  /-- What the step says that has made the parts, if its author has not: "We show both directions." It is in the first part. -/
+  lead : RichText := #[]
+  /-- What the part has shown. Only a part without anything open can say this. -/
+  shown : RichText
+  /-- What the part is there to show, which is true in any case. -/
+  announced : RichText
+  /-- Its last step leaves nothing to show. -/
+  isFinished : Bool
+  children : Array ProofPart := #[]
+  deriving Inhabited, Repr, FromJson, ToJson
+
 /-- The step is shown as Lean, because Distill cannot explain it. -/
 def InteractiveStep.isUnexplained (s : InteractiveStep) : Bool :=
   s.kind == .opaque || s.kind == .explanationUnavailable
@@ -604,6 +626,8 @@ structure InteractiveDecl where
   fullEnglish? : Option String := none
   verification : VerificationSummary
   steps : Array InteractiveStep
+  /-- The directions and cases that `steps` go through, if the author has not indented them. -/
+  parts : Array ProofPart := #[]
   members : Array MemberLine := #[]
   attachedNotations : Array NotationEntry := #[]
   /-- The English proof stops with goals still open, so its Lean rendering needs a final `sorry`. -/
@@ -723,14 +747,18 @@ partial def withOwnIds (ds : Array InteractiveDecl) : Array InteractiveDecl := I
     seen := seen.insert d.declName n
     out := out.push <| if n == 1 then d else
       let name := s!"{d.declName}#{n}"
-      { d with id := makeDocumentId name [], steps := d.steps.map (renamed d.declName name) }
+      { d with
+        id := makeDocumentId name [], steps := d.steps.map (renamed d.declName name)
+        parts := d.parts.map (renamedPart d.declName name) }
   return out
 where
-  renamed (old new : String) (s : InteractiveStep) : InteractiveStep :=
+  renamedId (old new id : String) : String :=
     let before := s!"step:{old}:"
-    { s with
-      id := if s.id.startsWith before then s!"step:{new}:{s.id.drop before.length}" else s.id
-      children := s.children.map (renamed old new) }
+    if id.startsWith before then s!"step:{new}:{id.drop before.length}" else id
+  renamed (old new : String) (s : InteractiveStep) : InteractiveStep :=
+    { s with id := renamedId old new s.id, children := s.children.map (renamed old new) }
+  renamedPart (old new : String) (p : ProofPart) : ProofPart :=
+    { p with steps := p.steps.map (renamedId old new), children := p.children.map (renamedPart old new) }
 
 def CommandTranslation.shift (by_ : Int) (t : CommandTranslation) : CommandTranslation :=
   if by_ == 0 then t else { t with
