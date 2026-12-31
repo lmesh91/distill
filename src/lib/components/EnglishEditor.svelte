@@ -31,7 +31,8 @@
 	import '$lib/styles/comments.css';
 	import type { Verdict } from '$lib/document/status';
 	import { indentAfter, keywordFor, settledIndent } from '$lib/editor/englishIndent';
-	import { outline, setOutlines, shownAgain, type ProofOutline } from '$lib/editor/outline';
+	import { levels, setLevels, shownAgain } from '$lib/editor/levels';
+	import type { LevelChange, ProofLevels } from '$lib/document/levels';
 	import { insertMenu } from '$lib/editor/insertMenu';
 	import { atomHover } from '$lib/editor/atomHover';
 
@@ -42,11 +43,12 @@
 		previewMeta = { lineSteps: new Map() },
 		highlightedLines = [],
 		diagnostics = [],
-		outlines = [],
+		proofLevels = [],
 		placeholderText = 'Write a theorem and proof in English (e.g. "distill theorem ...")…',
 		suggestionsFor,
 		onuseredit,
 		onlocked,
+		onlevel,
 		oncursor,
 		onhoverline,
 		onscrollline,
@@ -60,14 +62,16 @@
 		previewMeta?: LivePreviewMeta;
 		highlightedLines?: number[];
 		diagnostics?: Diagnostic[];
-		/** The parts of each proof that can be folded. */
-		outlines?: ProofOutline[];
+		/** The levels of detail of each proof. */
+		proofLevels?: ProofLevels[];
 		placeholderText?: string;
 		/** What the author can write instead, with places in this view. */
 		suggestionsFor?: (diagnostic: Diagnostic) => Promise<Suggestion[]>;
 		onuseredit?: (nextCode: string, change: ViewChange) => void;
 		/** The author tried to change a statement that can only be changed in Lean. */
 		onlocked?: () => void;
+		/** The reader opens or closes something. */
+		onlevel?: (change: LevelChange) => void;
 		oncursor?: (pos: { line: number; character: number }) => void;
 		onhoverline?: (line: number | null) => void;
 		onscrollline?: (line: number) => void;
@@ -343,7 +347,7 @@
 				drawSelection(),
 				symbolOnTab,
 				insertMenu,
-				outline,
+				levels((change) => onlevel?.(change)).extension,
 				settling,
 				sharedHistoryKeymap,
 				keymap.of(defaultKeymap),
@@ -497,8 +501,8 @@
 	});
 
 	$effect(() => {
-		const next = outlines;
-		view?.dispatch({ effects: setOutlines.of(next) });
+		const next = proofLevels;
+		view?.dispatch({ effects: setLevels.of(next) });
 	});
 
 	$effect(() => {

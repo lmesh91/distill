@@ -407,29 +407,139 @@
 	width: 0;
 }
 
-.english-editor .cm-editor .cm-distill-outline-btn {
-	margin-left: 10px;
-	padding: 1px 8px;
+/* "− Outline +" next to "Proof." */
+.english-editor .cm-editor .cm-distill-levels {
+	display: inline-flex;
+	align-items: center;
+	margin-left: 12px;
 	border: 1px solid var(--color-border-subtle);
 	border-radius: 999px;
 	background: var(--color-surface);
 	color: var(--color-text-muted);
 	font-family: var(--font-body);
 	font-size: 0.72rem;
+	font-style: normal;
 	font-weight: 600;
 	line-height: 1.5;
 	vertical-align: middle;
 	white-space: nowrap;
+}
+
+.english-editor .cm-editor .cm-distill-levels button {
+	width: 26px;
+	height: 24px;
+	padding: 0;
+	border: none;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--color-text);
+	font: inherit;
+	font-size: 0.95rem;
+	line-height: 1;
 	cursor: pointer;
 }
 
-.english-editor .cm-editor .cm-distill-outline-btn:hover,
-.english-editor .cm-editor .cm-distill-outline-btn:focus-visible,
-.english-editor .cm-editor .cm-distill-outline-btn[aria-pressed='true'] {
-	border-color: var(--color-brand);
+.english-editor .cm-editor .cm-distill-levels button:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+
+.english-editor .cm-editor .cm-distill-levels button:not(:disabled):hover,
+.english-editor .cm-editor .cm-distill-levels button:focus-visible {
 	outline: none;
 	background: var(--color-brand-soft);
+}
+
+.english-editor .cm-editor .cm-distill-levels-now {
+	min-width: 7.5em;
+	padding: 0 2px;
+	text-align: center;
+}
+
+/* What is inside of an open part stands right of its heading, with a bar for each part that it is in. */
+.english-editor .cm-editor .cm-distill-inside {
+	--step: 20px;
+	--shift: calc(var(--inside) * var(--step));
+	position: relative;
+}
+
+.english-editor .cm-editor .cm-distill-inside.cm-distill-hang {
+	margin-left: var(--shift);
+	/* A row with a heading of the author stands as far left as the headings of Distill. */
+	text-indent: calc(-1 * var(--width) - var(--more) - var(--head, 0) * var(--step));
+}
+
+.english-editor .cm-editor .cm-distill-inside.cm-distill-implicit-detail {
+	margin-left: calc((var(--indent) - 2 * var(--depth)) * 8.4px + 12px + var(--shift));
+	text-indent: calc(-1 * var(--more));
+}
+
+.english-editor .cm-editor .cm-distill-inside::before {
+	content: '';
+	position: absolute;
+	inset: 0 auto 0 calc(21px - var(--shift));
+	width: var(--shift);
+	background: repeating-linear-gradient(
+		to right,
+		var(--color-border) 0 2px,
+		transparent 2px var(--step)
+	);
+	pointer-events: none;
+}
+
+.english-editor .cm-editor .cm-distill-part-lead,
+.english-editor .cm-editor .cm-distill-part-row,
+.english-editor .cm-editor .cm-distill-part-break {
+	display: block;
+}
+
+/* Distill's own sentences are in another color than those of the author, as the details are. */
+.english-editor .cm-editor .cm-distill-part {
+	color: var(--color-text-muted);
+	white-space: normal;
+}
+
+.english-editor .cm-editor .cm-distill-part-link {
+	cursor: pointer;
+}
+
+.english-editor .cm-editor .cm-distill-part-link:hover .cm-distill-part-said {
 	color: var(--color-text);
+}
+
+.english-editor .cm-editor .cm-distill-part-row,
+.english-editor .cm-editor .cm-distill-part-lead {
+	padding-left: var(--more);
+	text-indent: calc(-1 * var(--more));
+}
+
+.english-editor .cm-editor .cm-distill-hang:has(.cm-distill-part-above, .cm-distill-part-row) {
+	text-indent: 0;
+}
+
+.english-editor .cm-editor .cm-distill-hang:has(.cm-distill-part-above) > .cm-distill-indent {
+	width: 0;
+}
+
+.english-editor .cm-editor .cm-distill-part-above,
+.english-editor .cm-editor .cm-distill-part-closed:has(.cm-distill-part-row) {
+	display: block;
+	margin-left: calc(-1 * var(--more));
+}
+
+.english-editor .cm-editor .cm-distill-inside .cm-distill-part-above {
+	margin-left: calc(-1 * var(--more) - var(--step, 0px));
+}
+
+.english-editor .cm-editor .cm-distill-lean-below {
+	display: block;
+	margin: 4px 0 2px;
+	color: var(--color-text-muted);
+	font-family: var(--font-mono);
+	font-size: 0.82em;
+	line-height: 1.5;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }
 
 .english-editor .cm-editor .cm-distill-title-below {

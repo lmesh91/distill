@@ -4,6 +4,7 @@ import type {
 	DocumentInspection,
 	MemberLine,
 	NotationEntry,
+	ProofPart,
 	RpcSpan,
 	TextPart
 } from '$lib/lean/client';
@@ -85,6 +86,13 @@ export interface SaidPart {
 	isOpen: boolean;
 }
 
+/** Where a sentence is in the lines of its step, which can have several. */
+export interface SentencePlace {
+	leanStepId: string;
+	from: { line: number; character: number };
+	to: { line: number; character: number };
+}
+
 /** Unified proof step node: authored steps, remarks, sections, and generated details. */
 export interface StepNode {
 	id: string;
@@ -112,6 +120,10 @@ export interface StepNode {
 	hasExpansion?: boolean;
 	/** The steps that this node says, if some of them are inside others. */
 	parts?: SaidPart[];
+	/** The sentences of the author on these lines. */
+	sentences?: SentencePlace[];
+	/** It is open until a reader closes it, since the proof would seem to stop here. */
+	opensAtFirst?: boolean;
 	/** For a detail: the line of its step that it explains, if the step has several. */
 	afterLine?: number;
 	richText?: TextPart[];
@@ -177,6 +189,8 @@ export interface DeclBlock {
 	inlineTermEnglishLines?: string[];
 	inlineTermRichText?: TextPart[];
 	steps: StepNode[];
+	/** The directions and cases that the steps go through. */
+	parts?: ProofPart[];
 }
 
 export interface RemarkBlock {
@@ -189,8 +203,17 @@ export interface RemarkBlock {
 
 export type DocBlock = PreludeBlock | ProseBlock | DeclBlock | RemarkBlock;
 
+/** What a reader has closed. It is about the view, and not in the text. */
+export interface Folds {
+	/** The parts of proofs that are closed. One with something wrong in it is only closed `anyway`, if the reader saw that. */
+	closed: Readonly<Record<string, 'closed' | 'anyway'>>;
+	/** The proofs whose parts have headings, by the ids of their blocks. Without them, a proof reads as its author wrote it. */
+	marked: readonly string[];
+}
+
 export interface BlockDocument {
 	blocks: DocBlock[];
+	folds?: Folds;
 	structuredFromLean: boolean;
 	/** What Lean says that a command can start with here, also commands that the author has made. */
 	commandWords?: readonly string[];
@@ -453,6 +476,7 @@ export function cloneBlock(b: DocBlock): DocBlock {
 export const cloneBlockDocument = (doc: BlockDocument): BlockDocument => ({
 	structuredFromLean: doc.structuredFromLean,
 	blocks: doc.blocks.map(cloneBlock),
+	...(doc.folds && { folds: doc.folds }),
 	...(doc.commandWords && { commandWords: doc.commandWords }),
 	...(doc.openId !== undefined && { openId: doc.openId })
 });

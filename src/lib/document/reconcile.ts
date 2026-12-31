@@ -18,6 +18,7 @@ import {
 	type StepKind,
 	type StepLanguage,
 	type SaidPart,
+	type SentencePlace,
 	type StepNode,
 	type StepPath,
 	type StepStatus
@@ -227,17 +228,45 @@ function foldingOf(
 	details: StepNode[],
 	language: StepLanguage,
 	prev: StepNode | undefined
-): Pick<StepNode, 'expanded' | 'openLines' | 'isToggled'> {
+): Pick<StepNode, 'expanded' | 'openLines' | 'isToggled' | 'opensAtFirst'> {
+	const opensAtFirst =
+		details.length > 0 &&
+		said.length > 0 &&
+		(language === 'english' ? said.every(announces) : said.some(announces));
 	if (prev?.isToggled)
-		return { expanded: prev.expanded, openLines: prev.openLines, isToggled: true };
+		return { expanded: prev.expanded, openLines: prev.openLines, isToggled: true, opensAtFirst };
 	// A sentence of the author can stand for several steps, of which one says more than the goal.
-	if (language === 'english')
-		return { expanded: details.length > 0 && said.length > 0 && said.every(announces) };
+	if (language === 'english') return { expanded: opensAtFirst, opensAtFirst };
 	const openLines = said
 		.filter(announces)
 		.map((s) => s.firstLine)
 		.filter((line) => details.some((d) => d.afterLine === line));
-	return { expanded: openLines.length > 0, openLines };
+	return { expanded: openLines.length > 0, openLines, opensAtFirst: openLines.length > 0 };
+}
+
+/** Where each sentence of the author is on the lines from `first` up to `end`, without it. */
+function sentencesOf(
+	items: InteractiveStep[],
+	lines: string[],
+	first: number,
+	end: number
+): SentencePlace[] | undefined {
+	const found = items.filter(isEnglishStep).flatMap((step): SentencePlace[] => {
+		const [span] = step.leanSpans;
+		if (!span || span.startLine < first || span.startLine >= end) return [];
+		// The steps that are indented under a sentence have places of their own.
+		const isWhole = span.endLine < end;
+		return [
+			{
+				leanStepId: step.id,
+				from: { line: span.startLine - first, character: span.startChar },
+				to: isWhole
+					? { line: span.endLine - first, character: span.endChar }
+					: { line: end - 1 - first, character: lines[end - 1].trimEnd().length }
+			}
+		];
+	});
+	return found.length > 0 ? found : undefined;
 }
 
 /** `details`, folded as the reader left them, and with what was loaded for them. */
@@ -721,6 +750,7 @@ export function reconcileInspection(
 							...foldingOf(said, genChildren, language, prev),
 							richText: joinTexts(saidHere.map((s) => s.step)),
 							leanStepId: primary.id,
+							sentences: sentencesOf(g.items, hybridLines, firstLine, ownEndExcl),
 							// What is inside a step can be on the page already.
 							hasExpansion: saidHere.some(
 								({ step }) => step.hasExpansion && !step.children?.some(isAuthoredVisible)
@@ -826,7 +856,8 @@ export function reconcileInspection(
 			members: iDecl.members,
 			inlineTermEnglishLines,
 			inlineTermRichText,
-			steps
+			steps,
+			...(iDecl.parts?.length && { parts: iDecl.parts })
 		} satisfies DeclBlock);
 		if (bodyEndExcl < nextDeclStart) blocks.push(...blocksBetween(bodyEndExcl, nextDeclStart));
 	}
@@ -834,6 +865,7 @@ export function reconcileInspection(
 	return {
 		blocks,
 		structuredFromLean: true,
+		...(doc.folds && { folds: doc.folds }),
 		commandWords: inspection.commandWords ?? doc.commandWords
 	};
 }

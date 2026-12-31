@@ -396,16 +396,18 @@ function updateStepInDoc(
 	return next;
 }
 
+function toggleLine(st: StepNode, line: number): void {
+	const lines = new Set([line]);
+	for (const c of st.children) if (c.origin === 'generated') lines.add(lineOfDetail(st, c));
+	const open = [...lines].filter((l) => isOpenAt(st, l) !== (l === line));
+	st.expanded = open.length > 0;
+	st.openLines = open.length === lines.size ? undefined : open;
+	st.isToggled = true;
+}
+
 /** Fold or unfold the details of one line of a step. */
 export const toggleStepExpanded = (doc: BlockDocument, stepId: string, line = 0): BlockDocument =>
-	updateStepInDoc(doc, stepId, (st) => {
-		const lines = new Set([line]);
-		for (const c of st.children) if (c.origin === 'generated') lines.add(lineOfDetail(st, c));
-		const open = [...lines].filter((l) => isOpenAt(st, l) !== (l === line));
-		st.expanded = open.length > 0;
-		st.openLines = open.length === lines.size ? undefined : open;
-		st.isToggled = true;
-	});
+	updateStepInDoc(doc, stepId, (st) => toggleLine(st, line));
 
 export const toggleDetailExpanded = (
 	doc: BlockDocument,
@@ -418,6 +420,22 @@ export const toggleDetailExpanded = (
 		det.expanded = !det.expanded;
 		det.isToggled = true;
 	});
+
+/** Open or close what is below a line of a step, or below one of its details. */
+export function setStepExpanded(
+	doc: BlockDocument,
+	stepId: string,
+	line: number,
+	detailId: string | undefined,
+	isOpen: boolean
+): BlockDocument {
+	return updateStepInDoc(doc, stepId, (st) => {
+		if (detailId) {
+			const detail = findStepNode(st.children, detailId);
+			if (detail) Object.assign(detail, { expanded: isOpen, isToggled: true });
+		} else if (isOpenAt(st, line) !== isOpen) toggleLine(st, line);
+	});
+}
 
 export const setStepExpansionDetails = (
 	doc: BlockDocument,

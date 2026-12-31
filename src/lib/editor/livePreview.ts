@@ -41,6 +41,7 @@ import {
 	writtenTitle,
 	type EnglishLine
 } from '../document/serialize.ts';
+import { leanBelow, type ProofLevels } from '../document/levels.ts';
 import { changeKeepsLines } from '../levels/lockedLines.ts';
 import { richComments, type ShownComment } from './comments.ts';
 import { placeholdersIn } from './templates.ts';
@@ -62,6 +63,8 @@ export interface StepMeta {
 	/** Which line of the step it is, from 0. */
 	line: number;
 	hasDetails: boolean;
+	/** Where its triangle is, if the line does not begin with it: after the heading of a part. */
+	foldAt?: number;
 	detailCount: number;
 	expanded: boolean;
 	unresolved: boolean;
@@ -105,6 +108,8 @@ export type LineRole =
 			hasExpansion?: boolean;
 			expanded?: boolean;
 			isUnavailable?: boolean;
+			/** What Lean did, if nothing else is below it. */
+			lean?: string;
 	  }
 	| { kind: 'unresolved' };
 
@@ -543,6 +548,27 @@ class StepFoldWidget extends WidgetType {
 	}
 }
 
+/** The bottom of the tree: what Lean did. It is not in the text, since Document view cannot change it. */
+class LeanWidget extends WidgetType {
+	readonly lean: string;
+	constructor(lean: string) {
+		super();
+		this.lean = lean;
+	}
+	eq(other: LeanWidget): boolean {
+		return other.lean === this.lean;
+	}
+	toDOM(): HTMLElement {
+		const code = document.createElement('code');
+		code.className = 'cm-distill-lean-below';
+		code.textContent = this.lean;
+		return code;
+	}
+	ignoreEvent(): boolean {
+		return true;
+	}
+}
+
 function cursorInRange(view: EditorView, from: number, to: number): boolean {
 	if (!view.hasFocus) return false;
 	for (const range of view.state.selection.ranges) {
@@ -552,7 +578,7 @@ function cursorInRange(view: EditorView, from: number, to: number): boolean {
 }
 
 function addInlineMath(
-	builder: RangeSetBuilder<Decoration>,
+	builder: Pick<RangeSetBuilder<Decoration>, 'add'>,
 	view: EditorView,
 	line: { number: number; from: number; text: string },
 	minFrom = line.from,
@@ -824,6 +850,11 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 					prefixStart,
 					Decoration.widget({ widget: new DetailPrefixWidget(isUnavail), side: -1 })
 				);
+				const addLean = () => {
+					if (!role.lean || !role.expanded) return;
+					const widget = new LeanWidget(role.lean);
+					builder.add(line.to, line.to, Decoration.widget({ widget, side: 1 }));
+				};
 				if (isUnavail) break;
 				// Lean says how a sentence of its own is typeset, so nothing has to be found again in the source of it.
 				const parts = meta.lineRichText?.get(zeroLine);
@@ -835,6 +866,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				)
 					builder.add(prefixStart, line.to, Decoration.replace({ widget: new SaidWidget(parts) }));
 				else addInlineMath(builder, view, line, prefixStart, undefined, parts);
+				addLean();
 				break;
 			}
 			case 'step_english':
@@ -849,8 +881,10 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 					(stepMeta?.unresolved ? ' cm-distill-step-unresolved' : '') +
 					(stepMeta?.admitted ? ' cm-distill-step-admitted' : '');
 				addHangingLine(builder, line, baseCls + extra + hlClass);
-				if (stepMeta?.hasDetails) {
-					const widgetPos = line.from + (text.length - text.trimStart().length);
+				const addTriangle = () => {
+					if (!stepMeta?.hasDetails) return;
+					const indent = text.length - text.trimStart().length;
+					const widgetPos = line.from + Math.min(stepMeta.foldAt ?? indent, text.length);
 					builder.add(
 						widgetPos,
 						widgetPos,
@@ -864,16 +898,23 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 							side: -1
 						})
 					);
-				}
+				};
+				const formulas: [number, number, Decoration][] = [];
 				if (role.kind === 'step_english')
 					addInlineMath(
-						builder,
+						{ add: (from, to, deco) => formulas.push([from, to, deco]) },
 						view,
 						line,
 						line.from,
 						hybridLine1,
 						meta.lineRichText?.get(zeroLine)
 					);
+				// In the order of the line, as the builder asks for.
+				const at = line.from + (stepMeta?.foldAt ?? 0);
+				const isAfter = ([from]: [number, number, Decoration]) => from >= at;
+				for (const f of formulas) if (!isAfter(f)) builder.add(...f);
+				addTriangle();
+				for (const f of formulas) if (isAfter(f)) builder.add(...f);
 				if (stepMeta?.admitted) {
 					builder.add(
 						line.to,
@@ -935,8 +976,19 @@ export function buildPreviewMeta(
 	proj: ProjectedView,
 	onToggleExpand?: (stepId: string, line: number) => void,
 	onToggleDetailExpand?: (stepId: string, detailId: string) => void,
-	onResolveAtom?: (atom: AtomInfo) => Promise<AtomInfo | null>
+	onResolveAtom?: (atom: AtomInfo) => Promise<AtomInfo | null>,
+	proofs: ProofLevels[] = []
 ): LivePreviewMeta {
+	/** For a line that a part has its triangle on: where that of the step goes, or that there is none. */
+	const headings = new Map<number, number | 'none'>();
+	for (const { parts, isMarked } of proofs)
+		for (const { said, from, hidden, isClosed } of isMarked ? parts : []) {
+			if (said && !said.hasHeading) continue;
+			const { line, character } = hidden.from;
+			const rest = (proj.lines[line] ?? '').slice(character);
+			if (line === from.line)
+				headings.set(line, isClosed ? 'none' : character + rest.search(/\S|$/));
+		}
 	const lineRoles = new Map<number, LineRole>();
 	const lineSteps = new Map<number, StepMeta>();
 	const lineRichText = new Map<number, TextPart[]>();
@@ -1005,8 +1057,9 @@ export function buildPreviewMeta(
 				detailId: owner.detailId,
 				depth: owner.detailDepth ?? 1,
 				hasExpansion: Boolean(
-					detNode?.hasExpansion || (detNode?.children && detNode.children.length > 0)
+					detNode?.hasExpansion || detNode?.children.length || (detNode && leanBelow(detNode))
 				),
+				lean: detNode && leanBelow(detNode),
 				expanded: Boolean(detNode?.expanded),
 				isUnavailable: owner.detailKind === 'explanation_unavailable'
 			});
@@ -1079,13 +1132,16 @@ export function buildPreviewMeta(
 			const details = st.children.filter(
 				(c) => c.origin === 'generated' && lineOfDetail(st, c) === line
 			);
+			const heading = headings.get(vl);
 			lineSteps.set(vl, {
 				stepId: st.id,
 				line,
 				// Steps that are on the page already are nothing to unfold.
 				hasDetails:
-					details.length > 0 ||
-					(line === 0 && Boolean(st.hasExpansion) && st.children.length === 0),
+					heading !== 'none' &&
+					(details.length > 0 ||
+						(line === 0 && Boolean(st.hasExpansion) && st.children.length === 0)),
+				...(typeof heading === 'number' && { foldAt: heading }),
 				detailCount: Math.max(details.length, st.hasExpansion ? 1 : 0),
 				expanded: isOpenAt(st, line),
 				unresolved: st.status === 'error' || st.status === 'unresolved',

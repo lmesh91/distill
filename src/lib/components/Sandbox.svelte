@@ -46,7 +46,8 @@
 	import { reportAbout, type Report } from '$lib/report';
 	import { createShownTexts } from '$lib/editor/viewText';
 	import { deduplicateDiagnostics, mapDiagnosticsToView } from '$lib/editor/diagnosticsInView';
-	import { outlinesOf } from '$lib/editor/outline';
+	import { changeLevel, proofLevels, toLoad, type LevelChange } from '$lib/document/levels';
+	import type { BlockDocument } from '$lib/document/types';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
 	import {
 		getPlatform,
@@ -193,7 +194,8 @@
 			englishProj,
 			handleToggleExpand,
 			handleToggleDetailExpand,
-			handleResolveAtom
+			handleResolveAtom,
+			levels
 		)
 	);
 
@@ -370,84 +372,34 @@
 		return () => editor.editSeq === asked;
 	}
 
-	function handleToggleExpand(stepId: string, line = 0) {
-		let targetDeclName = '';
-		let targetStep: StepNode | undefined;
-		for (const d of getDeclBlocks(history.present)) {
-			const found = findStepNode(d.steps, stepId);
-			if (found) {
-				targetDeclName = d.declName;
-				targetStep = found;
-				break;
-			}
-		}
-		if (
-			targetStep &&
-			!targetStep.expanded &&
-			targetStep.hasExpansion &&
-			targetStep.children.length === 0 &&
-			targetStep.leanStepId &&
-			leanEditor
-		) {
-			const declName = targetDeclName;
-			const leanStepId = targetStep.leanStepId;
-			const isStillThis = sameText();
-			void leanEditor.expandStep(declName, leanStepId).then((expandedSteps) => {
-				if (isStillThis() && expandedSteps.length > 0) {
-					dispatch({
-						type: 'docMutatedLocally',
-						nextDoc: setStepExpansionDetails(
-							editor.history.present,
-							stepId,
-							mapExpandedStepsToDetails(expandedSteps, stepId)
-						)
-					});
-				}
+	/** Shows `next`, which has the same text, and asks Lean for the details that are open in it and were not sent. */
+	function showOpened(next: BlockDocument) {
+		dispatch({ type: 'docMutatedLocally', nextDoc: next });
+		englishEditor?.setDisplayedCode(projectView(next, 'english').text);
+		const isStillThis = sameText();
+		for (const { declName, stepId, detailId, leanId } of leanEditor ? toLoad(next) : []) {
+			const id = detailId ?? stepId;
+			const key = `${editor.editSeq}:${id}`;
+			if (asked.has(key)) continue;
+			asked.add(key);
+			void leanEditor?.expandStep(declName, leanId).then((steps) => {
+				if (!isStillThis() || steps.length === 0) return;
+				const details = mapExpandedStepsToDetails(steps, id);
+				const present = editor.history.present;
+				const nextDoc = setStepExpansionDetails(present, stepId, details, detailId);
+				dispatch({ type: 'docMutatedLocally', nextDoc });
 			});
 		}
-		const nextPresent = toggleStepExpanded(editor.history.present, stepId, line);
-		dispatch({ type: 'docMutatedLocally', nextDoc: nextPresent });
-		englishEditor?.setDisplayedCode(projectView(nextPresent, 'english').text);
 	}
+	/** The details that Lean was asked for, by the version of the text. */
+	const asked = new Set<string>();
 
-	function handleToggleDetailExpand(stepId: string, detailId: string) {
-		let targetDeclName = '';
-		let targetDet: StepNode | undefined;
-		for (const d of getDeclBlocks(history.present)) {
-			const st = findStepNode(d.steps, stepId);
-			if (st) {
-				targetDeclName = d.declName;
-				targetDet = findStepNode(st.children, detailId);
-				break;
-			}
-		}
-		if (
-			targetDet &&
-			!targetDet.expanded &&
-			targetDet.hasExpansion &&
-			targetDet.children.length === 0 &&
-			leanEditor
-		) {
-			const declName = targetDeclName;
-			const isStillThis = sameText();
-			void leanEditor.expandStep(declName, detailId).then((expandedSteps) => {
-				if (isStillThis() && expandedSteps.length > 0) {
-					dispatch({
-						type: 'docMutatedLocally',
-						nextDoc: setStepExpansionDetails(
-							editor.history.present,
-							stepId,
-							mapExpandedStepsToDetails(expandedSteps, detailId),
-							detailId
-						)
-					});
-				}
-			});
-		}
-		const nextPresent = toggleDetailExpanded(editor.history.present, stepId, detailId);
-		dispatch({ type: 'docMutatedLocally', nextDoc: nextPresent });
-		englishEditor?.setDisplayedCode(projectView(nextPresent, 'english').text);
-	}
+	const handleLevel = (change: LevelChange) =>
+		showOpened(changeLevel(editor.history.present, levels, change));
+	const handleToggleExpand = (stepId: string, line = 0) =>
+		showOpened(toggleStepExpanded(editor.history.present, stepId, line));
+	const handleToggleDetailExpand = (stepId: string, detailId: string) =>
+		showOpened(toggleDetailExpanded(editor.history.present, stepId, detailId));
 
 	async function handleResolveAtom(atom: AtomInfo): Promise<AtomInfo | null> {
 		if (!leanEditor || !atom.leanName) return null;
@@ -875,7 +827,13 @@
 		});
 	});
 
-	const outlines = $derived(outlinesOf(hybrid, englishProj, mappedEnglishDiagnostics));
+	const levels = $derived(proofLevels(hybrid, englishProj, mappedEnglishDiagnostics));
+
+	// What goes wrong in a closed part opens it, and it stays open once it is right again.
+	$effect(() => {
+		const ids = levels.flatMap((p) => p.parts.filter((q) => q.hasToOpen).map((q) => q.id));
+		if (ids.length > 0) untrack(() => handleLevel({ kind: 'enter', ids }));
+	});
 
 	const leanViewCheck = createLeanViewCheck({
 		verify: (leanText) => leanEditor?.verifyLeanView(leanText),
@@ -1227,7 +1185,8 @@
 						{previewMeta}
 						highlightedLines={highlightedEnglishLines}
 						diagnostics={mappedEnglishDiagnostics}
-						{outlines}
+						proofLevels={levels}
+						onlevel={handleLevel}
 						{suggestionsFor}
 						onuseredit={handleEnglishUserEdit}
 						onlocked={() => (isLockedShown = true)}
