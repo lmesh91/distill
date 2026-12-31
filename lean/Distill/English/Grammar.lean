@@ -1993,8 +1993,8 @@ def conditionParser : Parser where
   info := { firstTokens := .unknown }
 where
   goesOn (rest : String) : Bool := Id.run do
-    let some rest := rest.dropPrefix? ", " | return false
-    let rest := rest.toString
+    -- "For n = 1 we may take …"
+    let some rest := (rest.dropPrefix? ", ").map (·.toString) <|> (if rest.trimAsciiStart.startsWith "we may " || rest.trimAsciiStart.startsWith "we can " then some rest.trimAsciiStart.toString else none) | return false
     let rest := (rest.dropPrefix? "then ").elim rest (·.toString)
     let words := rest.splitOn " "
     let doing := ["write", "let", "take", "choose", "pick", "set", "put", "define", "fix", "consider", "suppose", "assume"]

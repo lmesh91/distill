@@ -329,7 +329,7 @@ scoped syntax (name := ddLetting)
   sepBy1(atomic(ident " = " formulaParser), ", ", (atomic(", " &"and ") <|> ", " <|> " and ")) (", ")? : distill_discourse
 /-- "Modulo 3, 2a^2 = c^2" and "Modulo 3 we get …": equations after it are congruences. -/
 scoped syntax (name := ddModulo)
-  atomic((atomic((&"Working " <|> (&"Reducing " (&"the " &"equation ")?) <|> &"working " <|> &"reducing " <|> &"Taken " <|> &"Looking " &"at " &"this ") (&"modulo " <|> &"mod ")) <|> &"Modulo " <|> &"modulo " <|> &"Mod ")
+  atomic((atomic((&"Working " <|> (&"Reducing " (&"the " &"equation ")?) <|> &"working " <|> &"reducing " <|> &"Taken " <|> (&"Looking " &"at " &"this ")) (&"modulo " <|> &"mod ")) <|> &"Modulo " <|> &"modulo " <|> &"Mod ")
     formulaParser) (", ")? (atomic((&"gives " <|> &"yields " <|> &"implies " <|> &"shows ") (&"that ")?))? : distill_discourse
 scoped syntax (name := ddCaseHeader) distill_case_header : distill_discourse
 /-- "Otherwise, …" and "If not, …" after "If P, then …" -/
@@ -419,9 +419,9 @@ scoped syntax (name := dsbPrefixed)
   distill_discourse+ distill_subclause (distill_link distill_subclause)* : distill_sent_body
 scoped syntax (name := dsbPlain)
   distill_clause (distill_link distill_subclause)* : distill_sent_body
-/-- "If n is even, write n = 2k": suppose `P`, and then do something. "If P, then Q" is a claim. -/
+/-- "If n is even, write n = 2k" and "For n = 1 we may take …": suppose `P`, and then do something. "If P, then Q" is a claim. -/
 scoped syntax (name := dsbIfThen)
-  distill_discourse* (&"If " <|> &"if ") conditionParser ", " (&"then ")? distill_clause (distill_link distill_subclause)* : distill_sent_body
+  distill_discourse* (&"If " <|> &"if " <|> atomic(&"For " lookahead(ident " = "))) conditionParser (", ")? (&"then ")? distill_clause (distill_link distill_subclause)* : distill_sent_body
 scoped syntax (name := dsbError) str : distill_sent_body
 scoped syntax (name := dsSentence) distill_sent_body distillPeriod : distill_sentence
 

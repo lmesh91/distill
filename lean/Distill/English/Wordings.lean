@@ -108,7 +108,8 @@ scoped wording (priority := high) Move.obtain "(Choose|Pick|Take|Fix) such (a|an
 scoped wording (priority := high) Move.obtain "(Let|Take|Fix) {object} be such an element"
 scoped wording (priority := low) Move.obtain "(Let|Write|Say) {claim}"
 scoped wording (priority := low) Move.obtain "We (can|may) ~ write {claim}"
-scoped wording (priority := low) Move.obtain "(Let|Write|Say) {claim} (for|with) {described}"
+scoped wording (priority := low) Move.obtain "(Let|Write|Say) {claim} (for|with) [(an|a|some)] {described}"
+scoped wording (priority := low) Move.obtain "[We (can|may) ~] (Write|Say) {claim} [,] where {facts}"
 scoped wording (priority := high) Move.witness "(Take|Choose|Consider) {values}"
 scoped wording (priority := high + 1) Move.define "(Let|Set|Put|Define|Where) {values}"
 scoped wording (priority := low) Move.define "(Let|Take) {object} (be|denote) {itsValue}"
@@ -120,7 +121,7 @@ scoped wording (priority := high) Move.witness "The {kind} {value} is a countere
 scoped wording Move.witness "{value} is a counterexample [[,] (since|because|as) {facts}]"
 scoped wording (priority := high) Move.witness
   "[(We claim that|We show that|Setting|(Then|So|Now|Here|Indeed) [,])] [the {kind}] {values} {works} [[,] (since|because|as) {facts}]"
-scoped wording (priority := high) Move.witness "[(Then|So|Now|Here) [,]] we (can|may) ~ (take|choose|use) {values}"
+scoped wording (priority := high) Move.witness "[(Then|So|Now|Here) [,]] we (can|may) ~ (take|choose|use) {values} [[,] (since|because|as) {facts}]"
 
 /-! ## Contradiction and contraposition -/
 

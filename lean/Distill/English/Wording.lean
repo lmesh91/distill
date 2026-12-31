@@ -295,6 +295,8 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
         | some phrase => mkNode dpProp #[mkNode dpFor #[mainReading claim,
             mkNullNode #[mkAtomFrom phrase "for", mkAtomFrom phrase "some"], mkNullNode #[mainPhrase phrase[0]]]]
         | none => claim
+      -- "Write b = 2 * y, where y is a positive integer"
+      if !facts.isEmpty then return .obtain #[] (#[claim] ++ facts) sources reason
       -- "Write n = 2 * k" names what is new in it.
       let some (facts, names) := factsAboutSome? claim | return .obtain #[] #[claim] sources reason
       return .obtain (names.map (mkIdent ·)) facts sources reason
