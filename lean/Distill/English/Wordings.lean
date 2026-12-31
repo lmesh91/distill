@@ -139,6 +139,7 @@ scoped wording Move.contradiction "(This|Which) ~ (proves|shows|establishes) the
 scoped wording Move.contradiction
   "((This|It|Which) contradicts|Contradicting) [the fact that|(the|our) (assumption|hypothesis) that|that]
    {facts} [{reason}] {notes}"
+scoped wording (priority := high) Move.contradiction "((This|It|Which) contradicts|Contradicting) {minimality} {notes}"
 scoped wording Move.contradiction
   "((This|It|Which) contradicts|Contradicting) (the|our) (assumption|hypothesis|assumptions|hypotheses)"
 scoped wording (priority := high) Move.contradiction
@@ -185,6 +186,18 @@ scoped wording Move.wlog "We ~ (may|can) (suppose|assume) , by symmetry , [that]
 scoped wording Move.wlog
   "[(By symmetry|(Dividing [({numbers}|{objects})]|After dividing [({numbers}|{objects})]) by (their|the|a|any) [greatest] common (divisor|factor|divisors|factors) [of {terms}]) ,] We ~ (may|can) ~ (suppose|assume) [that] {claim}"
 
+-- "Choose one with a + b + c minimal": what is known of the numbers here is known of the smallest such numbers, too.
+scoped wording (priority := high) Move.wlog
+  "(Among|Of) all [the] [(such|these|possible)] {solution} [{tuple}] [,] [(we|let us)] [(can|may)] ~ (choose|pick|take|fix|consider) [the] one (with|for which|such that|where) {measure} [is] {minimal}"
+scoped wording (priority := high) Move.wlog
+  "[We [(can|may)] ~] (Choose|Pick|Take|Fix|Consider) [such] [(a|an|the)] {solution} [{tuple}] (with|for which|such that|where) {measure} [is] {minimal}"
+scoped wording (priority := high) Move.wlog
+  "(Let|Take|Fix) ({tuple}|{object}) (be|to be) [such] (a|the) {solution} (with|for which|such that|where) {measure} [is] {minimal}"
+scoped wording (priority := high) Move.wlog "(Let|Take|Fix) {object} (be|to be) (a|the) {minimal} [such] {solution}"
+scoped wording (priority := high) Move.wlog "(Choose|Pick|Take|Fix|Consider) (a|the) {minimal} [such] {solution} {object}"
+scoped wording (priority := high) Move.wlog
+  "We ~ (may|can) (suppose|assume|choose them so) that {measure} is {minimal} [among all such {solution}]"
+
 /-! ## Induction -/
 
 scoped wording Move.induct
@@ -203,6 +216,7 @@ scoped wording Move.done "As (desired|required|claimed|needed|wanted)"
 scoped wording Move.done
   "(This|Which) (completes|finishes|concludes) the (proof|argument|induction)"
 scoped wording Move.done "This proves the (claim|theorem|lemma|proposition|result)"
+scoped wording Move.done "The (claim|theorem|lemma|proposition|result|statement) is (proved|proven)"
 scoped wording Move.done
   "(This|Which) is what we (wanted|needed|had) to (show|prove)"
 scoped wording Move.done

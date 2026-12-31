@@ -206,6 +206,16 @@ def operandParser : Parser where
   fn := formulaUpToFn ["to ", "from ", "on ", "gives ", "yields ", "we ", "and "]
   info := { firstTokens := .unknown }
 
+/-- What is as small as possible: `a + b + c` in "with a + b + c minimal" and "such that a + b + c is as small as possible". -/
+def measureParser : Parser where
+  fn := formulaUpToFn ["minimal", "smallest", "least", "as small ", "is "]
+  info := { firstTokens := .unknown }
+
+@[combinator_parenthesizer measureParser]
+def measureParser.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+@[combinator_formatter measureParser]
+def measureParser.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
+
 @[combinator_parenthesizer operandParser]
 def operandParser.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
 @[combinator_formatter operandParser]

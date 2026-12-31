@@ -1,5 +1,6 @@
 import Distill.English.Automation
 import Distill.English.Obligations
+import Distill.English.Solutions
 
 /-!
 # Contradiction and contraposition
@@ -78,20 +79,6 @@ scoped syntax (name := dcSupposeNot)
     replaceMainGoal [← supposeContrary g contrary]
 
 /-! ## Reaching a contradiction -/
-
-/-- What is known, and the parts of it when it says "P and Q", with proofs and the Lean for them. -/
-private partial def knownParts : MetaM (Array (Expr × Expr × String)) := do
-  let mut parts := #[]
-  for d in ← getLCtx do
-    if !d.isImplementationDetail && (← isProp d.type) then
-      parts := parts ++ partsOf (← instantiateMVars d.type) (mkFVar d.fvarId) (toString d.userName)
-  return parts
-where
-  partsOf (type pf : Expr) (lean : String) : Array (Expr × Expr × String) :=
-    match_expr type with
-    | And P Q => partsOf P (mkApp3 (mkConst ``And.left) P Q pf) s!"{lean}.left" ++
-        partsOf Q (mkApp3 (mkConst ``And.right) P Q pf) s!"{lean}.right"
-    | _ => #[(type, pf, lean)]
 
 /-- The two facts that contradict each other. -/
 private def knownBoth (P Q : Expr) : MetaM Phrase := do
@@ -176,6 +163,7 @@ private def contradiction : AskingElab := fun ref move prefixReason steps => do
     if let some closed := (← getGoalTracking).lastClosedGoal? then
       if (← closed.withContext do whnfR (← closed.getType)).isConstOf ``False then return ()
     return ← logWarningAt ref "The proof is complete before this sentence."
+  let isOfMinimality := facts.any fun fact => (fact.find? (·.isOfKind ``minimalityTerm)).isSome
   let (facts, reason, followUps) ← readReason facts said prefixReason
   let g ← getMainGoal
   if !(← g.withContext do whnfR (← g.getType)).isConstOf ``False then
@@ -183,7 +171,7 @@ private def contradiction : AskingElab := fun ref move prefixReason steps => do
     recordLeanTactic "exfalso" .above
   let needed : Obligation :=
     { claim := mkConst ``False, facts, reason, solver? := some byContradictingFacts
-      asSaid? := some (if facts.isEmpty then byOppositeFacts else byRefuting facts reason) }
+      asSaid? := some (if isOfMinimality then byMinimality else if facts.isEmpty then byOppositeFacts else byRefuting facts reason) }
   needed.closeGoal ref steps
   followUps.forM elabClause
 

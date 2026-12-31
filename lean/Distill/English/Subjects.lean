@@ -227,7 +227,7 @@ def claimOfLastSubject (previous clause : Syntax) : TacticM Syntax := do
 
 /-- What "both sides" and "the statement" are for the next sentence: they are about the goal, or else about the
 last equation. -/
-def rememberGoal : TacticM Unit := do
+partial def rememberGoal : TacticM Unit := do
   if (← getGoals).isEmpty then return ()
   let (sides?, goal, options?) ← withMainContext do
     let goal ← instantiateMVars (← getMainTarget)
@@ -240,7 +240,27 @@ def rememberGoal : TacticM Unit := do
     let options? := (equations.drop 1).findSome? fun e => match_expr e.consumeMData with
       | Or p q => some (p, q)
       | _ => none
-    return (equations.findSome? fun e => e.consumeMData.eq?.map fun (_, a, b) => (a, b), goal, options?)
+    return (equations.findSome? (sidesOf? ·.consumeMData), goal, options?)
   modifyGoalTracking fun gt => { gt with sides?, goal? := some goal, options? }
+where
+  /-- The sides of an equation. "a = b is even" and "a = b = c" say an equation, too: `a` and `b` are the sides of the first, and `a` and `c` those of the second. -/
+  sidesOf? (e : Expr) : Option (Expr × Expr) := do
+    if let some (_, a, b) := e.eq? then return (a, b)
+    let (p, q) ← e.and?
+    let (first?, second?) := (sidesOf? p.consumeMData, sidesOf? q.consumeMData)
+    match first?, second? with
+    | some (a, b), some (c, d) => if b == c then some (a, d) else none
+    | one?, other? => one? <|> other?
+
+/-- What "the right-hand side" is in the sentence that is read, as a detail of it -/
+def showSides (sentence : Syntax) : TacticM Unit := do
+  let some (a, b) := (← getGoalTracking).sides? | return
+  withMainContext do
+    for (words, name, side) in [("left-hand side", leftSide, a), ("right-hand side", rightSide, b)] do
+      unless (sentence.find? fun s => s.isIdent && s.getId == name).isSome do continue
+      -- "Both sides are 0" is about the two of them.
+      if (sentence.find? fun s => s.isIdent && s.getId == leftSide).isSome && (sentence.find? fun s => s.isIdent && s.getId == rightSide).isSome then return
+      unless (collectFVars {} side).fvarIds.all (← getLCtx).contains do continue
+      recordImplicitDetail .detail (say ("Here the " ++ words ++ " is {x}.") [("x", ← (← Formula.of side).phrase)]) "-- the side that is meant"
 
 end Distill.English

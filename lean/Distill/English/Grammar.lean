@@ -657,6 +657,14 @@ private def relations : List (List String × SyntaxNodeKind) := [
   (["provided", "that"], dpWhenever), (["provided"], dpWhenever), (["if"], dpWhenever),
   (["when"], dpWhenever), (["unless"], dpUnless)]
 
+/-- "in positive integers", and where it ends -/
+private def inNumbers (p : String.Pos.Raw) : ReadM (Syntax × String.Pos.Raw) := do
+  let kinds := [["in", "positive", "integers"], ["in", "nonnegative", "integers"], ["in", "integers"], ["in", "positive", "natural", "numbers"],
+    ["in", "natural", "numbers"], ["in", "positive", "whole", "numbers"]]
+  match ← oneOf? p kinds with
+  | some r => return (mkAtomFrom r.stx (" ".intercalate ((r.stx.getArgs.toList.drop 1).map (·.getAtomVal))), r.stop)
+  | none => return (mkAtom "", p)
+
 -- What can be read in a slot is anything that can be read, so all of this is one recursion, and Lean compiles it in one piece.
 set_option maxHeartbeats 800000 in
 mutual
@@ -1236,6 +1244,7 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
             found := found.push { r with
               stx := mkNode dpSame #[opening.stx, r.stx, closing.stx], stop := closing.stop }
   found := found ++ (← ofSides p)
+  found := found ++ (← ofSolution p)
   found := found ++ (← typed p)
   -- "The sum of m and n is 5"
   for object in ← theOperation p do
@@ -1358,8 +1367,52 @@ where
         found := found.push { false_ with stx := mkNode dpNot #[false_.stx, mkNode dpTerm #[word its.stx which, noWords]] }
     for (which, side) in [("left", leftSide), ("right", rightSide)] do
       let some its ← oneOf? p [["the", which, "side"], ["the", s!"{which}-hand", "side"]] | continue
+      -- "The right-hand side is divisible by 8"
+      for v in ← predicate its.stop (isPlural := false) do
+        if v.cost < unknownCost then found := found.push { v with stx := mkNode dpSays #[mkNullNode #[word its.stx side], v.stx], cost := v.cost + 1 }
       let some is ← oneOf? its.stop [["is", "equal", "to"], ["equals"], ["is"]] | continue
       for f in ← formulas is.stop do found := found.push { f with stx := equation its.stx (word its.stx side) f.stx }
+    return found
+  /-- "(x, y, z) is a solution in positive integers with x + y + z < a + b + c", "n - 1 is a smaller counterexample". See `Solutions.lean`. If the author has a
+  meaning for these words, that is the one. -/
+  ofSolution (p : String.Pos.Raw) : ReadM (Array Reading) := do
+    let nodes := (← read).concepts.nodes
+    let mut found := #[]
+    let numbers : Array Reading ← do
+      let some opening ← sign? p "(" | formulas p
+      let mut items := #[]
+      let mut start := opening.stop
+      repeat
+        -- A formula ends before a comma, and Lean would read all of them as one object.
+        let some item := (← formulas start).foldl (init := none) fun (best? : Option Reading) r => if best?.any (·.stop ≤ r.stop) then best? else some r | break
+        items := items.push item.stx
+        start := item.stop
+        let some comma ← sign? start "," | break
+        start := comma.stop
+      match ← sign? start ")" with
+      | some closing => if items.size > 1 then pure #[{ closing with stx := mkNullNode items }] else formulas p
+      | none => formulas p
+    for xs in numbers do
+      let values := if xs.stx.isOfKind nullKind then xs.stx else mkNullNode #[xs.stx]
+      let some is ← oneOf? xs.stop [["is"], ["would", "be"], ["are"]] | continue
+      let adverb? ← oneOf? is.stop [["also"], ["again"], ["then"], ["still"], ["itself"]]
+      let some article ← oneOf? (adverb?.elim is.stop (·.stop)) [["a"], ["an"], ["another"]] | continue
+      let smaller? ← oneOf? article.stop [["strictly", "smaller"], ["even", "smaller"], ["smaller"]]
+      let such? ← words? (smaller?.elim article.stop (·.stop)) ["such"]
+      let nouns := [["solution"], ["counterexample"]] ++ if such?.isSome then [["triple"], ["pair"], ["quadruple"]] else []
+      let some noun ← oneOf? ((such? <|> smaller?).elim article.stop (·.stop)) nouns | continue
+      if nodes.contains (nextWord WordClass.noun.key noun.stx[0].getAtomVal) then continue
+      let (numbers, stop) ← inNumbers noun.stop
+      let solution := mkNode dpTerm #[mkNode `Distill.English.solutionTerm #[noun.stx[0], values, numbers], noWords]
+      let claim := match smaller? with
+        | some smaller => mkNode dpAnd #[solution, noWords, mkNode dpTerm #[mkNode `Distill.English.smallerTerm #[smaller.stx, values], noWords]]
+        | none => solution
+      found := found.push { stx := claim, stop, cost := xs.cost }
+      let some with_ ← words? stop ["with"] | continue
+      if let some sum ← oneOf? with_.stop [["a", "smaller", "sum"], ["a", "strictly", "smaller", "sum"], ["smaller", "sum"]] then
+        found := found.push { sum with cost := xs.cost, stx := mkList dpAnd #[claim, with_.stx, mkNode dpTerm #[mkNode `Distill.English.smallerTerm #[sum.stx, values], noWords]] }
+      for q in ← simple with_.stop do
+        found := found.push { q with cost := xs.cost + q.cost, stx := mkList dpAnd #[claim, with_.stx, q.stx] }
     return found
   /-- "f : A → B is injective", and "f : A → B and g : B → C are injective" -/
   typed (p : String.Pos.Raw) : ReadM (Array Reading) := do
@@ -1544,13 +1597,16 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
       let comma? ← sign? a.stop ","
       let start := comma?.elim a.stop (·.stop)
       let then? ← words? start ["then"]
-      if then?.isNone && (needsThen || comma?.isNone) then return #[]
+      -- "If a were not divisible by 3 we would have c^2 = 2"
+      let we? ← oneOf? start [["we", "would", "have"], ["we", "would", "get"], ["we", "have"], ["we", "get"]]
+      if then?.isNone && (needsThen || (comma?.isNone && we?.isNone)) then return #[]
       -- "If P, then: Q"
       let then? ← then?.mapM fun t => do
         let some colon ← pause? t.stop | return t
         return if (← sign? t.stop ":").isSome then { colon with stx := joined #[t.stx, colon.stx] } else t
       let have? ← oneOf? (then?.elim start (·.stop))
-        [["we", "have", "that"], ["we", "have"], ["we", "get", "that"], ["we", "get"], ["it", "follows", "that"]]
+        [["we", "have", "that"], ["we", "have"], ["we", "get", "that"], ["we", "get"], ["it", "follows", "that"], ["we", "would", "have", "that"],
+          ["we", "would", "have"], ["we", "would", "get", "that"], ["we", "would", "get"]]
       let separator := joined (comma?.toArray.map (·.stx) ++ then?.toArray.map (·.stx) ++ have?.toArray.map (·.stx))
       -- "If n is even, so is n^2" and "if m and n are even, then so is m + n" say the same of something else.
       if let some so ← oneOf? (then?.elim start (·.stop)) [["so", "is"], ["so", "are"]] then
@@ -1633,6 +1689,14 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
     let some start ← oneOf? p [["there", "exists"], ["there", "exist"], ["there", "is"], ["there", "are"]]
       | return #[]
     let mut found := #[]
+    -- "There is no solution in positive integers"
+    if let some count ← oneOf? start.stop [["no"], ["a"]] then
+      if let some noun ← oneOf? count.stop [["solution"], ["solutions"]] then
+        unless (← read).concepts.nodes.contains (nextWord WordClass.noun.key noun.stx[0].getAtomVal) do
+          let (numbers, stop) ← inNumbers noun.stop
+          let some_ := mkNode dpTerm #[mkNode `Distill.English.someSolutionTerm #[noun.stx[0], numbers], noWords]
+          let said := joined #[start.stx, count.stx]
+          found := found.push { stx := if hasWord count.stx ["no"] then mkNode dpNot #[said, some_] else mkNode dpSame #[said, some_, noWords], stop }
     let counts := [["a", "unique"], ["exactly", "one"], ["one", "and", "only", "one"], ["unique"],
       ["at", "least", "one"], ["an"], ["a"], ["some"], ["no"]]
     let count? ← oneOf? start.stop counts

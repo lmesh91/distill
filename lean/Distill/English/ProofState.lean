@@ -60,6 +60,8 @@ structure GoalTrackingState where
   pair? : Option (Syntax × Syntax) := none
   /-- What the last sentence was about, for "it". -/
   subject? : Option Syntax := none
+  /-- What says that some objects were chosen to be as small as possible, and these objects: see `Solutions.lean`. -/
+  smallest? : Option (FVarId × Array FVarId) := none
   /-- Lean that is recorded in one piece, for a claim with a proof in the same sentence. -/
   captured? : Option (Array String) := none
   /-- What a counterexample has to do. The writer can leave it to the reader if it is routine. -/

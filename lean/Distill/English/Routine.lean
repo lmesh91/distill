@@ -339,6 +339,94 @@ private def generalFacts (goal : Expr) : MetaM (List String) := do
         general := s!"apply {d.userName} <;> first | assumption | omega | (and_intros <;> assumption)" :: general
   return general
 
+/-- All parts of `e`, up to a limit -/
+private def subterms (e : Expr) : Array Expr := Id.run do
+  let mut found := #[]
+  let mut left := #[e]
+  repeat
+    let some e := left.back? | break
+    left := left.pop
+    if found.size > 200 then break
+    found := found.push e
+    match e with
+    | .app f a => left := left ++ #[f, a]
+    | .mdata _ e | .proj _ _ e => left := left.push e
+    | .lam _ t b _ | .forallE _ t b _ => left := left ++ #[t, b]
+    | _ => pure ()
+  return found
+
+/-- Whether arithmetic shows `claim` from what is known -/
+private def byArithmetic (claim : Expr) : MetaM Bool := withoutModifyingState do
+  let g ← mkFreshExprMVar claim
+  try
+    let some g' ← g.mvarId!.falseOrByContra | return true
+    g'.withContext do Lean.Elab.Tactic.Omega.omega (← getLocalHyps).toList g' {}
+    return true
+  catch _ => return false
+
+/-- "2^n = 8·2^(n-3)": of two powers of one number, the larger is a multiple of the other, if it is known by how much their exponents differ. Lean for these
+facts, one for each such pair in `claims`. -/
+private def powersOfSameBase (claims : Array Expr) : MetaM (Array String) := do
+  let mut powers : Array (Expr × Expr) := #[]
+  for e in claims.flatMap subterms do
+    let (``HPow.hPow, #[T, _, _, _, b, n]) := e.getAppFnArgs | continue
+    if e.hasLooseBVars || !(T.isConstOf ``Int || T.isConstOf ``Nat) || !n.hasFVar || powers.contains (b, n) then continue
+    powers := powers.push (b, n)
+  let all := powers
+  powers := all.filter fun (b, n) => all.any fun (c, m) => b == c && n != m
+  if powers.size > 6 then return #[]
+  let mut facts : Array String := #[]
+  for (b, n) in powers do for (c, m) in powers do
+    if b != c || n == m || facts.size ≥ 3 then continue
+    for k in [1:9] do
+      if ← byArithmetic (← mkEq n (← mkAdd m (mkNatLit k))) then
+        let suffix := if (← inferType b).isConstOf ``Nat then "_nat" else ""
+        facts := facts.push s!"have := Distill.pow_add_eq{suffix} ({← ppExprClean b}) {k} ({← ppExprClean m}) ({← ppExprClean n}) (by omega)"
+        break
+  return facts
+
+/-- For an equation of integers with powers such as `b ^ n`, where `b = 2 * y` is known: `b ^ n = 2 ^ n * y ^ n`, and the same for `b / 3` if 3 divides `b`.
+With these, it is algebra, also if both sides have to be divided by the common factor `2 ^ n`. -/
+def powersOfMultiples (goal : Expr) : MetaM (List String) := do
+  let some (T, _) := goal.eq? | return []
+  unless T.isConstOf ``Int do return []
+  let facts ← (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => return !d.isImplementationDetail && (← isProp d.type)
+  let known ← facts.mapM fun d => return (d.userName, (← instantiateMVars d.type).consumeMData)
+  let equations := (known.filterMap fun (_, type) => if type.eq?.isSome || type.and?.isSome then some type else none).push goal
+  let mut powers : Array (Expr × Expr) := #[]
+  for e in equations.flatMap subterms do
+    let (``HPow.hPow, #[T, _, _, _, b, n]) := e.getAppFnArgs | continue
+    if e.hasLooseBVars || !T.isConstOf ``Int || !n.hasFVar || powers.contains (b, n) then continue
+    powers := powers.push (b, n)
+  if powers.size > 12 then return []
+  let mut lines : Array String := #[]
+  let mut factors : Array String := #[]
+  for (b, n) in powers do
+    let exponent ← ppExprClean n
+    let base ← ppExprClean b
+    -- `b / 3`
+    if let (``HDiv.hDiv, #[_, _, _, _, whole, k]) := b.getAppFnArgs then
+      if (k.nat?.any (· > 1)) && (← byArithmetic (← mkAppM ``Dvd.dvd #[k, whole])) then
+        let (whole, k) := (← ppExprClean whole, ← ppExprClean k)
+        lines := lines.push s!"have : ({whole}) ^ ({exponent}) = {k} ^ ({exponent}) * ({base}) ^ ({exponent}) := by rw [← Int.mul_pow, Int.mul_ediv_cancel' (by omega)]"
+        factors := factors.push s!"({k} : Int) ^ ({exponent})"
+      continue
+    -- `b`, where `b = 2 * y`
+    let some (h, k, _) := known.findSome? fun (h, type) => do
+        let (_, l, r) ← type.eq?
+        guard (l == b)
+        let (``HMul.hMul, #[_, _, _, _, k, y]) := r.getAppFnArgs | none
+        guard !(r.containsFVar (← b.fvarId?))
+        return (h, k, y)
+      | continue
+    lines := lines.push s!"have : ({base}) ^ ({exponent}) = _ := by rw [{h}, Int.mul_pow]"
+    if k.nat?.any (· > 1) then factors := factors.push s!"({← ppExprClean k} : Int) ^ ({exponent})"
+  if lines.isEmpty then return []
+  let same ← powersOfSameBase equations
+  let start := "; ".intercalate (lines ++ same).toList
+  let divided := factors.toList.eraseDups.map fun k => s!"({start}; refine Int.eq_of_mul_eq_mul_left (a := {k}) (Int.pow_ne_zero (by decide)) ?_; grobner)"
+  return s!"({start}; grobner)" :: divided
+
 /-- The tactics that can close what is left of a routine step. -/
 private def closers (goal : Expr) : MetaM (List String) := do
   let isEquation := goal.isAppOfArity ``Eq 3
@@ -364,35 +452,11 @@ private def closers (goal : Expr) : MetaM (List String) := do
   let products ← if isOrder then products goal else pure []
   -- "(2y)^n = 2^n y^n"
   let hasPowers := isEquation && (goal.find? fun e => e.isAppOfArity ``HPow.hPow 6 && e.appArg!.nat?.isNone).isSome
-  let sameBases ← if hasPowers then sameBase goal else pure []
+  let sameBases ← if hasPowers then pure <| (match ← powersOfSameBase #[goal] with | #[] => [] | facts => [s!"({"; ".intercalate facts.toList}; grobner)"]) ++ (← powersOfMultiples goal) else pure []
   let ofProducts := if hasPowers then ["(simp only [Int.mul_pow, Nat.mul_pow, Int.pow_succ, Nat.pow_succ] <;> grobner)"] else []
   return ["assumption", "rfl", "omega"] ++ ofProducts ++ sameBases ++ (← withPowers goal) ++ (← substitutions goal) ++ (← sameUpToArithmetic goal) ++ (if goal.isConstOf ``False then ["contradiction"] else []) ++ refuting ++ (if isEquation then ["grobner"] else []) ++ general ++
     (if isOrder then ["grind"] ++ products else []) ++ equations
 where
-  /-- "2^n = 8·2^(n-3)": of two powers of one number, the larger is a multiple of the other, if it is known by how much their exponents differ. -/
-  sameBase (goal : Expr) : MetaM (List String) := do
-    let mut powers : Array (Expr × Expr) := #[]
-    for e in subterms goal do
-      let (``HPow.hPow, #[T, _, _, _, b, n]) := e.getAppFnArgs | continue
-      if e.hasLooseBVars || !(T.isConstOf ``Int || T.isConstOf ``Nat) || !n.hasFVar || powers.contains (b, n) then continue
-      powers := powers.push (b, n)
-    if powers.size > 6 then return []
-    let mut facts : Array String := #[]
-    for (b, n) in powers do for (c, m) in powers do
-      if b != c || n == m || facts.size ≥ 3 then continue
-      for k in [1:9] do
-        if ← byArithmetic (← mkEq n (← mkAdd m (mkNatLit k))) then
-          let suffix := if (← inferType b).isConstOf ``Nat then "_nat" else ""
-          facts := facts.push s!"have := Distill.pow_add_eq{suffix} ({← ppExprClean b}) {k} ({← ppExprClean m}) ({← ppExprClean n}) (by omega)"
-          break
-    return if facts.isEmpty then [] else [s!"({"; ".intercalate facts.toList}; grobner)"]
-  byArithmetic (claim : Expr) : MetaM Bool := withoutModifyingState do
-    let g ← mkFreshExprMVar claim
-    try
-      let some g' ← g.mvarId!.falseOrByContra | return true
-      g'.withContext do Lean.Elab.Tactic.Omega.omega (← getLocalHyps).toList g' {}
-      return true
-    catch _ => return false
   /-- From `5 ^ k - 1 = 4 * m` to `5 ^ k = 4 * m + 1`: such a power is positive, which arithmetic does not know. -/
   withPowers (goal : Expr) : MetaM (List String) := do
     let mut facts : Array String := #[]
@@ -410,20 +474,6 @@ where
         let fact := s!"have := {lemma_} (n := {← ppExprClean n}) (show 0 < ({← ppExprClean b} : {← ppExprClean base}) by decide)"
         unless facts.contains fact || facts.size > 3 do facts := facts.push fact
     return if facts.isEmpty then [] else [s!"({"; ".intercalate facts.toList}; omega)"]
-  subterms (e : Expr) : Array Expr := Id.run do
-    let mut found := #[]
-    let mut left := #[e]
-    repeat
-      let some e := left.back? | break
-      left := left.pop
-      if found.size > 200 then break
-      found := found.push e
-      match e with
-      | .app f a => left := left ++ #[f, a]
-      | .mdata _ e | .proj _ _ e => left := left.push e
-      | .lam _ t b _ | .forallE _ t b _ => left := left ++ #[t, b]
-      | _ => pure ()
-    return found
   /-- From `a < b` and `0 < a` to `a * a < a * b`: two inequalities can be multiplied if both say what is positive. -/
   products (goal : Expr) : MetaM (List String) := do
     let isProduct (e : Expr) := (e.isAppOfArity ``HMul.hMul 6 && (e.getArg! 4).hasFVar && (e.getArg! 5).hasFVar) ||

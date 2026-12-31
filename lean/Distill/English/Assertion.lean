@@ -367,11 +367,14 @@ private def knowingFractions (read : TermElabM Expr) : TermElabM Expr := do
   start.restore
   withOptions (distill.numeralsAreFractions.set · true) read
 
-/-- "2^n y^n" and "a b", where `n` and `a` are numbers: a product, and no function `n` of `y`. Lean's parser puts all of it in the exponent. -/
+/-- "2^n y^n", "2^(n+1) x^n" and "a b", where `n` and `a` are numbers: a product, and no function `n` of `y`. Lean's parser puts all of it in the exponent. -/
 partial def withProducts (stx : Syntax) : TermElabM Syntax := do
   let lctx ← getLCtx
-  let isNumber (s : Syntax) : TermElabM Bool := do
+  let rec isNumber (s : Syntax) : TermElabM Bool := do
     if s.isNatLit?.isSome then return true
+    -- `(n + 1)`
+    if s.isOfKind ``Lean.Parser.Term.paren then return ← isNumber s[1]
+    if [`«term_+_», `«term_-_», `«term_*_»].any s.isOfKind then return (← isNumber s[0]) && (← isNumber s[2])
     unless s.isIdent do return false
     let some d := lctx.findFromUserName? s.getId | return false
     let type ← whnfR (← instantiateMVars d.type)

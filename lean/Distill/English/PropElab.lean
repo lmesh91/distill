@@ -89,6 +89,18 @@ syntax (name := previousTerm) "distill_previousTerm% " term : term
 /-- `[P]`: `P` for all names in it that are not known. -/
 syntax (name := generalTerm) "distill_generalTerm% " term : term
 
+/-- `[words, [t, …], numbers]`: "(x, y, z) is a solution in positive integers" -/
+syntax (name := solutionTerm) "distill_solution% " term : term
+/-- `[words, numbers]`: "there is a solution in positive integers" -/
+syntax (name := someSolutionTerm) "distill_someSolution% " term : term
+/-- `[words, [t, …]]`: that `(t, …)` is smaller than the smallest solution, or with "sum" in the words, that its sum is smaller -/
+syntax (name := smallerTerm) "distill_smaller% " term : term
+/-- `[words, [t, …]]`: the minimality of `t` -/
+syntax (name := minimalityTerm) "distill_minimality% " term : term
+
+/-- `[word, m, [x, …]]`: that the solution `(x, …)` which is chosen here is the one with the smallest `m`. The word says what it is called. Only the step that
+chooses it can say what that means: see `WithoutLoss.lean`. -/
+syntax (name := smallestTerm) "distill_smallest% " term : term
 /-- `[name]`: a side of the equation that the sentence is about, or what is to be shown. See `leftSide`. -/
 syntax (name := goalWordTerm) "distill_goalWord% " ident : term
 
