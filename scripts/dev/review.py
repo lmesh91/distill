@@ -31,10 +31,10 @@ def git(*args: str) -> str:
 
 def commit(name: str) -> str:
     """The hash of a commit that somebody has named. Only hashes go on to other commands, since Git takes a name such as `--all` for an option."""
-    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./~^@{}-]*", name):
+    if not re.fullmatch(r"[A-Za-z0-9_@][A-Za-z0-9_./~^@{}#+-]*", name):
         sys.exit(f"{name!r} is not the name of a commit.")
     found = run("rev-parse", "--verify", "--quiet", "--end-of-options", f"{name}^{{commit}}")
-    return found.stdout.strip() or sys.exit(f"There is no commit {name!r} here.")
+    return found.stdout.strip() if found.returncode == 0 else sys.exit(f"There is no commit {name!r} here.")
 
 
 def conflicts(output: str) -> set[str]:
