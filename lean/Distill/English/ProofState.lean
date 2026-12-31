@@ -76,6 +76,10 @@ structure GoalTrackingState where
   /-- The case that the steps are in, if they are not indented: its first sentence, how many goals there
   were with it, and what was known. -/
   flatCase? : Option (Syntax × Nat × LocalContext) := none
+  /-- Cases that no sentence has begun yet, and the goal that a contradiction has left. "Hence Q" after the first case only says again what that
+  has shown, and does not show the next one. After a contradiction, it can be what remains. -/
+  awaitedCases : Std.HashSet MVarId := {}
+  afterContradiction? : Option MVarId := none
   /-- "Suppose that n is even", where nothing says so: the other case has to come later. If it does not, the sentence only looked at a special case, and
   this is what it is told. -/
   supposedCases : Array (MVarId × Syntax × MessageData) := #[]

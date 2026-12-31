@@ -139,6 +139,7 @@ private def findGoalWithHyp? (goals : List MVarId) (pTy : Expr) :
 /-- Run `childTacs` inside `focused`, admitting the goal with a warning if they do not close it. -/
 private def runCaseBranch (headerRef : Syntax) (focused : MVarId)
     (childTacs : Array Syntax) : TacticM Unit := do
+  modifyGoalTracking fun gt => { gt with awaitedCases := gt.awaitedCases.erase focused }
   setGoals [focused]
   if ← runBlockOrAdmit headerRef "This case is not finished" childTacs then
     recordGoalClosed focused
@@ -369,6 +370,9 @@ where
   remember (ref : Syntax) : TacticM Unit := do
     let count := (← getGoals).length
     let before ← withMainContext getLCtx
+    let g ← getMainGoal
+    let others := (← getGoals).tail.filter (← getGoalTracking).caseBranchGoals.contains
+    modifyGoalTracking fun gt => { gt with awaitedCases := others.foldl (·.insert ·) (gt.awaitedCases.erase g) }
     modifyGoalTracking fun gt => { gt with flatCase? := some (ref, count, before), lastClaim? := none }
 
 @[distill_clause Move.case] def elabFlatCase : ClauseElab := onMove fun ref move _ => do

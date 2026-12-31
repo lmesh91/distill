@@ -122,9 +122,38 @@ where
   localValues (e : Expr) : MetaM (Array FVarId) :=
     (collectFVars {} e).fvarIds.filterM fun x => return (← x.getDecl).isLet
 
+/-- "(b, a) = (2, 1)", where there are to be an `a` and a `b`: the names say which value is meant, and not the order. New names go by the order. -/
+def inOrderOfGoal (objects values : Array Syntax) : TacticM (Array Syntax × Array Syntax) := withMainContext do
+  let mut wanted : Array Name := #[]
+  let mut e ← whnf (← instantiateMVars (← getMainTarget))
+  let mut isExists := true
+  if let some all ← negated? (← instantiateMVars (← getMainTarget)) then if !e.isAppOfArity ``Exists 2 then e := all; isExists := false
+  repeat
+    if isExists then
+      let (``Exists, #[_, .lam x _ body _]) := e.consumeMData.getAppFnArgs | break
+      wanted := wanted.push x.eraseMacroScopes
+      e := body
+    else
+      let .forallE x T body _ := e.consumeMData | break
+      if !T.hasLooseBVars then if ← isProp T then break
+      wanted := wanted.push x.eraseMacroScopes
+      e := body
+  let names := objects.map fun x => x.getId.eraseMacroScopes
+  let known := names.filter wanted.contains
+  if known.isEmpty || objects.size > wanted.size || names == wanted.extract 0 names.size then return (objects, values)
+  if known.size < names.size || known.toList.eraseDups.length < known.size then
+    throwErrorAt objects[0]! "it is not clear which value is for which of {", ".intercalate (wanted.toList.map toString)}. Give each of them its value by its name"
+  let mut ordered := #[]
+  for x in wanted do if let some i := names.idxOf? x then ordered := ordered.push (objects[i]!, values[i]!)
+  -- A value for the second alone leaves the first open.
+  if ordered.map (·.1.getId.eraseMacroScopes) != wanted.extract 0 ordered.size then
+    throwErrorAt objects[0]! "say first what {wanted[0]!} is"
+  return (ordered.map (·.1), ordered.map (·.2))
+
 /-- "Let c = a + b" gives `a + b` a name. If the goal says that there is something, that is its value. -/
 def defineObjects (objects values : Array Syntax) : TacticM Unit := do
   let isCounterexample ← isRefutation
+  let (objects, values) ← if objects.size > 1 then inOrderOfGoal objects values else pure (objects, values)
   for (x, value) in objects.zip values do defineObject x value
   if isCounterexample && !(← isRefutation) then discard openCounterexample
 where

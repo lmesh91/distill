@@ -107,6 +107,7 @@ scoped wording (priority := high) Move.obtain
 scoped wording (priority := high) Move.obtain "(Choose|Pick|Take|Fix) such (a|an) [element] {object}"
 scoped wording (priority := high) Move.obtain "(Let|Take|Fix) {object} be such an element"
 scoped wording (priority := low) Move.obtain "(Let|Write|Say) {claim}"
+scoped wording (priority := low) Move.obtain "We (can|may) ~ write {claim}"
 scoped wording (priority := low) Move.obtain "(Let|Write|Say) {claim} (for|with) {described}"
 scoped wording (priority := high) Move.witness "(Take|Choose|Consider) {values}"
 scoped wording (priority := high + 1) Move.define "(Let|Set|Put|Define|Where) {values}"

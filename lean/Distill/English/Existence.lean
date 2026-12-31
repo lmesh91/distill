@@ -133,6 +133,11 @@ private def nameObjects (ref : Syntax) (e : Existence) (claim? : Option Expr)
       else pure (sources.map fun f => (f.prop, f.pf))
     for (type, pf) in known do
       if let some u ← unpacking? type e.names e.facts then
+        -- "Let k be a natural number such that a = 2k", where the fact that `a` is even is about an integer
+        if let (some said, some (``Exists, #[known, _])) := (e.type?, some u.statement.consumeMData.getAppFnArgs) then
+          let fits ← withoutModifyingState (do
+            try isDefEq (← Term.withoutErrToSorry (Term.elabType said)) known catch _ => pure true)
+          unless fits do continue
         let lean ← formatCleanProofTerm pf
         unpackProof ref u pf
         let isExplicit := (← instantiateMVars type).consumeMData == u.statement
@@ -161,7 +166,6 @@ private def nameObjects (ref : Syntax) (e : Existence) (claim? : Option Expr)
 def nameDescribed (ref : Syntax) (names : Array Syntax) (phrase : Syntax) : TacticM Unit := do
   let d ← withMainContext (introduced (names.map (⟨·⟩)) phrase)
   nameObjects ref { objects := d.names, type? := d.type?, facts := d.conditions } none #[] .none #[]
-
 private def obtain : AskingElab := fun ref move prefixReason steps => do
   let .obtain objects facts sources said := move | throwUnsupportedSyntax
   -- "Let a, b ∈ ℤ" begins a proof about all of them.
@@ -413,6 +417,7 @@ private def sameCase : AskingElab := fun ref move _ steps => do
 
 private def witness : AskingElab := fun ref move _ steps => do
   let .witness objects values works facts := move | throwUnsupportedSyntax
+  let (objects, values) ← inOrderOfGoal objects values
   for (x, v) in objects.zip values do takeValue x v
   if ← openCounterexample then
     -- "…, because 3 is not even" is a step after it.

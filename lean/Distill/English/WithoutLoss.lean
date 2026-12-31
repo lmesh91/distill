@@ -164,7 +164,11 @@ private def withoutLoss : AskingElab := fun ref move _ steps => do
         let x ← instantiateMVars (← Term.elabTerm part none)
         if x.isFVar && !(fact.containsFVar x.fvarId!) then throwErrorAt part "'{part.getId}' is not one of the numbers that are said to have no common divisor"
     let needed (objects : Array FVarId) (this h : Name) : TacticM (Expr × Obligation) := do
-      let general ← mkForallFVars (objects.map mkFVar) (mkForall h .default fact target)
+      -- The Lean for it gives all of them by their place, also what the statement of the theorem leaves to be found.
+      let explicit (n : Nat) (e : Expr) : Expr := n.rec (motive := fun _ => Expr → Expr) id (fun _ inner e => match e with
+        | .forallE x t b _ => .forallE x t (inner b) .default
+        | e => e) e
+      let general := explicit objects.size (← mkForallFVars (objects.map mkFVar) (mkForall h .default fact target))
       return (general, { claim := target, given := #[(this, general), (← mkPropHypName (mkNot fact), mkNot fact)], solver? := some (knownReductions this) })
     let mut (objects, idle) ← generalized fact
     -- "We may assume that a is even", where a + b is odd: then `a` and `b` can change places, and the rest is about any two such numbers.

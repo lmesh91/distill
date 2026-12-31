@@ -706,9 +706,18 @@ private def saysWhatIsToShow (claim : Expr) : TacticM Shows := withMainContext d
     goals := goals.push type
   let saved ← saveState
   let facts := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail)
-  let facts ← facts.filterMapM fun d => return if ← isProp d.type then some d.fvarId else none
+  let allFacts := (← facts.filterM fun d => isProp d.type).size
+  let facts ← facts.filterMapM fun d => do
+    unless ← isProp d.type do return none
+    -- "Let c = b. Then c is even.": what is only another name for something says so.
+    if let some (_, a, b) := (← instantiateMVars d.type).eq? then if a.isFVar || b.isFVar then return none
+    return some d.fvarId
+  let lets ← (← getLCtx).decls.toArray.filterMap id |>.filterMapM fun d => return if d.isLet && !d.isImplementationDetail then some d.fvarId else none
   let follows (said? : Option Expr) (wanted : Expr) : TacticM Bool := do
-    let target ← match said? with | some said => mkArrow said wanted | none => pure wanted
+    let target ← match said? with
+      | some said => mkArrow said wanted
+      | none => pure wanted
+    let target ← zetaDeltaFVars target lets
     let g ← (← mkFreshExprSyntheticOpaqueMVar target).mvarId!.tryClearMany facts
     let g ← if said?.isSome then pure (← g.intro `said).2 else pure g
     let found ← isArithmetic g
@@ -717,10 +726,13 @@ private def saysWhatIsToShow (claim : Expr) : TacticM Shows := withMainContext d
   for goal in goals do
     for wanted in ← conclusionsOf goal do
       if wanted.isConstOf ``False then continue
-      for said in ← conclusionsOf claim do
+      let parts ← conclusionsOf claim
+      for said in parts do
         if ← withReducible (isDefEq said wanted) then saved.restore; return .it
         if said.hasExprMVar || wanted.hasExprMVar then continue
-        unless (collectFVars {} said).fvarIds.any (collectFVars {} wanted).fvarSet.contains do continue
+        let about (e : Expr) : MetaM FVarIdSet := return (collectFVars {} (← zetaDeltaFVars e lets)).fvarSet
+        let (inSaid, inWanted) := (← about said, ← about wanted)
+        unless inSaid.toList.any inWanted.contains || facts.size < allFacts do continue
         if (← follows (some said) wanted) && !(← follows none wanted) then return .inOtherWords
   saved.restore
   return .nothing
@@ -944,14 +956,14 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
           free := free.map recentFirst
           -- Two facts that contradict each other are found by logic and arithmetic, unless they are about a common divisor.
           let isPlainContradiction ← (← getMainGoal).withContext do
-            return (← whnfR (← getMainTarget)).isConstOf ``False && !(← (← getLCtx).anyM fun d => return ((← instantiateMVars d.type).find? fun e => e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2).isSome)
+            return (← whnfR (← getMainTarget)).isConstOf ``False && !(← (← getLCtx).anyM fun d => return ((← instantiateMVars d.type).find? fun e => e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || e.isAppOfArity ``Nat.Coprime 2).isSome)
           -- "Since squares are 0 or 1 modulo 3" is the way that the author means, and not whatever else would do.
           let saysHow ← mvarId.withContext do factExprs.anyM fun h => return (← instantiateMVars (← inferType h)).isForall
           -- "a is odd, so a^2 = 4k + 1 for some k" is a calculation, and nothing that one has to know about powers.
           let hasOnlyNumerals ← mvarId.withContext do
             let types := ((← (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => return !d.isImplementationDetail && (← isProp d.type)).map (·.type)).push (← mvarId.getType)
             return !(← types.anyM fun type => return ((← instantiateMVars type).find? fun e =>
-              e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || (e.isAppOfArity ``HPow.hPow 6 && e.appArg!.nat?.isNone && !e.appArg!.hasLooseBVars)).isSome)
+              e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || e.isAppOfArity ``Nat.Coprime 2 || (e.isAppOfArity ``HPow.hPow 6 && e.appArg!.nat?.isNone && !e.appArg!.hasLooseBVars)).isSome)
           for search in if isPlainContradiction || saysHow || hasOnlyNumerals then runBriefRoutine? :: free else free ++ [runBriefRoutine?] do
             if closed then break
             let run? ← search (← getMainGoal)

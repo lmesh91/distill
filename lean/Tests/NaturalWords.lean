@@ -127,4 +127,56 @@ proof
   Suppose for contradiction that a^3 = 2d^3. We may assume that gcd(a, d) = 1.
   Then a^3 is even, so a is even. So 8 divides a^3, and d^3 is even. Hence d is even. This contradicts gcd(a, d) = 1.
 
+/-! ## What the reviewers found -/
+
+-- The names say which value is meant, and not the order.
+/-- warning: This step needs a proof -/
+#guard_msgs (substring := true) in
+distill theorem the other way round
+  There exist integers a and b such that a + b = 3 and a > b.
+proof
+  (b, a) = (2, 1) is a solution.
+
+distill theorem by their names
+  There exist integers a and b such that a + b = 3 and a > b.
+proof
+  (b, a) = (1, 2) is a solution.
+
+/-- error: it is not given that 'x ∈ A', so with this the proof is only about a special case -/
+#guard_msgs (substring := true) in
+distill theorem half of the cases
+  Let A, B, and C be sets. Suppose A ⊆ C and B ⊆ C. Then A ∪ B ⊆ C.
+proof
+  Let x ∈ A ∪ B. Suppose x ∈ A. Then x ∈ C since A ⊆ C. Hence x ∈ C.
+
+-- After a contradiction, what is left is a conclusion.
+distill theorem by elimination
+  Let n be an integer. Suppose that n is even or n = 5, and that n is odd. Then n = 5.
+proof
+  Suppose that n is even. This contradicts that n is odd. So n = 5.
+
+distill theorem a natural number for a natural number
+  Let a and b be positive natural numbers. Then a^2 ≠ 2b^2.
+proof
+  Suppose for contradiction that a^2 = 2b^2. We may assume that gcd(a, b) = 1. Then a^2 is even, so a is even. Let k be a natural number with a = 2k.
+  Then 4k^2 = 2b^2, so b^2 = 2k^2. So b^2 is even, and b is even. This contradicts gcd(a, b) = 1.
+
+/-- error: this is what is to be shown, so Distill asks why it follows -/
+#guard_msgs (substring := true) in
+distill theorem with another name
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Let c = b. Then c is even. So b is even.
+
+namespace Own
+-- "Square" is a name that an author can want.
+structure Square where
+  side : Int
+distill noun Square "square"
+distill theorem of a figure
+  Let s be a square. Then s.side = s.side.
+proof
+  Then s.side = s.side.
+end Own
+
 end Distill.Tests.NaturalWords

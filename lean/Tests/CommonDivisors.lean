@@ -140,8 +140,9 @@ proof
   Let k be an integer such that a = 2k.
   Then a + 2 = 2(k + 1). Therefore a + 2 is even.
 
-/-- error: 'k' is an integer, and not a natural number -/
-#guard_msgs in
+-- `a` can be negative, and then there is none.
+/-- warning: This step needs a proof that there exists a natural number 'k' such that 'a = 2 * k' -/
+#guard_msgs (substring := true) in
 distill theorem let k be another kind
   Let a be an integer. Suppose that a is even. Then a + 2 is even.
 proof

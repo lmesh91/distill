@@ -531,6 +531,7 @@ private def divisibility? (g : MVarId) (way : NumberMethod) : TacticM (Option Sc
         if m > 1 && !divisors.contains m.toNat then divisors := divisors.push m.toNat
     | _ => pure ()
   let common := facts.filterMap fun (h, type) => do
+    if type.isAppOfArity ``Nat.Coprime 2 then return (h, #[type.getArg! 0, type.getArg! 1])
     let (_, d, one) ← type.eq?
     guard (one.nat? == some 1)
     if d.isAppOfArity ``Nat.gcd 2 then
@@ -942,10 +943,22 @@ private def withoutNames (g : MVarId) : TacticM (MVarId × Script) := do
 /-- The goal and the facts with `2 ∣ n` for "n is even", and `m ∣ t` for "t = m * k for some k", if anything says so. -/
 private def asDivisibility (g : MVarId) : TacticM (MVarId × Script) := do
   let given ← g.withContext do return (← factsOf).map (·.1)
+  let start ← saveState
+  let whole := g
   let (g, unfolded) ← dsimpGoalWithRegistryTracked g
   let unfold : Script := if unfolded.isEmpty then #[] else #[.tactic s!"simp only [{", ".intercalate (unfolded.toList.map toString)}] at *" given]
-  let some (some (g, line)) ← rewriteAll? g s!"simp only [exists_or, {``exists_eq_mul}, {``exists_eq_mul_add}]" | return (g, unfold)
-  return (g, unfold.push line)
+  -- What is written has to lead to the same goals: `3 ∣ a` stays, and is not opened to `∃ k, a = 3 * k`.
+  let g ← if unfold.isEmpty then do start.restore; pure whole else do
+    start.restore
+    match ← run? whole (Script.write unfold) with
+    | some [g'] => pure g'
+    | _ => start.restore; return (whole, #[])
+  let before ← saveState
+  let some (some (_, line)) ← rewriteAll? g s!"simp only [exists_or, {``exists_eq_mul}, {``exists_eq_mul_add}]" | return (g, unfold)
+  before.restore
+  -- As it is written, it is only a step where it changes something.
+  let some [g'] ← run? g (Script.write #[line]) | do before.restore; return (g, unfold)
+  return (g', unfold.push line)
 
 /-- Whether `g` is only arithmetic, once "even", "divides" and "congruent" say what divides what -/
 def isArithmetic (g : MVarId) : TacticM Bool := do
@@ -1209,7 +1222,7 @@ def isAboutPowers (g : MVarId) : MetaM Bool := g.withContext do
   -- "Squares are 0 or 1 modulo 3"
   if (← getNumberFacts) == .free && (← instantiateMVars (← g.getType)).isForall then return true
   return ((← factsOf).map (·.2)).push (← instantiateMVars (← g.getType)) |>.any fun type => (type.find? fun e =>
-    e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || (e.isAppOfArity ``HPow.hPow 6 && !e.hasLooseBVars && (e.getArg! 4).hasFVar)).isSome
+    e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || e.isAppOfArity ``Nat.Coprime 2 || (e.isAppOfArity ``HPow.hPow 6 && !e.hasLooseBVars && (e.getArg! 4).hasFVar)).isSome
 
 @[tactic Distill.Core.divisibilityTactic] def elabDivisibility : Tactic := fun _ => do
   if (← numberFacts? (← getMainGoal) .divisibility).isNone then throwError "this does not follow from what divides what"

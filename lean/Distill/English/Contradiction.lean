@@ -187,7 +187,11 @@ private def contradiction : AskingElab := fun ref move prefixReason steps => do
   needed.closeGoal ref steps
   followUps.forM elabClause
 
-@[distill_clause Move.contradiction] def elabContradiction := contradiction.clause
+@[distill_clause Move.contradiction] def elabContradiction : ClauseElab := fun ref reason => do
+  let before := (← getGoals).length
+  contradiction.clause ref reason
+  let goals ← getGoals
+  if goals.length < before then modifyGoalTracking fun gt => { gt with afterContradiction? := goals.head? }
 @[distill_indented_section Move.contradiction]
 def elabContradictionWithSteps := contradiction.section
 
