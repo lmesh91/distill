@@ -72,13 +72,15 @@ private def canStay (env : Environment) (body : Syntax) : Bool :=
   | some (.claim ..) | some (.calculate ..) | some (.obtain ..) | some (.define ..) | some (.apply ..) => true
   | _ => false
 
-/-- Whether a sentence only claims something, and does not say that it is about another case: no "otherwise", "if" or "similarly" -/
-private def onlyClaims (env : Environment) (body : Syntax) : Bool :=
+/-- Whether a sentence says that something is supposed in it or after it, or that it is about another case: "Suppose …", "Case 2", "Otherwise", "Similarly" -/
+private def supposesSomething (env : Environment) (body : Syntax) : Bool :=
   let inner := unwrapChoice body (some ``dsbPrefixed)
-  let isHeader (d : Syntax) := ![``ddAdverb, ``ddByReason, ``ddByDefinition, ``ddAlgebra, ``ddLetting, ``ddModulo].contains (unwrapChoice d).getKind
-  !(inner.isOfKind ``dsbPrefixed && inner[0].getArgs.any isHeader) && !inner.isOfKind ``dsbIfThen && (body.find? (·.isOfKind dpIf)).isNone &&
-  !hasWord body ["similarly", "likewise", "conversely"] &&
-  (claimOf? env (mainClause body)).isSome
+  let isHeader (d : Syntax) := [``ddOtherwise, ``ddCaseHeader].contains (unwrapChoice d).getKind
+  inner.isOfKind ``dsbIfThen || (inner.isOfKind ``dsbPrefixed && inner[0].getArgs.any isHeader) || hasWord body ["similarly", "likewise", "conversely"] ||
+  match readMove? env (clauseOf env (mainClause body)) with
+  | some (.introduce items) => items.any (· matches .fact _)
+  | some (.suppose _) | some (.supposeFor ..) | some (.case ..) | some (.cases ..) | some (.sameCase _) | some (.wlog _) => true
+  | _ => false
 
 /-- What Lean has understood supposes nothing and leaves nothing open, however it is written: no `→`, `∀`, `∨` or `↔`. -/
 private partial def isPlain (claim : Expr) : Bool :=
@@ -232,30 +234,31 @@ where
     let begin_ : TacticM Bool := do
       modifyGoalTracking fun gt => { gt with awaitedCases := gt.awaitedCases.erase next }
       return false
-    if !onlyClaims (← getEnv) body || gt.afterContradiction? == some next then return ← begin_
+    if supposesSomething (← getEnv) body || gt.afterContradiction? == some next then return ← begin_
     if ← saysWhichCase next then return ← begin_
     if (← getGoals).contains next then return false
     let left := (← getMVars (← instantiateMVars (.mvar next)))
     if left.isEmpty then return true
     modifyGoalTracking fun gt => { gt with awaitedCases := left.foldl (·.insert ·) (gt.awaitedCases.erase next) }
     return false
-  /-- "Suppose n ≤ 0. …. Now n ≥ 1, so …": the claim is what the next case supposes, in other words. -/
+  /-- "Suppose n ≤ 0. …. Now n ≥ 1, so …" and "If n ≥ 1, then …": the claim, or its condition, is what the next case supposes, in other words. -/
   saysWhichCase (next : MVarId) : TacticM Bool := do
     let some claim := claimOf? (← getEnv) (mainClause body) | return false
+    let reading := mainReading claim
+    let claim := if reading.isOfKind dpIf then (mkNode dpProp #[reading[1]]).raw else claim
     withoutModifyingState <| next.withContext do
+      -- The case can be closed by now, and it is asked what was known in it.
+      let here ← mkFreshExprSyntheticOpaqueMVar (← next.getType)
+      setGoals [here.mvarId!]
+      let some claim ← observing? (Term.withoutErrToSorry (elabDistillProp claim)) | return false
+      if ← isDefEq claim (← next.getType) then return false
       let some supposed := (← getLCtx).lastDecl | return false
       unless ← isProp supposed.type do return false
-      try
-        setGoals [next]
-        let claim ← elabDistillProp claim
-        if ← isDefEq claim (← next.getType) then return false
-        let facts ← (← getLCtx).decls.toArray.filterMap id |>.filterMapM fun d => return if !d.isImplementationDetail && (← isProp d.type) then some d.fvarId else none
-        let follows (type : Expr) : TacticM Bool := do
-          let g ← (← mkFreshExprSyntheticOpaqueMVar type).mvarId!.tryClearMany facts
-          isArithmetic g
-        if ← follows claim then return false
-        follows (← mkArrow supposed.type claim)
-      catch _ => return false
+      if ← withReducible (isDefEq claim supposed.type) then return true
+      -- With everything else that is known, they say the same, and nothing else says it. "n ≤ 2" is no way to say "n = 2".
+      let follows (type : Expr) : TacticM Bool := do isArithmetic (← (← mkFreshExprSyntheticOpaqueMVar type).mvarId!.tryClear supposed.fvarId)
+      if ← follows claim then return false
+      return (← follows (← mkArrow supposed.type claim)) && (← follows (← mkArrow claim supposed.type))
   missingCase (refStx : Syntax) : TacticM Unit := do
     let g ← getMainGoal
     let gt ← getGoalTracking

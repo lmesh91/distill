@@ -166,6 +166,23 @@ distill theorem both given
 proof
   Suppose n = 1. Then n < 3. Suppose n = 2. Then n < 3.
 
+/-- error: it is not given that 'x ∈ A', so with this the proof is only about a special case -/
+#guard_msgs (substring := true) in
+distill theorem half of the cases and what is to be shown
+  Let A, B, and C be sets. Suppose A ⊆ C and B ⊆ C. Then A ∪ B ⊆ C.
+proof
+  Let x ∈ A ∪ B. Suppose x ∈ A. Then x ∈ C since A ⊆ C. We show that x ∈ C. Then x ∈ C.
+
+distill theorem the other one now
+  Let n be an integer. Suppose n = 1 or n = 2. Then n < 3.
+proof
+  Suppose n = 1. Then n < 3. Now n = 2, so n < 3.
+
+distill theorem the other set now
+  Let A, B, and C be sets. Suppose A ⊆ C and B ⊆ C. Then A ∪ B ⊆ C.
+proof
+  Let x ∈ A ∪ B. Suppose x ∈ A. Then x ∈ C since A ⊆ C. Now x ∈ B, so x ∈ C since B ⊆ C.
+
 -- After a contradiction, what is left is a conclusion.
 distill theorem by elimination
   Let n be an integer. Suppose that n is even or n = 5, and that n is odd. Then n = 5.
