@@ -21,6 +21,10 @@ pull() {
 conflict() {
 	[[ "$(gh api "repos/$REPO/pulls/$1" --jq .mergeable)" = false ]]
 }
+# A clone does not always know `dev`: Git can be told to fetch only some branches.
+fetch_target() {
+	git fetch -q origin "+refs/heads/$TARGET:refs/remotes/origin/$TARGET" || { echo "$TARGET could not be fetched."; exit 1; }
+}
 own_branch() {
 	case $branch in
 	"" | main | dev) echo "Work on a branch of its own, and not on ${branch:-a detached commit}."; exit 1 ;;
@@ -32,6 +36,7 @@ push)
 	own_branch
 	[[ "$(git remote get-url origin)" == *"$REPO"* ]] || { echo "This is for branches in $REPO. From a fork, open the pull request to $TARGET on GitHub."; exit 1; }
 	[[ -z "$(git status --porcelain)" ]] || { echo "Commit first."; exit 1; }
+	fetch_target
 	# CI needs ten minutes to say this.
 	python3 scripts/make-reference.py --check && python3 scripts/dev/imports.py --check || exit 1
 	for place in . desktop; do
@@ -40,7 +45,7 @@ push)
 	done
 	git push -q -u origin "$branch" 2>&1 | grep -v '^remote:'
 	[[ "${PIPESTATUS[0]}" = 0 ]] || exit 1
-	number=$(pull "$branch")
+	number=$(pull "$branch") || exit 1
 	if [[ -z "$number" ]]; then
 		number=$(gh api "repos/$REPO/pulls" -f title="$(git log -1 --format=%s "$(git rev-list "origin/$TARGET..HEAD" | tail -1)")" -f head="$branch" \
 			-f base="$TARGET" -f body="$(cat .github/PULL_REQUEST_TEMPLATE.md)" --jq .number) || exit 1
@@ -64,7 +69,7 @@ land)
 	if conflict "$number"; then echo "#$number has a conflict with $TARGET. Merge $TARGET into $branch."; exit 1; fi
 	run=$(result "$commit" "CI passed")
 	[[ "$run" = "completed success" ]] || { echo "CI is not green for ${commit:0:7}: ${run:-it has not finished}"; exit 1; }
-	git fetch -q origin "$TARGET" || exit 1
+	fetch_target
 	git merge-base --is-ancestor "origin/$TARGET" "$commit" || { echo "$TARGET has moved. Merge it into $branch, and let CI run again."; exit 1; }
 	# CI has checked this. It costs a second to be sure.
 	python3 scripts/dev/review.py check "origin/$TARGET" || exit 1
