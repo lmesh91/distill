@@ -504,7 +504,23 @@ private partial def elabSentenceWithSteps (sentence : Syntax) (steps : Array Syn
 back, since Lean goes on to count it for the whole declaration. A step in Lean counts as in any other proof. -/
 private def withOwnTime (run : TacticM Unit) : TacticM Unit := do
   let start ← IO.getNumHeartbeats
-  try run finally IO.setNumHeartbeats start
+  let errors := (← getGoalTracking).stepErrors
+  -- What did not work takes the longest, and there can be many such sentences while a proof is written. Lean's limit is for those.
+  try run finally if (← getGoalTracking).stepErrors == errors then IO.setNumHeartbeats start
+
+/-- "If P, then (1, 2) is a solution" can also be read as a claim that something is "a solution". What the words after "then" do for a proof counts, unless they
+only claim something. -/
+private def settleReading (env : Environment) (stx : Syntax) : Syntax :=
+  let choose (body : Syntax) : Syntax := if !body.isOfKind choiceKind then body else
+    let (doing, others) := body.getArgs.partition (·.isOfKind ``dsbIfThen)
+    let doing? := doing.find? fun b => (claimOf? env b[5]).isNone && !(readMove? env (clauseOf env b[5]) matches some (.calculate ..))
+    match doing? with
+    | some b => b
+    | none => match others with
+      | #[] => body
+      | #[one] => one
+      | _ => body.setArgs others
+  if stx[0].isOfKind ``dsSentence then stx.setArg 0 (stx[0].setArg 0 (choose stx[0][0])) else stx.setArg 0 (choose stx[0])
 
 /-- Tactic elaborator for a single English sentence (or any registered indented section). -/
 @[tactic dtSentence] def elabDtSentence : Tactic := fun stx => withoutNewVariables <| withOwnTime do
@@ -514,6 +530,7 @@ private def withOwnTime (run : TacticM Unit) : TacticM Unit := do
   let known ← match ← getGoals with
     | [] => pure 1
     | g :: _ => pure ((← g.getDecl).lctx.numIndices + 1)
+  let stx := settleReading (← getEnv) stx
   around (fun a => { a with isInProof := true, kindsInGoal := kinds.toArray, knownBefore := known }) do
   beginSentence
   if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then

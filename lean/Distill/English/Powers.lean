@@ -46,4 +46,23 @@ theorem not_dvd_both {a b : Int} (h : Int.gcd a b = 1) (p : Nat) (hp : 2 ≤ p) 
 theorem not_dvd_all {a b c : Int} (h : Int.gcd (Int.gcd a b) c = 1) (p : Nat) (hp : 2 ≤ p) : ¬((p : Int) ∣ a ∧ (p : Int) ∣ b ∧ (p : Int) ∣ c) :=
   fun ⟨ha, hb, hc⟩ => not_dvd_both h p hp ⟨Int.dvd_coe_gcd ha hb, hc⟩
 
+/-! The same for natural numbers -/
+
+theorem dvd_or_dvd_of_dvd_mul_nat {p : Nat} (hp : IsSmallPrime p) {a b : Nat} (h : p ∣ a * b) : p ∣ a ∨ p ∣ b := by
+  have := dvd_or_dvd_of_dvd_mul hp (a := a) (b := b) (by rw [← Int.natCast_mul]; exact Int.ofNat_dvd.2 h)
+  omega
+
+theorem dvd_of_dvd_pow_nat (p : Nat) (hp : IsSmallPrime p) (b n : Nat) (h : p ∣ b ^ n) : p ∣ b :=
+  Int.ofNat_dvd.1 (dvd_of_dvd_pow p hp b n (by rw [← Int.natCast_pow]; exact Int.ofNat_dvd.2 h))
+
+theorem pow_dvd_pow_nat (p b k n : Nat) (hk : k ≤ n) (h : p ∣ b) : p ^ k ∣ b ^ n :=
+  Int.ofNat_dvd.1 (by rw [Int.natCast_pow, Int.natCast_pow]; exact pow_dvd_pow p b k n hk (Int.ofNat_dvd.2 h))
+
+theorem not_dvd_both_nat {a b : Nat} (h : Nat.gcd a b = 1) (p : Nat) (hp : 2 ≤ p) : ¬(p ∣ a ∧ p ∣ b) := fun ⟨ha, hb⟩ => by
+  have := Nat.le_of_dvd (by rw [h]; decide) (Nat.dvd_gcd ha hb)
+  rw [h] at this; omega
+
+theorem not_dvd_all_nat {a b c : Nat} (h : Nat.gcd (Nat.gcd a b) c = 1) (p : Nat) (hp : 2 ≤ p) : ¬(p ∣ a ∧ p ∣ b ∧ p ∣ c) :=
+  fun ⟨ha, hb, hc⟩ => not_dvd_both_nat h p hp ⟨Nat.dvd_gcd ha hb, hc⟩
+
 end Distill

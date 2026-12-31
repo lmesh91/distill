@@ -466,7 +466,7 @@ def check_details(page):
         const copy = line.cloneNode(true);
         copy.querySelectorAll('.cm-distill-katex, button').forEach((e) => e.remove());
         return [words(copy.textContent), words(view.state.doc.lineAt(view.posAtDOM(line)).text)];
-      }).filter(([shown]) => shown && !/theorem|definition of/i.test(shown)); }"""
+      }).filter(([shown]) => shown && !/theorem|definition/i.test(shown)); }"""
     for key in "So ":
         page.keyboard.type(key)
         for _ in range(12):

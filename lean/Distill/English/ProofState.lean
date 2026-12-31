@@ -30,6 +30,8 @@ structure GoalTrackingState where
   closedSubgoalTypes : Array (MVarId × Expr) := #[]
   /-- Goals about all objects, before a step introduced them. -/
   generalGoals : Array MVarId := #[]
+  /-- The goal that the claim which is being read is a step to. -/
+  goalOfClaim? : Option MVarId := none
   localLemmas : Array FVarId := #[]
   admittedFVars : Std.HashMap FVarId Nat := {}
   currentStepIdx : Nat := 0
@@ -74,6 +76,9 @@ structure GoalTrackingState where
   /-- The case that the steps are in, if they are not indented: its first sentence, how many goals there
   were with it, and what was known. -/
   flatCase? : Option (Syntax × Nat × LocalContext) := none
+  /-- "Suppose that n is even", where nothing says so: the other case has to come later. If it does not, the sentence only looked at a special case, and
+  this is what it is told. -/
+  supposedCases : Array (MVarId × Syntax × MessageData) := #[]
   /-- The facts "if P, then Q" that sentences gave, with the numbers of these sentences, for "otherwise". -/
   conditionals : Array (FVarId × Nat × Syntax) := #[]
   /-- What a strong induction is on. The sentence after it can give that another name. -/

@@ -731,8 +731,10 @@ private partial def ofThem (their : Reading) : ReadM (Array Reading) := do
 
 /-- The concepts whose words are at `p`, and whether each can be the type of an object. -/
 private partial def concept (wordClass : WordClass) (p : String.Pos.Raw)
-    (canName : Bool := false) (isBase : Option Bool := none) : ReadM (Array (Reading × Bool)) := do
-  if wordClass != .noun then return ← go wordClass.key #[] p 0 canName
+    (canName : Bool := false) (isBase : Option Bool := none) (unsaid : List String := []) : ReadM (Array (Reading × Bool)) := do
+  -- Words that the sentence leaves out, before `p`.
+  let words : Array Syntax := unsaid.toArray.map fun word => .atom .none word
+  if wordClass != .noun then return ← go (unsaid.foldl nextWord wordClass.key) words p 0 canName
   -- "sets of sets of integers" asks for the same words again and again.
   let key := (p.byteIdx, (← read).limit.byteIdx, canName, isBase)
   if let some known := (← get).nouns[key]? then return known
@@ -998,7 +1000,9 @@ private partial def predicate (p : String.Pos.Raw) (isPlural : Bool) : ReadM (Ar
       if found.isEmpty then found := (← value start).map fun a => { a with stx := mkNode dvAdjectives #[verb, mkNullNode #[a.stx]] }
     else
       let values ← value start
-      let one := ((← adjective start) ++ values).map fun a => { a with stx := mkNullNode #[a.stx] }
+      -- "n^2 is 0 or 1 modulo 8" is "n^2 is congruent to 0 or 1 modulo 8".
+      let remainders := ((← concept .adjective start (unsaid := ["congruent", "to"])).map (·.1)).filter (hasWord ·.stx ["modulo", "mod"])
+      let one := ((← adjective start) ++ remainders ++ values).map fun a => { a with stx := mkNullNode #[a.stx] }
       let several ← listOf (if isNegated then adjective else adjectiveInList) ["and", "but", "or"] start
       -- "is not even or odd" is neither, but "is not even and odd" can be one of them.
       let (unclear, several) := several.partition fun a =>
@@ -1103,6 +1107,10 @@ where
   isKind (d : Reading) : Bool :=
     (namesOf d.stx).isEmpty && d.cost < unknownCost && d.stx[1].getNumArgs > 0 && d.stx[3].getNumArgs == 0
 
+/-- "even integers" and "squares", and not "integer" -/
+private partial def saysMany (described : Syntax) : Bool :=
+  described[1][0].getArgs.back?.any fun word => word.getAtomVal.endsWith "s"
+
 private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
   let key := (p.byteIdx, (← read).limit.byteIdx)
   if let some known := (← get).simple[key]? then return known
@@ -1197,7 +1205,14 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
           for v in ← predicate d.stop isPlural do
             found := found.push { v with
               stx := mkNode dpSaysOf #[quantifier.stx, d.stx, v.stx], cost := d.cost + v.cost }
-  | _ => pure ()
+  | word =>
+    -- "Squares are 0 or 1 modulo 3" is about all of them.
+    if word.length > 2 then
+      for d in ← plainObjects p do
+        unless d.cost < unknownCost && saysMany d.stx do continue
+        for v in ← predicate d.stop (isPlural := true) do
+          found := found.push { v with
+            stx := mkNode dpSaysOf #[mkNullNode #[mkAtomFrom d.stx "all"], d.stx, v.stx], cost := d.cost + v.cost + 1 }
   if let some opening ← sign? p "(" then
     if let some close := closingOf (← read) p then
       let inner ← withReader ({ · with limit := close }) (proposition opening.stop)
@@ -1941,6 +1956,25 @@ where inSentence := readWith "what the elements have in common" dpProp fun p => 
   let input := (← read).parser.inputString
   return (← proposition p).filter fun r => r.stop.get input == '}'
 
+/-- `P` in "If P, write n = 2k", where the words after the comma do something and claim nothing: up to that comma. -/
+def conditionParser : Parser where
+  fn := readWith "a condition" dpProp fun p => do
+    let input := (← read).parser.inputString
+    let limit := (← read).limit
+    return (← proposition p).filter fun r => goesOn (r.stop.extract input limit)
+  info := { firstTokens := .unknown }
+where
+  goesOn (rest : String) : Bool := Id.run do
+    let some rest := rest.dropPrefix? ", " | return false
+    let rest := rest.toString
+    let rest := (rest.dropPrefix? "then ").elim rest (·.toString)
+    let words := rest.splitOn " "
+    let doing := ["write", "let", "take", "choose", "pick", "set", "put", "define", "fix", "consider", "suppose", "assume"]
+    match words with
+    | "we" :: next :: _ => return doing.contains next || next == "may" || next == "can"
+    | first :: next :: _ => return doing.contains first || first.startsWith "(" || (next == "=" && first.all Char.isAlphanum)
+    | _ => return false
+
 /-- The letter that a set introduces. `nk` is a product, as in `{nk | k ∈ ℤ}`. -/
 def letterParser : Parser where
   fn := fun c s =>
@@ -2113,12 +2147,12 @@ def calculationParser : Parser where
   info := { firstTokens := .unknown }
 
 open PrettyPrinter in
-@[combinator_parenthesizer propositionParser, combinator_parenthesizer factsParser, combinator_parenthesizer inBracesParser, combinator_parenthesizer inSentenceParser, combinator_parenthesizer letterParser, combinator_parenthesizer barDividesParser, combinator_parenthesizer beforeBarParser, combinator_parenthesizer descriptionParser, combinator_parenthesizer valueParser,
+@[combinator_parenthesizer propositionParser, combinator_parenthesizer conditionParser, combinator_parenthesizer factsParser, combinator_parenthesizer inBracesParser, combinator_parenthesizer inSentenceParser, combinator_parenthesizer letterParser, combinator_parenthesizer barDividesParser, combinator_parenthesizer beforeBarParser, combinator_parenthesizer descriptionParser, combinator_parenthesizer valueParser,
   combinator_parenthesizer objectsParser, combinator_parenthesizer formulaParser, combinator_parenthesizer definedFormulaParser, combinator_parenthesizer predicateParser, combinator_parenthesizer variablesParser, combinator_parenthesizer nounParser,
   combinator_parenthesizer calculationParser]
 def propositionParser.parenthesizer : Parenthesizer := Parenthesizer.visitToken
 open PrettyPrinter in
-@[combinator_formatter propositionParser, combinator_formatter factsParser, combinator_formatter inBracesParser, combinator_formatter inSentenceParser, combinator_formatter letterParser, combinator_formatter barDividesParser, combinator_formatter beforeBarParser, combinator_formatter descriptionParser, combinator_formatter valueParser,
+@[combinator_formatter propositionParser, combinator_formatter conditionParser, combinator_formatter factsParser, combinator_formatter inBracesParser, combinator_formatter inSentenceParser, combinator_formatter letterParser, combinator_formatter barDividesParser, combinator_formatter beforeBarParser, combinator_formatter descriptionParser, combinator_formatter valueParser,
   combinator_formatter objectsParser, combinator_formatter formulaParser, combinator_formatter definedFormulaParser, combinator_formatter predicateParser, combinator_formatter variablesParser, combinator_formatter nounParser,
   combinator_formatter calculationParser]
 def propositionParser.formatter : Formatter := Formatter.visitAtom Name.anonymous

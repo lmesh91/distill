@@ -17,6 +17,8 @@ open Distill.English
 @[distill_name even] def Even (n : Int) : Prop := ∃ k, n = 2 * k
 /-- `n` is one more than twice an integer. -/
 @[distill_name odd] def Odd (n : Int) : Prop := ∃ k, n = 2 * k + 1
+/-- `n` is `k ^ 2` for an integer `k`. -/
+@[distill_name square] def Square (n : Int) : Prop := ∃ k, n = k ^ 2
 /-- `p` is at least 2, and only 1 and `p` divide it. -/
 @[distill_name prime] def Prime (p : Nat) : Prop := 2 ≤ p ∧ ∀ d, d ∣ p → d = 1 ∨ d = p
 /-- `a` and `b` leave the same remainder on division by `n`. -/
@@ -29,6 +31,8 @@ distill adjective Even "even"
 distill adjective Odd "odd"
 distill noun Even "even number"
 distill noun Odd "odd number"
+distill noun Square "square"
+distill noun Square "perfect square"
 distill adjective Prime "prime"
 distill noun Prime "prime[ number]"
 distill phrase "{m} and {n} have the same parity" (m n : Int) := Even m ↔ Even n

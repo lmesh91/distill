@@ -77,7 +77,7 @@ private def supposeAsIn (d : LocalDecl) (body : Syntax) : TacticM Bool := do
     return true
   let target ← withMainContext do instantiateMVars (← getMainTarget)
   if target.eq?.isSome || (← whnfR target).iff?.isSome then
-    try splitGoalExtOrIff catch _ => restoreState before; return false
+    try splitGoalExtOrIff catch _ => undo before; return false
   let split ← saveState
   for i in [0:(← getGoals).length] do
     split.restore
@@ -107,7 +107,7 @@ private def supposeAsIn (d : LocalDecl) (body : Syntax) : TacticM Bool := do
     recordMove `intro [("names", " ".intercalate names.toList)]
     takeApart said (lean ++ String.join (names.toList.map (s!" {·}"))) body
     return true
-  restoreState before
+  undo before
   return false
 
 /-- Choose what a sentence mentions, or go to the case that it is about. Returns whether there was any. -/
@@ -149,10 +149,12 @@ private def takeForGranted (body : Syntax) : TacticM Bool := do
         return true
     -- "If n is even, then n = 2 * k for some k. Then …": the sentence is about that case.
     let conditionals := (← getGoalTracking).conditionals.map (·.1)
+    let last? := (← getGoalTracking).lastClaim?
     for d in facts do
-      unless conditionals.contains d.fvarId do continue
+      unless conditionals.contains d.fvarId || last? == some d.fvarId do continue
       let some (P, Q) := (← instantiateMVars d.type).consumeMData.arrow? | continue
-      unless namesOneOf Q.consumeMData names do continue
+      -- "If n ≥ 3, then 8 divides a^n. Hence …", right after it
+      unless namesOneOf Q.consumeMData names || (last? == some d.fvarId && (← isProp P)) do continue
       if ← facts.anyM fun fact => withReducible (isDefEq fact.type P) then continue
       let h ← openCaseWhere P
       takeApart Q s!"{d.userName} {h}" body
@@ -176,7 +178,7 @@ partial def againForGranted (body : Syntax) (x : TacticM Unit) : TacticM Bool :=
       return true
     catch _ =>
       if ← againForGranted body x then return true
-  restoreState saved
+  undo saved
   return false
 
 end Distill.English

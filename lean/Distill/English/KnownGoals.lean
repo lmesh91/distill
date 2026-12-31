@@ -220,7 +220,7 @@ where
         if !proofs.isEmpty && proofs.all (·.isSome) then
           return some s!"exact {name} {" ".intercalate (proofs.map (·.getD ""))}"
       catch _ => pure ()
-      restoreState saved
+      undo saved
     return none
 
 /-- If the goal is `P ∧ Q` and `P` has been shown, go on with `Q`. -/

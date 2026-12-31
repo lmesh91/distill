@@ -788,6 +788,7 @@ private def elabInverseAt (f arg : Term) (type? : Option Expr) : TermElabM Expr 
   let isNegative ← Term.withoutModifyingElabMetaStateWithInfo do
     return (worth? (← instantiateMVars (← Term.withSynthesize (Term.elabTerm stx[2] none)))).any (·.lean < 0)
   if isNegative then return n
+  if distill.numeralsAreFractions.get (← getOptions) && stx[1][1].isNatLit?.isSome then return n
   let hasPower ← Term.withoutModifyingElabMetaStateWithInfo do
     try
       let type ← instantiateMVars (← inferType (← Term.withoutErrToSorry <| Term.elabTerm stx[1] none))
@@ -1892,7 +1893,8 @@ def hasReadings (p : Syntax) : Bool := (readings? p).isSome
 def chooseReading (p : Syntax) : TermElabM Syntax := do
   let some readings := readings? p | return p
   for r in readings.getArgs do
-    if let .ok _ ← attempt (do Term.elabType (← propToTerm r[0] .claimed)) then return r[0]
+    -- Nobody looks at this trial for what the sentence says: it does not know what is around the claim.
+    if let .ok _ ← attempt (withEnableInfoTree false do Term.elabType (← propToTerm r[0] .claimed)) then return r[0]
   return p
 
 /-- The names in a proposition that nothing in context has, in the order in which they occur. -/

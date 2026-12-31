@@ -69,8 +69,8 @@ private def reduceTo (ref : Syntax) (move : Move Syntax SaidReason) (prefixReaso
         if ok1 && ok2 then
           replaceMainGoal [← g1.replaceTargetDefEq pTy, ← g2.replaceTargetDefEq qTy]
           splitDirectly := true
-        else restoreState savedExt
-      | _ => restoreState savedExt
+        else undo savedExt
+      | _ => undo savedExt
     if !splitDirectly then
       let goalId ←
         if ← isDefEq target newGoalType then g.replaceTargetDefEq newGoalType
@@ -266,10 +266,10 @@ def elabDone : ClauseElab := fun c _ => do
     let saved ← saveState
     try evalTactic (← `(tactic| assumption)); recordLeanTactic "assumption"
     catch _ =>
-      restoreState saved
+      undo saved
       try evalTactic (← `(tactic| rfl)); recordLeanTactic "rfl"
       catch _ =>
-        restoreState saved
+        undo saved
         -- "x ∈ A ∩ C. So we are done.", for `x ∈ A ∩ (B ∪ C)`: what the last claim is good for is found out at the end of the proof.
         let isLast := (← (← getMainGoal).getDecl).lctx.lastDecl.map (·.fvarId)
         unless isLast.isSome && isLast == (← getGoalTracking).lastClaim? do

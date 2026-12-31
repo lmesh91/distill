@@ -637,6 +637,15 @@ private def withoutOldFacts (g : MVarId) : TacticM MVarId := do
 was just said, and neither the Lean for it nor its reader should have to go through everything above. -/
 private def runBriefRoutine? (g : MVarId) : TacticM (Option MethodRun) := do
   let before ← saveState
+  -- In a long proof, a step is nearly always about what was said just before, and everything else that is known makes the search long.
+  let facts ← g.withContext do
+    (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => return !d.isImplementationDetail && (← isProp d.type)
+  if facts.size > 9 then
+    let recent ← withoutOldFacts g
+    if recent != g then
+      setGoals [recent]
+      if let some run ← runRoutine? recent then return some run
+      restoreState before
   let some run ← runRoutine? g | return none
   let lines (run : MethodRun) : TacticM Nat := return ((← run.print).splitOn "\n").length
   let [_, _, _] := (← getGoalTracking).knownBefore | return some run
@@ -649,6 +658,72 @@ private def runBriefRoutine? (g : MVarId) : TacticM (Option MethodRun) := do
     if (← lines shorter) < (← lines run) then return some shorter
   restoreState found
   return some run
+
+/-- What `goal` says at the end: `Q` of "for every x, if P, then Q", and both sides of "P if and only if Q". What it is about is any object. -/
+private partial def conclusionsOf (goal : Expr) : MetaM (Array Expr) := do
+  let goal := (← instantiateMVars goal).consumeMData
+  if (negated goal).isSome then return #[goal]
+  if goal.isForall then
+    let (_, _, conclusion) ← forallMetaTelescope goal
+    return ← conclusionsOf conclusion
+  if let some (p, q) := goal.and? <|> goal.iff? then return (← conclusionsOf p) ++ (← conclusionsOf q)
+  return #[goal]
+where
+  negated (e : Expr) : Option Expr := if e.isAppOf ``Not || e.isAppOf ``Ne then some e else none
+
+/-- "Hence x^2 is congruent to 3 modulo 4, which is impossible": what was just concluded is false for every number, whatever else is known. -/
+private def impossibleForAll? (g : MVarId) : TacticM (Option MethodRun) := do
+  let some last := (← getGoalTracking).lastClaim? | return none
+  let others ← g.withContext do
+    unless (← getLCtx).contains last do return none
+    some <$> ((← getLCtx).decls.toArray.filterMap id).filterMapM fun d => do
+      return if !d.isImplementationDetail && d.fvarId != last && (← isProp d.type) then some d.fvarId else none
+  let some others := others | return none
+  let before ← saveState
+  let g' ← g.tryClearMany others
+  setGoals [g']
+  if let some run ← runRemainders? g' then return some run
+  restoreState before
+  return none
+
+/-- Whether a claim is what the proof has to show, or says it in other words -/
+private inductive Shows where
+  | nothing
+  | inOtherWords
+  | it
+  deriving BEq
+
+/-- Whether nothing more than a routine step is between `claim` and something that the proof has to show: "2 divides b" for "b is even". What everybody knows
+about divisibility can be used on the way to something, but what is to be shown is not taken for known, in whatever words. -/
+private def saysWhatIsToShow (claim : Expr) : TacticM Shows := withMainContext do
+  if (← whnfR claim).isConstOf ``False then return .nothing
+  let gt ← getGoalTracking
+  let mut goals := #[]
+  for g in gt.goalOfClaim?.toArray ++ gt.generalGoals.reverse ++ gt.rootGoal?.toArray do
+    let some decl := (← getMCtx).findDecl? g | continue
+    let type ← instantiateMVars decl.type
+    unless (collectFVars {} type).fvarIds.all (← getLCtx).contains || goals.contains type do continue
+    goals := goals.push type
+  let saved ← saveState
+  let facts := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail)
+  let facts ← facts.filterMapM fun d => return if ← isProp d.type then some d.fvarId else none
+  let follows (said? : Option Expr) (wanted : Expr) : TacticM Bool := do
+    let target ← match said? with | some said => mkArrow said wanted | none => pure wanted
+    let g ← (← mkFreshExprSyntheticOpaqueMVar target).mvarId!.tryClearMany facts
+    let g ← if said?.isSome then pure (← g.intro `said).2 else pure g
+    let found ← isArithmetic g
+    saved.restore
+    return found
+  for goal in goals do
+    for wanted in ← conclusionsOf goal do
+      if wanted.isConstOf ``False then continue
+      for said in ← conclusionsOf claim do
+        if ← withReducible (isDefEq said wanted) then saved.restore; return .it
+        if said.hasExprMVar || wanted.hasExprMVar then continue
+        unless (collectFVars {} said).fvarIds.any (collectFVars {} wanted).fvarSet.contains do continue
+        if (← follows (some said) wanted) && !(← follows none wanted) then return .inOtherWords
+  saved.restore
+  return .nothing
 
 /-- P, Q and R of "P and Q and R" -/
 partial def partsOf (fact : Expr) : Array Expr :=
@@ -845,10 +920,17 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
           closed := run?.isSome
         -- 5: definitions, objects that are known to exist, and algebra
         let isAboutPowers ← if closed then pure false else isAboutPowers (← getMainGoal)
-        let numberFacts : List (MVarId → TacticM (Option MethodRun)) := [runDivisibility?, runRemainders?]
+        let mut mode ← getNumberFacts
+        let mut shows : Shows := .nothing
+        if isAboutPowers && mode == .free then
+          shows ← saysWhatIsToShow (← (← getMainGoal).getType)
+          if shows != .nothing then mode := .asked
+        -- Of a contradiction, only the last step is left out: whatever is known about numbers could be used for all of the proof.
+        let numberFacts : List (MVarId → TacticM (Option MethodRun)) :=
+          if ← mvarId.withContext do return (← whnfR (← mvarId.getType)).isConstOf ``False then [runCommonDivisor?, impossibleForAll?] else [runDivisibilityStep?, runRemainders?]
         -- With powers in it, what divides what is found at once or not at all.
         if !closed && distill.uncitedMethods.get (← getOptions) then
-          let mut free := if isAboutPowers && (← getNumberFacts) == .free then numberFacts else []
+          let mut free := if isAboutPowers && mode == .free then numberFacts else if shows == .inOtherWords then [runMultiples?] else []
           -- "This is a contradiction" is about what was just said, if that is enough.
           let recentFirst (search : MVarId → TacticM (Option MethodRun)) (g : MVarId) : TacticM (Option MethodRun) := do
             unless (← g.withContext do whnfR (← g.getType)).isConstOf ``False do return ← search g
@@ -862,15 +944,22 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
           free := free.map recentFirst
           -- Two facts that contradict each other are found by logic and arithmetic, unless they are about a common divisor.
           let isPlainContradiction ← (← getMainGoal).withContext do
-            return (← whnfR (← getMainTarget)).isConstOf ``False && !(← (← getLCtx).anyM fun d => return ((← instantiateMVars d.type).find? (·.isAppOfArity ``Int.gcd 2)).isSome)
-          for search in if isPlainContradiction then runBriefRoutine? :: free else free ++ [runBriefRoutine?] do
+            return (← whnfR (← getMainTarget)).isConstOf ``False && !(← (← getLCtx).anyM fun d => return ((← instantiateMVars d.type).find? fun e => e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2).isSome)
+          -- "Since squares are 0 or 1 modulo 3" is the way that the author means, and not whatever else would do.
+          let saysHow ← mvarId.withContext do factExprs.anyM fun h => return (← instantiateMVars (← inferType h)).isForall
+          -- "a is odd, so a^2 = 4k + 1 for some k" is a calculation, and nothing that one has to know about powers.
+          let hasOnlyNumerals ← mvarId.withContext do
+            let types := ((← (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => return !d.isImplementationDetail && (← isProp d.type)).map (·.type)).push (← mvarId.getType)
+            return !(← types.anyM fun type => return ((← instantiateMVars type).find? fun e =>
+              e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || (e.isAppOfArity ``HPow.hPow 6 && e.appArg!.nat?.isNone && !e.appArg!.hasLooseBVars)).isSome)
+          for search in if isPlainContradiction || saysHow || hasOnlyNumerals then runBriefRoutine? :: free else free ++ [runBriefRoutine?] do
             if closed then break
             let run? ← search (← getMainGoal)
             method? := run?
             closed := run?.isSome
         if !closed then
           -- "n^2 is even, so n is even", where that is all there is to show
-          if isAboutPowers && (← getNumberFacts) == .asked then
+          if isAboutPowers && mode == .asked then
             for search in numberFacts do
               if let some run ← search (← getMainGoal) then
                 throwError m!"this is what is to be shown, so Distill asks why it follows. A sentence can give the reason, as in 'by {run.method.name}'"
@@ -1338,7 +1427,13 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
   let s ← saveState
   try
     let m ← mkFreshExprSyntheticOpaqueMVar prop
-    let just ← justifyGoal #[] .none m.mvarId!
+    -- "Since squares are 0 or 1 modulo 3": what holds for all numbers is a fact that the author knows, and nothing that this proof should have shown.
+    let isGeneral := prop.isForall && !prop.hasFVar
+    -- What is known of the numbers here has nothing to do with it.
+    let m ← if !isGeneral then pure m else do
+      let known ← (← getLCtx).decls.toArray.filterMap id |>.filterMapM fun d => return if !d.isImplementationDetail && (← isProp d.type) then some d.fvarId else none
+      pure (.mvar (← m.mvarId!.tryClearMany known))
+    let just ← withOptions (fun o => if isGeneral then distill.numberFacts.set o "free" else o) (justifyGoal #[] .none m.mvarId!)
     let pf ← instantiateMVars just.pf
     if !pf.hasExprMVar && !pf.hasSorry then
       let lean ← just.lean

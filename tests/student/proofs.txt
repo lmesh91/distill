@@ -1204,3 +1204,134 @@ proof
 proof
   We show that for every subset A of a set X, A ⊆ X.
   Let A be a subset of a set X. Then A ⊆ X.
+
+=== bad shown in other words aa
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Then 2 divides b. So b is even.
+
+=== bad shown in other words ab
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Then b = 2k for some integer k. So b is even.
+
+=== bad shown in other words ae
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Then b is not odd. So b is even.
+
+=== bad shown in other words af
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Suppose for contradiction that b is odd. This is a contradiction.
+
+=== bad shown in other words ai
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Case 1: b is even. Then b is even.
+  Case 2: b is odd. This is a contradiction.
+
+=== bad shown in other words aj
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Then b + 2 is even. So b is even.
+
+=== bad shown in other words ak
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Then b^3 is even and b is even. So b is even.
+
+=== bad shown in other words al
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Then 4 divides b^2. So b is even.
+
+=== bad shown in other words ao
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  We have b is even or b is odd. So b is even.
+
+=== bad shown in other words ar
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  We show that b is even. Then b is even.
+
+=== bad shown in other words au
+  Let b be an integer. Suppose that b^2 is odd. Then b is odd.
+proof
+  Then b is odd.
+
+=== bad shown in other words ax
+  Let b be an integer. Then b^2 is even if and only if b is even.
+proof
+  If b^2 is even, then b is even. If b is even, then b^2 is even.
+
+=== bad shown in other words ba
+  Let b be an integer. If b^2 is even, then b is even.
+proof
+  If b^2 is even, then b is even.
+
+=== bad shown in other words bf
+  For every integer b, if b^2 is even, then b is even.
+proof
+  For every integer b, if b^2 is even, then b is even.
+
+=== bad shown in other words bi
+  Let b be an integer. Suppose that b^2 is even. Then b is even and b^2 is even.
+proof
+  Then b is even and b^2 is even.
+
+=== bad shown in other words bl
+  Let b be an integer. Suppose that b^2 is even. Then there exists an integer k such that b = 2k.
+proof
+  Let k be an integer such that b = 2k. Then b = 2k.
+
+=== bad shown in other words bo
+  Let b be an integer. Suppose that b^2 is divisible by 3. Then b is divisible by 3.
+proof
+  Then 3 divides b. So b is divisible by 3.
+
+=== bad shown in other words br
+  Let a be an integer. Then a^2 ≡ 0 (mod 3) or a^2 ≡ 1 (mod 3).
+proof
+  Then 3 divides a^2 or 3 divides a^2 - 1. So a^2 ≡ 0 (mod 3) or a^2 ≡ 1 (mod 3).
+
+=== bad shown in other words bu
+  Let a be an integer. Then a^3 - a is divisible by 3.
+proof
+  Then 3 divides a^3 - a.
+
+=== bad shown in other words by
+  Let a and b be integers. Suppose gcd(a, b) = 1. Then a^2 ≠ 2b^2.
+proof
+  Suppose for contradiction that a^2 = 2b^2. This contradicts gcd(a, b) = 1.
+
+=== bad root of two in one step aa
+  Let a and b be positive integers. Then a^2 ≠ 2b^2.
+proof
+  Suppose for contradiction that a^2 = 2b^2. We may assume that gcd(a, b) = 1. This contradicts gcd(a, b) = 1.
+
+=== bad root of two in one step ab
+  Let a and b be positive integers. Then a^2 ≠ 2b^2.
+proof
+  Suppose for contradiction that a^2 = 2b^2. We may assume that gcd(a, b) = 1. Then a is even and b is even. This is a contradiction.
+
+=== ok a number before the letter of the statement
+  Let a be an integer. Suppose 3 divides a. Then for every integer m, 3 divides am.
+proof
+  Let k be an integer such that a = 3k. Let m be an integer. Then am = 3(km). So 3 divides am.
+
+=== ok one is even and the other is odd by symmetry
+  Let a and b be integers. If a + b is odd, then ab is even.
+proof
+  Suppose that a + b is odd. Without loss of generality, assume that a is even and b is odd. Then a = 2k for some integer k. So ab = 2(kb). Hence ab is even.
+
+=== ok a fraction to the power of an integer
+  Let n be an integer and x be a rational number. Suppose x * 2^n = 1. Then 2^n * x = 1.
+proof
+  Then 2^n * x = 1.
+
+=== ok an exponent that is known to be positive
+  Let c and n be integers. Suppose n > 3 and 6 divides c^n. Then n > 2.
+proof
+  Then n > 2.

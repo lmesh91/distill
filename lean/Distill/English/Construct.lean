@@ -59,7 +59,7 @@ initialize distillIndentedSectionAttr : KeyedDeclsAttribute IndentedBlockElab â†
 /-- The main clause of a sentence, after words such as "Similarly," and before "so ...". -/
 def mainClause (body : Syntax) : Syntax :=
   let b := unwrapChoice body (some ``dsbPrefixed)
-  if b.isOfKind ``dsbPrefixed then b[1] else if b.isOfKind ``dsbPlain then b[0] else b
+  if b.isOfKind ``dsbIfThen then b[5] else if b.isOfKind ``dsbPrefixed then b[1] else if b.isOfKind ``dsbPlain then b[0] else b
 
 /-- Collect all candidate inner clause syntax nodes from a `dsSentence` body, preserving
 `choice` alternatives so `@[distill_indented_section]` dispatch finds registered headers even

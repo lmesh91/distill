@@ -121,6 +121,15 @@ def integerExponent? (e : Expr) : Option Expr :=
   | (``HPow.hPow, #[_, t, _, _, _, n]) => if t.isConstOf ``Int && !(worth? n).any (0 ≤ ·.lean) then some n else none
   | _ => none
 
+/-- `n` in `x ^ n.toNat`, where a power with an integer as exponent has no other meaning in Lean. For a fraction `x`, there is one, `x ^ n`, and that is
+what a reader takes `x ^ n` for. -/
+def wholeExponent? (e : Expr) : MetaM (Option Expr) := do
+  let (``HPow.hPow, #[t, _, r, _, _, n]) := e.getAppFnArgs | return none
+  let (``Int.toNat, #[n]) := n.getAppFnArgs | return none
+  if t != r then return some n
+  let u ← Meta.mkFreshLevelMVar
+  return if (← observing? do Meta.synthInstance (mkApp3 (mkConst ``HPow [u, .zero, u]) t (mkConst ``Int) t)).isSome then none else some n
+
 /-- What `e` is divided by, if it is a quotient or what remains of one -/
 def divisor? (e : Expr) : Option Expr :=
   if (integerExponent? e).isSome then e.getAppArgs[4]? else

@@ -199,7 +199,8 @@ def elabIntroduce : ClauseElab := onMove fun ref move _ => do
   if let #[.described names phrase] := items then
     let before ← saveState
     try return ← introduce items catch e =>
-      restoreState before
+      -- Also what was recorded: the Lean of this attempt introduces something else.
+      before.restore (restoreInfo := true)
       -- The goal is not about all of them, so what is said of the object says which one it is.
       let saysMore ← withMainContext do return ((← observing? (introduced (names.map (⟨·⟩)) phrase)).any (!·.conditions.isEmpty))
       let known ← withMainContext getLCtx
@@ -210,6 +211,9 @@ def elabIntroduce : ClauseElab := onMove fun ref move _ => do
         return
       throw e
   introduce items
+
+@[distill_clause dcSuppose]
+def elabSupposeFirst : ClauseElab := fun ref _ => introduce #[.fact ref[1]]
 
 @[distill_clause Move.supposeFor]
 def elabSupposeFor : ClauseElab := onMove fun ref move _ => do

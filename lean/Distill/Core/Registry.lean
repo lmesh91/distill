@@ -4,6 +4,7 @@ import Distill.Core.Document
 import Distill.Core.LatexRules
 import Distill.Core.HiddenConversions
 import Distill.Core.Regrouping
+import Distill.Core.WholeNumbers
 
 /-!
 # Distill Core Registry (`@[distill_name]`, `@[distill_unfold]`, `@[distill_ext]`)
@@ -1106,7 +1107,7 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           return wrapPrec s!"{← go a prec} {op} {← go b (prec + 1)}" prec outerPrec
         if (c == ``HPow.hPow || c == ``Pow.pow) && exArgs.size == 2 then
           -- `x ^ n` for an integer `n` that is not negative
-          let exponent := if exArgs[1]!.isAppOfArity ``Int.toNat 1 then exArgs[1]!.appArg! else exArgs[1]!
+          let exponent := (← wholeExponent? e).getD exArgs[1]!
           return wrapPrec s!"{← go exArgs[0]! 76}^\{{← go exponent 0}}" 75 outerPrec
         if (c == ``Neg.neg) && exArgs.size == 1 then
           return wrapPrec s!"-{← go exArgs[0]! 75}" 65 outerPrec

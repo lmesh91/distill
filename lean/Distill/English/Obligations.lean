@@ -70,8 +70,19 @@ private def solve? (claim : Expr) (solver : TacticM α) : TacticM (Option (Expr 
     if pf.hasExprMVar || pf.hasSorry then throwError "the proof does not finish"
     return some (pf, a)
   catch _ =>
-    restoreState saved
+    undo saved
     return none
+
+/-- Whether what the move knows is enough. Changes nothing. -/
+def Obligation.isKnown (o : Obligation) : TacticM Bool := withMainContext do
+  let some solver := o.solver? | return false
+  let before ← saveState
+  let found ← solve? o.statement do
+    let (_, g) ← (← getMainGoal).introNP o.given.size
+    setGoals [g]
+    solver
+  before.restore (restoreInfo := true)
+  return found.isSome
 
 /-- The letter that "a = 2k and b = 2k for some integer k" uses for two objects, if there is a `k` for each, but nobody knows whether it is the same. -/
 private partial def sameLetter? (claim : Expr) : MetaM (Option Name) := do
@@ -134,7 +145,7 @@ where
       return ← finish found.pf <| match found.recordedLean with
         | .inl lean => .term lean
         | .inr lean => .tactic lean
-    catch _ => restoreState saved
+    catch _ => undo saved
     if let some solver := o.solver? then
       if let some (pf, lean, how) ← solve? o.claim solver then
         recordImplicitDetail .justification how lean

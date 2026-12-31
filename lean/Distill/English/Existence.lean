@@ -199,11 +199,11 @@ private def obtain : AskingElab := fun ref move prefixReason steps => do
         let before ← saveState
         try return ← introduce items catch error =>
           let members := items.filterMap fun | .member fact => some fact | _ => none
-          restoreState before
+          undo before
           if members.size ≥ 2 then
             let objects : Array (Intro Syntax) := members.map (.object ·[0] none)
             let facts : Array (Intro Syntax) := items.map fun | .member fact => .fact (mkNode dpTerm #[fact, mkNullNode]) | item => item
-            try return ← introduce (objects ++ facts) catch _ => restoreState before
+            try return ← introduce (objects ++ facts) catch _ => undo before
           -- What is known says that there are such objects.
           unless isThere do throw error
   -- "Choose an element x of A" also begins a proof about every element of `A`.
@@ -421,7 +421,10 @@ private def witness : AskingElab := fun ref move _ steps => do
       let claim ← getMainTarget
       { claim : Obligation }.closeGoal ref steps
     return
-  if let some fact := facts[0]? then throwErrorAt fact "a reason is only needed for a counterexample"
+  -- "…, since 2 + 3 * 2 = 4 * 2" is a step before it is seen that the values work.
+  if !works then if let some fact := facts[0]? then throwErrorAt fact "a reason is only needed for a counterexample"
+  for fact in ← withMainContext (chooseFacts facts) do elabForwardStep #[] fact .none
+  if (← getGoals).isEmpty then return
   -- "n = 5 works", when `n` has to be the only one, only says that it is one.
   if works && steps.isEmpty then
     let g ← getMainGoal

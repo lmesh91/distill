@@ -370,11 +370,11 @@ private def bringForward (fact : Expr) : TacticM Bool := withMainContext do
   replaceMainGoal [rest.mvarId!]
   return true
 
-partial def assumeOneProp (item : Syntax) (expected : Expr) :
+partial def assumeOneProp (item : Syntax) (expected : Expr) (canBeCase := false) :
     TacticM (Option FVarId) := withMainContext do
   -- "Suppose x ∈ ℤ" for an integer `x` has been checked already.
   if expected.isConstOf ``True then return none
-  if ← supposeOneSide? expected then return ← assumeOneProp item expected
+  if ← supposeOneSide? expected then return ← assumeOneProp item expected canBeCase
   let g ← getMainGoal
   let tWhnf ← whnf (← g.getType)
   let expWhnf ← whnf expected
@@ -387,11 +387,11 @@ partial def assumeOneProp (item : Syntax) (expected : Expr) :
       return true
     return false
   if !tWhnf.isArrow then
-    if ← bringForward expected then return ← assumeOneProp item expected
+    if ← bringForward expected then return ← assumeOneProp item expected canBeCase
     if ← supposeEquivalent? expected then return none
     if expWhnf.isAppOfArity ``And 2 then
-      let _ ← assumeOneProp item expWhnf.appFn!.appArg!
-      let _ ← assumeOneProp item expWhnf.appArg!
+      let _ ← assumeOneProp item expWhnf.appFn!.appArg! canBeCase
+      let _ ← assumeOneProp item expWhnf.appArg! canBeCase
       return none
     if ← checkExisting then return none
     if ← supposeOpposite? g expected then return none
@@ -405,8 +405,19 @@ partial def assumeOneProp (item : Syntax) (expected : Expr) :
       throwErrorAt item "that {said} is what is to be shown, so the proof cannot suppose it"
     let given ← knownFacts
     let known := if given.isEmpty then "Nothing is given here" else s!"What is known is that {given}"
-    throwErrorAt item "it is not given that {said}, so with this the proof is only about a special case. {known}. To look at \
+    if expected.hasSorry then throwErrorAt item "it is not given that {said}"
+    let message := m!"it is not given that {said}, so with this the proof is only about a special case. {known}. To look at \
       one case after another, write \"Case 1: {said}.\""
+    let isRefuted ← (← factParts).anyM fun (type, _) => do
+      let some P ← negated? type | return false
+      withReducible (isDefEq P expected)
+    if !canBeCase || isRefuted then throwErrorAt item message
+    -- The other case can come after this one, as in "Suppose that n is even. … Suppose that n is odd. …"
+    let before ← getGoals
+    elabClause (mkNode ``dcOpenCase #[mkAtom "", item])
+    let others := (← getGoals).tail.filter (!before.contains ·)
+    modifyGoalTracking fun gt => { gt with supposedCases := gt.supposedCases ++ others.toArray.map ((·, item, message)) }
+    return none
   let dom := tWhnf.bindingDomain!
   if ← isDefEq dom expected then
     let hypName ← mkPropHypName expected
@@ -421,9 +432,9 @@ partial def assumeOneProp (item : Syntax) (expected : Expr) :
   if expWhnf.isAppOfArity ``And 2 then
     let (lhs, rhs) := (expWhnf.appFn!.appArg!, expWhnf.appArg!)
     if ← isDefEq dom rhs then
-      let _ ← assumeOneProp item rhs; let _ ← assumeOneProp item lhs
+      let _ ← assumeOneProp item rhs canBeCase; let _ ← assumeOneProp item lhs canBeCase
     else
-      let _ ← assumeOneProp item lhs; let _ ← assumeOneProp item rhs
+      let _ ← assumeOneProp item lhs canBeCase; let _ ← assumeOneProp item rhs canBeCase
     return none
   if ← checkExisting then return none
   if ← supposeOpposite? g expected then return none

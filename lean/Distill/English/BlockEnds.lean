@@ -1,6 +1,7 @@
 import Distill.English.Automation
 import Distill.English.Claims
 import Distill.English.KnownGoals
+import Distill.English.Recovery
 
 /-!
 # The end of a block or case
@@ -34,7 +35,16 @@ reports that error; otherwise warn at `ref`. The `sorry` keeps the declaration f
 reported as verified. -/
 def admitUnfinishedGoals (ref : Syntax) (prefixMsg : String) (errorsBefore : Nat) :
     TacticM Unit := do
-  let remGoals ← getGoals
+  -- The other case of "Suppose that n is even" never came.
+  let supposed := (← getGoalTracking).supposedCases
+  let (missing, others) := (← getGoals).partition fun g => supposed.any (·.1 == g)
+  for g in missing do
+    let some (_, item, message) := supposed.find? (·.1 == g) | continue
+    logStepErrorAt item message
+    g.admit
+  setGoals others
+  let remGoals := others
+  if remGoals.isEmpty then return
   -- If the statement is not understood, that has been said, and nobody knows what is left to show.
   let isUnderstood ← remGoals.allM fun g => return !(← instantiateMVars (← g.getType)).hasSorry
   if isUnderstood && (← getGoalTracking).stepErrors == errorsBefore then
@@ -250,7 +260,7 @@ where
         withEnableInfoTree false <| withoutRecover <| evalTactic (← `(tactic| omega))
         pure true
       catch _ => pure false
-    restoreState saved
+    undo saved
     setGoals goals
     return isEnough
 

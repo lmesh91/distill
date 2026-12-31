@@ -118,7 +118,8 @@ scoped wording (priority := high) Move.witness "[The {kind}] {values} is a count
 scoped wording (priority := high) Move.witness "The {kind} {value} is a counterexample [[,] (since|because|as) {facts}]"
 scoped wording Move.witness "{value} is a counterexample [[,] (since|because|as) {facts}]"
 scoped wording (priority := high) Move.witness
-  "[(We claim that|We show that|Setting)] {values} {works}"
+  "[(We claim that|We show that|Setting|(Then|So|Now|Here|Indeed) [,])] [the {kind}] {values} {works} [[,] (since|because|as) {facts}]"
+scoped wording (priority := high) Move.witness "[(Then|So|Now|Here) [,]] we (can|may) ~ (take|choose|use) {values}"
 
 /-! ## Contradiction and contraposition -/
 
@@ -172,14 +173,15 @@ scoped wording (priority := high) Move.case "Case {facts} [hold] for some {objec
 
 /-! ## Without loss of generality -/
 
-scoped wording Move.wlog
+scoped wording (priority := high) Move.wlog
   "(Without loss of generality|WLOG) [,] [we (may|can)] (suppose|assume|let) [that] {claim}"
 scoped wording Move.wlog "(Without loss of generality|WLOG) [,] {claim}"
 scoped wording Move.wlog
   "[We (may|can)] (Suppose|Assume) [,] without loss of generality [,] that {claim}"
+scoped wording Move.wlog "We ~ (may|can) (suppose|assume) , by symmetry , [that] {claim}"
 -- "We may assume" says that it is enough, and "Assume" does not.
 scoped wording Move.wlog
-  "[By symmetry ,] We ~ (may|can) ~ (suppose|assume) [that] {claim}"
+  "[(By symmetry|(Dividing [{objects}]|After dividing [{objects}]) by (their|the|a|any) [greatest] common (divisor|factor|divisors|factors) [of {terms}]) ,] We ~ (may|can) ~ (suppose|assume) [that] {claim}"
 
 /-! ## Induction -/
 

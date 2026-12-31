@@ -29,8 +29,14 @@ declare_syntax_cat distill_slot (behavior := both)
 
 declare_syntax_cat distill_value_list (behavior := both)
 
+-- Only another value goes on with the list: "Then n = 2(2k), so n is even".
 syntax (name := valueList)
-  sepBy1(atomic(ident " = " formulaParser), ", ", (atomic(", " &"and ") <|> ", " <|> " and ")) : distill_value_list
+  sepBy1(atomic(ident " = " formulaParser), ", ", (atomic(", " &"and " lookahead(ident " = ")) <|> atomic(", " lookahead(ident " = ")) <|>
+    atomic(" and " lookahead(ident " = ")))) : distill_value_list
+/-- "(a, b, c) = (1, 2, 2)" -/
+syntax (name := valueTuple) atomic("(" sepBy1(ident, ", ") ")" " = " "(") sepBy1(formulaParser, ", ") ")" : distill_value_list
+/-- "(1, 2, 2)", for what the goal asks for, in its order -/
+syntax (name := valuesInOrder) atomic("(" sepBy1(formulaParser, ", ") ")" lookahead(&"work" <|> &"works" <|> &"is " <|> &"gives " <|> &"satisfies ")) : distill_value_list
 
 /-- Facts: "A ⊆ B and x ∈ A". -/
 syntax (name := Slot.facts) distill_fact_list : distill_slot
@@ -59,7 +65,9 @@ syntax (name := Slot.objects) distill_var_list : distill_slot
 syntax (name := Slot.terms)
   (atomic("(" sepBy1(term, ", ") ")") <|> sepBy1(formulaParser, " and ")) : distill_slot
 /-- A word that says that the values are what the goal asks for. -/
-syntax (name := Slot.works) (&"works" <|> &"work") : distill_slot
+syntax (name := Slot.works) (&"works" <|> &"work" <|> atomic((&"is " <|> &"are " <|> &"gives " <|> &"give ") (&"such " <|> &"indeed ")? (&"a " <|> &"an " <|> &"one ")? (&"such ")?
+    (&"solution" <|> &"solutions" <|> &"example" <|> &"triple" <|> &"pair"))
+  <|> atomic((&"satisfies " <|> &"satisfy ") (&"the " <|> &"this ") (&"equation" <|> &"condition" <|> &"conditions"))) : distill_slot
 /-- Objects with what is said of them: "x ∈ A", "an even integer n". -/
 syntax (name := Slot.described) objectsParser : distill_slot
 /-- What is said of objects that have been named: "an element of A". -/
@@ -205,6 +213,16 @@ private def plainObject? (phrase : Syntax) : Option (Array Syntax × Array Synta
   | .member fact => return (#[fact[0]], #[fact] ++ such)
   | _ => none
 
+/-- The objects and values of "a = 1, b = 2", "(a, b) = (1, 2)" or "(1, 2)", where the objects have no names. -/
+private def valuesOf (list : Syntax) : Option (Array Syntax × Array Syntax) :=
+  if list.isOfKind ``valueTuple then
+    let (objects, values) := (list[1].getSepArgs, list[5].getSepArgs)
+    if objects.size == values.size then some (objects, values) else none
+  else if list.isOfKind ``valuesInOrder then
+    let values := list[1].getSepArgs
+    some (values.map fun _ => mkIdent .anonymous, values)
+  else some ((list[0].getSepArgs).map (·[0]), (list[0].getSepArgs).map (·[2]))
+
 /-- Read a clause as the move that it makes. -/
 def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidReason) := do
   let move ← moveOfKind? env clause.getKind
@@ -289,12 +307,12 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
     -- "The integer 3 is a counterexample"
     let ofKind (value : Syntax) := (slot `kind).elim value fun noun => called noun[0] ⟨value⟩
     if let some value := slot `value then return .witness #[mkIdent .anonymous] #[ofKind value] false facts
-    let values := (← slot `values)[0].getSepArgs
-    return .witness (values.map (·[0])) (values.map (ofKind ·[2])) (slot `works).isSome facts
+    let (objects, values) ← valuesOf (← slot `values)
+    return .witness objects (values.map ofKind) (slot `works).isSome facts
   | ``Move.define =>
     if let some value := slot `itsValue then return .define #[← slot `object] #[mainReading value]
-    let values := (← slot `values)[0].getSepArgs
-    return .define (values.map (·[0])) (values.map (·[2]))
+    let (objects, values) ← valuesOf (← slot `values)
+    return .define objects values
   | ``Move.sameCase => return .sameCase (← slot `claim)
   | ``Move.suppose => return .suppose (← slot `claim)
   | ``Move.contradiction => return .contradiction facts reason

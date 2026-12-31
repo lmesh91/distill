@@ -49,8 +49,8 @@ proof
   If n is even, then n + 2 is even.
   If n + 2 is even, then n is even.
 
--- Nothing is supposed that the goal does not suppose.
-/-- error: Distill cannot see that this follows -/
+-- The second sentence is about the first case, and the other case is left.
+/-- warning: This proof is not finished: it is left to show that 'n + 1' is odd, if it is not the case that 'n' is even -/
 #guard_msgs (substring := true) in
 distill theorem only what is given
   Let n be an integer. Then n + 1 is odd.

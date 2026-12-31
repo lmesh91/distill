@@ -144,7 +144,7 @@ private def byContradictingFacts : TacticM (String × Phrase) := withMainContext
         | .inl lean => s!"exact {refutation} ({lean})"
         | .inr lean => s!"exact {refutation} ({byBlock lean 4})"
       return (lean, ← knownBoth P type)
-    catch _ => restoreState saved
+    catch _ => undo saved
   evalTactic (← `(tactic| contradiction))
   return ("contradiction", "Two of the facts say opposite things.")
 
@@ -166,7 +166,7 @@ private def byRefuting (facts : Array ResolvedFact) (reason : ResolvedReason) : 
         | .inl lean => s!"exact {known} ({lean})"
         | .inr lean => s!"exact {known} ({byBlock lean 4})"
       return (lean, ← knownBoth P fact.prop)
-    catch _ => restoreState saved
+    catch _ => undo saved
   throwError "no fact refutes another one"
 
 private def contradiction : AskingElab := fun ref move prefixReason steps => do

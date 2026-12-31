@@ -52,7 +52,7 @@ private def shown? (claim : Expr) (lean : String) : TacticM (Option Expr) := do
     if pf.hasExprMVar || pf.hasSorry then throwError "not shown"
     return some pf
   catch _ =>
-    restoreState saved
+    undo saved
     return none
 
 /-- `claim` from the fact `h`, if it is what `operation` gives: a function to apply to both sides, or with

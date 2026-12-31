@@ -327,6 +327,10 @@ scoped syntax (name := drBy)
 scoped syntax (name := ddLetting)
   (&"Letting " <|> &"letting " <|> &"Setting " <|> &"setting ")
   sepBy1(atomic(ident " = " formulaParser), ", ", (atomic(", " &"and ") <|> ", " <|> " and ")) (", ")? : distill_discourse
+/-- "Modulo 3, 2a^2 = c^2" and "Modulo 3 we get …": equations after it are congruences. -/
+scoped syntax (name := ddModulo)
+  atomic((atomic((&"Working " <|> &"Reducing " <|> &"working " <|> &"reducing " <|> &"Taken " <|> &"Looking " &"at " &"this ") (&"modulo " <|> &"mod ")) <|> &"Modulo " <|> &"modulo " <|> &"Mod ")
+    formulaParser) (", ")? : distill_discourse
 scoped syntax (name := ddCaseHeader) distill_case_header : distill_discourse
 /-- "Otherwise, …" and "If not, …" after "If P, then …" -/
 scoped syntax (name := ddOtherwise)
@@ -357,7 +361,7 @@ scoped syntax (name := ddByReason)
      <|> &"Unfolding " <|> &"unfolding ")
     notFollowedBy(
       atomic(&"definition" notFollowedBy(&"of " <|> &"and ")) <|> atomic(&"reflexivity" notFollowedBy(&"of ")) <|> &"induction" <|> &"this " <|> &"contradiction"
-      <|> &"cases" <|> &"case " <|> &"rewriting"
+      <|> &"cases" <|> &"case " <|> &"rewriting" <|> atomic(&"symmetry" (", ")? &"we " (&"may " <|> &"can ") (&"assume " <|> &"suppose "))
       -- "Applying f to both sides" is `Distill.English.dcBothSides`.
       <|> atomic(operandParser &"to " (&"both " <|> &"each "))))
   atomic((&"the ")? &"definition " &"of ")? distill_phrase_word+ (", ")? : distill_discourse
@@ -370,6 +374,8 @@ scoped syntax (name := ddInductionCase)
 /-- What `Case 1: Suppose P.` and `Case 1. Suppose P.` do without steps that are indented under them. Nobody
 writes this: it stands for either of them. -/
 scoped syntax (name := dcOpenCase) "__distill_case__ " distill_prop : distill_clause
+/-- What "If P, …" does before the rest of the sentence. -/
+scoped syntax (name := dcSuppose) "__distill_suppose__ " distill_prop : distill_clause
 /-- "Case 1." before the sentence that says what is supposed. -/
 scoped syntax (name := dcCaseNumber) &"Case " num : distill_clause
 
@@ -413,6 +419,9 @@ scoped syntax (name := dsbPrefixed)
   distill_discourse+ distill_subclause (distill_link distill_subclause)* : distill_sent_body
 scoped syntax (name := dsbPlain)
   distill_clause (distill_link distill_subclause)* : distill_sent_body
+/-- "If n is even, write n = 2k": suppose `P`, and then do something. "If P, then Q" is a claim. -/
+scoped syntax (name := dsbIfThen)
+  distill_discourse* (&"If " <|> &"if ") conditionParser ", " (&"then ")? distill_clause (distill_link distill_subclause)* : distill_sent_body
 scoped syntax (name := dsbError) str : distill_sent_body
 scoped syntax (name := dsSentence) distill_sent_body distillPeriod : distill_sentence
 

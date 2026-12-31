@@ -77,6 +77,12 @@ def unexpectedDifferencesIn (tree : InfoTree) : IO (Array (Syntax × Unexpected)
       | some c, some r => if ranges.any (isIn r) then (ctx, c.lctx, (instantiateMVarsCore ctx.mctx c.claim).1, stx, r) :: acc else acc
       | _, _ => acc
     | _ => acc).toArray.filter fun (ctx, lctx, e, _) => isKnown ctx lctx e
+  -- A sentence is also read on trial, before what stands around it is known. What counts is where the most is known.
+  let size (lctx : LocalContext) : Nat := lctx.foldl (init := 0) fun n _ => n + 1
+  let most : Std.HashMap (Nat × Nat) Nat := claims.foldl (init := {}) fun most (_, lctx, _, _, r) =>
+    let place := (r.start.byteIdx, r.stop.byteIdx)
+    most.insert place (max (size lctx) (most.getD place 0))
+  let claims := claims.filter fun (_, lctx, _, _, r) => some (size lctx) == most[(r.start.byteIdx, r.stop.byteIdx)]?
   -- What is in no claim, such as a value that gets a name
   let others := round.filterMap fun (ctx, ti, r) => if claims.any fun (_, _, _, _, s) => isIn r s then none else some (ctx, ti.lctx, ti.expr, ti.stx, r)
   let mut found := #[]

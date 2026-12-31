@@ -81,6 +81,8 @@ open Lean PrettyPrinter Delaborator SubExpr in
 /-- `gcd(a, b, c)` in a sentence. Lean itself writes `(↑(a.gcd b)).gcd c`. -/
 private partial def delabCommonDivisor (word : Name) (heads : List Name) : Delab := do
   unless Core.distill.onPaper.get (← getOptions) do failure
+  -- In a document with a `gcd` of its own, that would be the author's.
+  if !(← resolveGlobalName word).isEmpty || (← getLCtx).usesUserName word then failure
   let rec numbers : DelabM (Array Term) := do
     let e ← getExpr
     if heads.any (e.isAppOfArity · 2) then
@@ -99,7 +101,8 @@ open Lean PrettyPrinter Delaborator in
 /-! ## Reasons -/
 
 /-- A prime that divides a power, or a product, divides the base or a factor. Common divisors, and what they say about powers. -/
-proof_method (cite_only) (explains := dvd_of_dvd_pow pow_dvd_pow not_dvd_both not_dvd_all) "divisibility of powers", "divisibility", "Euclid's lemma" := distill_divisibility
+proof_method (cite_only) (explains := dvd_of_dvd_pow pow_dvd_pow not_dvd_both not_dvd_all dvd_or_dvd_of_dvd_mul
+  dvd_of_dvd_pow_nat pow_dvd_pow_nat not_dvd_both_nat not_dvd_all_nat dvd_or_dvd_of_dvd_mul_nat) "divisibility of powers", "divisibility", "Euclid's lemma" := distill_divisibility
 
 /-- Everything is looked at for each remainder that the numbers can have. -/
 proof_method (cite_only) "looking at all remainders", "looking at remainders", "remainders", "modular arithmetic" := distill_remainders
@@ -133,12 +136,36 @@ theorem exists_coprime_three (a b c : Int) (h : a ≠ 0 ∨ b ≠ 0 ∨ c ≠ 0)
 
 theorem pos_of_mul_pos {d a : Int} (hd : 0 < d) (h : 0 < d * a) : 0 < a := Int.pos_of_mul_pos_left (Int.mul_comm d a ▸ h) hd
 
+theorem exists_coprime_nat (a b : Nat) (h : a ≠ 0 ∨ b ≠ 0) : ∃ d a' b' : Nat, 0 < d ∧ a = d * a' ∧ b = d * b' ∧ Nat.gcd a' b' = 1 := by
+  have pos : 0 < Nat.gcd a b := by
+    rcases h with h | h
+    · exact Nat.gcd_pos_of_pos_left _ (by omega)
+    · exact Nat.gcd_pos_of_pos_right _ (by omega)
+  exact ⟨Nat.gcd a b, a / Nat.gcd a b, b / Nat.gcd a b, pos, (Nat.mul_div_cancel' (Nat.gcd_dvd_left ..)).symm,
+    (Nat.mul_div_cancel' (Nat.gcd_dvd_right ..)).symm, by
+      have h2 := Nat.gcd_mul_left (Nat.gcd a b) (a / Nat.gcd a b) (b / Nat.gcd a b)
+      rw [Nat.mul_div_cancel' (Nat.gcd_dvd_left ..), Nat.mul_div_cancel' (Nat.gcd_dvd_right ..)] at h2
+      exact Nat.eq_of_mul_eq_mul_left pos (by omega)⟩
+
+theorem exists_coprime_three_nat (a b c : Nat) (h : a ≠ 0 ∨ b ≠ 0 ∨ c ≠ 0) :
+    ∃ d a' b' c' : Nat, 0 < d ∧ a = d * a' ∧ b = d * b' ∧ c = d * c' ∧ Nat.gcd (Nat.gcd a' b') c' = 1 := by
+  by_cases hab : a = 0 ∧ b = 0
+  · obtain ⟨rfl, rfl⟩ := hab
+    exact ⟨c, 0, 0, 1, by omega, by simp, by simp, by simp, by simp⟩
+  · obtain ⟨e, x, y, _, ha, hb, hxy⟩ := exists_coprime_nat a b (by omega)
+    obtain ⟨d, e', c', hd, he, hc, h1⟩ := exists_coprime_nat e c (by omega)
+    refine ⟨d, e' * x, e' * y, c', hd, by rw [ha, he, Nat.mul_assoc], by rw [hb, he, Nat.mul_assoc], hc, ?_⟩
+    rw [Nat.gcd_mul_left, hxy, Nat.mul_one, ← h1]
+
+theorem eq_of_mul_eq_nat (d : Nat) {m k : Nat} (hd : 0 < d) (h : d * m = d * k) : m = k := Nat.eq_of_mul_eq_mul_left hd h
+theorem pos_of_mul_pos_nat {d a : Nat} (h : 0 < d * a) : 0 < a := Nat.pos_of_mul_pos_left h
+
 open Lean Meta Elab Tactic Core in
 /-- From a statement about all numbers with `gcd(a, b, c) = 1` to one about all numbers, for equations with the same power of the common divisor on both sides -/
 @[distill_reduction] partial def divideByCommonDivisor : Reduction := fun general => withMainContext do
   -- What is assumed is what the statement asks for last.
   let type ← instantiateMVars general.type
-  let (xs, isNumber, exponents) ← forallTelescope type fun args _ => do
+  let (xs, isNumber, exponents, isNat) ← forallTelescope type fun args _ => do
     let types ← args.mapM fun x => do instantiateMVars (← inferType x)
     let objects ← args.filterM fun x => return !(← isProp (← inferType x))
     let some (_, gcd, one) := (types.back?.getD type).eq? | throwError "this is not about a common divisor"
@@ -146,7 +173,8 @@ open Lean Meta Elab Tactic Core in
     let rec numbers (e : Expr) : MetaM (Array Expr) := do
       let e := e.consumeMData
       if let some (_, e) ← conversion? e then return ← numbers e
-      let (``Int.gcd, #[a, b]) := e.getAppFnArgs | return #[e]
+      unless e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 do return #[e]
+      let (a, b) := (e.getArg! 0, e.getArg! 1)
       return (← numbers a) ++ (← numbers b)
     let said ← numbers gcd
     unless said.size > 1 && said.all objects.contains && objects.all said.contains do throwError "this is not about these numbers"
@@ -159,19 +187,21 @@ open Lean Meta Elab Tactic Core in
         if let (``HPow.hPow, #[_, _, _, _, a, n]) := e.getAppFnArgs then
           if said.contains a && !exponents.contains n then exponents := exponents.push n
         if let .app f a := e then todo := todo ++ #[f, a]
-    return (← objects.mapM (·.fvarId!.getUserName), args.pop.map objects.contains, ← exponents.mapM fun n => ppExprClean n)
+    return (← objects.mapM (·.fvarId!.getUserName), args.pop.map objects.contains, ← exponents.mapM fun n => ppExprClean n,
+      gcd.isAppOf ``Nat.gcd)
   let lemma_ ← match xs.size with | 2 => pure "exists_coprime" | 3 => pure "exists_coprime_three" | _ => throwError "too many numbers"
+  let suffix := if isNat then "_nat" else ""
   let isUsed (x : Name) : MetaM Bool := return (← getLCtx).usesUserName x
   let mut names := #[]
   for x in #[`d] ++ (← xs.mapM fun x => return .mkSimple (x.toString ++ "'")) ++ #[`hd, `hcoprime] do
     let mut x := x
-    while ← isUsed x do x := .mkSimple (x.toString ++ "'")
+    while (← isUsed x) || names.contains x || xs.contains x do x := .mkSimple (x.toString ++ "'")
     names := names.push x
   let d := names[0]!
   let smaller := (names.extract 1 (xs.size + 1)).toList.map toString
   let (hd, coprime) := (names[xs.size + 1]!, names.back!)
   let first := s!"obtain ⟨{d}, {", ".intercalate smaller}, {hd}, {String.join (xs.toList.map fun _ => "rfl, ")}{coprime}⟩ := \
-    Distill.{lemma_} {" ".intercalate (xs.toList.map toString)} (by omega)"
+    Distill.{lemma_}{suffix} {" ".intercalate (xs.toList.map toString)} (by omega)"
   let run (g : MVarId) (lean : String) : TacticM (List MVarId) := do
     let .ok stx := Parser.runParserCategory (← getEnv) `tactic lean | throwError "not a tactic"
     let others ← getGoals
@@ -189,10 +219,12 @@ open Lean Meta Elab Tactic Core in
   last := s!"{last} {coprime}"
   let mut lean := #[first, last]
   for goal in ← g.withContext (run g last) do
-    let ways := ["assumption", s!"exact Distill.pos_of_mul_pos {hd} (by assumption)"] ++
-      exponents.toList.map (fun n => s!"exact Int.eq_of_mul_eq_mul_left (a := {d} ^ ({n})) (Int.ne_of_gt (Int.pow_pos {hd})) \
-        (by simp only [Int.mul_pow] at *; grobner)") ++
-      [s!"exact Int.eq_of_mul_eq_mul_left (a := {d}) (Int.ne_of_gt {hd}) (by grobner)", "grind"]
+    let positive := if isNat then "Nat.pow_pos" else "Int.pow_pos"
+    let cancel (factor isPositive why : String) := if isNat then s!"exact Distill.eq_of_mul_eq_nat ({factor}) {isPositive} {why}"
+      else s!"exact Int.eq_of_mul_eq_mul_left (a := {factor}) (Int.ne_of_gt {isPositive}) {why}"
+    let ways := ["assumption", if isNat then "exact Distill.pos_of_mul_pos_nat (by assumption)" else s!"exact Distill.pos_of_mul_pos {hd} (by assumption)"] ++
+      exponents.toList.map (fun n => cancel s!"{d} ^ ({n})" s!"({positive} {hd})" s!"(by simp only [{if isNat then "Nat" else "Int"}.mul_pow] at *; grobner)") ++
+      [cancel (toString d) (toString hd) "(by grobner)", "grind"]
     let some way ← ways.findM? fun way => goal.withContext do
         let before ← Tactic.saveState
         try if (← run goal way).isEmpty then return true catch _ => pure ()

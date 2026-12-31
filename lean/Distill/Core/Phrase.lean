@@ -190,7 +190,7 @@ open PrettyPrinter.Delaborator SubExpr in
 @[delab app.HPow.hPow] def delabIntegerExponent : Delab := do
   unless distill.onPaper.get (← getOptions) do failure
   let e ← getExpr
-  unless e.isAppOfArity ``HPow.hPow 6 && e.appArg!.isAppOfArity ``Int.toNat 1 do failure
+  unless (← wholeExponent? e).isSome do failure
   let x ← withAppFn (withAppArg delab)
   let n ← withAppArg (withAppArg delab)
   `($x ^ $n)

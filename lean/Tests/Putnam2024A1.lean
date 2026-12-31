@@ -26,6 +26,21 @@ proof
 example : ∀ n : Int, 0 < n → ((∃ a b c : Int, 0 < a ∧ 0 < b ∧ 0 < c ∧ 2 * a ^ n.toNat + 3 * b ^ n.toNat = 4 * c ^ n.toNat) ↔ n = 1) :=
   @by_the_greatest_common_divisor
 
+/-! ## As somebody wrote it who knows nothing of Distill, word for word -/
+
+distill theorem by a tester
+  Let n be a positive integer. Then there exist positive integers a, b, and c satisfying 2a^n + 3b^n = 4c^n if and only if n = 1.
+proof
+  Suppose first that n = 1. Then a = 1, b = 2, c = 2 works, since 2 * 1 + 3 * 2 = 8 = 4 * 2.
+
+  Conversely, suppose that there exist positive integers a, b, and c with 2a^n + 3b^n = 4c^n, and suppose for contradiction that n is not 1. Then n >= 2. Dividing a, b, and c by their greatest common divisor, we may assume that gcd(a, b, c) = 1.
+
+  Since 3b^n = 4c^n - 2a^n is even, b is even. Hence b^n is divisible by 4, because n >= 2. So 2a^n = 4c^n - 3b^n is divisible by 4, and therefore a^n is even. Thus a is even.
+
+  If n >= 3, then a^n and b^n are both divisible by 8, so 4c^n = 2a^n + 3b^n is divisible by 8. Hence c^n is even, and so c is even. This contradicts gcd(a, b, c) = 1.
+
+  If n = 2, write a = 2x and b = 2y. Then 8x^2 + 12y^2 = 4c^2, so c^2 = 2x^2 + 3y^2. Since a and b are even and gcd(a, b, c) = 1, c is odd. Hence y is odd. Then c^2 and y^2 are both congruent to 1 modulo 8, so 2x^2 = c^2 - 3y^2 is congruent to 6 modulo 8. Hence x^2 is congruent to 3 modulo 4, which is impossible. So n = 1.
+
 /-! ## The four ways to say that a = 1, b = 2 and c = 2 is a solution -/
 
 distill theorem short

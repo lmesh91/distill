@@ -126,8 +126,8 @@ private def introduceNamesOf (propStx : Syntax) : TacticM Unit := withMainContex
         replaceMainGoal [g']
         recordLeanTactic s!"intro {" ".intercalate (order.map toString)}"
         return
-      restoreState saved
-    catch _ => restoreState saved
+      undo saved
+    catch _ => undo saved
 where
   /-- "Suppose f and g are injective", if the goal is about all injective `f` and all injective `g`, in this order: it introduces both with what is said of
   each, by the names that they have there. What is supposed has to be just that. -/
@@ -159,7 +159,7 @@ where
         recordLeanTactic s!"intro {" ".intercalate (written.toList.map toString)}"
         return true
     catch _ => pure ()
-    restoreState saved
+    undo saved
     return false
   permutations : List Name → List (List Name)
     | [] => [[]]
@@ -183,7 +183,7 @@ partial def patternOfFact (type : Expr) (used : Array Name) : MetaM (String × A
   let h ← mkPropHypName type "h" used
   return (toString h, used.push h)
 
-partial def introduceFact (propStx : Syntax) : TacticM Unit := do
+partial def introduceFact (propStx : Syntax) (canBeCase := false) : TacticM Unit := do
   -- "Assume P k for some k ≥ 0" names the number in the step of an induction, and `k ≥ 0` has to be true.
   if let some (phrase, facts) := saidOfSome? propStx then
     if let some d ← observing? (withMainContext (introduced #[] phrase)) then
@@ -198,7 +198,7 @@ partial def introduceFact (propStx : Syntax) : TacticM Unit := do
   introLeadingAmbientBinders
   let termStx ← distillPropToTerm propStx
   let expected ← elabDistillProp propStx
-  let introducedFv? ← assumeOneProp termStx.raw expected
+  let introducedFv? ← assumeOneProp termStx.raw expected canBeCase
   let said := mainReading propStx
   -- "Suppose that n = 2 * k for some integer k"
   if Claim.of said matches .thereIs .. then
@@ -308,7 +308,8 @@ partial def introduce (items : Array (Intro Syntax)) : TacticM Unit := do
         continue
       let `($x:ident ∈ $set) := fact | throwUnsupportedSyntax
       introMemCore x set
-    | .fact fact => introduceFact fact
+    -- "Suppose that n is even" can be one of several cases. "Let k be an integer such that a = 3k" says which `k` is meant.
+    | .fact fact => introduceFact fact (canBeCase := items.all (· matches .fact _))
     | .described .. => pure ()
 
 /-- "…, and b an odd integer" -/

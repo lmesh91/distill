@@ -310,12 +310,9 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
       let goal ← instantiateMVars (← getMainTarget)
       return ← applyOrAssertClaim goal (← proveClaimWithAudit goal resolvedFacts .none)
     let saved ← saveState
-    -- What everybody knows about divisibility can be used on the way to something, but what is to be shown is not taken for known.
-    let goalParts := partsOf (← instantiateMVars (← getMainTarget))
-    let isGoal ← (partsOf claimType).anyM fun part => do
-      return !part.isConstOf ``False && (← goalParts.anyM fun goal => withoutModifyingState (withReducible (isDefEq part goal)))
-    let numberFacts := if isGoal then "asked" else "free"
-    let res ← try withOptions (distill.numberFacts.set · numberFacts) (proveClaimWithAudit claimType resolvedFacts reason) catch e =>
+    let goal ← getMainGoal
+    modifyGoalTracking fun gt => { gt with goalOfClaim? := some goal }
+    let res ← try withOptions (distill.numberFacts.set · "free") (proveClaimWithAudit claimType resolvedFacts reason) catch e =>
       -- "Hence A = B", when both inclusions are shown and another part of the proof is left.
       undo saved
       if allowPostClose && factStxs.isEmpty then if ← restatesGeneralGoal propStx then return ()

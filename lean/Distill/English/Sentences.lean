@@ -287,6 +287,18 @@ private def showAllCases (ref clause : Syntax) : TacticM Unit := do
     applyOrAssertClaim all found
     modifyGoalTracking fun gt => { gt with lastClaim? := last? }
 
+/-- "a = b" as "a is congruent to b modulo m", with the word that the library or the document has for that -/
+private def asCongruences (m clause : Syntax) : TacticM Syntax := do
+  let .ok sample := Parser.runParserCategory (← getEnv) `distill_prop "theleft is congruent to theright modulo themodulus" | return clause
+  let wanted := mainReading sample
+  return clause.replaceM (m := Id) fun s => do
+    unless s.isOfKind dpTerm && s[0].isOfKind ``«term_=_» do return none
+    let (left, right) := (s[0][0], s[0][2])
+    return some <| wanted.replaceM (m := Id) fun t => return match t with
+      | .ident _ _ x _ => if x == `theleft then some left else if x == `theright then some right else if x == `themodulus then some m else none
+      | .atom _ word => some (.atom (.fromRef s) word)
+      | _ => none
+
 partial def elabSentBody (body : Syntax) : TacticM Unit := do
   let last? := (← getGoalTracking).lastClaim?
   run body
@@ -338,6 +350,11 @@ where
       for suggestion in suggestions do offerReading b suggestion
       logStepErrorAt b m!"This sentence cannot be read. Did you mean this?\n{"\n".intercalate (suggestions.toList.map ("  " ++ ·))}"
     return ()
+  if b.isOfKind ``dsbIfThen then
+    for d in b[0].getArgs do
+      if d.isOfKind ``ddOtherwise then openOtherwise d else discard <| elabDiscourse d
+    withRef b[2] (elabClause (mkNode ``dcSuppose #[mkAtom "", b[2]]))
+    return ← run (mkNode ``dsbPlain #[b[5], b[6]])
   rememberGoal
   let (mainClause, linkedPairs, reason) ←
     if b.isOfKind ``dsbPrefixed then
@@ -349,6 +366,12 @@ where
       pure (b[1], b[2].getArgs, r)
     else if b.isOfKind ``dsbPlain then pure (b[0], b[1].getArgs, .none)
     else return ()
+  let modulo? := if b.isOfKind ``dsbPrefixed then b[0].getArgs.findSome? fun d => if d.isOfKind ``ddModulo then some d[1] else none else none
+  -- "Modulo 3 we get a^2 ≡ 1 (mod 3)" says it twice.
+  if let some m := modulo? then if !(← getGoals).isEmpty then withMainContext do discard <| Term.elabTerm m none
+  let inside (clause : Syntax) : TacticM Syntax := modulo?.elim (pure clause) (asCongruences · clause)
+  let mainClause ← inside mainClause
+  let linkedPairs ← linkedPairs.mapM fun pair => return pair.setArg 1 (← inside pair[1])
   -- "P where c = a + b" uses the name before it says what it is for.
   let (names, linkedPairs) := linkedPairs.partition (·[0].isOfKind ``dlWhere)
   for pair in names do elabClause pair[1] .none

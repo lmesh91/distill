@@ -1,4 +1,5 @@
 import Distill.English.Unread
+import Distill.Core.WholeNumbers
 import Distill.Core.Around
 import Distill.Core.Operations
 import Distill.Core.SomeNumber
@@ -340,6 +341,32 @@ private def placeOf (m : Message) : TermElabM Syntax := do
   let start := map.ofPosition m.pos
   return .atom (.synthetic start (m.endPos.elim start map.ofPosition) (canonical := true)) ""
 
+/-- Set to read a formula again that turned out to be about fractions: `2 ^ n` in `x = 2 ^ n`, where the 2 does not say it. -/
+register_option distill.numeralsAreFractions : Bool := { defValue := false, descr := "a power of a numeral is a fraction" }
+
+private partial def subtermsWhere (e : Expr) (p : Expr → Bool) (found : Array Expr := #[]) : Array Expr :=
+  let found := if p e then found.push e else found
+  match e with
+  | .app f a => subtermsWhere a p (subtermsWhere f p found)
+  | .mdata _ e | .proj _ _ e => subtermsWhere e p found
+  | .lam _ t b _ | .forallE _ t b _ => subtermsWhere b p (subtermsWhere t p found)
+  | _ => found
+
+/-- The 2 in `x = 2 ^ n` is a fraction if `x` is, and only all of the formula says so. If it is, `2 ^ n` is the power that fractions have, also for a negative
+`n`. So the formula is read again. -/
+private def knowingFractions (read : TermElabM Expr) : TermElabM Expr := do
+  let start ← saveState
+  let e ← read
+  if distill.numeralsAreFractions.get (← getOptions) || ((← instantiateMVars e).find? (·.isAppOf ``Int.toNat)).isNone then return e
+  let isAboutFractions ← Term.withoutModifyingElabMetaStateWithInfo do
+    try Term.synthesizeSyntheticMVarsNoPostponing catch _ => return false
+    let powers := subtermsWhere (← instantiateMVars e) fun e =>
+      e.isAppOfArity ``HPow.hPow 6 && e.appArg!.isAppOfArity ``Int.toNat 1 && !(e.getArg! 0).hasExprMVar && !e.hasLooseBVars
+    powers.anyM fun e => return (← wholeExponent? e).isNone
+  if !isAboutFractions then return e
+  start.restore
+  withOptions (distill.numeralsAreFractions.set · true) read
+
 @[term_elab assertionTerm] def elabAssertion : Term.TermElab := fun stx _ => do
   let (claim, chosen) ← withNumbers stx[0] (mkSort .zero) (distill.sayNumbers.get (← getOptions))
   let checkOperations : TermElabM Unit := do
@@ -364,7 +391,7 @@ private def placeOf (m : Message) : TermElabM Syntax := do
     if ← looksForOperation then checkOperations
     return e
   let saved ← saveState
-  let e ← try read catch error =>
+  let e ← try knowingFractions read catch error =>
     if (isAutoBoundImplicitLocalException? error).isSome then throw error
     saved.restore
     checkOperations
@@ -399,7 +426,7 @@ syntax (name := valueTerm) "distill_valueTerm% " term : term
 /-- In "Let x = 1 + 1", there is no claim, and the question which numbers these are is the same. -/
 @[term_elab valueTerm] def elabValue : Term.TermElab := fun stx type? => do
   let (value, _) ← withNumbers stx[0] type? false
-  let e ← Term.elabTerm value type?
+  let e ← knowingFractions (Term.elabTerm value type?)
   askInProof value type? e
   return e
 

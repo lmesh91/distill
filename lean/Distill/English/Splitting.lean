@@ -93,7 +93,7 @@ def applyRegisteredExt (g : MVarId) : TacticM (Option (List MVarId)) := do
       recordMove `extensionality [("lemma", toString extName)]
       recordImplicitDetail .split "We apply extensionality." s!"apply {extName}"
       return some subgoals
-    catch _ => restoreState s
+    catch _ => undo s
   return none
 
 def unfoldEqViaExt (g : MVarId) (targetWhnf : Expr) : TacticM (MVarId × Expr) := do
