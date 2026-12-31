@@ -175,7 +175,7 @@ where
 private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats <| forAuthor do
   let there ← inClosedPart refStx body do
     let before ← getObjects
-    withCurrHeartbeats (withRef refStx (elabSentBody body))
+    inOwnTime (withRef refStx (elabSentBody body))
     noteNewObjects before
   if there matches .ok true then return
   let untouched ← saveState
@@ -187,7 +187,7 @@ private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCu
   let before ← getObjects
   -- Each sentence has its own time limit, so a long proof is not cut off part way.
   try
-    withCurrHeartbeats (withRef refStx (elabSentBody body))
+    inOwnTime (withRef refStx (elabSentBody body))
     noteNewObjects before
   catch e =>
     restoreState saved
@@ -199,7 +199,7 @@ private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCu
       try
         introduceOnlyForGranted body
         modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
-        withCurrHeartbeats (withRef refStx (elabSentBody body))
+        inOwnTime (withRef refStx (elabSentBody body))
         noteNewObjects before
         return
       catch _ => failed.restore (restoreInfo := true)
@@ -500,8 +500,14 @@ private partial def elabSentenceWithSteps (sentence : Syntax) (steps : Array Syn
         elabStrayIndent sentence steps
     | none, _ => elabStrayIndent sentence steps
 
+/-- Each sentence has a limit of its own, and none for all of them together: a long proof is not one that takes too long. What a sentence has used is given
+back, since Lean goes on to count it for the whole declaration. A step in Lean counts as in any other proof. -/
+private def withOwnTime (run : TacticM Unit) : TacticM Unit := do
+  let start ← IO.getNumHeartbeats
+  try run finally IO.setNumHeartbeats start
+
 /-- Tactic elaborator for a single English sentence (or any registered indented section). -/
-@[tactic dtSentence] def elabDtSentence : Tactic := fun stx => withoutNewVariables <| do
+@[tactic dtSentence] def elabDtSentence : Tactic := fun stx => withoutNewVariables <| withOwnTime do
   let kinds ← match ← getGoals with
     | [] => pure []
     | g :: _ => pure (kindsOfNumbersIn (← instantiateMVars (← g.getType)))

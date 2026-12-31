@@ -15,6 +15,7 @@ The rest is about the proof context, which belongs to the cursor as it is now, a
 wrote, which survives a reload and another document. Pass part of a check's name to run only that.
 """
 
+import re
 import importlib.util
 import subprocess
 import sys
@@ -423,6 +424,62 @@ def check_context_of_tactics(page):
     # Lean refuses the claim, so it takes the place of nothing that is known.
     shown_at("document", claim, ["or", "(not shown yet)"], [])
     print("[PASS] the context belongs to each tactic in Code view, and is short in Document view")
+
+
+def check_details(page):
+    """Details come one level at a time, and are typeset as Lean says, however their source is written."""
+    load(page, (CASES / "details.lean").read_text())
+    show(page, "document")
+    details = page.locator(".english-editor .cm-distill-implicit-detail")
+    closed = page.locator('.english-editor .cm-distill-fold-btn[aria-expanded="false"]')
+    assert details.count() == 0, details.all_inner_texts()
+    closed.last.click()
+    time.sleep(0.5)
+    first = details.count()
+    inner = page.locator('.english-editor .cm-distill-implicit-detail .cm-distill-fold-btn')
+    assert first and inner.count(), "the step has no levels"
+    assert all(b.get_attribute("aria-expanded") == "false" for b in inner.all()), "inner levels are open at once"
+    inner.first.click()
+    time.sleep(0.5)
+    assert details.count() > first, "the next level does not open"
+    for _ in range(40):
+        if closed.count() == 0:
+            break
+        closed.first.click()
+        time.sleep(0.15)
+    # What is left when the formulas are taken away has no sign of a formula in it.
+    words = page.evaluate("""() => [...document.querySelectorAll('.english-editor .cm-distill-implicit-detail')].map((line) => {
+      const copy = line.cloneNode(true);
+      copy.querySelectorAll('.cm-distill-katex, button').forEach((e) => e.remove());
+      return copy.textContent;
+    })""")
+    assert len(words) > 6, words
+    for line in words:
+        assert not re.search(r"[\^=∣<>+]|\b[a-z]\d", line), f"a formula that is not typeset: {line!r}"
+    # While somebody types above, no line shows the words of another one. The details below a changed sentence go away at once.
+    source = page.locator(".english-editor .cm-line", has_text="By the definition of").first
+    source.click()
+    page.keyboard.press("Home")
+    READ = """() => { const { view } = (el => el.cmTile ?? el.cmView)(document.querySelector('.english-editor .cm-content'));
+      const words = (s) => s.replace(/[^a-zA-Z ]/g, '').split(' ').filter((w) => w.length > 3).join(' ');
+      return [...document.querySelectorAll('.english-editor .cm-line')].map((line) => {
+        const copy = line.cloneNode(true);
+        copy.querySelectorAll('.cm-distill-katex, button').forEach((e) => e.remove());
+        return [words(copy.textContent), words(view.state.doc.lineAt(view.posAtDOM(line)).text)];
+      }).filter(([shown]) => shown && !/theorem|definition of/i.test(shown)); }"""
+    for key in "So ":
+        page.keyboard.type(key)
+        for _ in range(12):
+            for shown, text in page.evaluate(READ):
+                assert set(shown.split()) <= set(text.split()), f"{shown!r} in place of {text!r}"
+            time.sleep(0.02)
+    load(page, (CASES / "details.lean").read_text())
+    closed.last.click()
+    time.sleep(0.5)
+    # An explained word in a detail has its card.
+    details.locator(".cm-distill-hoverable", has_text="form a primitive").first.hover()
+    page.locator(".cm-tooltip").first.wait_for(timeout=5000)
+    print("[PASS] details come one level at a time, typeset, with cards")
 
 
 def forget_drafts(page):
@@ -1261,6 +1318,7 @@ CHECKS = {
     "new line at the end": check_new_line_at_end,
     "context": check_context,
     "context of tactics": check_context_of_tactics,
+    "details": check_details,
     "prose": check_prose,
     "comments": check_comments,
     "unknown command": check_unknown_command,

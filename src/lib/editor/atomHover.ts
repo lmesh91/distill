@@ -97,16 +97,26 @@ function atomSectionsAt(view: EditorView, pos: number, target: Element | null): 
 	const role = meta.lineRoles?.get(viewLine);
 	const named = target?.closest('[data-atom]');
 	const isIntro = Boolean(named?.closest('.cm-distill-said-intro'));
-	const said = role?.kind === 'callout_body' ? (isIntro ? role.intro : role.said) : undefined;
+	const said =
+		role?.kind === 'callout_body'
+			? isIntro
+				? role.intro
+				: role.said
+			: role?.kind === 'detail'
+				? richText
+				: undefined;
 	if (named && said) {
 		const atom = namedAtoms(said)[Number(named.getAttribute('data-atom'))];
 		return atom ? [atomSection(atom, line.from, line.to, meta.onResolveAtom, named)] : [];
 	}
 	const widget = target?.closest('.cm-distill-katex') ?? null;
 
-	const formula = getMathSpansForLine(line.number, line.text, hybridLine, richText).find(
-		(sp) => offset >= sp.from && offset < sp.to
-	);
+	// What stands in place of a whole line has its formulas in it, and not at places in the text of the line.
+	const formula = widget?.closest('.cm-distill-said')
+		? { from: 0, to: line.text.length }
+		: getMathSpansForLine(line.number, line.text, hybridLine, richText).find(
+				(sp) => offset >= sp.from && offset < sp.to
+			);
 	if (formula) {
 		const [first, last] = meta.blockLines?.get(viewLine) ?? [viewLine, viewLine];
 		const meanings = symbolMeanings(hybridLine, first + 1, last + 1);

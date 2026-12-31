@@ -1,3 +1,4 @@
+import Distill.Core.Phrase
 import Distill.Informalize.NotZero
 
 /-!
@@ -80,6 +81,8 @@ inductive Surprise where
   | difference
   /-- A quotient of whole numbers is rounded. -/
   | rounded
+  /-- An exponent that is an integer can be negative. -/
+  | exponent
   /-- What it is divided by can be 0. -/
   | byZero
   /-- It took too long to find out, or something in it is not known. Then nobody can say that it is fine. -/
@@ -103,6 +106,8 @@ def surprise? (e : Expr) : MetaM (Option Surprise) := do
       unless ← followsForWhole (← mkAppM ``Dvd.dvd #[b, a]) do return some .rounded
     return if ← isNotZero b then none else some .byZero
   | _ =>
+    if let (``HPow.hPow, #[_, _, _, _, _, n]) := e.getAppFnArgs then if let (``Int.toNat, #[n]) := n.getAppFnArgs then
+      return if ← followsForWhole (← mkAppM ``LE.le #[toExpr (0 : Int), n]) then none else some .exponent
     let some b := divisor? e | return none
     if (numberKind? (← whnfR (← inferType e))).isNone || (← isNotZero b) then return none
     -- `x ^ n` for an integer `n` divides by `x` if `n` is negative.
@@ -125,6 +130,7 @@ def Unexpected.warning (u : Unexpected) : String :=
   let right := if u.right.contains ' ' then s!"({u.right})" else u.right
   match u.why with
   | .unknown => "Distill cannot find out whether a reader would read the differences and quotients in this as Lean does. Say it in smaller parts."
+  | .exponent => s!"'{u.whole}' is 1 here if '{u.right}' is negative, since these are whole numbers. Say before it that '{u.right} ≥ 0'."
   | .byZero => if u.right == "0" then "this divides by 0. Lean has a value for that, and a reader has none." else
     s!"for a reader, '{u.whole}' is nothing if '{u.right}' is 0, and Lean has a value for it then. Say before it that '{u.right} ≠ 0'."
   | .rounded => s!"'{u.whole}' is rounded down here if '{u.right}' does not divide '{u.left}', since these are whole numbers. Say before it why it does, or \
@@ -147,9 +153,9 @@ partial def unexpectedIn (e : Expr) : MetaM (Array Unexpected) := do
     -- "x = 0 or x / x = 1" says the second of an `x` that is not 0.
     if e.isAppOfArity ``Or 2 then return ← ofParts (partsOf ``Or e) #[] mkNot
     let args := e.getAppArgs
-    let print (e : Expr) : MetaM String := return (← ppExpr e).pretty 1000 |>.replace "↑" ""
+    let print (e : Expr) : MetaM String := withOptions (distill.onPaper.set · true) do return (← ppExpr e).pretty 1000 |>.replace "↑" ""
     let here ← match ← surprise? e with
-      | some why => pure #[{ why, whole := ← print e, left := ← print (args[4]?.getD args.back!), right := ← print ((divisor? e).getD args.back!) }]
+      | some why => pure #[{ why, whole := ← print e, left := ← print (args[4]?.getD args.back!), right := ← print (if why == .exponent then args.back!.appArg! else (divisor? e).getD args.back!) }]
       | none => pure #[]
     -- A reader does not see what Lean finds: instances, and that `b` is positive in "congruent modulo b". Such a proof can also be a theorem that is
     -- not there yet where the claim was read, so nobody can ask for its type.

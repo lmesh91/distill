@@ -12,7 +12,7 @@
 	import { nextLine } from '$lib/richText/markdown';
 	import { defaultKeymap, indentLess, indentMore } from '@codemirror/commands';
 	import { pastedText } from '$lib/editor/latex';
-	import { leanUnicode } from '$lib/lean/unicode';
+	import { leanUnicode, symbolOnTab } from '$lib/lean/unicode';
 	import { inStyleOf } from '$lib/lean/messages';
 	import { fixProvider, leanDiagnostics, setDiagnostics } from '$lib/lean/diagnostics';
 	import { segmentsOfLine } from '$lib/math/notationRegistry';
@@ -341,6 +341,7 @@
 			extensions: [
 				keepStatements,
 				drawSelection(),
+				symbolOnTab,
 				insertMenu,
 				outline,
 				settling,

@@ -352,6 +352,10 @@ where
       let args := e.getAppArgs
       -- What a proof by recursion says about something smaller.
       if ← isRecursiveCall e then return ← add e
+      -- What a method has a name for, such as "divisibility of powers", is one reason, however it is applied.
+      if let some c := fn.constName? then if isTheorem (← getEnv) c && (methodExplaining? (← getEnv) c).isSome then
+        add e
+        return ← onlyFacts (args.forM visit)
       if fn.constName?.any (isTacticInternal (← getEnv)) then return ← onlyFacts (args.forM visit)
       if fn.isConst then add e else if isMadeUpCongruence (← getEnv) fn then onlyFacts (visit fn) else visit fn
       for arg in args, isFound in ← saysNothing fn args, isFilled in ← filledByTactic fn args do
@@ -379,6 +383,7 @@ objects, or in Lean. What it says is no reason if it is the claim itself. -/
 def nameTheorem (declName : Name) (used claim : Expr) : MetaM TheoremName := do
   let env ← getEnv
   if let some entry := findByDecl? env declName then return .named entry.phrase
+  if let some method := methodExplaining? env declName then return .named method.name
   if let some sentence := citedFact? env declName then return .fact sentence
   -- A theorem of this file is called what its title says: "injective comp" for `injective_comp`.
   let lean : TheoremName ← do

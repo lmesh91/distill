@@ -15,6 +15,7 @@ open Lean Meta Elab Tactic Distill.Core
 about `3`. -/
 def takeValue (x value : Syntax) : TacticM Unit := withMainContext do
   let g ← getMainGoal
+  let whole := g
   let target ← whnf (← g.getType)
   -- A value for which `P` fails shows that "for every x, P" is false.
   let refuted? ← match ← negated? (← instantiateMVars (← g.getType)) with
@@ -45,6 +46,8 @@ def takeValue (x value : Syntax) : TacticM Unit := withMainContext do
       pure (mkFVar fvar, g)
     else pure (v, g)
   if !x.getId.isAnonymous then g.withContext (Term.addTermInfo' x v (isBinder := !isSame))
+  -- "Hence there are such a, b, and c" can come after what they satisfy.
+  if refuted?.isNone then modifyGoalTracking fun gt => { gt with generalGoals := gt.generalGoals.push whole }
   if let some (_, _, body, all) := refuted? then
     return ← g.withContext do
       let claim := mkNot (body.instantiate1 v)

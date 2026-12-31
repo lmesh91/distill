@@ -160,6 +160,25 @@ run_cmd do
   for step in steps do for detail in withInside step do
     unless detail.children.size ≤ 1 do throwError "{detail.children.map english}"
 
+/-! ## A claim about objects that nobody has introduced -/
+
+private def ofAnything : String := "
+open Distill Distill.English
+
+distill theorem of anything
+  Let n be an integer. Then n = n.
+proof
+  If x ∈ A, then x ∈ A ∪ B.
+  Suppose for contradiction that n ≠ n.
+  Then n = n, which is a contradiction.
+"
+
+-- The statement has no universe, so there is none that the Lean of the step could name.
+run_cmd do
+  let some step := (← stepsOf ofAnything "of_anything")[0]? | throwError "no step"
+  let lean := step.leanSource?.getD ""
+  unless lean.startsWith "have h1 : ∀ (α : Type) (A : Set α) (x : α) (B : Set α), x ∈ A → x ∈ A ∪ B := by" do throwError lean
+
 /-! ## Only what is used -/
 
 private def parities : String := "

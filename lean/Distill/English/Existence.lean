@@ -157,6 +157,11 @@ private def nameObjects (ref : Syntax) (e : Existence) (claim? : Option Expr)
   needed.record s!"obtain {u.pattern} : {← ppExprOneLine claim}" evidence
   recordUnsaid before e.facts
 
+/-- "Let k be an integer such that a = 2k", where nothing is to be shown for every `k`: there is such a number, since `a` is even. -/
+def nameDescribed (ref : Syntax) (names : Array Syntax) (phrase : Syntax) : TacticM Unit := do
+  let d ← withMainContext (introduced (names.map (⟨·⟩)) phrase)
+  nameObjects ref { objects := d.names, type? := d.type?, facts := d.conditions } none #[] .none #[]
+
 private def obtain : AskingElab := fun ref move prefixReason steps => do
   let .obtain objects facts sources said := move | throwUnsupportedSyntax
   -- "Let a, b ∈ ℤ" begins a proof about all of them.

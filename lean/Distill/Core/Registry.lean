@@ -1105,7 +1105,9 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
         if let (some (op, prec), #[a, b]) := (operatorOf[toString c]?, exArgs) then
           return wrapPrec s!"{← go a prec} {op} {← go b (prec + 1)}" prec outerPrec
         if (c == ``HPow.hPow || c == ``Pow.pow) && exArgs.size == 2 then
-          return wrapPrec s!"{← go exArgs[0]! 76}^\{{← go exArgs[1]! 0}}" 75 outerPrec
+          -- `x ^ n` for an integer `n` that is not negative
+          let exponent := if exArgs[1]!.isAppOfArity ``Int.toNat 1 then exArgs[1]!.appArg! else exArgs[1]!
+          return wrapPrec s!"{← go exArgs[0]! 76}^\{{← go exponent 0}}" 75 outerPrec
         if (c == ``Neg.neg) && exArgs.size == 1 then
           return wrapPrec s!"-{← go exArgs[0]! 75}" 65 outerPrec
         if (c == ``Inv.inv) && exArgs.size == 1 then

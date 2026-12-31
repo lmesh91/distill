@@ -119,7 +119,10 @@ partial def conceptOf? (e : Expr) (senses : List Sense) (accept : Concept → Bo
   -- What this file names, and what is about fewer things, comes before the rest.
   let concepts := ids.filterMap st.byId.get?
   let env ← getEnv
-  let specificFirst (cs : Array Concept) := cs.filter (·.isSpecific) ++ cs.filter (!·.isSpecific)
+  -- `gcd(gcd(a, b), c) = 1` is about three numbers, and not about `gcd(a, b)` and `c`.
+  let specificFirst (cs : Array Concept) :=
+    let specific := cs.filter (·.isSpecific)
+    specific.filter (·.subjects.size > 2) ++ specific.filter (·.subjects.size ≤ 2) ++ cs.filter (!·.isSpecific)
   let concepts := specificFirst (concepts.filter (·.isLocal env)) ++ specificFirst (concepts.filter (!·.isLocal env))
   for c in concepts do
     if senses.contains c.sense && accept c then
@@ -390,7 +393,7 @@ partial def sayProp (e : Expr) (objectsLast : Bool := false) : MetaM Phrase := d
   cachedPhrase s!"say {objectsLast}" e do
   let hasObjects := (e.find? fun e => e.isForall || e.isAppOf ``Exists).isSome
   -- The types of objects are said if they do not follow from the rest.
-  let needsTypes ← if !hasObjects then pure false else if ← typesFollow e then pure false else
+  let needsTypes ← if !hasObjects then pure false else if ← isOfSeveralKinds e then pure true else if ← typesFollow e then pure false else
     let plain ← withOptions (·.setBool `pp.piBinderTypes false) (ppExprClean (withExplicitBinders e))
     if !(← readsAs plain e) then pure true else
     -- "For every n, n + 0 = n" is only about natural numbers because Lean has to take something.
@@ -405,6 +408,15 @@ partial def sayProp (e : Expr) (objectsLast : Bool := false) : MetaM Phrase := d
     let ps ← ps.mapM (sayProp ·)
     return said.shownAs (ps.dropLast.foldr (init := "and " ++ ps.getLast!) fun (p out : Phrase) => p ++ "; " ++ out)
 where
+  /-- "1 and n are coprime" can be about natural numbers and about integers: a library has these words for both. -/
+  isOfSeveralKinds (e : Expr) : MetaM Bool := do
+    let st := getConcepts (← getEnv)
+    return e.getUsedConstants.any fun c => (st.byHead.getD c #[]).any fun id =>
+      match st.byId[id]? with
+      | some said => said.sense != .type && !([``Eq, ``Dvd.dvd].contains c) && (withWords st said).any fun other => headKey other.value.getLambdaBody != c
+      | none => false
+  withWords (st : ConceptState) (c : Concept) : Array Concept := st.byId.fold (init := #[]) fun found _ other =>
+    if other.singular == c.singular && other.id != c.id then found.push other else found
   formula (e : Expr) : MetaM Phrase := do
     let e := e.consumeMData
     -- Lean prints this as `¬x ∈ A`.
@@ -507,14 +519,17 @@ where
         [("x", object), ("body", ← go needsTypes body (.about #[v]))]
       if !body.consumeMData.isAppOfArity ``Exists 2 then return said
       let (more, inner) ← existing needsTypes body (index + 1) #[v]
-      let groups := groupObjects needsTypes ({ shown, noun?, isBounded := shown.source != x.source } :: more)
+      let all := { shown, noun?, isBounded := shown.source != x.source } :: more
+      let groups := groupObjects needsTypes all
       -- "no integers a and b" is clear, and "no integer a and set B" is not.
       if isNegated && groups.length > 1 then return said
       let objects := groups.map fun (xs, x) => match x.noun? with
         | some n => if xs.length == 1 && !isNegated then withArticle (n.named xs) else n.named xs
         | none => listPhrases xs
-      return said.shownAs <| say (if isNegated then "there are no {xs} such that {body}" else "there exist {xs} such that {body}")
+      let listed := say (if isNegated then "there are no {xs} such that {body}" else "there exist {xs} such that {body}")
         [("xs", listPhrases objects), ("body", inner)]
+      -- "integers a, b, and c" is one list, and "D : α and a set z" is hard to read as one.
+      return if groups.length == 1 && all.all (·.noun?.isSome) then listed else said.shownAs listed
   /-- `P`, `Q` and `R` for `P → Q → R`, if the words for `P` and `Q` can be joined. -/
   premises (e : Expr) : MetaM (List Expr × Expr) := do
     let .forallE _ p q _ := e.consumeMData | return ([], e)
@@ -558,6 +573,33 @@ where
       if q.hasLooseBVars || p.isAppOf ``Not || q.isAppOf ``Not || q.isConstOf ``False || !(← isSimple p) || !(← isSimple q) then return none
       return some ((← simple p) ++ " implies " ++ (← simple q))
     | _, _ => return none
+  /-- "There is no x such that P if and only if Q" would say `Q` of the whole, if it is not about `x`. -/
+  goesOutside (e : Expr) : Bool := Id.run do
+    let mut body := e.consumeMData
+    let mut count := 0
+    while true do
+      let (``Exists, #[_, .lam _ _ rest _]) := body.getAppFnArgs | break
+      count := count + 1
+      body := rest.consumeMData
+    let some (p, q) := body.iff? | return false
+    return count > 0 && !(List.range count).any q.hasLooseBVar && (List.range count).any p.hasLooseBVar
+  /-- Whether it is clear that the objects of `p` are only what `p` is about, and `q` is outside: `p` mentions them, and nothing in `q` has their names. -/
+  isClearlyInside (p q : Expr) : MetaM Bool := do
+    let mut body := p.consumeMData
+    let mut names : Array Name := #[]
+    while true do
+      let (``Exists, #[_, .lam x _ rest _]) := body.getAppFnArgs | break
+      names := names.push x.eraseMacroScopes
+      body := rest.consumeMData
+    unless (List.range names.size).all body.hasLooseBVar do return false
+    let others ← (collectFVars {} q).fvarIds.mapM fun x => return (← x.getUserName).eraseMacroScopes
+    let rec bound : Expr → Array Name
+      | .lam x t b _ | .forallE x t b _ => #[x.eraseMacroScopes] ++ bound t ++ bound b
+      | .app f a => bound f ++ bound a
+      | .mdata _ e => bound e
+      | _ => #[]
+    if (others ++ bound q).any names.contains then return false
+    (parts ``And body).allM isSimple
   go (needsTypes : Bool) (e : Expr) (scope : Scope := .nothing)
       (vars : List SaidObject := []) : MetaM Phrase := do
     let e ← asNegation e
@@ -603,6 +645,8 @@ where
         | none => return true
         | some .and => (parts ``And p).allM isSimple
         | some .or => (parts ``Or p).allM isSimple
+        -- "There exist x and y such that P if and only if Q": what is about neither `x` nor `y` is no part of what they satisfy.
+        | some .exists_ => if vars.isEmpty && scope matches .nothing then isClearlyInside p (if p == sides[0]! then sides[1]! else sides[0]!) else return false
         | _ => return false
       unless areFlat do
         let said := forEvery (← formula e)
@@ -614,8 +658,10 @@ where
       return forEvery (sides[0]! ++ " if and only if " ++ sides[1]!)
     | some .exists_, _ =>
       let .lam x type body _ := e.appArg! | return forEvery (← formula e)
+      if goesOutside e then return forEvery (← formula e)
       return forEvery (← sayExists needsTypes x type body vars.length (isNegated := false))
     | some .not, _ =>
+      if goesOutside e.appArg! then return forEvery (← formula e)
       if let .lam x type body _ := if e.appArg!.consumeMData.isAppOfArity ``Exists 2 then e.appArg!.consumeMData.appArg! else e then
         return forEvery (← sayExists needsTypes x type body vars.length (isNegated := true))
       return forEvery ("it is not the case that " ++ (← go needsTypes e.appArg!))
@@ -720,7 +766,8 @@ def explain (kind : AtomKind) (title : String) (name : Name) : MetaM Explanation
 /-- A claim in the words of the author's subject, for what Distill tells the author: "'n' is even", and not `Even n`. The
 formulas are in quotes, as in every message of Lean, and the page shows them as mathematics. -/
 partial def inWords (e : Expr) : MetaM String := do
-  try return quoted (← sayProp (← instantiateMVars e)).written catch _ => return s!"'{← ppExprClean e}'"
+  if e.consumeMData.isConstOf ``False then return "there is a contradiction"
+  try return quoted (← sayProp (← instantiateMVars e)).text catch _ => return s!"'{← ppExprClean e}'"
 where
   quoted (text : RichText) : String := String.join <| text.toList.map fun
     | .text s | .code s => s

@@ -339,6 +339,15 @@ private def onlyOne? (xs : Array (TermElabM Expr)) (tooMany : Array Expr → Ter
     match ← attempt x with
     | .error e => errors := errors.push e
     | .ok (e, s) => unless good.any (shape ·.1 == shape e) do good := good.push (e, s)
+  -- `gcd` of natural numbers is meant as it is, and not as that of the integers that they are, too.
+  if good.size > 1 then
+    let straight ← good.filterM fun (e, s) => do
+      let before ← saveState
+      s.restore
+      let hasConversion ← (← instantiateMVars e).getUsedConstants.anyM fun c => return (← getCoeFnInfo? c).any (·.type == .coe)
+      before.restore
+      return !hasConversion
+    unless straight.isEmpty do good := straight
   let some (e, s) := good[0]? | return (none, errors)
   if good.size > 1 then tooMany (good.map (·.1))
   s.restore
@@ -418,8 +427,22 @@ private def elabConcept (node : Syntax) (subjects : Array Syntax) (anyFits := fa
     if group.size == concepts.size then if let some e := errors[0]? then return ← misfit e
   throwError "'{wordsOf node}' has no meaning that fits here"
 
-@[term_elab Distill.English.conceptTerm] def elabConceptTerm : Term.TermElab := fun stx _ =>
-  elabConcept stx[1] stx[2].getArgs (anyFits := hasWord stx[0] ["unnamed"])
+@[term_elab Distill.English.conceptTerm] def elabConceptTerm : Term.TermElab := fun stx _ => do
+  let e ← elabConcept stx[1] stx[2].getArgs (anyFits := hasWord stx[0] ["unnamed"])
+  -- "The union of A, B, and C" does not say which two come first, so that must not matter.
+  if hasWord stx[0] ["list"] then
+    let operation := (← instantiateMVars e).consumeMData
+    unless operation.getAppNumArgs ≥ 2 do throwUnsupportedSyntax
+    let T ← inferType operation.appArg!
+    let isAssociative ← try
+        let whole ← withLocalDeclD `a T fun a => withLocalDeclD `b T fun b => do
+          let value := mkApp2 operation.appFn!.appFn! a b
+          let value ← if ← isDefEq (← inferType value) T then pure value else Term.mkCoe T value
+          mkLambdaFVars #[a, b] value
+        pure (← synthInstance? (← mkAppM ``Std.Associative #[whole.eta])).isSome
+      catch _ => pure false
+    unless isAssociative do throwErrorAt stx[1] "'{wordsOf stx[1]}' is about two objects"
+  return e
 
 /-- Whether `noun` is a word for the type `type`: "function" for `α → β`. -/
 private def isCalled (noun : Syntax) (type : Expr) : TermElabM Bool := do
@@ -745,6 +768,34 @@ private def elabInverseAt (f arg : Term) (type? : Option Expr) : TermElabM Expr 
     else factorsOfApp? base
   let some factors := factors? | Term.elabTerm (← `($base ^ $exponent)) type?
   Term.elabTerm (← product (factors.pop.push (← `($(factors.back!) ^ $exponent)))) type?
+
+/-- `n ∣ a` for a natural number `n` and an integer `a`, or the other way round. In `a = n * b`, Lean finds by itself that `n` is an integer, too. -/
+@[term_elab Distill.English.dividesAny] def elabDividesAny : Term.TermElab := fun stx type? => do
+  let (a, b) : Term × Term := (⟨stx[1]⟩, ⟨stx[2]⟩)
+  let kind (x : Term) : TermElabM (Option Name) := Term.withoutModifyingElabMetaStateWithInfo do
+    if x.raw.isNatLit?.isSome then return none
+    try return (← whnfR (← instantiateMVars (← inferType (← Term.withoutErrToSorry <| Term.elabTerm x none)))).constName? catch _ => return none
+  let asInteger (x : Term) : TermElabM Term := `((($x : $(mkCIdent ``Int)) : $(mkCIdent ``Int)))
+  match ← kind a, ← kind b with
+  | some ``Nat, some ``Int => Term.elabTerm (← `(Dvd.dvd $(← asInteger a) $b)) type?
+  | some ``Int, some ``Nat => Term.elabTerm (← `(Dvd.dvd $a $(← asInteger b))) type?
+  | _, _ => Term.elabTerm (← `(Dvd.dvd $a $b)) type?
+
+@[term_elab Distill.English.exponentOf] def elabExponentOf : Term.TermElab := fun stx _ => do
+  let n ← Term.elabTerm stx[2] none
+  unless (← whnfR (← instantiateMVars (← inferType n))).isConstOf ``Int do return n
+  -- `2 ^ (-1)` can only be a fraction.
+  let isNegative ← Term.withoutModifyingElabMetaStateWithInfo do
+    return (worth? (← instantiateMVars (← Term.withSynthesize (Term.elabTerm stx[2] none)))).any (·.lean < 0)
+  if isNegative then return n
+  let hasPower ← Term.withoutModifyingElabMetaStateWithInfo do
+    try
+      let type ← instantiateMVars (← inferType (← Term.withoutErrToSorry <| Term.elabTerm stx[1] none))
+      if type.hasExprMVar then return false
+      let u ← mkFreshLevelMVar
+      return (← synthInstance? (mkApp3 (mkConst ``HPow [u, .zero, u]) type (mkConst ``Int) type)).isSome
+    catch _ => pure false
+  return if hasPower then n else mkApp (mkConst ``Int.toNat) n
 
 /-- `n^2k`: on paper, one sees how far the exponent goes. -/
 @[term_elab Distill.English.powerTimes] def elabPowerTimes : Term.TermElab := fun stx type? => do
@@ -1814,6 +1865,12 @@ syntax (name := englishTerm) "distill_english% " inBracesParser : term
 @[term_elab englishTerm] def elabEnglishTerm : Term.TermElab := fun stx type? => do
   Term.elabTerm (← distillPropToTerm stx[1] (unsaid := .fixed)) (type? <|> some (mkSort .zero))
 
+/-- "If x ∈ A, then x ∈ A ∪ B" is about objects of any type. In a statement, that is a type of any universe. In a step, Lean has only the universes that
+the statement has, and where that has none, the only ones left are `Type`, `Type 1`, …, so the claim is about the first. -/
+private def settleUniverses (claim : Expr) : TermElabM Unit := do
+  unless (← Term.getLevelNames).isEmpty do return
+  for u in (collectLevelMVars {} (← instantiateMVars claim)).result do assignLevelMVar u .zero
+
 /-- Elaborate a proposition in the current tactic context. -/
 def elabDistillProp (stx : Syntax) : TacticM Expr := withMainContext do
   -- A mistake in the sentence is all there is to say. What follows from it would only confuse.
@@ -1821,6 +1878,7 @@ def elabDistillProp (stx : Syntax) : TacticM Expr := withMainContext do
   let prop ← try Term.withoutErrToSorry <| Tactic.elabTermEnsuringType term (mkSort Level.zero) catch e =>
     let some (place, message) ← mismatch? stx | throw e
     throwErrorAt place message
+  settleUniverses prop
   instantiateMVars prop
 
 private def readings? (p : Syntax) : Option Syntax :=

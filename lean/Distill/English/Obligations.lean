@@ -128,7 +128,9 @@ where
         return ← finish pf (.tactic lean)
     let saved ← saveState
     try
-      let found ← proveClaimWithAudit o.claim o.facts o.reason
+      -- "This contradicts gcd(a, b) = 1", since 2 divides both.
+      let numberFacts := if o.claim.isConstOf ``False then "free" else "cited"
+      let found ← withOptions (distill.numberFacts.set · numberFacts) (proveClaimWithAudit o.claim o.facts o.reason)
       return ← finish found.pf <| match found.recordedLean with
         | .inl lean => .term lean
         | .inr lean => .tactic lean

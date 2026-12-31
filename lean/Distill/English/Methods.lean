@@ -209,6 +209,17 @@ where search (g : MVarId) : TacticM (Option MethodRun) := do
     return if d.userName.hasMacroScopes then none else some (mkIdent d.userName)
   let constants := theorems.map mkIdent
   let closes (tactic : Syntax) : TacticM Bool := do
+    -- `omega` also takes apart facts such as "there are b and c with …", and then a reader is told that they were needed.
+    if tactic.isOfKind ``Lean.Parser.Tactic.omega then
+      let idle ← g.withContext do (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => do
+        return !d.isImplementationDetail && (← instantiateMVars d.type).consumeMData.isAppOfArity ``Exists 2
+      if !idle.isEmpty then
+        let before ← saveState
+        let ok ← closesDirectly (← g.tryClearMany (idle.map (·.fvarId))) fun g => do setGoals [g]; closesGoal tactic heartbeats?
+        if ok then
+          setGoals []
+          return true
+        restoreState before
     let ok ← closesDirectly (← getMainGoal) fun g => do setGoals [g]; closesGoal tactic heartbeats?
     if ok then setGoals []
     return ok

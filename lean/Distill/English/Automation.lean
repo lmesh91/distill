@@ -583,8 +583,8 @@ private def justifyByMethod (factExprs : Array Expr) (reason : ResolvedReason) (
     if let some line ← rewriteWithFact? then
       return some { pf := ← instantiateMVars (.mvar mvarId), script := #[line] }
   for method in methods do
-    if method.tactics.any (·.isOfKind ``routineTactic) then
-      if let some run ← runRoutine? mvarId then
+    if let some search := searchOf? method then
+      if let some run ← withOptions (distill.numberFacts.set · "cited") (search mvarId) then
         return some { pf := ← instantiateMVars (.mvar mvarId), script, defs, method? := run }
       continue
     if let some run ← runMethod? method (factExprs.filterMap (·.fvarId?)) reason.theorems then
@@ -625,20 +625,25 @@ private def howToShow? (claim : Expr) : MetaM (Option MessageData) := do
     if isPlain A && isPlain B then return m!"A proper subset has two parts: 'We show that {A} ⊆ {B}. …', and then 'We show that {A} ≠ {B}. …'"
   return none
 
+/-- `g` with only the facts of the last two sentences, or `g` itself at the beginning of a proof -/
+private def withoutOldFacts (g : MVarId) : TacticM MVarId := do
+  let [_, _, above] := (← getGoalTracking).knownBefore | return g
+  let old ← g.withContext do
+    (← getLCtx).decls.toArray.filterMap id |>.filterMapM fun d => do
+      return if !d.isImplementationDetail && above.contains d.fvarId && (← isProp d.type) then some d.fvarId else none
+  g.tryClearMany old
+
 /-- A routine step. If it takes many facts apart, look whether those of the last two sentences are enough: "This is a contradiction" is about what
 was just said, and neither the Lean for it nor its reader should have to go through everything above. -/
 private def runBriefRoutine? (g : MVarId) : TacticM (Option MethodRun) := do
   let before ← saveState
   let some run ← runRoutine? g | return none
   let lines (run : MethodRun) : TacticM Nat := return ((← run.print).splitOn "\n").length
-  let [_, _, above] := (← getGoalTracking).knownBefore | return some run
+  let [_, _, _] := (← getGoalTracking).knownBefore | return some run
   if (← lines run) < 4 then return some run
   let found ← saveState
   restoreState before
-  let old ← g.withContext do
-    (← getLCtx).decls.toArray.filterMap id |>.filterMapM fun d => do
-      return if !d.isImplementationDetail && above.contains d.fvarId && (← isProp d.type) then some d.fvarId else none
-  let recent ← g.tryClearMany old
+  let recent ← withoutOldFacts g
   setGoals [recent]
   if let some shorter ← runRoutine? recent then
     if (← lines shorter) < (← lines run) then return some shorter
@@ -839,11 +844,36 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
           method? := run?
           closed := run?.isSome
         -- 5: definitions, objects that are known to exist, and algebra
+        let isAboutPowers ← if closed then pure false else isAboutPowers (← getMainGoal)
+        let numberFacts : List (MVarId → TacticM (Option MethodRun)) := [runDivisibility?, runRemainders?]
+        -- With powers in it, what divides what is found at once or not at all.
         if !closed && distill.uncitedMethods.get (← getOptions) then
-          let run? ← runBriefRoutine? (← getMainGoal)
-          method? := run?
-          closed := run?.isSome
+          let mut free := if isAboutPowers && (← getNumberFacts) == .free then numberFacts else []
+          -- "This is a contradiction" is about what was just said, if that is enough.
+          let recentFirst (search : MVarId → TacticM (Option MethodRun)) (g : MVarId) : TacticM (Option MethodRun) := do
+            unless (← g.withContext do whnfR (← g.getType)).isConstOf ``False do return ← search g
+            let before ← saveState
+            let recent ← withoutOldFacts g
+            if recent == g then return ← search g
+            setGoals [recent]
+            if let some run ← search recent then return some run
+            restoreState before
+            search g
+          free := free.map recentFirst
+          -- Two facts that contradict each other are found by logic and arithmetic, unless they are about a common divisor.
+          let isPlainContradiction ← (← getMainGoal).withContext do
+            return (← whnfR (← getMainTarget)).isConstOf ``False && !(← (← getLCtx).anyM fun d => return ((← instantiateMVars d.type).find? (·.isAppOfArity ``Int.gcd 2)).isSome)
+          for search in if isPlainContradiction then runBriefRoutine? :: free else free ++ [runBriefRoutine?] do
+            if closed then break
+            let run? ← search (← getMainGoal)
+            method? := run?
+            closed := run?.isSome
         if !closed then
+          -- "n^2 is even, so n is even", where that is all there is to show
+          if isAboutPowers && (← getNumberFacts) == .asked then
+            for search in numberFacts do
+              if let some run ← search (← getMainGoal) then
+                throwError m!"this is what is to be shown, so Distill asks why it follows. A sentence can give the reason, as in 'by {run.method.name}'"
           let found? ← try mvarId.withContext do falseFor? (← mvarId.getType) catch _ => pure none
           let ofSets? ← mvarId.withContext do howToShow? (← mvarId.getType)
           let hint := (found? <|> ofSets?).getD m!"Say which facts it follows from with 'since', or add a step before it"
@@ -1047,7 +1077,7 @@ def warnOfFactsFromAbove (pf : Expr) : TacticM Unit := do
 reader knows what to look at. -/
 private def isLeap (run : MethodRun) (pf : Expr) (named : FVarIdSet) : MetaM Bool := do
   let script := toString run.tactic
-  unless ["grind", "grobner", "mul_pos", "mul_nonneg"].any fun t => (script.splitOn t).length > 1 do return false
+  unless ["grind", "grobner", "mul_pos", "mul_nonneg", "mul_emod"].any fun t => (script.splitOn t).length > 1 do return false
   for d in usedDecls (← getLCtx) pf do
     if !d.isImplementationDetail && !named.contains d.fvarId && (← isProp d.type) then return true
   return named.isEmpty

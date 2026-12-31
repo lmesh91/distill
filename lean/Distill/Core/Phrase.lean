@@ -182,6 +182,19 @@ private def shortNames (env : Environment) (e : Expr) : List (Name × Name) :=
     let short ← (getRevAliases env c).find? (·.isAtomic)
     return (c, short)
 
+/-- For the formulas of a sentence, and not for Lean: a library can write `gcd(a, b, c)` for `Int.gcd (↑(Int.gcd a b)) c`, if it can be read as that. -/
+register_option distill.onPaper : Bool := { defValue := false, descr := "print a formula as it is written in a sentence" }
+
+open PrettyPrinter.Delaborator SubExpr in
+/-- `x ^ n` for an integer `n`, which is `x ^ n.toNat` in Lean -/
+@[delab app.HPow.hPow] def delabIntegerExponent : Delab := do
+  unless distill.onPaper.get (← getOptions) do failure
+  let e ← getExpr
+  unless e.isAppOfArity ``HPow.hPow 6 && e.appArg!.isAppOfArity ``Int.toNat 1 do failure
+  let x ← withAppFn (withAppArg delab)
+  let n ← withAppArg (withAppArg delab)
+  `($x ^ $n)
+
 /-- Pretty-print an `Expr` without universe, explicit-arg, or hygienic `✝` noise. -/
 def ppExprClean (e : Expr) : MetaM String := do
   let e ← instantiateMVars e
@@ -210,7 +223,8 @@ def ppExprClean (e : Expr) : MetaM String := do
     if !source.contains '↑' then return source
     let plain := source.replace "↑" ""
     return if ← readsAs plain e (some (← inferType e)) then plain else source
-  if rename then printOnce else cachedString "print" e printOnce
+  let isOnPaper := distill.onPaper.get (← getOptions)
+  if rename then printOnce else cachedString (if isOnPaper then "print on paper" else "print") e printOnce
 
 /-- Whether `e` is only arithmetic with natural numbers, such as `1 + 1 = 2`. That is what Lean takes
 numerals for if nobody says otherwise, so there is no need to try. -/
@@ -237,7 +251,7 @@ private def needsTypesForReader (e : Expr) : Bool := (rounded? e).isSome
 /-- Print the claim of a statement so that it can be read back. In "n = n and 0 = 0", what is said about `n : ℤ`
 does not say which 0 is meant, and `1 ^ n = 1` says only what `n` is. So a claim gets as many types as Lean needs to
 read it as the same claim. -/
-def ppClaim (e : Expr) : MetaM String := cachedString "claim" e do
+def ppClaim (e : Expr) : MetaM String := cachedString "claim" e <| withOptions (distill.onPaper.set · true) do
   let plain ← ppExprClean e
   if e.isFVar then return plain
   let isMisleading := needsTypesForReader e
@@ -301,7 +315,7 @@ def cachedPhrase (mode : String) (e : Expr) (compute : MetaM Phrase) : MetaM Phr
 /-- The formula `e`, typeset from the expression and not from what Lean prints. -/
 def formulaPhrase (e : Expr) (source? : Option String := none) : MetaM Phrase :=
   cachedPhrase s!"formula {source?}" e do
-  let source ← source?.getDM (ppExprClean e)
+  let source ← source?.getDM (withOptions (distill.onPaper.set · true) (ppExprClean e))
   if source.isEmpty then return {}
   -- Lean cannot say how some things are written. Then the source is what there is.
   let e ← Core.betaReduce (← instantiateMVars e)

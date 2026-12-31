@@ -214,7 +214,7 @@ partial def introduceFact (propStx : Syntax) : TacticM Unit := do
       let subgoals ← gNow.cases fv #[{ explicit := true, varNames := [xId.getId, hNm] }]
       replaceMainGoal (subgoals.toList.map (·.mvarId))
       recordMove `obtain [("names", s!"{xId.getId}, {hNm}"), ("proof", toString d.userName)]
-      let msg := say "Unpack existential witness {x} from assumption."
+      let msg := say "Let {x} be such an object."
         [("x", mathPhrase (toString xId.getId))]
       recordImplicitDetail .unpack msg s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
       return true

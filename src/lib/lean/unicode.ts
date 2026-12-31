@@ -395,26 +395,11 @@ const unicodeInputHandler = EditorView.inputHandler.of((view, from, to, text) =>
 	return true;
 });
 
-const unicodeKeymap = Prec.high(
-	keymap.of([
-		{
-			key: 'Tab',
-			run(view) {
-				const match = activeMatch(view);
-				if (!match || !match.query) return false;
-				return commitMatch(view);
-			}
-		},
-		{
-			key: 'Enter',
-			run(view) {
-				const match = activeMatch(view);
-				if (!match || !match.query) return false;
-				return commitMatch(view);
-			}
-		}
-	])
-);
+const completeName = (view: EditorView) => Boolean(activeMatch(view)?.query) && commitMatch(view);
+
+/** Tab after the name of a symbol completes it. An editor that has other uses for Tab puts this before them. */
+export const symbolOnTab: Extension = Prec.highest(keymap.of([{ key: 'Tab', run: completeName }]));
+const unicodeKeymap = [symbolOnTab, Prec.high(keymap.of([{ key: 'Enter', run: completeName }]))];
 
 /** CodeMirror 6 extension enabling VS Code-style `\alpha` → `α` Lean Unicode input. */
 export function leanUnicode(): Extension {

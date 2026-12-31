@@ -111,6 +111,8 @@ export type LineRole =
 export interface LivePreviewMeta {
 	/** Structured line roles derived from `hybridDocument` projection (replaces regex line scanning). */
 	lineRoles?: Map<number, LineRole>;
+	/** The text that all of this is about. While an author types, the editor can have another one for a moment. */
+	lines?: string[];
 	/** Map from 0-based view line number -> 0-based hybrid .lean line (for Lean mathSpans lookup). */
 	viewToHybridLine?: number[];
 	/** Map from 0-based view line number -> step metadata (for fold toggle & hover). */
@@ -661,6 +663,8 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 			meta.viewToHybridLine?.[zeroLine] !== undefined
 				? meta.viewToHybridLine[zeroLine] + 1
 				: line.number;
+		// What stands in place of a line has to be about this line.
+		const isStill = !meta.lines || meta.lines[zeroLine] === text;
 		switch (role.kind) {
 			case 'prose':
 				// `richComments` shows it.
@@ -733,7 +737,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 			}
 			case 'callout_body': {
 				const bodyCls = role.isDef ? 'cm-distill-def-body' : 'cm-distill-callout-body';
-				const isSaid = role.said && !cursorInRange(view, line.from, line.to);
+				const isSaid = role.said && isStill && !cursorInRange(view, line.from, line.to);
 				const codeCls = role.isCode && !isSaid ? ' cm-distill-code-body' : '';
 				const memberCls = role.said
 					? leadingWhitespace(text)
@@ -817,15 +821,17 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 					prefixStart,
 					Decoration.widget({ widget: new DetailPrefixWidget(isUnavail), side: -1 })
 				);
-				if (!isUnavail)
-					addInlineMath(
-						builder,
-						view,
-						line,
-						prefixStart,
-						undefined,
-						meta.lineRichText?.get(zeroLine)
-					);
+				if (isUnavail) break;
+				// Lean says how a sentence of its own is typeset, so nothing has to be found again in the source of it.
+				const parts = meta.lineRichText?.get(zeroLine);
+				if (
+					parts?.length &&
+					isStill &&
+					prefixStart < line.to &&
+					!cursorInRange(view, prefixStart, line.to)
+				)
+					builder.add(prefixStart, line.to, Decoration.replace({ widget: new SaidWidget(parts) }));
+				else addInlineMath(builder, view, line, prefixStart, undefined, parts);
 				break;
 			}
 			case 'step_english':
@@ -1108,6 +1114,7 @@ export function buildPreviewMeta(
 
 	return {
 		lineRoles,
+		lines,
 		viewToHybridLine: proj.viewToHybridLine,
 		lineSteps,
 		lineRichText,

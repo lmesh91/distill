@@ -424,6 +424,35 @@ def run_insert_menu(page):
 proof
   Let x be an element of A."""
     assert want in source_of(page), f"the filled template is wrong:\n{source_of(page)}"
+    # A click on a placeholder, or next to one, and what is typed takes its place.
+    page.evaluate("(code) => window.__distill.loadSource(code)", EMPTY)
+    wait_answer(page)
+    put_cursor(page, "document", line)
+    page.keyboard.press("Tab")
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
+    wait_answer(page)
+    to_fill = lambda name: page.locator(".cm-distill-placeholder", has_text=re.compile(f"^{name}$"))
+    to_fill("proof").click()
+    page.keyboard.type(texts[2], delay=10)
+    box = to_fill("statement").bounding_box()
+    page.mouse.click(box["x"] + box["width"] + 30, box["y"] + box["height"] / 2)
+    page.keyboard.type(texts[1], delay=10)
+    to_fill("title").click()
+    page.keyboard.type(texts[0], delay=10)
+    wait_answer(page)
+    assert want in source_of(page), f"placeholders that were clicked are not replaced:\n{source_of(page)}"
+    # Tab completes a symbol before it does anything else.
+    page.evaluate("(code) => window.__distill.loadSource(code)", EMPTY + "distill example\n  <statement>\nproof\n  <proof>")
+    wait_answer(page)
+    to_fill("statement").click()
+    page.keyboard.type("Let x \\in", delay=10)
+    page.keyboard.press("Tab")
+    page.keyboard.type(" A.", delay=10)
+    wait_answer(page)
+    assert "  Let x ∈ A.\nproof\n  <proof>" in source_of(page), f"Tab after \\in:\n{source_of(page)}"
+    page.evaluate("(code) => window.__distill.loadSource(code)", want.join([EMPTY, "\n"]))
+    wait_answer(page)
     # With the mouse, above what is there.
     put_cursor(page, "document", line)
     page.keyboard.press("Home")

@@ -402,7 +402,9 @@ private def enrichGeneratedChildren (parentId : String) (span : RpcSpan)
         raws.mapIdxM fun i (g : InteractiveStep) =>
           match justification? with
           | some why => if !isWhy g then return enrichOne g i (← renderEnglishStepRichText g.text st.usedConstants) else
-            let g : InteractiveStep := if g.kind matches StepKind.justification then g else { g with kind := StepKind.justification, englishSource? := some why.source }
+            -- What was recorded as the reason is known to be one that the step can give. The explanation can say more, and only stands in where nothing was.
+            let g : InteractiveStep := if g.kind matches StepKind.justification then g
+              else { g with kind := StepKind.justification, englishSource? := some why.source, sourceText? := why.sourceText? }
             return enrichOne g i why.text
           | none => return enrichOne g i (← renderEnglishStepRichText g.text st.usedConstants)
       catch _ => pure fallback

@@ -14,8 +14,11 @@ open Lean Meta Elab Tactic Distill.Core
 
 private def isNumber (type : Expr) : Bool := type.isConstOf ``Nat || type.isConstOf ``Int || type.isConstOf ``Rat
 
-/-- Whether a statement without variables is true. `none` if it is not decided soon. -/
-private partial def isTrue? (p : Expr) (fuel : Nat := 2) : MetaM (Option Bool) := do
+/-- Whether a statement without variables is true. `none` if it is not decided soon. `left` says how many more statements can be looked at, since "there are
+a, b and c" is a different one for each choice of these. -/
+private partial def isTrue? (left : IO.Ref Nat) (p : Expr) (fuel : Nat := 2) : MetaM (Option Bool) := do
+  if (← left.get) == 0 then return none
+  left.modify (· - 1)
   let decided? ← try
       let d ← mkDecide p
       let value := (← ofExceptKernelException (Kernel.whnf (← getEnv) (← getLCtx) (← instantiateMVars d))).consumeMData
@@ -25,12 +28,12 @@ private partial def isTrue? (p : Expr) (fuel : Nat := 2) : MetaM (Option Bool) :
   if fuel == 0 then return none
   -- "n is even" says that there is some `k`.
   let some q ← unfolded? p | return none
-  if !q.isAppOfArity ``Exists 2 then return ← isTrue? q (fuel - 1)
+  if !q.isAppOfArity ``Exists 2 then return ← isTrue? left q (fuel - 1)
   let body := q.appArg!
   unless body.isLambda && (body.bindingDomain!.isConstOf ``Nat || body.bindingDomain!.isConstOf ``Int) do return none
   for value in (List.range 13).flatMap fun n : Nat => [Int.ofNat n, -Int.ofNat n] do
     if value < 0 && body.bindingDomain!.isConstOf ``Nat then continue
-    if (← isTrue? (body.beta #[← numeral body.bindingDomain! value]) (fuel - 1)) == some true then return some true
+    if (← isTrue? left (body.beta #[← numeral body.bindingDomain! value]) (fuel - 1)) == some true then return some true
   -- There is none if that follows from what `omega` knows.
   if ← cannotBe q then return some false
   return none
@@ -45,9 +48,9 @@ where
   cannotBe (p : Expr) : MetaM Bool := withoutModifyingState do
     try
       let goal ← mkFreshExprSyntheticOpaqueMVar (mkNot p)
-      let left ← Term.TermElabM.run' <| Term.withoutErrToSorry <| Tactic.run goal.mvarId! do
+      let goals ← Term.TermElabM.run' <| Term.withoutErrToSorry <| Tactic.run goal.mvarId! do
         evalTactic (← `(tactic| (intro ⟨k, h⟩; omega)))
-      return left.isEmpty
+      return goals.isEmpty
     catch _ => return false
 
 /-- The value of an expression without variables, as a number. -/
@@ -65,7 +68,12 @@ where natOf? (e : Expr) : MetaM (Option Nat) := do
 
 /-- Say for which numbers `claim` is false, although what is known holds for them. -/
 def falseFor? (claim : Expr) : MetaM (Option MessageData) := do
-  let claim ← instantiateMVars claim
+  -- "Let a = 1": what `a` is known to be is a part of the claim.
+  let values := (← getLCtx).decls.toArray.filterMap id |>.filter (·.isLet) |>.map (·.fvarId)
+  let written (e : Expr) : MetaM Expr := do
+    let e ← instantiateMVars e
+    if values.isEmpty then return e else zetaDeltaFVars e values
+  let claim ← written claim
   if claim.hasExprMVar || !(← isProp claim) then return none
   -- The variables of the claim, and those that the facts about them mention.
   let mut vars := (collectFVars {} claim).fvarIds
@@ -76,7 +84,7 @@ def falseFor? (claim : Expr) : MetaM (Option MessageData) := do
   while goesOn do
     goesOn := false
     for d in known do
-      let type ← instantiateMVars d.type
+      let type ← written d.type
       let about := (collectFVars {} type).fvarIds
       if facts.contains type || !about.any vars.contains then continue
       facts := facts.push type
@@ -92,11 +100,16 @@ def falseFor? (claim : Expr) : MetaM (Option MessageData) := do
   let size (values : List Int) := 2 * (values.map Int.natAbs).foldl (· + ·) 0 + (values.filter (· < 0)).length
   let all := (all.map fun values => (size values, values)).mergeSort fun a b => a.1 ≤ b.1
   let xs := vars.map mkFVar
+  let left ← IO.mkRef 800
+  -- What says that something exists takes longest, and most numbers fail before.
+  let (hard, simple) := facts.partition fun fact => (fact.find? (·.isAppOf ``Exists)).isSome
+  facts := simple ++ hard
   for (_, values) in all do
+    if (← left.get) == 0 then return none
     let numbers ← (decls.zip values.toArray).mapM fun (d, v) => isTrue?.numeral d.type v
     let put (e : Expr) : Expr := e.replaceFVars xs numbers
-    unless ← facts.allM fun fact => return (← isTrue? (put fact)) == some true do continue
-    unless (← isTrue? (put claim)) == some false do continue
+    unless ← facts.allM fun fact => return (← isTrue? left (put fact)) == some true do continue
+    unless (← isTrue? left (put claim)) == some false do continue
     let given := (decls.zip values.toArray).toList.map fun (d, v) => s!"{d.userName.eraseMacroScopes} = {v}"
     let given := if given.length < 2 then ", ".intercalate given else
       ", ".intercalate given.dropLast ++ " and " ++ given.getLast!

@@ -100,6 +100,7 @@ function makeGeneratedDetail(
 	leanTactic: string,
 	children: StepNode[],
 	hasExpansion: boolean,
+	expanded: boolean,
 	richText?: TextPart[]
 ): StepNode {
 	return {
@@ -114,7 +115,7 @@ function makeGeneratedDetail(
 		englishLines: [englishText],
 		leanLines: leanTactic ? [leanTactic] : null,
 		children,
-		expanded: kind === 'goal' && children.length > 0,
+		expanded,
 		hasExpansion,
 		richText
 	};
@@ -174,15 +175,19 @@ const partsOf = (said: SaidStep[]): SaidPart[] | undefined =>
 const startLineOf = (step: InteractiveStep): number =>
 	Math.min(...step.leanSpans.map((sp) => sp.startLine));
 
+/** "We show that P.", which says nothing of how. */
+const announces = ({ step }: SaidStep) =>
+	step.kind === 'goal' && !step.children?.some(isAuthoredVisible);
+
 function buildGeneratedChildren(said: SaidStep[], parentId: string): StepNode[] {
 	const out: StepNode[] = [];
 	const seen = new Set<string>();
-	const toNode = (c: InteractiveStep, fid: string): StepNode | null => {
+	const toNode = (c: InteractiveStep, fid: string, isShown: boolean): StepNode | null => {
 		const eng = (c.englishSource ?? '').trim() || flattenTextParts(textOf(c)).trim();
 		const lean = (c.leanSource ?? '').trim();
 		if (!eng && !lean) return null;
 		const kids = (c.children ?? [])
-			.map((g, gi) => toNode(g, `${fid}_${gi}`))
+			.map((g, gi) => toNode(g, `${fid}_${gi}`, isShown))
 			.filter((x): x is StepNode => x !== null);
 		return makeGeneratedDetail(
 			c.id || fid,
@@ -191,13 +196,17 @@ function buildGeneratedChildren(said: SaidStep[], parentId: string): StepNode[] 
 			lean,
 			kids,
 			Boolean(c.hasExpansion || kids.length > 0),
+			isShown && c.kind === 'goal' && kids.length > 0,
 			textOf(c)
 		);
 	};
-	for (const { step, firstLine, lastLine } of said) {
+	for (const one of said) {
+		const { step, firstLine, lastLine } = one;
+		// Details that are there from the start leave no claim open. Those that a reader asks for come one level at a time.
+		const isShown = announces(one);
 		for (const c of step.children ?? []) {
 			if (c.origin !== 'generated' && !c.folded) continue;
-			const node = toNode(c, `${parentId}_ch_${out.length}`);
+			const node = toNode(c, `${parentId}_ch_${out.length}`, isShown);
 			if (!node) continue;
 			const key = `${node.kind}::${node.englishLines?.[0] ?? ''}::${node.leanLines?.[0] ?? ''}`;
 			if (seen.has(key)) continue;
@@ -221,8 +230,6 @@ function foldingOf(
 ): Pick<StepNode, 'expanded' | 'openLines' | 'isToggled'> {
 	if (prev?.isToggled)
 		return { expanded: prev.expanded, openLines: prev.openLines, isToggled: true };
-	const announces = ({ step }: SaidStep) =>
-		step.kind === 'goal' && !step.children?.some(isAuthoredVisible);
 	// A sentence of the author can stand for several steps, of which one says more than the goal.
 	if (language === 'english')
 		return { expanded: details.length > 0 && said.length > 0 && said.every(announces) };

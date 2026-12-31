@@ -168,6 +168,15 @@ macro_rules
   | `(numeralTimes| $n:num$x:term) => `($n * $x)
 /-- `(ak)j` is a product, and `(k + 1)j^2` is `(k + 1) * j^2`. -/
 scoped syntax:70 (name := parenTimes) "(" term ")" noWs ident ("^" term:75)? : term
+/-- The exponent `n` of `x ^ n`. For an integer `n`, Lean has the power for the natural number that `n` is, if no other power is known for such an `x`. Whether `n`
+can be negative is asked like whether `n - 1` can: see `Informalize/Differences.lean`. -/
+syntax:max (name := exponentOf) "distill_exponent% " term:max term:max : term
+scoped macro_rules
+  | `($x ^ $n) => if n.raw.isNatLit?.isSome || n.raw.isOfKind ``exponentOf || n.raw[1].isOfKind ``exponentOf then Macro.throwUnsupported else `($x ^ (distill_exponent% ($x) ($n)))
+/-- `n ∣ a`, for numbers of any two kinds -/
+syntax:max (name := dividesAny) "distill_divides% " term:max term:max : term
+scoped macro_rules
+  | `($a ∣ $b) => `(distill_divides% ($a) ($b))
 /-- `ak^2` and `a(k + 1)^2`, where the exponent belongs to the last factor. The reader of sentences makes these from
 `x ^ n`. -/
 syntax:75 (name := paperPower) term:75 "^" term:75 : distill_on_paper

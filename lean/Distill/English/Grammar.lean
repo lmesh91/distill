@@ -641,6 +641,13 @@ private def withScope (names : Array Name) (openers : List SyntaxNodeKind) (body
   | some (inside, words, outside) => mkList dpAnd #[make inside, words, outside]
   | none => make body
 
+/-- Make a node with a condition on objects, except for what is not about them: "there is an integer k such that n = 2k, if and only if n is even". On paper,
+what comes after "if and only if" and "implies" belongs to the condition only if it says something of the objects. -/
+private partial def withCondition (names : Array Name) (condition : Syntax) (make : Syntax → Syntax) : Syntax :=
+  if [dpIff, dpImplies, dpWhenever, dpUnless].any condition.isOfKind && mentions names condition[0] && !mentions names condition[2] then
+    condition.setArg 0 (withCondition names condition[0] make)
+  else withScope names [dpExists] condition make
+
 /-- Ways to say how a sentence goes on, and what each means. -/
 private def relations : List (List String × SyntaxNodeKind) := [
   (["if", "and", "only", "if"], dpIff), (["iff"], dpIff), (["exactly", "when"], dpIff),
@@ -783,9 +790,19 @@ where
           let atom ← atomTo p (p + word)
           found := found ++ (← go next (parts.push atom.stx) atom.stop cost canName)
     if concepts.nodes.contains (nextSlot key) then
+      let ofTwo := nextSlot (nextWord (nextSlot key) "and")
+      let takesTwo := wordClass == .operation && (concepts.nodes[ofTwo]?).any (!·.done.isEmpty)
       for value in ← slotValues p do
         found := found ++
           (← go (nextSlot key) (parts.push value.stx) value.stop (cost + value.cost) canName)
+        -- "The union of A, B, and C" is that of `A ∪ B` and `C`. `elabConceptTerm` checks that it could as well be that of `A` and `B ∪ C`.
+        let items := listItems value.stx
+        if takesTwo && items.size > 2 && (value.stx.getArgs.any fun s => s.isOfKind nullKind && hasWord s ["and"]) then
+          let at_ (word : String) := mkAtomFrom value.stx word
+          let ofPair (a b : Syntax) : Syntax := .node .none (WordClass.kind wordClass) (parts ++ #[(mkNode dcSlot #[a]).raw, at_ "and", (mkNode dcSlot #[b]).raw])
+          let inner := (items.extract 1 (items.size - 1)).foldl (init := items[0]!) fun a b =>
+            (mkNode `Distill.English.conceptTerm #[mkNullNode #[at_ "the", at_ "list"], ofPair a b, noWords]).raw
+          found := found ++ (← go ofTwo (ofPair inner items.back!).getArgs value.stop (cost + value.cost) canName)
     if canName && node.afterHead then
       for named in ← names p do
         let more ← go key (parts.push (mkNode dcNames named.stx.getArgs)) named.stop cost false
@@ -1633,7 +1650,7 @@ where
     let last := phrases.back!
     let make (last : Syntax) := mkNode dpExists (#[words] ++ phrases.pop.push last)
     if last[5].getNumArgs == 0 then make last else
-    withScope (phrases.filter (·.isOfKind dnpDescribed) |>.flatMap namesOf) [dpExists] last[5][1] fun condition =>
+    withCondition (phrases.filter (·.isOfKind dnpDescribed) |>.flatMap namesOf) last[5][1] fun condition =>
       make (last.setArg 5 (last[5].setArg 1 condition))
   /-- "x ∈ A and an element y of B" -/
   severalObjects (words : Syntax) (first : Reading) : ReadM (Array Reading) := do

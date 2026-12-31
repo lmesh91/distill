@@ -40,6 +40,22 @@ distill theorem in_an_assumption
 proof
   Proof omitted.
 
+/-! ## Under "there exist" and "for every" -/
+
+/-- error: 'a' is an integer and 'S' is a set of integers, so 'a ⊆ S' does not make sense. Did you mean 'a ∈ S'? -/
+#guard_msgs in
+distill theorem under_there_exist
+  Let S be a set of integers. Then there exist integers a and b such that a ⊆ S and b ∈ S.
+proof
+  Proof omitted.
+
+/-- error: 'k' is an integer and 'A' is a set of integers, so 'k ⊆ A' does not make sense. Did you mean 'k ∈ A'? -/
+#guard_msgs in
+distill theorem under_for_every
+  Let A be a set of integers. Then for every integer k, k ⊆ A.
+proof
+  Proof omitted.
+
 /-! ## Functions -/
 
 /-- error: 'x' is an integer and not a function, so 'x(y, 1)' does not make sense -/

@@ -427,6 +427,8 @@ private def readForm (s : String) : Except String (Array FormPart) := do
   for piece in s.split Char.isWhitespace do
     let piece := piece.toString
     if piece.isEmpty then continue
+    -- In "{a}, {b}, and {c} are coprime", the commas are those of any list.
+    let piece := if piece.startsWith "{" && piece.endsWith "}," then (piece.dropEnd 1).toString else piece
     if piece.startsWith "{" && piece.endsWith "}" then
       parts := parts.push (.slot ((piece.drop 1).dropEnd 1).toString.toName)
     else if piece.all fun c => c.isAlphanum || c == '-' || c == '\'' || c == '_' || c.val > 127 then

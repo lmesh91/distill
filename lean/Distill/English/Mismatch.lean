@@ -99,6 +99,14 @@ private def applicationMismatch? (stx f : Syntax) (args : Array Syntax) : TermEl
 
 /-- Which two things in `stx` do not fit together, and where that is. -/
 partial def mismatch? (stx : Syntax) : TermElabM (Option (Syntax × MessageData)) := do
+  -- In "there are integers a and b such that a^n = b", the formula makes sense only with `a` and `b`.
+  let bound? : Option (Ident × Term × Term) := match stx with
+    | `(∃ $x:ident : $type, $body) | `(∀ ($x:ident : $type), $body) => some (x, type, body)
+    | _ => none
+  if let some (x, type, body) := bound? then
+    if let some found ← mismatch? type then return some found
+    let some kind ← meaning? type | return none
+    return ← withLocalDeclD x.getId kind fun _ => mismatch? body
   for part in stx.getArgs do
     if let some found ← mismatch? part then return some found
   if let some (f, args) := application? stx then

@@ -128,10 +128,13 @@ where
     return some s!"exact {lean}"
   fact? (g : MVarId) : TacticM (Option String) := g.withContext do
     let target ← instantiateMVars (← g.getType)
+    -- "If x ∈ A, then x ∈ B" says that `A ⊆ B`.
+    let meaning ← if target.isForall || target.hasSorry then pure target else withReducibleAndInstances (whnfD target)
     for d in (← getLCtx).decls.toList.reverse.filterMap id do
       if d.isImplementationDetail then continue
-      if ← withReducible (isDefEq d.type target) then
-        g.assign d.toExpr
+      let saysMeaning ← pure (meaning.isForall && d.type.isForall) <&&> withReducibleAndInstances (isDefEq d.type meaning)
+      if ← pure saysMeaning <||> withReducible (isDefEq d.type target) then
+        g.assign (← if saysMeaning then mkExpectedTypeHint d.toExpr target else pure d.toExpr)
         return some (toString d.userName)
     return none
   /-- "If P, then G" and "if Q, then G" show `G`, when `P ∨ Q` is known. -/

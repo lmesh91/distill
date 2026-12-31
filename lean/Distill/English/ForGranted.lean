@@ -58,6 +58,58 @@ private def introduceNamed (names : Array Name) : TacticM Bool := withMainContex
     isNew := true
   return isNew
 
+/-- "If x ∈ A, then x ∈ B. So x ∈ C.", where the goal is that every x ∈ A is in C: the first sentence has begun the proof as "Suppose that x ∈ A" does.
+Introduce what `d` supposes, if the goal supposes the same, and go on with what `d` says then. For `A = B` and "P if and only if Q", that is one of the two parts. -/
+private def supposeAsIn (d : LocalDecl) (body : Syntax) : TacticM Bool := do
+  let before ← saveState
+  -- The statement has supposed that `n` is even already: "If n is even, then n = 2k for some k. Then …"
+  let mut known := (← instantiateMVars d.type).consumeMData
+  let mut use := toString d.userName
+  repeat
+    let some (P, Q) := known.arrow? | break
+    let some h ← (← getLCtx).findDeclRevM? fun h => do
+        return if !h.isImplementationDetail && (← withReducible (isDefEq h.type P)) then some h.userName else none
+      | break
+    known := Q.consumeMData
+    use := s!"{use} {h}"
+  if !known.isForall then
+    takeApart known use body
+    return true
+  let target ← withMainContext do instantiateMVars (← getMainTarget)
+  if target.eq?.isSome || (← whnfR target).iff?.isSome then
+    try splitGoalExtOrIff catch _ => restoreState before; return false
+  let split ← saveState
+  for i in [0:(← getGoals).length] do
+    split.restore
+    goToGoal i
+    let mut said := d.type
+    let mut lean := toString d.userName
+    let mut names : Array String := #[]
+    let mut hasSupposed := false
+    repeat
+      let g ← getMainGoal
+      let next? ← g.withContext do
+        let .forallE x T rest _ := (← instantiateMVars said).consumeMData | return none
+        let .forallE _ T' _ _ ← whnf (← g.getType) | return none
+        unless ← withReducible (isDefEq T T') do return none
+        let isFact ← isProp T
+        -- "For every x" by itself supposes nothing.
+        let name ← if isFact then mkPropHypName T else pure x.eraseMacroScopes
+        if !isFact && (← getLCtx).usesUserName name then return none
+        return some (name, rest, isFact)
+      let some (name, rest, isFact) := next? | break
+      let (h, g) ← g.intro name
+      replaceMainGoal [g]
+      said := rest.instantiate1 (.fvar h)
+      names := names.push (toString name)
+      hasSupposed := hasSupposed || isFact
+    unless hasSupposed && !said.consumeMData.isForall do continue
+    recordMove `intro [("names", " ".intercalate names.toList)]
+    takeApart said (lean ++ String.join (names.toList.map (s!" {·}"))) body
+    return true
+  restoreState before
+  return false
+
 /-- Choose what a sentence mentions, or go to the case that it is about. Returns whether there was any. -/
 private def takeForGranted (body : Syntax) : TacticM Bool := do
   if (← getGoals).isEmpty then return false
@@ -71,6 +123,9 @@ private def takeForGranted (body : Syntax) : TacticM Bool := do
       if namesOneOf type names then
         takeApart type (toString d.userName) body
         return true
+    -- The last sentence can have begun the proof.
+    if let some d := facts[0]? then
+      if (← getGoalTracking).lastClaim? == some d.fvarId then if ← supposeAsIn d body then return true
     -- The last "If P, then Q", where P is one of the cases of a fact.
     for d in facts do
       let type := (← instantiateMVars d.type).consumeMData
@@ -104,13 +159,20 @@ private def takeForGranted (body : Syntax) : TacticM Bool := do
       return true
     return false
 
+/-- Run `x` with the time of one sentence. If that is not enough, it is an error like any other, and what comes next has its own time. -/
+def inOwnTime (x : TacticM α) : TacticM α := do
+  let start ← IO.getNumHeartbeats
+  tryCatchRuntimeEx (withCurrHeartbeats x) fun e => do
+    IO.setNumHeartbeats start
+    if e.isRuntime then throwError "this takes too long to see. Add a step before it, or say with 'since' which facts it follows from" else throw e
+
 /-- Run `x` again, after what `body` takes for granted. Returns whether that worked. -/
 partial def againForGranted (body : Syntax) (x : TacticM Unit) : TacticM Bool := do
   let saved ← saveState
-  let known ← try withCurrHeartbeats (takeForGranted body) catch _ => pure false
+  let known ← try inOwnTime (takeForGranted body) catch _ => pure false
   if known then
     try
-      withCurrHeartbeats x
+      inOwnTime x
       return true
     catch _ =>
       if ← againForGranted body x then return true

@@ -3,6 +3,7 @@ import Distill.Engine
 import Distill.Library.Base
 import Distill.Library.Sets
 import Distill.Library.SetsInWords
+import Distill.Library.Divisors
 import Distill.Levels.Demo
 
 /-!

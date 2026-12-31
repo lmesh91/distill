@@ -3,6 +3,7 @@ import Distill.Core.Phrase
 import Distill.English.Methods
 import Distill.English.Script
 import Distill.English.Polynomial
+import Distill.English.Powers
 
 /-!
 # Routine steps
@@ -95,17 +96,38 @@ private def run? (g : MVarId) (lean : String) (heartbeats : Nat := 4000) : Tacti
   return left?
 
 /-- Whether a tactic that is written as text closes `g`. -/
-def closes (g : MVarId) (lean : String) : TacticM Bool := do
+def closes (g : MVarId) (lean : String) (heartbeats : Nat := 4000) : TacticM Bool := do
   let close (g : MVarId) : TacticM Bool := do
     let saved ← saveState
-    let done := (← run? g lean) == some []
+    let done := (← run? g lean heartbeats) == some []
     if !done then restoreState saved
     return done
   if ["omega", "grind", "grobner"].contains lean then closesDirectly g close else close g
 
+/-- Putting one thing in place of another changes every fact about it, so all of them look as if they were needed. This is `g` without those that are not, if
+`lean` closes it. -/
+private def withoutIdle (g : MVarId) (lean : String) : TacticM MVarId := do
+  let before ← saveState
+  let isEnough ← closes g lean
+  restoreState before
+  unless isEnough do return g
+  let mut g := g
+  let facts ← g.withContext do (← getLCtx).decls.toArray.reverse.filterMap id |>.filterM fun d => return !d.isImplementationDetail && (← isProp d.type)
+  for d in facts.extract 0 12 do
+    let known ← saveState
+    let fewer ← g.tryClear d.fvarId
+    if fewer == g then continue
+    let tried ← saveState
+    if ← closes fewer lean then
+      restoreState tried
+      g := fewer
+    else restoreState known
+  return g
+
 /-- Close `g` with one of the tactics. Returns it, with the facts that it used. -/
 private def closeWith? (g : MVarId) (tactics : List String) : TacticM (Option Line) := g.withContext do
   for lean in tactics do
+    let g ← if lean.startsWith "(subst " then withoutIdle g lean else pure g
     if ← closes g lean then
       let proof := (← instantiateMVars (.mvar g)).consumeMData
       let isShadowed (d : LocalDecl) : MetaM Bool := return d.userName.hasMacroScopes ||
@@ -403,15 +425,22 @@ where
       ![``Eq, ``Ne, ``LE.le, ``LT.lt, ``GE.ge, ``GT.gt, ``Dvd.dvd, ``Not, ``And, ``Or, ``Exists].any e.isAppOf
     -- `f n = f (k + 1) + f k` for `n = k + 2` is about a function, and arithmetic does not know what `f n` is.
     let isAboutValue (x : FVarId) := (goal.find? fun e => e.isApp && e.getAppFn.isFVar && e.containsFVar x).isSome
-    unless isProperty goal || goal.eq?.isSome do return []
+    -- Nor what `a ^ n` is, before `n` is a number.
+    let isExponent (x : FVarId) := (goal.find? fun e => e.isAppOfArity ``HPow.hPow 6 && e.appArg!.containsFVar x).isSome
+    unless isProperty goal || goal.eq?.isSome || (goal.find? (·.isAppOfArity ``HPow.hPow 6)).isSome do return []
+    -- "n = 2, so a^2 + b^2 = c^2", where a^n + b^n = c^n is known
+    let hasPower (e : Expr) := (e.find? (·.isAppOfArity ``HPow.hPow 6)).isSome
+    let types ← (← getLCtx).decls.toArray.filterMap id |>.mapM fun d => instantiateMVars d.type
+    let isExponentAbove (x : FVarId) := hasPower goal && types.any fun type =>
+      (type.find? fun e => e.isAppOfArity ``HPow.hPow 6 && e.appArg!.containsFVar x).isSome
     let general := ((← generalFacts goal).take 3).map (s!" | ({·})")
     let mut found := []
     for d in ← getLCtx do
       if d.isImplementationDetail then continue
       let some (_, a, b) := (← instantiateMVars d.type).consumeMData.eq? | continue
-      let isHere (e : Expr) := e.isFVar && goal.containsFVar e.fvarId! && (isProperty goal || isAboutValue e.fvarId!)
+      let isHere (e : Expr) := e.isFVar && isExponentAbove e.fvarId! || e.isFVar && goal.containsFVar e.fvarId! && (isProperty goal || isAboutValue e.fvarId! || isExponent e.fvarId!)
       if isHere a || isHere b then
-        found := s!"(subst {d.userName}; first | assumption | rfl{String.join general})" :: found
+        found := s!"(subst {d.userName}; first | assumption | rfl{if hasPower goal then " | omega | grobner" else ""}{String.join general})" :: found
     return found
   /-- From `P (n - 2 + 2)` to `P n`, where `omega` shows that the numbers are the same. -/
   sameUpToArithmetic (goal : Expr) : MetaM (List String) := do
@@ -446,6 +475,168 @@ where
               found := s!"(rw [{way}] at {h}; first | contradiction | exact {h})" :: found
         else found := s!"(rw [{way}]; first | done | assumption)" :: found
     return found.reverse
+
+/-- When a step can use what divides a power without saying so -/
+inductive NumberFacts where
+  /-- The author has to name it. -/
+  | cited
+  /-- Never, but the author is told what to name. -/
+  | asked
+  | free
+  deriving BEq
+
+register_option distill.numberFacts : String := {
+  defValue := "cited"
+  descr := "whether a step can use facts about divisibility and remainders that it does not name. Distill sets this for each step."
+}
+
+def getNumberFacts : CoreM NumberFacts := return match distill.numberFacts.get (← getOptions) with
+  | "free" => .free
+  | "asked" => .asked
+  | _ => .cited
+
+/-- What divides what, where powers are in it: see `Powers.lean`. For the facts and the goal in a form with `m ∣ t` and not `∃ k, t = m * k`. -/
+private def divisibility? (g : MVarId) (byRemainders : Bool) : TacticM (Option Script) := g.withContext do
+  let start ← saveState
+  let whole := g
+  let goal ← instantiateMVars (← g.getType)
+  let mut facts : Array (Name × Expr) := #[]
+  for d in ← getLCtx do
+    if !d.isImplementationDetail && (← isProp d.type) then facts := facts.push (d.userName, (← instantiateMVars d.type).consumeMData)
+  let isInt (e : Expr) : MetaM Bool := return (← instantiateMVars (← inferType e)).isConstOf ``Int
+  let mut powers : Array (Expr × Expr) := #[]
+  let mut divisors : Array Nat := #[]
+  for e in (facts.map (·.2)).push goal |>.flatMap subterms do
+    if e.hasLooseBVars then continue
+    match e.getAppFnArgs with
+    | (``HPow.hPow, #[_, _, _, _, b, n]) => if b.hasFVar && !powers.contains (b, n) then if ← isInt b then powers := powers.push (b, n)
+    | (``Dvd.dvd, #[T, _, m, _]) => if T.isConstOf ``Int then if let some m := m.int? then
+        if m > 1 && !divisors.contains m.toNat then divisors := divisors.push m.toNat
+    | _ => pure ()
+  let common := facts.filterMap fun (h, type) => do
+    let (_, d, one) ← type.eq?
+    guard (d.isAppOfArity ``Int.gcd 2 && one.nat? == some 1)
+    let (a, b) := (d.getArg! 0, d.getArg! 1)
+    let whole := if a.isAppOfArity ``Nat.cast 3 || a.isAppOfArity ``IntCast.intCast 3 then a.appArg! else a
+    return (h, if whole.isAppOfArity ``Int.gcd 2 then #[whole.getArg! 0, whole.getArg! 1, b] else #[a, b])
+  -- Nobody says of a contradiction with gcd(a, b) = 1 which number divides both.
+  if goal.isConstOf ``False && !common.isEmpty && divisors.isEmpty then divisors := #[2, 3]
+  if divisors.isEmpty || (powers.isEmpty && common.isEmpty) then return none
+  let isPrime (p : Nat) := p ≥ 2 && (List.range p).all fun d => d < 2 || p % d != 0
+  let primes := (Array.range 14).filter fun p => isPrime p && divisors.any (· % p == 0)
+  let write (e : Expr) : MetaM String := do
+    let s ← ppExprClean e
+    return if s.contains ' ' then s!"({s})" else s
+  let bases := (powers.map (·.1)).toList.eraseDups.toArray ++ (if goal.isConstOf ``False then common.flatMap (·.2) else #[]) |>.toList.eraseDups
+  /- What divides the bases, and then what divides their powers, one after the other. As implications, `omega` would look at all cases of all of them. -/
+  let chain (g : MVarId) (first : Array String) : TacticM (Option Script) := do
+    let mut g := g
+    let mut lines := first
+    let mut known : Array (Nat × Expr) := #[]
+    for _ in [0:3] do
+      let before := known.size
+      for b in bases.take 5 do for p in primes.extract 0 2 do
+        if known.contains (p, b) then continue
+        let base ← g.withContext (write b)
+        let exponents := (powers.filter (·.1 == b)).map (·.2)
+        let ways ← exponents.mapM fun n => return s!"Distill.dvd_of_dvd_pow {p} (by decide) {base} {← g.withContext (write n)} (by omega)"
+        for way in #["by omega"] ++ ways do
+          let line := s!"have : ({p} : Int) ∣ {base} := {way}"
+          let before ← saveState
+          let some [g'] ← run? g line | continue
+          known := known.push (p, b)
+          -- What `omega` sees by itself needs no line.
+          if way == "by omega" then restoreState before else
+            g := g'
+            lines := lines.push line
+            if ← closes g "omega" then return ← finish whole start lines
+          -- The largest power that is sure to divide it. More than the cube is never needed for these divisors.
+          for n in exponents do for k in [3, 2, 1] do
+            let exponent ← g.withContext (write n)
+            let line := s!"have : ({p ^ k} : Int) ∣ {base} ^ {exponent} := Distill.pow_dvd_pow {p} {base} {k} {exponent} (by omega) (by omega)"
+            if let some [g'] ← run? g line then
+              g := g'
+              lines := lines.push line
+              if ← closes g "omega" then return ← finish whole start lines
+              break
+          break
+      if known.size == before then break
+    if goal.isConstOf ``False then for (h, numbers) in common do for p in primes do
+      if numbers.all fun x => known.contains (p, x) then
+        let all := " ∧ ".intercalate (← numbers.toList.mapM fun x => return s!"({p} : Int) ∣ {← g.withContext (write x)}")
+        let last := s!"have : ¬({all}) := Distill.{if numbers.size == 2 then "not_dvd_both" else "not_dvd_all"} {h} {p} (by decide)"
+        return ← finish whole start lines (last := s!"{last}; omega")
+    return none
+  if !byRemainders then if let some found ← chain g #[] then return found
+  restoreState start
+  unless byRemainders || goal.isConstOf ``False do
+    let contrary := "refine Decidable.byContradiction fun contrary => ?_"
+    if let some [g'] ← run? g contrary then if let some found ← chain g' #[contrary] then return found
+    restoreState start
+  -- "Only 0 and 1 are squares modulo 3": try all remainders.
+  unless byRemainders do return none
+  let some m := divisors.foldl (fun m? d => some (max d (m?.getD 0))) none | return none
+  let variables := (powers.flatMap fun (b, n) => if n.nat?.isSome then (collectFVars {} b).fvarIds else #[]).toList.eraseDups
+  -- In `2 * a^2 + 3 * b^2 = 4 * c^2`, it makes no difference modulo 3 what `b` is.
+  let withoutMultiples (e : Expr) : Expr := e.replace fun e => match e.getAppFnArgs with
+    | (``HMul.hMul, #[_, _, _, _, k, _]) => if k.int?.any (· % (m : Int) == 0) then some (mkNatLit 0) else none
+    | _ => none
+  -- Remainders say nothing about `a ^ n`.
+  facts := facts.filter fun (_, type) => (type.eq?.any (·.1.isConstOf ``Int) || type.isAppOfArity ``Dvd.dvd 4) &&
+    (type.find? fun e => e.isAppOfArity ``HPow.hPow 6 && e.appArg!.nat?.isNone).isNone
+  let seen := (facts.map (·.2)).push goal |>.map withoutMultiples
+  let variables := variables.filter fun x => seen.any (·.containsFVar x)
+  let isAbout (e : Expr) := variables.any e.containsFVar
+  if variables.isEmpty || m ^ variables.length > 64 then return none
+  let names ← variables.mapM (·.getUserName)
+  let mut lines : Array String := #[]
+  let mut rests := #[]
+  for (h, type) in facts do
+    if !isAbout type then continue
+    if let some (T, _) := type.eq? then
+      if T.isConstOf ``Int then
+        lines := lines.push s!"have {h}m := congrArg (· % ({m} : Int)) {h}"
+        rests := rests.push s!"{h}m"
+    else if type.isAppOfArity ``Dvd.dvd 4 && (type.getArg! 2).int? == some (m : Int) then
+      lines := lines.push s!"have {h}m := Int.emod_eq_zero_of_dvd {h}"
+      rests := rests.push s!"{h}m"
+  for x in names do
+    let cases := " ∨ ".intercalate ((List.range m).map fun r => s!"{x} % {m} = {r}")
+    lines := lines.push s!"have r{x} : {cases} := (by omega)"
+  let split := " <;> ".intercalate (names.map fun x => s!"rcases r{x} with {" | ".intercalate (List.replicate m s!"r{x}")}")
+  let simp := s!"simp [Int.dvd_iff_emod_eq_zero, Int.pow_succ, Int.add_emod, Int.sub_emod, Int.mul_emod, {", ".intercalate (names.map (s!"r{·}"))}] at {" ".intercalate rests.toList} ⊢"
+  inLines? (lines.push s!"{split} <;> first | omega | ({simp}; done) | ({simp}; omega)")
+where
+  /-- Close the goal with these lines and `last`, without the lines that are not needed. -/
+  finish (g : MVarId) (start : Tactic.SavedState) (lines : Array String) (last := "omega") : TacticM (Option Script) := do
+    restoreState start
+    let mut lines := lines
+    for i in (List.range lines.size).reverse do
+      let fewer := lines.eraseIdxIfInBounds i
+      let before ← saveState
+      if ← closes g s!"({"; ".intercalate (fewer.push last).toList})" then lines := fewer
+      restoreState before
+    -- Then it is only arithmetic, and a routine step says it better, unless the author wants to have it called this.
+    if lines.isEmpty && last == "omega" && (← getNumberFacts) != .cited then return none
+    inLines? (lines ++ (last.splitOn "; ").toArray)
+  /-- Whether these tactics, one after another, close the goal -/
+  inLines? (lines : Array String) : TacticM (Option Script) := do
+    let some (.tactic _ uses) ← closeWith? g [s!"({"; ".intercalate lines.toList})"] | return none
+    return some (lines.map (.tactic · uses))
+  subterms (e : Expr) : Array Expr := Id.run do
+    let mut found := #[]
+    let mut left := #[e]
+    repeat
+      let some e := left.back? | break
+      left := left.pop
+      if found.size > 300 then break
+      found := found.push e
+      match e with
+      | .app f a => left := left ++ #[f, a]
+      | .mdata _ e | .proj _ _ e => left := left.push e
+      | .lam _ t b _ | .forallE _ t b _ => left := left ++ #[t, b]
+      | _ => pure ()
+    return found
 
 /-- The facts that say what something means, as in `∀ x y, R x y ↔ P x y`, with the name of the fact and the left side. -/
 private def equivalences : MetaM (Array (Name × String × Expr)) := do
@@ -680,6 +871,14 @@ private def withoutNames (g : MVarId) : TacticM (MVarId × Script) := do
     script := script.push (.tactic s!"subst {d.userName}" #[d.userName])
   return (g, script)
 
+/-- The goal and the facts with `2 ∣ n` for "n is even", and `m ∣ t` for "t = m * k for some k", if anything says so. -/
+private def asDivisibility (g : MVarId) : TacticM (MVarId × Script) := do
+  let given ← g.withContext do return (← factsOf).map (·.1)
+  let (g, unfolded) ← dsimpGoalWithRegistryTracked g
+  let unfold : Script := if unfolded.isEmpty then #[] else #[.tactic s!"simp only [{", ".intercalate (unfolded.toList.map toString)}] at *" given]
+  let some (some (g, line)) ← rewriteAll? g s!"simp only [exists_or, {``exists_eq_mul}, {``exists_eq_mul_add}]" | return (g, unfold)
+  return (g, unfold.push line)
+
 /-- A script, for `recalling` -/
 private structure FoundScript where
   script : Script
@@ -835,11 +1034,9 @@ where
       if found?.isNone then
         -- "Not both are odd, so one of them is even": what numbers leave as remainders is arithmetic.
         restoreState before
-        let (g', unfolded) ← dsimpGoalWithRegistryTracked g
-        let unfold : Script := if unfolded.isEmpty then #[] else #[.tactic s!"simp only [{", ".intercalate (unfolded.toList.map toString)}] at *" given]
-        let remainders := s!"simp only [exists_or, {``exists_eq_mul}, {``exists_eq_mul_add}]"
-        if let some (some (g', line)) ← rewriteAll? g' remainders then
-          if let some last ← closeWith? g' ["omega"] then found? := some (named ++ unfold ++ #[line, last])
+        let (g', lines) ← asDivisibility g
+        unless lines.isEmpty do
+          if let some last ← closeWith? g' ["omega"] then found? := some (named ++ lines |>.push last)
       if found?.isSome then setGoals goals else restoreState saved
       return found?
     catch _ =>
@@ -850,13 +1047,14 @@ where
 @[tactic Distill.Core.routineTactic] def elabRoutine : Tactic := fun _ => do
   if (← routine? (← getMainGoal)).isNone then throwError "this is not a routine step"
 
-/-- `routine?` as a run of the method that names it, if a library does. What is recorded are the tactics
-that it found, without what they do not need. -/
-def runRoutine? (g : MVarId) : TacticM (Option MethodRun) := recalling "routine method" #[] refusals g do
+/-- The method that names the tactic `kind`, if a library does, with the script that `find?` makes for `g`. What is recorded are the tactics, without what they
+do not need. -/
+private def runScript? (kind : SyntaxNodeKind) (g : MVarId) (find? : TacticM (Option Script)) : TacticM (Option MethodRun) :=
+    do recalling s!"method {kind} {distill.numberFacts.get (← getOptions)}" #[] refusals g do
   let env ← getEnv
-  let some method := (allMethods env).find? (·.tactics.any (·.isOfKind ``routineTactic)) | return none
+  let some method := (allMethods env).find? (·.tactics.any (·.isOfKind kind)) | return none
   let start ← saveState
-  let some script ← routine? g | return none
+  let some script ← find? | return none
   let found ← saveState
   let goals ← getGoals
   -- The shorter script can only be wrong if something was needed that it does not show.
@@ -864,10 +1062,54 @@ def runRoutine? (g : MVarId) : TacticM (Option MethodRun) := recalling "routine 
     let text := asOneTactic shorter.write
     let .ok tactic := Parser.runParserCategory env `tactic text | continue
     restoreState start
-    if ← closes (← withoutAuxDecls g) text then
+    -- It has several parts, each of which had this time when it was found.
+    if ← closes (← withoutAuxDecls g) text (heartbeats := 20000) then
       setGoals goals
       return some { method, tactic }
   restoreState found
   return none
+
+/-- `routine?` as a run of the method that names it. -/
+def runRoutine? (g : MVarId) : TacticM (Option MethodRun) := runScript? ``routineTactic g (routine? g)
+
+/-! ## Facts about numbers that a proof can be about
+
+"b^2 is even, so b is even" is a step in many proofs, and all that is to be shown in others. So these are methods of their own: a sentence can name them, and
+`distill.numberFacts` says when it need not. -/
+
+/-- A script by which `g` follows from what divides what, or from all remainders. -/
+private def numberFacts? (g : MVarId) (byRemainders : Bool) : TacticM (Option Script) := do
+  let g ← withoutAuxDecls g
+  let start ← saveState
+  let act : TacticM (Option Script) := do
+    if let some found ← divisibility? g byRemainders then return some found
+    restoreState start
+    let (g, lines) ← asDivisibility g
+    if lines.isEmpty then return none
+    return (← divisibility? g byRemainders).map (lines ++ ·)
+  let limited := withCurrHeartbeats <| withTheReader Core.Context (fun c => { c with maxHeartbeats := 30000 * 1000 }) act
+  let found? ← tryCatchRuntimeEx limited fun _ => return none
+  if found?.isNone then restoreState start
+  return found?
+
+def runDivisibility? (g : MVarId) : TacticM (Option MethodRun) := runScript? ``divisibilityTactic g (numberFacts? g false)
+def runRemainders? (g : MVarId) : TacticM (Option MethodRun) := runScript? ``remaindersTactic g (numberFacts? g true)
+
+/-- Whether anything here is about powers or common divisors -/
+def isAboutPowers (g : MVarId) : MetaM Bool := g.withContext do
+  return ((← factsOf).map (·.2)).push (← instantiateMVars (← g.getType)) |>.any fun type => (type.find? fun e =>
+    e.isAppOfArity ``Int.gcd 2 || (e.isAppOfArity ``HPow.hPow 6 && !e.hasLooseBVars && (e.getArg! 4).hasFVar)).isSome
+
+@[tactic Distill.Core.divisibilityTactic] def elabDivisibility : Tactic := fun _ => do
+  if (← numberFacts? (← getMainGoal) false).isNone then throwError "this does not follow from what divides what"
+@[tactic Distill.Core.remaindersTactic] def elabRemainders : Tactic := fun _ => do
+  if (← numberFacts? (← getMainGoal) true).isNone then throwError "this does not follow by looking at all remainders"
+
+/-- The search for a method that is one, and no tactic of Lean -/
+def searchOf? (method : Method) : Option (MVarId → TacticM (Option MethodRun)) :=
+  if method.tactics.any (·.isOfKind ``routineTactic) then some runRoutine?
+  else if method.tactics.any (·.isOfKind ``divisibilityTactic) then some runDivisibility?
+  else if method.tactics.any (·.isOfKind ``remaindersTactic) then some runRemainders?
+  else none
 
 end Distill.English

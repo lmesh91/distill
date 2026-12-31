@@ -95,6 +95,35 @@ function goToNextPlaceholder(view: EditorView): boolean {
 	return true;
 }
 
+/** The placeholder that somebody means who puts the cursor at `pos`. */
+function placeholderAt(state: EditorState, pos: number, isClick: boolean) {
+	const line = state.doc.lineAt(pos);
+	const all = placeholdersIn(line.text).map((p) => ({
+		from: line.from + p.from,
+		to: line.from + p.to
+	}));
+	// Next to its hidden brackets, a click is on the words. The keys go there to write before or after it.
+	const at = all.find(({ from, to }) =>
+		isClick ? from <= pos && pos <= to : from < pos && pos < to
+	);
+	if (at) return at;
+	// A title bar stands for the whole line, and a tap or a key goes to its beginning.
+	const role = state.field(previewMetaField, false)?.lineRoles?.get(line.number - 1);
+	return role?.kind === 'callout_header' && pos === line.from ? all[0] : undefined;
+}
+
+/** The cursor is never inside of a placeholder: all of it is selected, so that what is typed takes its place. */
+export const wholePlaceholders = EditorState.transactionFilter.of((tr) => {
+	if (tr.docChanged || !tr.selection || !tr.isUserEvent('select')) return tr;
+	const { main, ranges } = tr.newSelection;
+	const isClick = tr.isUserEvent('select.pointer');
+	if (ranges.length > 1 || !(main.empty || isClick)) return tr;
+	const at = placeholderAt(tr.startState, main.from, isClick);
+	// A double click or a drag selects some of its words.
+	const isWithin = at && main.to <= at.to && (main.empty || main.from >= at.from);
+	return isWithin ? [tr, { selection: { anchor: at.from, head: at.to }, sequential: true }] : tr;
+});
+
 /** Insert the template that is offered or chosen, if there is one. */
 function accept(view: EditorView): boolean {
 	const place = insertionAt(view.state);
@@ -205,6 +234,7 @@ const placeholders = ViewPlugin.fromClass(
 export const insertMenu: Extension = [
 	menuField,
 	placeholders,
+	wholePlaceholders,
 	EditorView.focusChangeEffect.of((_, focused) => setMenu.of({ focused, open: false })),
 	showTooltip.compute(['doc', 'selection', previewMetaField, menuField], menuTooltip),
 	EditorView.contentAttributes.compute([menuField], (state): Record<string, string> => {

@@ -29,6 +29,11 @@ open Lean Meta Elab Command
 in `English/Routine.lean`. -/
 syntax (name := routineTactic) "distill_routine" : tactic
 
+/-- What a prime that divides a power says about its base, and the like: see `English/Powers.lean`. -/
+syntax (name := divisibilityTactic) "distill_divisibility" : tactic
+/-- What is true for every remainder: "only 0 and 1 are squares modulo 3" -/
+syntax (name := remaindersTactic) "distill_remainders" : tactic
+
 structure Method where
   /-- What it is called. The first name is the one that Distill writes. -/
   names : Array String

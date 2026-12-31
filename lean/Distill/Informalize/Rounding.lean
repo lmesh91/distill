@@ -64,7 +64,7 @@ def unexpectedDifferencesIn (tree : InfoTree) : IO (Array (Syntax × Unexpected)
       | some r => if ranges.any (isIn r) then (ctx, ti, r) :: acc else acc
       | none => acc
     | _ => acc).toArray
-  let mayRound (e : Expr) : Bool := (e.find? fun e => e.isAppOf ``HSub.hSub || (divisor? e).isSome).isSome
+  let mayRound (e : Expr) : Bool := (e.find? fun e => e.isAppOf ``HSub.hSub || e.isAppOf ``Int.toNat || (divisor? e).isSome).isSome
   -- What was read on trial can have parts that were given up, and nobody knows what those are.
   let isKnown (ctx : ContextInfo) (lctx : LocalContext) (e : Expr) : Bool :=
     let known (e : Expr) := !(e.hasMVar && (e.find? fun | .mvar m => !ctx.mctx.decls.contains m | _ => false).isSome)
@@ -95,9 +95,9 @@ def unexpectedDifferencesIn (tree : InfoTree) : IO (Array (Syntax × Unexpected)
       let mut place? : Option (Syntax × Syntax.Range) := none
       let mut isWritten := false
       for (ctx, ti, s) in round do
-        unless isIn s r && (ti.expr.isAppOf ``HSub.hSub || (divisor? ti.expr).isSome) do continue
+        unless isIn s r && (ti.expr.isAppOf ``HSub.hSub || ti.expr.isAppOf ``HPow.hPow || (divisor? ti.expr).isSome) do continue
         let (lctx, e) := withKnownUniverses ctx.mctx ti.lctx ti.expr
-        let text ← try ctx.runMetaM lctx (return (← Meta.ppExpr e).pretty 1000 |>.replace "↑" "") catch _ => pure ""
+        let text ← try ctx.runMetaM lctx (withOptions (distill.onPaper.set · true) do return (← Meta.ppExpr e).pretty 1000 |>.replace "↑" "") catch _ => pure ""
         unless text == u.whole do continue
         if u.why != .byZero && (ti.stx.find? (·.isOfKind ``Parser.Term.typeAscription)).isSome then isWritten := true
         if place?.all fun (_, t) => s.stop.byteIdx - s.start.byteIdx < t.stop.byteIdx - t.start.byteIdx then place? := some (ti.stx, s)

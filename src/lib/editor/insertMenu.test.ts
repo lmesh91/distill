@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EditorState } from '@codemirror/state';
-import { insertionAt } from './insertMenu.ts';
+import { insertionAt, wholePlaceholders } from './insertMenu.ts';
 import { placeholdersIn, TEMPLATES } from './templates.ts';
 import { previewMetaField, setPreviewMetaEffect, type LineRole } from './livePreview.ts';
 
@@ -46,4 +46,25 @@ test('Placeholders are found one after the other, and formulas are not placehold
 	const found = placeholdersIn(text).map((p) => text.slice(p.from, p.to));
 	assert.deepEqual(found, ['<title>', '<objects>', '<new property>', '<meaning>']);
 	assert.deepEqual(placeholdersIn('  Suppose that a <b and c> d.'), []);
+});
+
+test('the cursor in a placeholder selects all of it, and next to it only a click does', () => {
+	const doc = 'Let <objects>. Then';
+	const start = EditorState.create({ doc, extensions: [previewMetaField, wholePlaceholders] });
+	const selected = (anchor: number, userEvent?: string, head = anchor) => {
+		const { from, to } = start.update({ selection: { anchor, head }, userEvent }).state.selection
+			.main;
+		return doc.slice(from, to);
+	};
+	for (const at of [4, 5, 8, 12, 13]) assert.equal(selected(at, 'select.pointer'), '<objects>');
+	assert.equal(selected(3, 'select.pointer'), '');
+	assert.equal(selected(14, 'select.pointer'), '');
+	assert.equal(selected(5, 'select'), '<objects>');
+	// The arrow keys get past it.
+	assert.equal(selected(4, 'select'), '');
+	assert.equal(selected(13, 'select'), '');
+	assert.equal(selected(6, 'select.pointer', 9), '<objects>');
+	assert.equal(selected(6, 'select.pointer', 16), 'bjects>. T');
+	assert.equal(selected(6, 'select', 9), 'bje');
+	assert.equal(selected(6), '');
 });

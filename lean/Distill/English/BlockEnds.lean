@@ -159,9 +159,14 @@ def settleBothDirections (ref : Syntax) (before : LocalContext) : TacticM Unit :
     unless target.eq?.isSome || target.iff?.isSome do return ()
     let facts := (← getLCtx).decls.toArray.reverse.filterMap id |>.filter fun d => !d.isImplementationDetail
     let some second := facts[0]? | return ()
-    let some first := facts[1]? | return ()
-    if [first, second].any fun d => before.contains d.fvarId then return ()
-    unless (← isProp first.type) && (← isProp second.type) do return ()
+    -- "If x ∈ A, then P, so x ∈ B. Conversely, if x ∈ B, then Q, so x ∈ A.": what is in between only leads to the last claim of a sentence.
+    for first in facts.extract 1 6 do
+      if (← getGoals).isEmpty then return ()
+      if [first, second].any fun d => before.contains d.fvarId then return ()
+      unless (← isProp first.type) && (← isProp second.type) do return ()
+      settle ref g target first second
+where
+  settle (ref : Syntax) (g : MVarId) (target : Expr) (first second : LocalDecl) : TacticM Unit := g.withContext do
     let saved ← saveState
     let messages ← Core.getMessageLog
     try

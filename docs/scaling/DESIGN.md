@@ -125,6 +125,17 @@ a good English proof can become Lean that nobody would write, and a good Lean pr
   A start: a sentence whose only detail said it again now opens to the parts of the proof that was found. "Then b, a, and c form a primitive Pythagorean triple
   because a, b, and c do" has b² + a² = c², which follows from a² + b² = c² by arithmetic, and that no integer d > 1 divides all three. What is left: every step
   has the same levels, whether a sentence, a tactic or a search made it, and a level that says nothing new is skipped.
+  First after the merge: **details are worked out when a reader opens the step**, and not with every check. The translation then says only whether a step has details, and
+  the proof that was found stays with Lean until it is asked for. What tells an author that a step is too large or uses something unsaid is still checked with every
+  step. The page already asks Lean for details that were not sent (`expandStep`), so this is that path for all of them, with the same text on an edit and on a second opening.
+  A good example of how that reads is this [informalization of a proof from Rudin](https://kmill.github.io/informalization/rudin.html), which Logan pointed to:
+  a step that is closed says so ("One can see that E is open."), and opening it turns the same sentence into "Claim: E is open." with its proof under it, set off by a
+  line at the side. So the words change with the level, nothing is said twice, and the closed text is a proof that reads well. Every opened step can be closed where it
+  starts, and there is one button for all of them. A small mark between two sentences shows what is known and what is left to show there.
+  The test for this is Putnam 2024 A1 (`lean/Tests/Putnam2024A1.lean`). The short proof there is accepted, and a grader would still ask for more in four places:
+  why gcd(a, b, c) = 1 can be assumed (both sides have the factor d^n), why 3 divides a and c (only 0 and 1 are squares modulo 3), why b^n is even (the other two terms
+  are), and why a^n is (4 divides b^n, since n ≥ 2). So the details of these steps have to say exactly that, in words, and a setting for how large a step may be has to
+  be able to ask the author for it.
 - **What automation did.** "By arithmetic" and "by routine steps" can be opened: for `omega`, the facts and by what each is multiplied; for `grobner`, the
   identity that proves the equation; for `simp`, the rewriting steps with their lemmas. That is a method of `proof_method`, so a library can
   explain its own tactics, and a tactic that cannot be explained says so.
@@ -137,6 +148,12 @@ a good English proof can become Lean that nobody would write, and a good Lean pr
 - **Idioms, both ways.** What a writer would say has a name in the library (`@[distill_fact]`: an integer that is not odd is even), and a step prefers it to a search. The
   other way round, a formula in a sentence never shows a word as a function: "`n` is even", not `Even(n)`. The measure is a set of proofs that were written well by people in
   both languages: how far the output is from what they wrote, next to whether it is right.
+- **"Let n be a positive integer", and then a^n.** This can be read and is written back as `a^n`. In Lean it is `a ^ n.toNat`, and Distill asks if nothing says that n ≥ 0.
+  What is left: automation has to calculate with it, `a^(n+1) = a^n * a`, and `n = 2k` in the exponent. Reading `n` as a natural number instead is no way out, since
+  `n - 2` would then be 0 for n = 1.
+- **What is to be shown is not taken for known.** Distill knows that b is even if b^2 is, and a proof can use it on the way to something. But "b^2 is even. Therefore b is
+  even." would be the whole of an exercise, so there it asks for the reason. This was found by the student proofs with mistakes in them, which the new automation had accepted.
+  The same question comes with each thing that automation learns: whether a step may use it in silence depends on what the proof is about.
 - **There and back, without a change.** English that becomes Lean and is read back has to say the same, step by step, and what is translated once more must not change any more: E → L → E' → L'
   with L' = L and E' = E'' for every document that is verified. This is an invariant and not a wish: CI takes every proof in the repository there and back, and a random edit of it, and the number of steps
   that change can only fall. Today a proof of 45 steps (the theorem of primitive Pythagorean triples) has 160 lines of Lean, and comes back with 200 lines of English and unresolved steps. What broke:

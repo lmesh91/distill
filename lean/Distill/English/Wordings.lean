@@ -173,9 +173,13 @@ scoped wording (priority := high) Move.case "Case {facts} [hold] for some {objec
 /-! ## Without loss of generality -/
 
 scoped wording Move.wlog
-  "(Without loss of generality|WLOG) [,] [we (may|can)] (suppose|assume) [that] {claim}"
+  "(Without loss of generality|WLOG) [,] [we (may|can)] (suppose|assume|let) [that] {claim}"
+scoped wording Move.wlog "(Without loss of generality|WLOG) [,] {claim}"
 scoped wording Move.wlog
   "[We (may|can)] (Suppose|Assume) [,] without loss of generality [,] that {claim}"
+-- "We may assume" says that it is enough, and "Assume" does not.
+scoped wording Move.wlog
+  "[By symmetry ,] We ~ (may|can) ~ (suppose|assume) [that] {claim}"
 
 /-! ## Induction -/
 

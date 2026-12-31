@@ -1,3 +1,4 @@
+import Distill.English.Existence
 import Distill.English.Inductive
 import Distill.English.Obligations
 
@@ -195,6 +196,19 @@ def elabIntroduce : ClauseElab := onMove fun ref move _ => do
   if let (some step, #[.fact fact]) := ((← getGoalTracking).caseOpens?, items) then
     if step + 1 == (← getGoalTracking).currentStepIdx then
       return ← elabClause (mkNode ``dcOpenCase #[mkAtom "", fact])
+  if let #[.described names phrase] := items then
+    let before ← saveState
+    try return ← introduce items catch e =>
+      restoreState before
+      -- The goal is not about all of them, so what is said of the object says which one it is.
+      let saysMore ← withMainContext do return ((← observing? (introduced (names.map (⟨·⟩)) phrase)).any (!·.conditions.isEmpty))
+      let known ← withMainContext getLCtx
+      if saysMore && (← withMainContext (introduced (names.map (⟨·⟩)) phrase)).names.all (fun x => !(known.findFromUserName? x.getId).any (!·.isAuxDecl)) then
+        let d ← withMainContext (introduced (names.map (⟨·⟩)) phrase)
+        nameDescribed ref names phrase
+        if let some type := d.type? then for x in d.names do checkTypeOf x.getId type (isInduction := false)
+        return
+      throw e
   introduce items
 
 @[distill_clause Move.supposeFor]

@@ -265,8 +265,10 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 
 ### Without loss of generality
 
-- `(Without loss of generality|WLOG) [,] [we (may|can)] (suppose|assume) [that] {claim}`
+- `(Without loss of generality|WLOG) [,] [we (may|can)] (suppose|assume|let) [that] {claim}`
+- `(Without loss of generality|WLOG) [,] {claim}`
 - `[We (may|can)] (Suppose|Assume) [,] without loss of generality [,] that {claim}`
+- `[By symmetry,] We (may|can) (suppose|assume) [that] {claim}`
 
 ### Induction
 

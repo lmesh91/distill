@@ -1715,3 +1715,48 @@ test('A case that takes over a line above it does not take over the step inside 
 	assert.equal(new Set(after).size, after.length);
 	assert.deepEqual(after.slice(-2), before.slice(-2));
 });
+
+test('details that a reader asks for come one level at a time', () => {
+	const src = 'theorem t : a := by\n  exact h\n';
+	const goal = (id: string, children: object[]) => ({
+		id,
+		origin: 'generated',
+		kind: 'goal',
+		englishSource: `We show that ${id}.`,
+		leanSource: '',
+		leanSpans: [],
+		children
+	});
+	const inspect = (kind: string) =>
+		({
+			declarations: [
+				{
+					declName: 't',
+					title: 't',
+					span: { startLine: 0, startChar: 0, endLine: 1, endChar: 9 },
+					steps: [
+						{
+							id: 's',
+							origin: 'authored',
+							kind,
+							sourceMode: 'lean',
+							englishSource: 'So a.',
+							leanSource: 'exact h',
+							leanSpans: [{ startLine: 1, startChar: 2, endLine: 1, endChar: 9 }],
+							children: [goal('p', [goal('q', [])])]
+						}
+					]
+				}
+			]
+		}) as any;
+	const first = (kind: string) =>
+		getDeclBlocks(reconcileInspection(createUnstructuredDocument(src), inspect(kind), []))[0]
+			.steps[0];
+	const step = first('close');
+	assert.equal(step.expanded, false);
+	assert.equal(step.children[0].expanded, false);
+	// A step that only announces what is shown is open from the start, with all that it leaves open.
+	const announced = first('goal');
+	assert.equal(announced.expanded, true);
+	assert.equal(announced.children[0].expanded, true);
+});

@@ -62,6 +62,51 @@ private def nameLongProof (claim : Expr) (said : String) : Sum String String →
     recordMove `claim [("name", toString name), ("type", said), ("proof", byBlock tactics)]
     return toString name
 
+/-- After "Let a = 1, b = 2, and c = 2": what is left to show can say more than the claim, or say it in another order: "a, b, and c are positive, and P" for `0 < a ∧ 0 < b ∧ 0 < c ∧ P`. If each of
+its parts is a part of the claim, is known, or is a calculation with numbers that the author has given, nothing is left. Returns the proof, and its Lean for a claim
+with the name `name`. A goal with nothing of the claim in it is not what the author speaks of. -/
+private partial def showsAllParts? (claim pf goal : Expr) (name : String) : TacticM (Option (Expr × String)) := do
+  let goal ← instantiateMVars goal
+  unless goal.consumeMData.isAppOfArity ``And 2 do return none
+  let said ← parts (← instantiateMVars claim) pf name
+  let known ← (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => return !d.isImplementationDetail && (← isProp d.type)
+  let values := (← getLCtx).decls.toArray.filterMap id |>.filter fun d => d.isLet && !d.isImplementationDetail
+  let isUsed ← IO.mkRef false
+  let rec go (e : Expr) : TacticM (Option (Expr × String)) := do
+    if let some (p, q) := e.and? then
+      let some (first, one) ← go p | return none
+      let some (second, two) ← go q | return none
+      let two := if q.and?.isSome && two.startsWith "⟨" then ((two.drop 1).dropEnd 1).toString else two
+      return some (← mkAppM ``And.intro #[first, second], s!"⟨{one}, {two}⟩")
+    for (type, pf, lean) in said do
+      if ← withReducible (isDefEq type e) then
+        isUsed.set true
+        return some (pf, lean)
+    for d in known.reverse do
+      if ← withReducible (isDefEq d.type e) then return some (d.toExpr, toString d.userName)
+    -- Only a calculation is left out, and no statement about anything else than the values.
+    if (e.find? fun e => e.isForall || e.isAppOf ``Exists).isSome then return none
+    unless (collectFVars {} e).fvarIds.all fun x => values.any (·.fvarId == x) do return none
+    let names := (values.filter fun d => e.containsFVar d.fvarId).toList.map (toString ·.userName)
+    let byNumbers := if names.isEmpty then ["omega"] else
+      let these := s!"dsimp only [{", ".intercalate names}]"
+      ["omega", s!"({these}; omega)", s!"({these}; decide)"]
+    for lean in byNumbers do
+      let new ← mkFreshExprSyntheticOpaqueMVar e
+      if ← closes new.mvarId! lean then
+        let lean := if lean.startsWith "(" then ((lean.drop 1).dropEnd 1).toString else lean
+        return some (← instantiateMVars new, s!"by {lean}")
+    return none
+  unless values.any fun d => goal.containsFVar d.fvarId do return none
+  let saved ← saveState
+  if let some found ← go goal then if ← isUsed.get then return some found
+  restoreState saved
+  return none
+where
+  parts (type pf : Expr) (lean : String) : MetaM (Array (Expr × Expr × String)) := do
+    let some (p, q) := type.and? | return #[(type, pf, lean)]
+    return (← parts p (← mkAppM ``And.left #[pf]) (lean ++ ".1")) ++ (← parts q (← mkAppM ``And.right #[pf]) (lean ++ ".2"))
+
 /-- `claim` is known to what is said from here on, though the goal is closed. See `afterClosed?`. -/
 private def keepAfterClosed (g : MVarId) (claim pf : Expr) : TacticM Unit := do
   let next ← g.withContext do
@@ -117,6 +162,13 @@ partial def applyOrAssertClaim (claimType : Expr) (res : JustificationResult) : 
     modifyGoalTracking fun gt => { gt with lastClaim? := some h }
     let found := match res.recordedLean with | .inl t => t | .inr tac => byBlock tac
     recordMove `claim [("name", toString hypName), ("type", tyStr), ("proof", found)]
+    g2.withContext do
+      if let some (pf, lean) ← showsAllParts? claimType (.fvar h) (← g2.getType) (toString hypName) then
+        g2.assign pf
+        replaceMainGoal []
+        recordGoalClosed g2
+        modifyGoalTracking fun gt => { gt with closedInOtherWords := true }
+        recordMove `exact [("proof", lean)]
 
 /-- Whether `claim` says of all objects what `g` says of those that the statement introduced, with the same names and no other assumptions than it has -/
 private def isAboutAll (claim : Expr) (g : MVarId) : TacticM Bool := g.withContext do
@@ -258,7 +310,12 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
       let goal ← instantiateMVars (← getMainTarget)
       return ← applyOrAssertClaim goal (← proveClaimWithAudit goal resolvedFacts .none)
     let saved ← saveState
-    let res ← try proveClaimWithAudit claimType resolvedFacts reason catch e =>
+    -- What everybody knows about divisibility can be used on the way to something, but what is to be shown is not taken for known.
+    let goalParts := partsOf (← instantiateMVars (← getMainTarget))
+    let isGoal ← (partsOf claimType).anyM fun part => do
+      return !part.isConstOf ``False && (← goalParts.anyM fun goal => withoutModifyingState (withReducible (isDefEq part goal)))
+    let numberFacts := if isGoal then "asked" else "free"
+    let res ← try withOptions (distill.numberFacts.set · numberFacts) (proveClaimWithAudit claimType resolvedFacts reason) catch e =>
       -- "Hence A = B", when both inclusions are shown and another part of the proof is left.
       undo saved
       if allowPostClose && factStxs.isEmpty then if ← restatesGeneralGoal propStx then return ()
