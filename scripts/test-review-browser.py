@@ -461,17 +461,19 @@ def check_details(page):
     source.click()
     page.keyboard.press("Home")
     READ = """() => { const { view } = (el => el.cmTile ?? el.cmView)(document.querySelector('.english-editor .cm-content'));
-      const words = (s) => s.replace(/[^a-zA-Z ]/g, '').split(' ').filter((w) => w.length > 3).join(' ');
+      const words = (s) => s.toLowerCase().replace(/[^a-z ]/g, '').split(' ').filter((w) => w.length > 3).join(' ');
       return [...document.querySelectorAll('.english-editor .cm-line')].map((line) => {
         const copy = line.cloneNode(true);
         copy.querySelectorAll('.cm-distill-katex, button').forEach((e) => e.remove());
         return [words(copy.textContent), words(view.state.doc.lineAt(view.posAtDOM(line)).text)];
-      }).filter(([shown]) => shown && !/theorem|definition/i.test(shown)); }"""
+      }).filter(([shown]) => shown); }"""
     for key in "So ":
         page.keyboard.type(key)
         for _ in range(12):
             for shown, text in page.evaluate(READ):
-                assert set(shown.split()) <= set(text.split()), f"{shown!r} in place of {text!r}"
+                # A title bar says "Definition" for `distill def`.
+                said = set(text.split()) | ({"definition"} if "distill" in text else set())
+                assert set(shown.split()) <= said, f"{shown!r} in place of {text!r}"
             time.sleep(0.02)
     load(page, (CASES / "details.lean").read_text())
     closed.last.click()

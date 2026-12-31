@@ -109,7 +109,10 @@ function placeholderAt(state: EditorState, pos: number, isClick: boolean) {
 	if (at) return at;
 	// A title bar stands for the whole line, and a tap or a key goes to its beginning.
 	const role = state.field(previewMetaField, false)?.lineRoles?.get(line.number - 1);
-	return role?.kind === 'callout_header' && pos === line.from ? all[0] : undefined;
+	const title = role?.kind === 'callout_header' && pos === line.from ? all[0] : undefined;
+	// Whoever goes there from the title itself goes on to what is above.
+	const { from, to } = state.selection.main;
+	return title && title.from <= from && to <= title.to && !isClick ? undefined : title;
 }
 
 /** The cursor is never inside of a placeholder: all of it is selected, so that what is typed takes its place. */

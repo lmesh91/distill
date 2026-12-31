@@ -665,6 +665,9 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				: line.number;
 		// What stands in place of a line has to be about this line.
 		const isStill = !meta.lines || meta.lines[zeroLine] === text;
+		// A title bar or "Proof." would hide what is there now.
+		const hidesLine = ['callout_header', 'proof_divider', 'notation_line'].includes(role.kind);
+		if (hidesLine && !isStill && !cursorInRange(view, line.from, line.to)) continue;
 		switch (role.kind) {
 			case 'prose':
 				// `richComments` shows it.
@@ -745,7 +748,7 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 						: ' cm-distill-member-intro'
 					: '';
 				addHangingLine(builder, line, `${bodyCls}${codeCls}${memberCls}${hlClass}`, {
-					above: role.intro && new SaidWidget(role.intro, true)
+					above: role.intro && isStill && new SaidWidget(role.intro, true)
 				});
 				if (isSaid) {
 					const indentLen = text.length - text.trimStart().length;

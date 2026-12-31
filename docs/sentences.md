@@ -220,6 +220,7 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 - `(Choose|Pick|Take|Fix) such (a|an) [element] {object}`
 - `(Let|Take|Fix) {object} be such an element`
 - `(Let|Write|Say) {claim}`
+- `We (can|may) write {claim}`
 - `(Let|Write|Say) {claim} (for|with) {described}`
 - `(Take|Choose|Consider) {values}`
 - `(Let|Set|Put|Define|Where) {values}`
@@ -229,7 +230,8 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 - `[The {kind}] {values} is a counterexample`
 - `The {kind} {value} is a counterexample [[,] (since|because|as) {facts}]`
 - `{value} is a counterexample [[,] (since|because|as) {facts}]`
-- `[(We claim that|We show that|Setting)] {values} {works}`
+- `[(We claim that|We show that|Setting|(Then|So|Now|Here|Indeed) [,])] [the {kind}] {values} {works} [[,] (since|because|as) {facts}]`
+- `[(Then|So|Now|Here) [,]] we (can|may) (take|choose|use) {values}`
 
 ### Contradiction and contraposition
 
@@ -268,7 +270,8 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 - `(Without loss of generality|WLOG) [,] [we (may|can)] (suppose|assume|let) [that] {claim}`
 - `(Without loss of generality|WLOG) [,] {claim}`
 - `[We (may|can)] (Suppose|Assume) [,] without loss of generality [,] that {claim}`
-- `[By symmetry,] We (may|can) (suppose|assume) [that] {claim}`
+- `We (may|can) (suppose|assume), by symmetry, [that] {claim}`
+- `[(By symmetry|(Dividing [{objects}]|After dividing [{objects}]) by (their|the|a|any) [greatest] common (divisor|factor|divisors|factors) [of {terms}]),] We (may|can) (suppose|assume) [that] {claim}`
 
 ### Induction
 
