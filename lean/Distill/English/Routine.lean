@@ -362,7 +362,10 @@ private def closers (goal : Expr) : MetaM (List String) := do
         if general.isForall && general.getForallBody.isAppOf ``Exists && !(general.bindingDomain!.isProp) then
           refuting := refuting ++ [s!"exact {d.userName} ({h.userName} _)"]
   let products ← if isOrder then products goal else pure []
-  return ["assumption", "rfl", "omega"] ++ (← withPowers goal) ++ (← substitutions goal) ++ (← sameUpToArithmetic goal) ++ (if goal.isConstOf ``False then ["contradiction"] else []) ++ refuting ++ (if isEquation then ["grobner"] else []) ++ general ++
+  -- "(2y)^n = 2^n y^n"
+  let hasPowers := isEquation && (goal.find? fun e => e.isAppOfArity ``HPow.hPow 6 && e.appArg!.nat?.isNone).isSome
+  let ofProducts := if hasPowers then ["(simp only [Int.mul_pow, Nat.mul_pow, Int.pow_succ, Nat.pow_succ]; grobner)"] else []
+  return ["assumption", "rfl", "omega"] ++ ofProducts ++ (← withPowers goal) ++ (← substitutions goal) ++ (← sameUpToArithmetic goal) ++ (if goal.isConstOf ``False then ["contradiction"] else []) ++ refuting ++ (if isEquation then ["grobner"] else []) ++ general ++
     (if isOrder then ["grind"] ++ products else []) ++ equations
 where
   /-- From `5 ^ k - 1 = 4 * m` to `5 ^ k = 4 * m + 1`: such a power is positive, which arithmetic does not know. -/
@@ -525,7 +528,7 @@ private def divisibility? (g : MVarId) (way : NumberMethod) : TacticM (Option Sc
   for e in (facts.map (·.2)).push goal |>.flatMap subterms do
     if e.hasLooseBVars then continue
     match e.getAppFnArgs with
-    | (``HPow.hPow, #[_, _, _, _, b, n]) => if b.hasFVar && !powers.contains (b, n) then if ← isWhole b then powers := powers.push (b, n)
+    | (``HPow.hPow, #[_, _, _, _, b, n]) => if (b.hasFVar || (n.hasFVar && (b.int? <|> b.nat?.map Int.ofNat).any (· > 1))) && !powers.contains (b, n) then if ← isWhole b then powers := powers.push (b, n)
     | (``HMul.hMul, #[_, _, _, _, a, b]) => if a.hasFVar && b.hasFVar && products.size < 3 && !products.contains (a, b) then if ← isWhole a then products := products.push (a, b)
     | (``Dvd.dvd, #[T, _, m, _]) => if T.isConstOf ``Int || T.isConstOf ``Nat then if let some m := m.int? <|> (m.nat?.map Int.ofNat) then
         if m > 1 && !divisors.contains m.toNat then divisors := divisors.push m.toNat

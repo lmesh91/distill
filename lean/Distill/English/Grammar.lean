@@ -1136,6 +1136,20 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
             found := found.push { v with
               stx := mkNode dpSays #[mkNullNode subjects, v.stx], cost := noun.cost + v.cost }
     found := found ++ (← previous? p).toArray
+    -- "The squares modulo 3 are 0 and 1" says that each is congruent to one of them.
+    if let some the ← words? p ["the"] then
+      for noun in ← plainObjects the.stop do
+        unless noun.cost < unknownCost && saysMany noun.stx do continue
+        let some modulo ← oneOf? noun.stop [["modulo"], ["mod"]] | continue
+        for m in ← formulas modulo.stop do
+          let some are ← oneOf? m.stop [["are", "only"], ["are"], ["can", "only", "be"]] | continue
+          for values in ← listOf formulas ["and", "or"] are.stop do
+            let at_ (word : String) : Syntax := mkAtomFrom are.stx[0] word
+            let items := values.stx.getArgs.mapIdx fun i s => if i % 2 == 0 then s else if hasWord s ["and"] then mkNullNode #[at_ "or"] else s
+            let said := mkNode dcAdjective #[at_ "congruent", at_ "to", mkNode dcSlot items, modulo.stx[0], mkNode dcSlot #[m.stx]]
+            found := found.push { values with
+              stx := mkNode dpSaysOf #[mkNullNode #[at_ "all"], noun.stx, mkNode dvAdjectives #[mkNullNode #[at_ "are"], mkNullNode #[said]]]
+              cost := noun.cost + values.cost }
     -- "The sum of two odd integers is even"
     if let some the ← words? p ["the"] then
       for (operation, objects) in ← ofUnnamed the.stop do
@@ -1900,15 +1914,29 @@ private def best (rs : Array Reading) : Array Reading :=
   distinct.insertionSort (·.cost < ·.cost)
 
 
+/-- `*` for each dot that stands between two things, as in "a · b" and "3·2^n". The one of `(· + 1)` stays. The text stays as long as it was. -/
+private def timesForDots (sentence : String) : String := Id.run do
+  let chars := sentence.toList.toArray
+  let isThing (c : Char) := c.isAlphanum || "([{)]}|√".contains c || c.val > 0x2000 && c != '·'
+  let mut out := ""
+  for c in chars, i in [0:chars.size] do
+    if c != '·' then out := out.push c; continue
+    let before := (chars.extract 0 i).toList.reverse.find? (!·.isWhitespace)
+    let after := (chars.extract (i + 1) chars.size).toList.find? (!·.isWhitespace)
+    let isBetween := before.any (fun c => isThing c && !"([{".contains c) && after.any fun c => isThing c && !")]}".contains c
+    -- The sign has two bytes.
+    out := out ++ if isBetween then "* " else "·"
+  return out
+
 /-- Read a sentence as if it had `*` for the dot in "a · b". Only sentences are read so: in Lean, `(f · x)` is a function. The text stays
 as long as it was, so every place in it is the one in the file. -/
 private def withPaperDots (read : ParserFn) : ParserFn := fun c s =>
   let stop := sentenceEnd c.inputString s.pos c.endPos
   let sentence := s.pos.extract c.inputString stop
   -- What is in quotes is meant as it is.
-  if (sentence.splitOn " · ").length < 2 || sentence.contains '"' then read c s else
+  if !sentence.contains '·' || sentence.contains '"' then read c s else
     adaptUncacheableContextFn (fun core =>
-      let input := (0 : String.Pos.Raw).extract core.inputString s.pos ++ sentence.replace " · " " *  " ++
+      let input := (0 : String.Pos.Raw).extract core.inputString s.pos ++ timesForDots sentence ++
         stop.extract core.inputString core.inputString.rawEndPos
       if h : core.endPos ≤ input.rawEndPos then { core with inputString := input, endPos_valid := h } else core) read c s
 

@@ -61,6 +61,8 @@ syntax (name := Slot.notes) distill_paren* : distill_slot
 syntax (name := Slot.object) ident : distill_slot
 /-- The names of some objects: "x, y, and z". -/
 syntax (name := Slot.objects) distill_var_list : distill_slot
+/-- The same without "and": "a, b, c" -/
+syntax (name := Slot.numbers) atomic(sepBy1(ident, ", ") lookahead(&"by ")) : distill_slot
 /-- Some terms: "x and y" or "(x, y)". -/
 syntax (name := Slot.terms)
   (atomic("(" sepBy1(term, ", ") ")") <|> sepBy1(formulaParser, " and ")) : distill_slot

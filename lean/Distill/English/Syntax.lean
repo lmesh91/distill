@@ -329,8 +329,8 @@ scoped syntax (name := ddLetting)
   sepBy1(atomic(ident " = " formulaParser), ", ", (atomic(", " &"and ") <|> ", " <|> " and ")) (", ")? : distill_discourse
 /-- "Modulo 3, 2a^2 = c^2" and "Modulo 3 we get …": equations after it are congruences. -/
 scoped syntax (name := ddModulo)
-  atomic((atomic((&"Working " <|> &"Reducing " <|> &"working " <|> &"reducing " <|> &"Taken " <|> &"Looking " &"at " &"this ") (&"modulo " <|> &"mod ")) <|> &"Modulo " <|> &"modulo " <|> &"Mod ")
-    formulaParser) (", ")? : distill_discourse
+  atomic((atomic((&"Working " <|> (&"Reducing " (&"the " &"equation ")?) <|> &"working " <|> &"reducing " <|> &"Taken " <|> &"Looking " &"at " &"this ") (&"modulo " <|> &"mod ")) <|> &"Modulo " <|> &"modulo " <|> &"Mod ")
+    formulaParser) (", ")? (atomic((&"gives " <|> &"yields " <|> &"implies " <|> &"shows ") (&"that ")?))? : distill_discourse
 scoped syntax (name := ddCaseHeader) distill_case_header : distill_discourse
 /-- "Otherwise, …" and "If not, …" after "If P, then …" -/
 scoped syntax (name := ddOtherwise)

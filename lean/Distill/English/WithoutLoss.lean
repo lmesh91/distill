@@ -158,7 +158,7 @@ private def withoutLoss : AskingElab := fun ref move _ steps => do
     let target ← instantiateMVars (← g.getType)
     let fact ← elabDistillProp fact
     -- "Dividing a, b, and c by their greatest common divisor, we may assume …" is about these numbers.
-    if let some said := ref.find? fun s => s.isOfKind ``Slot.objects || s.isOfKind ``Slot.terms then
+    if let some said := ref.find? fun s => s.isOfKind ``Slot.objects || s.isOfKind ``Slot.numbers || s.isOfKind ``Slot.terms then
       for part in said.topDown do
         unless part.isIdent do continue
         let x ← instantiateMVars (← Term.elabTerm part none)

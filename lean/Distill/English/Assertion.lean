@@ -367,8 +367,42 @@ private def knowingFractions (read : TermElabM Expr) : TermElabM Expr := do
   start.restore
   withOptions (distill.numeralsAreFractions.set · true) read
 
+/-- "2^n y^n" and "a b", where `n` and `a` are numbers: a product, and no function `n` of `y`. Lean's parser puts all of it in the exponent. -/
+partial def withProducts (stx : Syntax) : TermElabM Syntax := do
+  let lctx ← getLCtx
+  let isNumber (s : Syntax) : TermElabM Bool := do
+    if s.isNatLit?.isSome then return true
+    unless s.isIdent do return false
+    let some d := lctx.findFromUserName? s.getId | return false
+    let type ← whnfR (← instantiateMVars d.type)
+    return [``Nat, ``Int, ``Rat].any type.isConstOf
+  /- `n` and `y` for `n y` -/
+  let apart? (s : Syntax) : TermElabM (Option (Term × Array Term)) := do
+    let `($f:term $args:term*) := s | return none
+    unless args.size > 0 && (← isNumber f) do return none
+    return some (f, args)
+  let times (first : Term) (rest : Array Term) : TermElabM Term := rest.foldlM (init := first) fun p a => `($p * $a)
+  let .node info kind args := stx | return stx
+  let stx' := Syntax.node info kind (← args.mapM withProducts)
+  if kind == ``Lean.Parser.Term.app then
+    if let some (f, args) ← apart? stx' then return (← times f args)
+    return stx'
+  if kind == `«term_^_» then
+    -- What is in the exponent is read before what is around it, so this looks at the text as it was.
+    let (base, exponent) := (⟨stx'[0]⟩, stx[2])
+    let (inner, power?) := if exponent.isOfKind `«term_^_» then (exponent[0], some exponent[2]) else (exponent, none)
+    if let some (n, ys) ← apart? inner then
+      let ys ← ys.mapM fun y => return (⟨← withProducts y⟩ : Term)
+      let ys ← match power? with
+        | some m => do
+          let last : Term ← `($(ys.back!) ^ $(⟨← withProducts m⟩))
+          pure (ys.pop.push last)
+        | none => pure ys
+      return (← times (← `($base ^ $n)) ys)
+  return stx'
+
 @[term_elab assertionTerm] def elabAssertion : Term.TermElab := fun stx _ => do
-  let (claim, chosen) ← withNumbers stx[0] (mkSort .zero) (distill.sayNumbers.get (← getOptions))
+  let (claim, chosen) ← withNumbers (← withProducts stx[0]) (mkSort .zero) (distill.sayNumbers.get (← getOptions))
   let checkOperations : TermElabM Unit := do
     let missing ← lacking claim
     let some (K, _) := missing[0]? | return
@@ -425,7 +459,7 @@ syntax (name := valueTerm) "distill_valueTerm% " term : term
 
 /-- In "Let x = 1 + 1", there is no claim, and the question which numbers these are is the same. -/
 @[term_elab valueTerm] def elabValue : Term.TermElab := fun stx type? => do
-  let (value, _) ← withNumbers stx[0] type? false
+  let (value, _) ← withNumbers (← withProducts stx[0]) type? false
   let e ← knowingFractions (Term.elabTerm value type?)
   askInProof value type? e
   return e

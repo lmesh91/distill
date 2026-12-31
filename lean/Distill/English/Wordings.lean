@@ -182,7 +182,7 @@ scoped wording Move.wlog
 scoped wording Move.wlog "We ~ (may|can) (suppose|assume) , by symmetry , [that] {claim}"
 -- "We may assume" says that it is enough, and "Assume" does not.
 scoped wording Move.wlog
-  "[(By symmetry|(Dividing [{objects}]|After dividing [{objects}]) by (their|the|a|any) [greatest] common (divisor|factor|divisors|factors) [of {terms}]) ,] We ~ (may|can) ~ (suppose|assume) [that] {claim}"
+  "[(By symmetry|(Dividing [({numbers}|{objects})]|After dividing [({numbers}|{objects})]) by (their|the|a|any) [greatest] common (divisor|factor|divisors|factors) [of {terms}]) ,] We ~ (may|can) ~ (suppose|assume) [that] {claim}"
 
 /-! ## Induction -/
 
