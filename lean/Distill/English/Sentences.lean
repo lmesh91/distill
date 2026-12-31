@@ -213,7 +213,7 @@ private def underAssumption (mainClause : Syntax) (linkedPairs : Array Syntax) (
       modifyGoalTracking fun gt => { gt with lastClaim? := some h' }
       recordLeanTactic s!"have {h} : {← ppExprOneLine statement} := by {lean}"
       -- "Conversely, if x ∈ B, then P, so x ∈ A" is the part of the goal that says `B ⊆ A`.
-      if statement.isForall && (← getGoals).length > 1 then finishKnownGoal
+      if statement.isForall && (← getGoals).length > 1 then finishKnownGoal (asSaid := true)
     return true
   catch _ =>
     undo saved

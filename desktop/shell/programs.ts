@@ -51,6 +51,7 @@ export const reviewed = {
 	runningAttributes: [
 		'distill_clause',
 		'distill_indented_section',
+		'distill_reduction',
 		'distill_section_extract',
 		'distill_step_render',
 		'distill_trace'

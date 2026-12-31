@@ -103,9 +103,16 @@ where
 
 /-- Close the main goal if a fact says it already, or if facts say both parts of `A = B` or `P ↔ Q`. The
 writer goes on with something else, and does not say again what has been shown. With `byParts`, "So P. Similarly, Q." also finishes
-the goal that P and Q. -/
-partial def finishKnownGoal (byParts := false) : TacticM Unit := do
+the goal that P and Q. With `asSaid`, one fact has to say the goal by itself, and what is said after it can still use what was known. -/
+partial def finishKnownGoal (byParts := false) (asSaid := false) : TacticM Unit := do
   let g ← getMainGoal
+  if asSaid then
+    let next ← g.withContext do mkFreshExprSyntheticOpaqueMVar (← g.getType)
+    let some lean ← fact? g | return ()
+    replaceMainGoal []
+    recordGoalClosed g
+    modifyGoalTracking fun gt => { gt with afterClosed? := some next.mvarId! }
+    return ← recordLeanTactic s!"exact {lean}"
   let known ← known? g
   let known ← if known.isNone && byParts then parts? g else pure known
   let some lean := known | return ()
