@@ -149,6 +149,23 @@ distill theorem half of the cases
 proof
   Let x ∈ A ∪ B. Suppose x ∈ A. Then x ∈ C since A ⊆ C. Hence x ∈ C.
 
+/-- error: it is not given that 'x ∈ A', so with this the proof is only about a special case -/
+#guard_msgs (substring := true) in
+distill theorem half of the cases and something else
+  Let A, B, and C be sets. Suppose A ⊆ C and B ⊆ C. Then A ∪ B ⊆ C.
+proof
+  Let x ∈ A ∪ B. Suppose x ∈ A. Then x ∈ C since A ⊆ C. We have 1 = 1. Hence x ∈ C.
+
+distill theorem both cases
+  Let A, B, and C be sets. Suppose A ⊆ C and B ⊆ C. Then A ∪ B ⊆ C.
+proof
+  Let x ∈ A ∪ B. Suppose x ∈ A. Then x ∈ C since A ⊆ C. Suppose x ∈ B. Then x ∈ C since B ⊆ C.
+
+distill theorem both given
+  Let n be an integer. Suppose n = 1 or n = 2. Then n < 3.
+proof
+  Suppose n = 1. Then n < 3. Suppose n = 2. Then n < 3.
+
 -- After a contradiction, what is left is a conclusion.
 distill theorem by elimination
   Let n be an integer. Suppose that n is even or n = 5, and that n is odd. Then n = 5.

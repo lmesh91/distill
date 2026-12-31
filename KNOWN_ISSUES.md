@@ -16,6 +16,7 @@ What to work on first is in the [roadmap](docs/scaling/DESIGN.md#9-what-comes-ne
 - **Elements of a set that the same sentence introduces:** "For every ring R, for all a ∈ R, …" is not read. Write `Let R be a ring.` first.
 - **Integers as exponents:** after "Let n be a positive integer", `a^n` is Lean's `a ^ n.toNat`. If nothing says that `n ≥ 0`, Distill asks. Calculations with such exponents are weaker than with natural numbers: from `a^(n+1)`, it does not find `a^n * a` by itself.
 - **What everybody knows about divisibility:** "b^2 is even, so b is even" can be a step on the way to something. If it is all that is to be shown, Distill asks for the reason, such as `by Euclid's lemma` or `by looking at all remainders`. It knows the primes up to 50, and tries remainders only where there are not more than 64 cases. A prime `p` that is not a number is not known to divide a factor of a product.
+- **The second of two cases:** after "x ∈ A ∪ B. Suppose that x ∈ A. …", the other case is x ∈ B, and "Suppose that x ∉ A" is not taken for it.
 - **A smallest solution:** "Choose such a solution with a + b + c as small as possible" is not read yet. "We may assume that gcd(a, b, c) = 1" often does the same.
 - **A product with a space:** `a b` is a function `a` of `b` for Distill. Write `ab` or `a * b`.
 - **Powers with fractions:** if one sentence has `2^n` for a fraction and `3^n` for a whole number, and `n` is an integer, it can fail to fit together. Say it in two sentences.

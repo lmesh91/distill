@@ -72,12 +72,12 @@ private def canStay (env : Environment) (body : Syntax) : Bool :=
   | some (.claim ..) | some (.calculate ..) | some (.obtain ..) | some (.define ..) | some (.apply ..) => true
   | _ => false
 
-/-- Whether a sentence only claims something, and does not say that it is about another case or about all of them: no "otherwise", "if" or "in both cases" -/
+/-- Whether a sentence only claims something, and does not say that it is about another case: no "otherwise", "if" or "similarly" -/
 private def onlyClaims (env : Environment) (body : Syntax) : Bool :=
   let inner := unwrapChoice body (some ``dsbPrefixed)
   let isHeader (d : Syntax) := ![``ddAdverb, ``ddByReason, ``ddByDefinition, ``ddAlgebra, ``ddLetting, ``ddModulo].contains (unwrapChoice d).getKind
   !(inner.isOfKind ``dsbPrefixed && inner[0].getArgs.any isHeader) && !inner.isOfKind ``dsbIfThen && (body.find? (·.isOfKind dpIf)).isNone &&
-  !hasWord body ["case", "cases", "way", "always", "either", "similarly", "likewise", "conversely"] &&
+  !hasWord body ["similarly", "likewise", "conversely"] &&
   (claimOf? env (mainClause body)).isSome
 
 /-- What Lean has understood supposes nothing and leaves nothing open, however it is written: no `→`, `∀`, `∨` or `↔`. -/
@@ -198,7 +198,7 @@ private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCu
   try
     inOwnTime (withRef refStx (elabSentBody body))
     if ← onlyRepeats next? then
-      restoreState saved
+      undo saved
       missingCase refStx
       return
     noteNewObjects before
@@ -223,20 +223,45 @@ private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCu
     logStepErrorAt (partOf refStx e.getRef) e.toMessageData
     recoverAfterSentenceError body
 where
-  /-- "Suppose x ∈ A. Then x ∈ C. Hence x ∈ C.": the last sentence has closed the next case, which nobody has begun. -/
+  /-- "Suppose x ∈ A. Then x ∈ C. Hence x ∈ C.": the last sentence has closed the next case, which nobody has begun. Only a sentence that supposes something
+  begins a case, also if what it supposes is known there, or a contradiction right before it. Every other claim leaves it as it was. -/
   onlyRepeats (next? : Option MVarId) : TacticM Bool := do
     let some next := next? | return false
     let gt ← getGoalTracking
     unless gt.awaitedCases.contains next do return false
-    if (← getGoals).contains next || !onlyClaims (← getEnv) body then return false
-    if gt.afterContradiction? == some next then return false
-    -- What the sentence has left is a goal in the place of this one, unless it has closed it.
-    let isClosed := !(← instantiateMVars (.mvar next)).hasExprMVar
-    return isClosed
+    let begin_ : TacticM Bool := do
+      modifyGoalTracking fun gt => { gt with awaitedCases := gt.awaitedCases.erase next }
+      return false
+    if !onlyClaims (← getEnv) body || gt.afterContradiction? == some next then return ← begin_
+    if ← saysWhichCase next then return ← begin_
+    if (← getGoals).contains next then return false
+    let left := (← getMVars (← instantiateMVars (.mvar next)))
+    if left.isEmpty then return true
+    modifyGoalTracking fun gt => { gt with awaitedCases := left.foldl (·.insert ·) (gt.awaitedCases.erase next) }
+    return false
+  /-- "Suppose n ≤ 0. …. Now n ≥ 1, so …": the claim is what the next case supposes, in other words. -/
+  saysWhichCase (next : MVarId) : TacticM Bool := do
+    let some claim := claimOf? (← getEnv) (mainClause body) | return false
+    withoutModifyingState <| next.withContext do
+      let some supposed := (← getLCtx).lastDecl | return false
+      unless ← isProp supposed.type do return false
+      try
+        setGoals [next]
+        let claim ← elabDistillProp claim
+        if ← isDefEq claim (← next.getType) then return false
+        let facts ← (← getLCtx).decls.toArray.filterMap id |>.filterMapM fun d => return if !d.isImplementationDetail && (← isProp d.type) then some d.fvarId else none
+        let follows (type : Expr) : TacticM Bool := do
+          let g ← (← mkFreshExprSyntheticOpaqueMVar type).mvarId!.tryClearMany facts
+          isArithmetic g
+        if ← follows claim then return false
+        follows (← mkArrow supposed.type claim)
+      catch _ => return false
   missingCase (refStx : Syntax) : TacticM Unit := do
     let g ← getMainGoal
     let gt ← getGoalTracking
-    match gt.supposedCases.find? (·.1 == g) with
+    -- After "We have 1 = 1", the goal is another one, and the sentence that began only one case is the same.
+    let supposed? ← gt.supposedCases.findM? fun (h, _) => return h == g || (← getMVars (← instantiateMVars (.mvar h))).contains g
+    match supposed? with
     | some (_, item, message) => logStepErrorAt item message
     | none =>
       let left ← g.withContext do
