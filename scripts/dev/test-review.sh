@@ -37,6 +37,11 @@ echo extra >> e; git commit -qa --amend --no-edit; no "an edit inside of the mer
 git checkout -q dev; sed -i 's/^20$/20 and more/' a; commit conflict; dev; git checkout -q topic
 git merge -q dev -m merge > /dev/null 2>&1 || { git checkout -q --ours a; commit resolved; }; no "a conflict that somebody has resolved"
 record; yes "the resolved conflict after another review"
-git reset -q --hard "$good"; echo dirty >> b
+git reset -q --hard "$good"
+for name in --all --output=x "a b" nowhere; do
+	if python3 "$review" check "$name" > /dev/null 2>&1 || python3 "$review" record "$name" "nothing" > /dev/null 2>&1; then echo "FAILED: $name is no commit"; exit 1; fi
+done
+[[ ! -e x ]]; yes "the change after that"
+echo dirty >> b
 if python3 "$review" record HEAD "nothing" > /dev/null; then echo "FAILED: recorded with changes that are not committed"; exit 1; fi
 echo "review.py notices every change after a review."

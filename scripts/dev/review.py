@@ -29,6 +29,14 @@ def git(*args: str) -> str:
     return done.stdout.strip()
 
 
+def commit(name: str) -> str:
+    """The hash of a commit that somebody has named. Only hashes go on to other commands, since Git takes a name such as `--all` for an option."""
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./~^@{}-]*", name):
+        sys.exit(f"{name!r} is not the name of a commit.")
+    found = run("rev-parse", "--verify", "--quiet", "--end-of-options", f"{name}^{{commit}}")
+    return found.stdout.strip() or sys.exit(f"There is no commit {name!r} here.")
+
+
 def conflicts(output: str) -> set[str]:
     """The files that `git merge-tree` could not merge: lines of mode, object, stage, a tab and the name, up to an empty line"""
     return {line.split("\t", 1)[1] for line in output.split("\n\n")[0].split("\n")[1:] if "\t" in line}
@@ -52,17 +60,19 @@ def main() -> int:
         if git("status", "--porcelain"):
             print("Commit first: the review is about what is committed.")
             return 1
-        reviewed = git("rev-parse", "--verify", f"{sys.argv[2]}^{{commit}}")
+        reviewed = commit(sys.argv[2])
         if run("merge-base", "--is-ancestor", reviewed, "HEAD").returncode != 0:
             print("The reviewed commit is not in this branch any more, after a rebase or an amended commit.")
             return 1
-        git("commit", "--allow-empty", "-m", f"Review: {sys.argv[3]}\n\nAI-review: {reviewed} no blocker")
+        git("commit", "--allow-empty", f"--message=Review: {sys.argv[3]}\n\nAI-review: {reviewed} no blocker")
         print(git("log", "-1", "--format=%h %s"))
         if run("diff", "--quiet", reviewed, "HEAD", *EVERYTHING_ELSE).returncode != 0:
             print("There are changes after the reviewed commit. Unless they came with a merge of dev, CI will ask for another review.")
         return 0
     # What of `dev` is in this branch
-    start = git("merge-base", sys.argv[2], "HEAD")
+    start = run("merge-base", commit(sys.argv[2]), "HEAD").stdout.strip()
+    if not start:
+        sys.exit("This branch and dev have no commit in common here. If the clone is shallow, run: git fetch --unshallow")
     records = TRAILER.findall(git("log", "--format=%B", f"{start}..HEAD"))
     if any(is_what_was_reviewed(reviewed, start) for reviewed in records):
         print("This change is the one that was reviewed.")

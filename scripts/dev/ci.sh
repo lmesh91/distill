@@ -5,7 +5,6 @@
 . "$(dirname "$0")/common.sh"
 { # Read as a whole, since the file can be edited while it runs.
 REPO=lmesh91/distill
-TARGET=dev
 cd "$ROOT" || exit 1
 branch=$(git branch --show-current)
 
@@ -20,10 +19,6 @@ pull() {
 # GitHub starts no CI for a pull request with a conflict, and does not say so.
 conflict() {
 	[[ "$(gh api "repos/$REPO/pulls/$1" --jq .mergeable)" = false ]]
-}
-# A clone does not always know `dev`: Git can be told to fetch only some branches.
-fetch_target() {
-	git fetch -q origin "+refs/heads/$TARGET:refs/remotes/origin/$TARGET" || { echo "$TARGET could not be fetched."; exit 1; }
 }
 own_branch() {
 	case $branch in
