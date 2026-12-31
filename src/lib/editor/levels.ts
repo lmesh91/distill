@@ -324,9 +324,14 @@ export function levels(change: OnChange): { field: StateField<LevelState>; exten
 				);
 				next = { ...next, proofs: e.value, entered: new Set(waiting) };
 			}
-			if (next !== value) return { ...next, decorations: decorate(next, tr.state, change) };
-			// The parts of the new text come next.
-			return tr.docChanged ? { ...value, decorations: value.decorations.map(tr.changes) } : value;
+			if (next === value && !tr.docChanged) return value;
+			if (!tr.docChanged || next.proofs !== value.proofs)
+				return { ...next, decorations: decorate(next, tr.state, change) };
+			// The parts of the new text come next. Until then, only what the edit goes into changes.
+			const decorations = value.decorations.map(tr.changes).update({
+				filter: (_from, _to, { spec }) => !entered.includes(spec.widget?.part?.id)
+			});
+			return { ...next, decorations };
 		},
 		provide: (f) => EditorView.decorations.from(f, (s) => s.decorations)
 	});

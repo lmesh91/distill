@@ -2,8 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Diagnostic, InteractiveStep, ProofPart, TextPart } from '../lean/client.ts';
 import { changeLevel, proofLevels, toLoad, type Part, type ProofLevels } from './levels.ts';
-import { checked, detailOf, leanStep, proofDocument } from './proofFixture.ts';
-import { projectView, serializeBlocks, type BlockDocument } from './hybridDocument.ts';
+import { checked, detailOf, leanStep, lineSpan, proofDocument } from './proofFixture.ts';
+import {
+	applyBlockOp,
+	mapViewChangeToOp,
+	projectView,
+	serializeBlocks,
+	type BlockDocument
+} from './hybridDocument.ts';
 
 /* ── A proof whose parts are indented ── */
 
@@ -96,20 +102,23 @@ test('A part has the worst status of what is in it, however deep that is', () =>
 /* ── A proof that goes through its parts in one list of sentences ── */
 
 const text = (words: string): TextPart[] => [{ kind: 'text', text: words }];
+/** What a file with English in it begins with. */
+const TOP = ['import Distill', 'open Distill Distill.English', 'distill theorem t'];
 /** The sentences of a proof in English, a line for each paragraph. */
 const paragraphs = (lines: string[][]) => ({
-	lines: ['distill theorem t', ...lines.map((l) => `  ${l.join(' ')}`)],
+	lines: [...TOP, ...lines.map((l) => `  ${l.join(' ')}`)],
 	steps: lines.flatMap((sentences, i) => {
 		let at = 2;
 		return sentences.map((s, j): InteractiveStep => {
-			const span = { startLine: i + 1, startChar: at, endLine: i + 1, endChar: at + s.length };
+			const line = i + TOP.length;
+			const span = { startLine: line, startChar: at, endLine: line, endChar: at + s.length };
 			at += s.length + 1;
 			const why = detailOf({
-				...leanStep(`d${i}.${j}`, `Reason of ${s}`, [i + 1, i + 1]),
+				...leanStep(`d${i}.${j}`, `Reason of ${s}`, [line, line]),
 				leanSource: 'omega'
 			});
 			return {
-				...leanStep(`s${i}.${j}`, s, [i + 1, i + 1], why),
+				...leanStep(`s${i}.${j}`, s, [line, line], why),
 				leanSpans: [span],
 				sourceMode: 'english'
 			};
@@ -150,6 +159,9 @@ const directions = (
 ) => {
 	const { lines, steps } = paragraphs(proof);
 	return proofDocument(lines, change(steps), verification, before, {
+		span: lineSpan(2, lines.length - 1),
+		headerSpan: lineSpan(2),
+		bodySpan: lineSpan(TOP.length, lines.length - 1),
 		headerOrigin: 'english',
 		englishHeader: null,
 		parts
@@ -174,24 +186,24 @@ test('Directions and cases are parts, from the first sentence to the last one', 
 		[to.line, to.character]
 	];
 	const { parts, line } = levelsOf(directions());
-	assert.equal(line, 0);
+	assert.equal(line, 2);
 	assert.deepEqual(parts.map(at), [
 		[
-			[1, 2],
-			[1, 20]
-		],
-		[
-			[2, 2],
-			[4, 30]
-		],
-		// The heading of a case stays.
-		[
-			[3, 12],
+			[3, 2],
 			[3, 20]
 		],
 		[
-			[4, 12],
-			[4, 30]
+			[4, 2],
+			[6, 26]
+		],
+		// The heading of a case stays.
+		[
+			[5, 12],
+			[5, 20]
+		],
+		[
+			[6, 12],
+			[6, 26]
 		]
 	]);
 	assert.deepEqual(
@@ -226,7 +238,7 @@ test('Each level opens the next layer of the tree, and one that opens nothing ne
 		'All details'
 	]);
 	assert.deepEqual(closed, [4, 2, 0, 0, 0]);
-	assert.deepEqual(seen, [5, 5, 5, 13, 13], 'what Lean did is no line of the text');
+	assert.deepEqual(seen, [7, 7, 7, 15, 15], 'what Lean did is no line of the text');
 
 	const flat = levelsOf(directions([['Then P.']], []));
 	assert.equal(flat.less, undefined, 'without parts there is no outline');
@@ -260,7 +272,7 @@ test('No level hides what is wrong, and a reader who closes it sees that it is',
 	const wrongLast = (s: InteractiveStep[]) =>
 		s.map((x) => (x.id === 's3.1' ? { ...x, admitted: true } : x));
 	let doc = directions(PROOF, PARTS, { ...checked, status: 'partial' }, undefined, wrongLast);
-	doc = go(doc, 'less');
+	doc = go(doc, 'less', 2);
 	const closed = () => levelsOf(doc).parts.map((p) => p.isClosed);
 	assert.deepEqual(closed(), [true, false, true, false]);
 	assert.equal(levelsOf(doc).less, undefined);
@@ -272,7 +284,7 @@ test('No level hides what is wrong, and a reader who closes it sees that it is',
 
 test('What goes wrong in a closed part opens it', () => {
 	const doc = go(directions(), 'less', 2);
-	const { parts } = levelsOf(doc, [problem(4, 1)]);
+	const { parts } = levelsOf(doc, [problem(6, 1)]);
 	assert.deepEqual(
 		parts.map((p) => [p.isClosed, p.hasToOpen]),
 		[
@@ -302,6 +314,17 @@ test('What is closed stays closed when something else is edited', () => {
 	});
 	// A sentence before it, and a paragraph above it: all numbers of Lean have changed.
 	const proof = [['Suppose Q.', 'Note R.', 'Then P.'], ['Remark.'], ...PROOF.slice(1)];
+	const proj = projectView(doc, 'english');
+	const { lines } = paragraphs(proof);
+	const op = mapViewChangeToOp(doc, 'english', proj, {
+		fromLine: 3,
+		toLineExclusive: 4,
+		replacementLines: lines.slice(3, 5),
+		fullText: lines.join('\n')
+	})!;
+	const edited = applyBlockOp(doc, op);
+	const typed = levelsOf(edited).parts;
+	assert.equal(typed.at(-1)!.isClosed, true, 'also before Lean has answered');
 	const moved = (ids: string[]) => ids.map((id) => id.replace(/^s(\d)/, (_, n) => `s${+n + 1}`));
 	const parts = [
 		part(['s0.0', 's0.1', 's0.2'], 'if Q then P'),
@@ -311,7 +334,7 @@ test('What is closed stays closed when something else is edited', () => {
 			children: PARTS[1].children.map((c) => ({ ...c, steps: moved(c.steps) }))
 		}
 	];
-	const after = levelsOf(directions(proof, parts, checked, doc)).parts;
+	const after = levelsOf(directions(proof, parts, checked, edited)).parts;
 	assert.deepEqual(
 		after.map((p) => p.isClosed),
 		[false, false, false, true]
