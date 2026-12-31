@@ -960,6 +960,16 @@ private def asDivisibility (g : MVarId) : TacticM (MVarId × Script) := do
   let some [g'] ← run? g (Script.write #[line]) | do before.restore; return (g, unfold)
   return (g', unfold.push line)
 
+/-- Whether `g` says what divides something, or what the remainder is, in whatever words -/
+def saysWhatDivides (g : MVarId) : TacticM Bool := do
+  let before ← saveState
+  let (g, _) ← asDivisibility g
+  let goal ← instantiateMVars (← g.getType)
+  restoreState before
+  let isSaid (e : Expr) := e.isAppOfArity ``Dvd.dvd 4 || e.isAppOfArity ``HMod.hMod 6
+  -- "a^2 = 4k + 1 for some k" is a calculation, whatever is divided in what is known.
+  return (goal.find? isSaid).isSome && (goal.find? (·.isAppOf ``Exists)).isNone
+
 /-- Whether `g` is only arithmetic, once "even", "divides" and "congruent" say what divides what -/
 def isArithmetic (g : MVarId) : TacticM Bool := do
   let (g, _) ← asDivisibility (← withoutAuxDecls g)

@@ -958,13 +958,19 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
           let isPlainContradiction ← (← getMainGoal).withContext do
             return (← whnfR (← getMainTarget)).isConstOf ``False && !(← (← getLCtx).anyM fun d => return ((← instantiateMVars d.type).find? fun e => e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || e.isAppOfArity ``Nat.Coprime 2).isSome)
           -- "Since squares are 0 or 1 modulo 3" is the way that the author means, and not whatever else would do.
-          let saysHow ← mvarId.withContext do factExprs.anyM fun h => return (← instantiateMVars (← inferType h)).isForall
-          -- "a is odd, so a^2 = 4k + 1 for some k" is a calculation, and nothing that one has to know about powers.
-          let hasOnlyNumerals ← mvarId.withContext do
+          -- Without a reason, `factExprs` is everything that is known, and what was said further above is no reason of this sentence.
+          let saysHow ← mvarId.withContext do factExprs.anyM fun h => do
+            let isCited ← match h.fvarId? with
+              | some x => pure ((← x.getUserName).toString.startsWith "_distill_cite_")
+              | none => pure true
+            return isCited && (← instantiateMVars (← inferType h)).isForall
+          -- "a is odd, so a^2 = 4k + 1 for some k" is a calculation, and nothing that one has to know about powers. "9 divides 3b^2, so 3 divides b^2" is none,
+          -- and a search for one would go through everything that is known before it gives up.
+          let isCalculation ← if ← saysWhatDivides mvarId then pure false else mvarId.withContext do
             let types := ((← (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => return !d.isImplementationDetail && (← isProp d.type)).map (·.type)).push (← mvarId.getType)
             return !(← types.anyM fun type => return ((← instantiateMVars type).find? fun e =>
               e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || e.isAppOfArity ``Nat.Coprime 2 || (e.isAppOfArity ``HPow.hPow 6 && e.appArg!.nat?.isNone && !e.appArg!.hasLooseBVars)).isSome)
-          for search in if isPlainContradiction || saysHow || hasOnlyNumerals then runBriefRoutine? :: free else free ++ [runBriefRoutine?] do
+          for search in if isPlainContradiction || saysHow || isCalculation then runBriefRoutine? :: free else free ++ [runBriefRoutine?] do
             if closed then break
             let run? ← search (← getMainGoal)
             method? := run?
