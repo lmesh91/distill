@@ -87,10 +87,21 @@ Before a build, compile the file that you changed by itself: `lake env lean Dist
    - **Checks that share code with what they check.** Break the shared part. Does a test notice?
    - **The architecture.** Is this a patch for one case? What will the next feature have to know about it?
 3. **A finding is a demonstration**: input that can be run (a file, a countermodel without `sorry`, a mutation, steps in the browser with a screenshot), what happens, and what should happen. An opinion about the architecture names the change that would go wrong. The author runs each one. A real one is fixed before the merge, or becomes an issue if it is not from this change. Each stays as a test.
+   When the review has no blocker left, comment `@codex review` on the pull request. What Codex finds is answered in its thread, and the thread is resolved when it is fixed or refuted.
 4. A fix is reviewed again, at least by a reviewer who only looks at it. CI asks for a record of the last commit that changes anything.
 5. **The second blocker of one kind is not patched.** If reviews find the same kind of mistake twice, such as something that Lean decided and the author did not, or Lean on the page that does not check, then the next change makes that kind impossible, or makes it show itself wherever it happens: one place that everything goes through, which refuses what it does not know. A list of cases that are handled is not that. The entry in `REVIEWS.md` names the kind, and the place that rules it out now.
 
 `docs/REVIEWS.md` has a line for each review: what it found, what was real, what it cost, and what somebody else found later that it had missed. **What it missed decides how the next one is done.** When Astra, Logan or anybody else finds something in a change that was reviewed, find out why the review did not: was the role missing, was the attack not on the list, did the instructions lead away from it, or was it tried and misjudged? Write that down there, and change the instructions so that it would be found. If a kind of attack finds nothing in five reviews in a row, take it out.
+
+## Code Review Rules
+
+For Codex, which reviews pull requests to `dev` when somebody comments `@codex review`. It is another model than the one that writes most of the code, so it should not take the reasons in a description or a comment for granted.
+
+- **The worst mistake is a proof that is shown as verified and is not, or a sentence that means something else in Lean than in English.** Look for it first, and give the sentence that shows it.
+- A test, threshold, `#guard_msgs` or visual baseline that a change weakens, skips or deletes is always a finding.
+- So is a list of cases where one rule could decide, a name of a tactic or printed text that is used to find out what a step means, and new global state in `Distill.*`.
+- What the author has supposed, claimed or left open has to stay visible. A step that is not proved is never hidden.
+- Say how to see the mistake: input, what happens, and what should happen. Leave the style to the linter.
 
 ## Checks
 

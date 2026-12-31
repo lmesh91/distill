@@ -53,6 +53,9 @@ def main() -> int:
             print("Commit first: the review is about what is committed.")
             return 1
         reviewed = git("rev-parse", "--verify", f"{sys.argv[2]}^{{commit}}")
+        if run("merge-base", "--is-ancestor", reviewed, "HEAD").returncode != 0:
+            print("The reviewed commit is not in this branch any more, after a rebase or an amended commit.")
+            return 1
         git("commit", "--allow-empty", "-m", f"Review: {sys.argv[3]}\n\nAI-review: {reviewed} no blocker")
         print(git("log", "-1", "--format=%h %s"))
         if run("diff", "--quiet", reviewed, "HEAD", *EVERYTHING_ELSE).returncode != 0:
