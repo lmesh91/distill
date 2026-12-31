@@ -12,7 +12,7 @@ dev; git checkout -qb topic
 yes() { python3 "$review" check origin/dev > /dev/null || { echo "FAILED: $1 should count as reviewed"; exit 1; }; }
 no() { if python3 "$review" check origin/dev > /dev/null; then echo "FAILED: $1 should not count as reviewed"; exit 1; fi; }
 commit() { git add -A; git commit -qm "$1"; }
-record() { python3 "$review" record "nothing" > /dev/null; }
+record() { python3 "$review" record HEAD "nothing" > /dev/null; }
 back() { git reset -q --hard "$good"; yes "the change without that"; }
 no "nothing at all"
 sed -i 's/^20$/twenty/' a; sed -i '3s/no/yes/' same; commit change; no "a change without a review"
@@ -25,6 +25,11 @@ sed -i 's/$/\r/' b; commit crlf; no "other line ends"; back
 git mv b c; commit renamed; no "a new name"; back
 printf '\0\1' > d; commit binary; no "a new binary file"; back
 chmod +x b; commit mode; no "another mode of a file"; back
+# The author has gone on while the reviewer worked.
+given=$(git rev-parse HEAD); echo next >> b; commit "the next piece"; python3 "$review" record "$given" "nothing" > /dev/null; no "what came after the reviewed commit"; back
+# Two branches have each written a line in the ledger, and nothing else is in conflict.
+echo mine >> docs/REVIEWS.md; commit row; record; git checkout -q dev; echo theirs >> docs/REVIEWS.md; commit row; dev; git checkout -q topic
+git merge -q dev -m merge > /dev/null 2>&1 || { printf 'ledger\nmine\ntheirs\n' > docs/REVIEWS.md; commit rows; }; yes "a conflict in the ledger alone"; back
 # What comes with dev: near the change, a new name for a changed file, and a conflict.
 git checkout -q dev; sed -i 's/^18$/eighteen/' a; echo y > e; git mv same other; commit other; dev
 git checkout -q topic; yes "a branch behind dev"; git merge -q dev -m merge > /dev/null; yes "a merge of dev"
@@ -33,5 +38,5 @@ git checkout -q dev; sed -i 's/^20$/20 and more/' a; commit conflict; dev; git c
 git merge -q dev -m merge > /dev/null 2>&1 || { git checkout -q --ours a; commit resolved; }; no "a conflict that somebody has resolved"
 record; yes "the resolved conflict after another review"
 git reset -q --hard "$good"; echo dirty >> b
-if python3 "$review" record "nothing" > /dev/null; then echo "FAILED: recorded with changes that are not committed"; exit 1; fi
+if python3 "$review" record HEAD "nothing" > /dev/null; then echo "FAILED: recorded with changes that are not committed"; exit 1; fi
 echo "review.py notices every change after a review."

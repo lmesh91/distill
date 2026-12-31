@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Whether the change that is merged into `dev` is the one that was reviewed.
 
-    review.py record "what the review found"   after a review of HEAD without blockers: an empty commit that says so
-    review.py check BASE                       what CI asks: has exactly this been reviewed?
+    review.py record COMMIT "what it found"   after a review of COMMIT without blockers: an empty commit that says so
+    review.py check BASE                      what CI asks: has exactly this been reviewed?
 
-The record names the commit that was reviewed. After it, nothing may have changed but docs/REVIEWS.md and what came with a
-merge of `dev` that Git could do by itself. A conflict that somebody has resolved needs another review, and so does a
+The record names the commit that the reviewer had, which is not always the last one. After it, nothing may have changed but docs/REVIEWS.md and what came with a
+merge of `dev` that Git can do by itself. A conflict that somebody has resolved needs another review, and so does a
 rebase, since the reviewed commit is gone then. So merge `dev` into a branch, and do not rebase it.
 It is a statement of the author, as a signature is. It shows a review that was forgotten, not one that was made up."""
 
@@ -13,7 +13,8 @@ import re
 import subprocess
 import sys
 
-EVERYTHING_ELSE = ["--", ":(top)", ":(top,exclude)docs/REVIEWS.md"]
+LEDGER = "docs/REVIEWS.md"
+EVERYTHING_ELSE = ["--", ":(top)", f":(top,exclude,literal){LEDGER}"]
 TRAILER = re.compile(r"^AI-review: ([0-9a-f]{40}) no blocker$", re.MULTILINE)
 
 
@@ -28,26 +29,34 @@ def git(*args: str) -> str:
     return done.stdout.strip()
 
 
+def conflicts(output: str) -> set[str]:
+    """The files that `git merge-tree` could not merge: lines of mode, object, stage, a tab and the name, up to an empty line"""
+    return {line.split("\t", 1)[1] for line in output.split("\n\n")[0].split("\n")[1:] if "\t" in line}
+
+
 def is_what_was_reviewed(reviewed: str, start: str) -> bool:
     """Whether HEAD is `reviewed`, with `start` merged into it by Git alone."""
     if run("merge-base", "--is-ancestor", reviewed, "HEAD").returncode != 0:
         return False
     merged = run("merge-tree", "--write-tree", reviewed, start)
-    if merged.returncode != 0:
+    if merged.returncode != 0 and conflicts(merged.stdout) != {LEDGER}:
         return False
     return run("diff", "--quiet", "--no-ext-diff", "--ignore-submodules=none", merged.stdout.split()[0], "HEAD", *EVERYTHING_ELSE).returncode == 0
 
 
 def main() -> int:
-    if len(sys.argv) != 3 or sys.argv[1] not in ("record", "check"):
+    if [*sys.argv[1:2], len(sys.argv)] not in (["record", 4], ["check", 3]):
         print(__doc__)
         return 2
     if sys.argv[1] == "record":
         if git("status", "--porcelain"):
             print("Commit first: the review is about what is committed.")
             return 1
-        git("commit", "--allow-empty", "-m", f"Review: {sys.argv[2]}\n\nAI-review: {git('rev-parse', 'HEAD')} no blocker")
+        reviewed = git("rev-parse", "--verify", f"{sys.argv[2]}^{{commit}}")
+        git("commit", "--allow-empty", "-m", f"Review: {sys.argv[3]}\n\nAI-review: {reviewed} no blocker")
         print(git("log", "-1", "--format=%h %s"))
+        if run("diff", "--quiet", reviewed, "HEAD", *EVERYTHING_ELSE).returncode != 0:
+            print("There are changes after the reviewed commit. Unless they came with a merge of dev, CI will ask for another review.")
         return 0
     # What of `dev` is in this branch
     start = git("merge-base", sys.argv[2], "HEAD")
@@ -58,7 +67,7 @@ def main() -> int:
     print("The branch has changed since its review." if records else "No review is recorded.")
     print(
         'Let an agent with a fresh context attack the change as it is now (AGENTS.md, "Review before a merge"), and then run\n'
-        '    python3 scripts/dev/review.py record "what it found"'
+        '    python3 scripts/dev/review.py record COMMIT "what it found"'
     )
     return 1
 
