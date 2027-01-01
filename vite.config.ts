@@ -1,13 +1,25 @@
 import adapter from '@sveltejs/adapter-auto';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
+import { distillVersion } from './src/lib/version.ts';
+
+// The relay to Lean. The browser suites start their own, each on another port.
+const relay = { target: `ws://127.0.0.1:${process.env.LEAN_RELAY_PORT ?? 8081}`, ws: true };
 
 export default defineConfig({
+	define: { __DISTILL_VERSION__: JSON.stringify(distillVersion('web')) },
 	server: {
 		// Lets the ngrok tunnel forward Clerk webhooks to the dev server.
 		allowedHosts: ['.ngrok-free.dev'],
 		proxy: {
-			'/lean': { target: 'ws://127.0.0.1:8081', ws: true }
+			'/lean': relay
+		}
+	},
+	preview: {
+		// The one address under which `scripts/try/start.sh` is reached from outside.
+		allowedHosts: process.env.DISTILL_HOST ? [process.env.DISTILL_HOST] : [],
+		proxy: {
+			'/lean': relay
 		}
 	},
 	plugins: [

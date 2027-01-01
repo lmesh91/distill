@@ -1,0 +1,69 @@
+# How the app is packed. `npm run package` makes the packages for the system that it runs on, since Distill's Lean code
+# is compiled for one system at a time.
+appId: com.loganmesh.distill
+productName: Distill
+copyright: Copyright © 2026 Logan Mesh. Lean is used under the Apache License 2.0.
+artifactName: Distill-${version}-${os}-${arch}.${ext}
+directories:
+  output: dist/packages
+files:
+  - dist/page/**
+  - dist/shell/**
+  - package.json
+  - '!node_modules'
+extraResources:
+  # Outside the archive of the app, because Lean reads these files itself.
+  - from: dist/lean
+    to: lean
+  - from: dist/licences.txt
+    to: licences.txt
+  - from: ../LICENSE
+    to: LICENSE.txt
+icon: icon.png
+npmRebuild: false
+# The app takes no code from its surroundings. `enableNodeCliInspectArguments` stays on: the test of a package needs it,
+# and whoever can start the app with arguments can start any other program, too.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  enableCookieEncryption: true
+
+linux:
+  executableName: distill
+  # In every size that a desktop looks for. One picture of 1024 pixels would go where none of them looks.
+  icon: icons
+  syncDesktopName: true
+  # No AppImage: it needs a library that Ubuntu no longer has, and Lean would read 2 GB through its compression.
+  target: deb
+  category: Education
+  # "Open with", and not instead of the program that somebody has for Lean already
+  fileAssociations:
+    - { ext: lean, name: Lean document, mimeType: text/x-lean }
+  maintainer: Distill <lmesh91@users.noreply.github.com>
+  synopsis: Write proofs in English and Lean
+deb:
+  # The sandbox for Lean. Without it the app asks before it opens a file.
+  recommends: [bubblewrap]
+
+# Apple silicon runs no program without a signature, but one without a name is enough (`identity: '-'`), and needs no
+# certificate. `desktop.yaml` puts a certificate in its place if there is one. The entitlements that electron-builder gives
+# by default let Lean load Distill's library, which has no name in its signature either.
+mac:
+  identity: '-'
+  # The parts of Lean's library are no programs. There are thousands, and each would be signed by itself. The signature of
+  # the app covers them.
+  signIgnore: '/Resources/lean/.*\.(olean|ir)(\.\w+)?$'
+  target: [dmg, zip]
+  category: public.app-category.education
+  fileAssociations:
+    - { ext: lean, name: Lean document, role: Editor, rank: Alternate }
+  hardenedRuntime: true
+
+# Signed if `CSC_LINK` and `CSC_KEY_PASSWORD` are set.
+win:
+  target: nsis
+nsis:
+  oneClick: true
+  perMachine: false

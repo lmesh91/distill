@@ -1,0 +1,169 @@
+name: Desktop packages
+
+# Makes the packages of the desktop app on each system, and tests the packed app there. A package is only kept with the
+# run if its tests have run on its own system and passed. Nothing is published.
+# The job `desktop` in `ci.yaml` tests the app on every push.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'desktop-v*'
+    branches:
+      - 'ci/desktop*'
+
+jobs:
+  # The sandbox for Windows by itself. It takes a minute, and the packages take an hour.
+  confine:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node --test confine/confine.test.ts
+        working-directory: desktop
+
+  package:
+    if: "!startsWith(github.ref_name, 'ci/desktop-confine')"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-24.04, app: /opt/Distill/distill }
+          - { name: mac-arm64, os: macos-15, app: mac-arm64/Distill.app/Contents/MacOS/Distill }
+          - { name: mac-x64, os: macos-15-intel, app: mac/Distill.app/Contents/MacOS/Distill }
+          - { name: windows-x64, os: windows-2025, app: win-unpacked/Distill.exe }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - run: npm ci --ignore-scripts
+
+      - run: npm ci --ignore-scripts
+        working-directory: desktop
+
+      - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
+        with:
+          lake-package-directory: lean
+          test: false
+
+      - name: Test the sandbox for Windows
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: node --test confine/confine.test.ts
+
+      - name: Put Lean and the app together
+        working-directory: desktop
+        run: |
+          npm run lean
+          npm run build
+
+      # Without these secrets, macOS and Windows warn whoever opens the packages. See docs/desktop.md.
+      - name: Make the packages
+        working-directory: desktop
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          NOTARY_APPLE_ID: ${{ secrets.APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          NOTARY_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          # electron-builder takes an empty variable for a certificate, so only those that are there are set.
+          case "$RUNNER_OS" in
+            macOS) certificate=$MAC_CERTIFICATE password=$MAC_CERTIFICATE_PASSWORD ;;
+            Windows) certificate=$WINDOWS_CERTIFICATE password=$WINDOWS_CERTIFICATE_PASSWORD ;;
+          esac
+          options=()
+          if [ -n "$certificate" ]; then
+            export CSC_LINK=$certificate CSC_KEY_PASSWORD=$password
+            # The one in the certificate, and not the signature without a name.
+            if [ "$RUNNER_OS" = macOS ]; then options=(-c.mac.identity=); fi
+          fi
+          if [ "$RUNNER_OS" = macOS ] && [ -n "$certificate" ] && [ -n "$NOTARY_APPLE_ID" ]; then
+            export APPLE_ID=$NOTARY_APPLE_ID APPLE_APP_SPECIFIC_PASSWORD=$NOTARY_PASSWORD APPLE_TEAM_ID=$NOTARY_TEAM
+          fi
+          npm run package -- "${options[@]}"
+
+      # What a Mac looks at before it runs anything. A certificate is not needed for it.
+      - name: Check the signature of the app and of Lean
+        if: runner.os == 'macOS'
+        run: |
+          app=$(dirname "desktop/dist/packages/${{ matrix.app }}")/../..
+          codesign --verify --deep --strict --verbose=2 "$app"
+          find "$app/Contents/Resources/lean" \( -name lean -o -name '*.dylib' \) -type f -print0 |
+            xargs -0 -n 1 codesign --verify --strict --verbose=2
+
+      # As a person would, so that the package brings what the app needs, such as Bubblewrap.
+      - name: Install the package
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y xvfb
+          sudo apt-get install -y --install-recommends ./desktop/dist/packages/*.deb
+          # Ubuntu restricts what Lean's protection needs. Whether it works in spite of that is seen below, and here it
+          # has to work.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Test the package
+        working-directory: desktop
+        env:
+          DISTILL_APP: ${{ runner.os == 'Linux' && matrix.app || format('{0}/desktop/dist/packages/{1}', github.workspace, matrix.app) }}
+          SCREENSHOTS: ${{ runner.temp }}/screenshots
+        run: |
+          mkdir -p "$SCREENSHOTS"
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm run test:package; else npm run test:package; fi
+
+      # The app has to start and check a proof on Ubuntu as it comes. The picture shows whether Lean is protected there.
+      - name: Start the app on an Ubuntu that nobody has changed
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        env:
+          DISTILL_APP: ${{ matrix.app }}
+          SCREENSHOTS: ${{ runner.temp }}/screenshots/as-it-comes
+          CI: ''
+        run: |
+          mkdir -p "$SCREENSHOTS"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          xvfb-run -a node --test --test-name-pattern='someone writes|with a sandbox' e2e/app.ts
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots-${{ matrix.name }}
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
+
+      - name: See that the package was tested
+        run: cat desktop/dist/packages/tested-*.txt
+
+      # Only after every step before this one, and with the list of what has been tested on this system.
+      - name: Offer the package
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Distill-${{ matrix.name }}
+          # They are compressed already.
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            desktop/dist/packages/tested-*.txt
+            desktop/dist/packages/*.deb
+            desktop/dist/packages/*.dmg
+            desktop/dist/packages/*.zip
+            desktop/dist/packages/*.exe

@@ -1,0 +1,41 @@
+topic judged: what the editor says of each
+
+proof (n : Int) : n = n
+needs direct
+says
+  Let n be an integer.
+  Then n = n.
+by
+  By the definition of subset, n = n.
+
+proof (n : Int) : n = n
+needs direct
+says
+  Let n be an integer.
+  Then n = n.
+by
+  Therefore, n = n.
+
+proof (x : Nat) : x ≥ 0
+needs direct
+says
+  Then x ≥ 0.
+by
+  By arithmetic, x ≥ 0.
+
+proof (x : Nat) : x ≥ 0
+needs direct
+says
+  Let x be a natural number.
+  Then x ≥ 0.
+by
+  By arithmetic, x ≥ 0.
+
+proof (n : Nat) : False
+needs direct
+says
+  Let n be a natural number.
+  Let e be an element of Empty.
+  Then False.
+by
+  cases e

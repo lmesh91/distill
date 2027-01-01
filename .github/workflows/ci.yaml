@@ -6,9 +6,16 @@ on:
     branches:
       - main
 
+# On `ci/*`, a new push makes the run before it pointless. Everywhere else every run ends: `github.run_id` is a group of its own.
+concurrency:
+  group: ${{ startsWith(github.ref, 'refs/heads/ci/') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/ci/') }}
+
 jobs:
   checks:
     runs-on: ubuntu-latest
+    # A test that does not end is a mistake, and not six hours of waiting.
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v7
@@ -20,12 +27,14 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Set up and build Lean
-        uses: leanprover/lean-action@v1
+        uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
         with:
           lake-package-directory: lean
+          # The job `lean` runs `lake test`, once for all jobs.
+          test: false
 
       - name: Install Lean sandbox
         run: sudo apt-get update && sudo apt-get install -y bubblewrap
@@ -56,11 +65,152 @@ jobs:
           sudo journalctl --no-pager -b --user-unit='distill-lean-*' -n 100
           sudo journalctl --no-pager -b -k --grep='apparmor|DENIED' -n 30
 
+      - name: Check that import Distill brings every module
+        run: python3 scripts/dev/imports.py --check
+
+      - name: Check that blocked time is counted once
+        run: scripts/dev/test-timing.sh
+
+      - name: Check that the reference of sentences is up to date
+        run: python3 scripts/make-reference.py --check
+
       - name: Check app
         run: npm run check
 
+      - name: Lint
+        run: npm run lint
+
       - name: Build app
         run: npm run build
+
+      - name: Install Playwright for frontend parity tests
+        run: |
+          python3 -m pip install --quiet --only-binary :all: --require-hashes -r scripts/requirements-browser-tests.txt
+          python3 -m playwright install --with-deps chromium
+
+      - name: Run frontend parity & visual baseline tests
+        run: python3 scripts/test-frontend-parity.py
+
+      - name: Keep the screenshots when a visual test fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-actuals
+          path: tests/visual-baselines/*.actual.png
+          if-no-files-found: ignore
+
+  # Everything in `npm run test:browser`, each suite by itself, with Lean behind the editor.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - test-review-browser.py
+          - test-hybrid-browser.py
+          - test-block-edits-browser.py
+          - test-typing-browser.py
+          - test-display.py
+          - test-view-agreement.py
+          - test-incremental-reuse.py
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci --ignore-scripts
+
+      - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
+        with:
+          lake-package-directory: lean
+          # The job `lean` runs `lake test`, once for all jobs.
+          test: false
+
+      - run: npm run build
+
+      - name: Install Playwright
+        run: |
+          python3 -m pip install --quiet --only-binary :all: --require-hashes -r scripts/requirements-browser-tests.txt
+          python3 -m playwright install --with-deps chromium
+
+      - name: Run ${{ matrix.suite }}
+        env:
+          SCREENSHOTS: ${{ runner.temp }}/screenshots
+        run: |
+          mkdir -p "$SCREENSHOTS"
+          python3 scripts/${{ matrix.suite }}
+
+      - name: Keep the screenshots of a failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-${{ matrix.suite }}
+          path: |
+            ${{ runner.temp }}/screenshots
+            tests/visual-baselines/*.actual.png
+          if-no-files-found: ignore
+
+  # The desktop app, with the same components and the same Lean package. `desktop.yaml` makes the packages.
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - run: npm ci --ignore-scripts
+
+      - run: npm ci --ignore-scripts
+        working-directory: desktop
+
+      - run: npm run check
+        working-directory: desktop
+
+      - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
+        with:
+          lake-package-directory: lean
+          # The job `lean` runs `lake test`, once for all jobs.
+          test: false
+
+      - name: Put Lean and the app together
+        working-directory: desktop
+        run: |
+          npm run lean
+          npm run build
+
+      - name: Allow the sandboxes of the app and of Lean
+        run: |
+          sudo apt-get update && sudo apt-get install -y bubblewrap xvfb
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Test the app
+        working-directory: desktop
+        env:
+          SCREENSHOTS: ${{ runner.temp }}/screenshots
+        run: |
+          mkdir -p "$SCREENSHOTS"
+          xvfb-run -a npm test
+
+      - name: Keep the screenshots of a failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-desktop
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
 
   lean:
     runs-on: ubuntu-latest
@@ -68,6 +218,51 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: leanprover/lean-action@v1
+      - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
         with:
           lake-package-directory: lean
+          # The job `lean` runs `lake test`, once for all jobs.
+          test: false
+
+      - name: Run Lean test suite
+        working-directory: lean
+        run: lake test
+
+      - name: Test the command line
+        run: python3 scripts/test-command-line.py
+
+      - name: Check that no less of mathematics is covered
+        working-directory: lean
+        run: lake exe survey --check
+        env:
+          LEAN_ABORT_ON_PANIC: 1
+
+      - name: Proofread the English for the gallery
+        working-directory: lean
+        run: lake exe survey proofread --check
+        env:
+          LEAN_ABORT_ON_PANIC: 1
+
+  mathlib:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
+        with:
+          lake-package-directory: lean/mathlib
+          use-mathlib-cache: true
+          build: false
+
+      - name: Build and test Distill for Mathlib
+        working-directory: lean/mathlib
+        run: lake build DistillMathlib DistillMathlibTests
+
+      - name: Proofread the English for the Mathlib gallery
+        working-directory: lean/mathlib
+        run: |
+          (cd .. && lake build survey)
+          for file in DistillMathlib/Gallery.lean DistillMathlib/Gallery/*.lean; do
+            lake env ../.lake/build/bin/survey proofread "$file" --check || exit 1
+          done

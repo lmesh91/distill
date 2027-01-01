@@ -1,0 +1,104 @@
+import Distill.Informalize.PlannedStep
+
+/-!
+# Saying things once
+
+Each step is planned by itself, so two of them can say the same: "It suffices to show that P. We show
+that P." This goes through the steps in order and leaves out what the last sentence has just said.
+-/
+
+namespace Distill.Informalize
+
+open Lean Meta Elab Distill.Core
+
+private def isSame (a b : Formula) : Bool := a.expr.consumeMData == b.expr.consumeMData
+
+/-- What the reader has just been told: facts, and the goal if the step says it. -/
+private structure Said where
+  facts : Array Formula := #[]
+  goal? : Option Formula := none
+
+private def Said.after (step : PlannedStep) : Said :=
+  match step.action with
+  | .move (.claim claims _ _ _ false) => { facts := claims }
+  | .move (.suppose fact) => { facts := #[fact] }
+  | .move (.introduce items) => { facts := items.filterMap fun | .fact f => some f | _ => none }
+  | .move (.obtain _ facts _ _) => { facts }
+  | .move (.reduce goal ..) => { goal? := some goal }
+  | .branch goal? => { goal? }
+  | _ => {}
+
+/-- `∃ x, P x` with `x` as the object says `P x`. -/
+private def saysExists (fact : Formula) (x property : Formula) : Bool :=
+  let e := fact.expr.consumeMData
+  e.isAppOfArity ``Exists 2 && (mkApp e.appArg! x.expr).headBeta == property.expr.consumeMData
+
+/-- Put the steps inside `outer` in its place. The last one stands for the Lean that was written. -/
+private def inPlaceOf (outer : PlannedStep) : Array PlannedStep :=
+  outer.children.mapIdx fun i inner =>
+    let inner := { inner with origin := outer.origin, folded := false }
+    if i + 1 < outer.children.size then inner else
+      { inner with primaryStep? := outer.primaryStep?, source := outer.source, admittedDeps := outer.admittedDeps }
+
+/-- `steps` without a last one that only says what the one before has shown, as `rwa` ends. -/
+private def withoutEcho (steps : Array PlannedStep) : Array PlannedStep := Id.run do
+  let (some before, some last) := (steps[steps.size - 2]?, steps.back?) | return steps
+  let (.move (.claim #[claim] facts reason manner false), .move (.claim #[goal] #[fact] r _ true)) := (before.action, last.action)
+    | return steps
+  unless steps.size > 1 && r.isNone && isSame claim goal && isSame fact goal && before.children.isEmpty do return steps
+  return steps.pop.pop.push { before.mergedWith last (.claim #[goal] facts reason manner true) with
+    source := last.source, spans := last.spans, trace := before.trace }
+
+/-- "We show that P" does not end with a step that says "We show that P", but with the parts of it. -/
+private def withoutSecondStart (step : PlannedStep) : Array PlannedStep := Id.run do
+  let (.move (.prove goal _), some last) := (step.action, step.children.back?) | return step.children
+  let .move (.prove again _) := last.action | return step.children
+  if isSame goal again && !last.children.isEmpty then step.children.pop ++ inPlaceOf last else step.children
+
+/-- Whether a single step shows the goal. -/
+private def closesAlone (goal : Formula) (steps : Array PlannedStep) : Bool :=
+  steps.size == 1 && steps.any fun step => match step.action with
+    | .move (.claim #[claim] _ _ _ true) => isSame claim goal
+    | _ => false
+
+/-- "It suffices to show that P. We already know that P." is "Since P, …" about the goal itself. -/
+private def withoutDetour (steps : Array PlannedStep) : Array PlannedStep := Id.run do
+  let (some before, some last) := (steps[steps.size - 2]?, steps.back?) | return steps
+  let (.move (.reduce goal r #[]), .move (.claim #[claim] _ r' .known true)) := (before.action, last.action) | return steps
+  let some whole := before.primaryStep?.bind fun step => step.goalsBefore.head?.bind (goalFormula? step.mctxBefore) | return steps
+  unless steps.size > 1 && r.isNone && r'.isNone && isSame goal claim && !isSame goal whole do return steps
+  return steps.pop.pop.push (before.mergedWith last (.claim #[whole] #[claim] {} .plain true))
+
+/-- Leave out what was just said, in a list of steps and in the ones inside them. -/
+partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : Array PlannedStep := Id.run do
+  let mut out : Array PlannedStep := #[]
+  let mut said : Said := { goal? }
+  for step in withoutDetour steps do
+    let children := withoutEcho (withoutSecondStart step)
+    let isShorter := children.size < step.children.size
+    let step := { step with children }
+    let mut new := #[step]
+    match step.action with
+    | .move (.prove goal _) =>
+      -- A contradiction is not something to announce.
+      -- Neither is what a single step shows, if that is all that is left.
+      if goal.expr.consumeMData.isFalse || said.goal?.any (isSame goal) || isShorter && closesAlone goal children then
+        if !step.children.isEmpty then new := inPlaceOf step
+    | .move (.obtain #[x] #[property] #[] r) =>
+      if r.isNone && said.facts.back?.any (saysExists · x property) then
+        new := #[{ step with action := .move (.obtain #[x] #[] #[] r) }]
+    | _ => pure ()
+    for step in new do
+      let action := match step.action with
+        | .move (.contradiction facts reason) =>
+          .move (.contradiction (facts.filter fun f => !said.facts.any (isSame f)) reason)
+        | a => a
+      let inner? := match action with
+        | .branch goal? => goal?
+        | _ => none
+      let step := { step with action, children := tidy step.children inner? }
+      out := out.push step
+      said := .after step
+  return out
+
+end Distill.Informalize

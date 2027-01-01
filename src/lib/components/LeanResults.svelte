@@ -1,19 +1,24 @@
 <script lang="ts">
-	import type { Diagnostic } from '$lib/lean/client';
+	import RichText from '$lib/components/RichText.svelte';
+	import type { Diagnostic, LeanViewStatus } from '$lib/lean/client';
+	import { messageSegments } from '$lib/lean/messages';
 	import { summarizeLeanResults } from '$lib/lean/results';
 
 	let {
 		status,
 		diagnostics,
+		outcome,
 		onselect
 	}: {
 		status: string;
 		diagnostics: Diagnostic[];
+		/** What came of the check, if that is known. See `summarizeLeanResults`. */
+		outcome?: LeanViewStatus;
 		// called with Lean's 0-based position when the user picks a problem, to jump to it
 		onselect?: (line: number, character: number) => void;
 	} = $props();
 
-	const results = $derived(summarizeLeanResults(status, diagnostics));
+	const results = $derived(summarizeLeanResults(status, diagnostics, outcome));
 </script>
 
 <div class="lean-results">
@@ -36,7 +41,7 @@
 						<span class="badge">{item.label}</span>
 						Line {item.line + 1}, col {item.character + 1}
 					</button>
-					<pre class="message">{item.message}</pre>
+					<div class="message"><RichText segments={messageSegments(item.message)} /></div>
 				</li>
 			{/each}
 		</ul>
@@ -155,6 +160,14 @@
 		background: var(--color-error);
 	}
 
+	.item.todo {
+		border-left-color: var(--color-text-muted);
+	}
+
+	.item.todo .badge {
+		background: var(--color-text-muted);
+	}
+
 	.item.warning .badge {
 		background: var(--color-warning);
 	}
@@ -163,7 +176,7 @@
 		margin: 0;
 		padding: var(--space-2) var(--space-3);
 		overflow-x: auto;
-		font: var(--text-code-sm) / 1.6 var(--font-mono);
+		font: 0.94rem / 1.5 var(--font-reading);
 		white-space: pre-wrap;
 	}
 </style>

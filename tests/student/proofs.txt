@@ -1,0 +1,1337 @@
+=== ok sum of evens
+  Let m and n be integers.
+  Suppose that m and n are even.
+  Then m + n is even.
+proof
+  Since m is even, there exists an integer a such that m = 2a.
+  Since n is even, there exists an integer b such that n = 2b.
+  Then m + n = 2a + 2b = 2(a + b).
+  Since a + b is an integer, m + n is even.
+=== ok odd square
+  Let n be an integer.
+  If n is odd, then n^2 is odd.
+proof
+  Assume n is odd.
+  Then n = 2k + 1 for some integer k.
+  So n^2 = (2k + 1)^2 = 4k^2 + 4k + 1 = 2(2k^2 + 2k) + 1.
+  Thus n^2 is odd.
+=== ok square even
+  Let n be an integer.
+  If n^2 is even, then n is even.
+proof
+  We prove the contrapositive.
+  Suppose n is odd.
+  Then n = 2k + 1 for some integer k.
+  Then n^2 = 4k^2 + 4k + 1 = 2(2k^2 + 2k) + 1, so n^2 is odd.
+=== ok square even two
+  Let n be an integer.
+  If n^2 is even, then n is even.
+proof
+  We proceed by contrapositive.
+  Assume that n is not even.
+  Then n is odd, so n = 2k + 1 for some integer k.
+  Hence n^2 = 2(2k^2 + 2k) + 1.
+  Therefore n^2 is not even.
+=== ok divides transitive
+  Let a, b, and c be integers.
+  Suppose a | b and b | c.
+  Then a | c.
+proof
+  Since a | b, b = ak for some integer k.
+  Since b | c, c = bj for some integer j.
+  Substituting, c = (ak)j = a(kj).
+  Therefore a | c.
+=== ok divides sum
+  Let a, b, and c be integers.
+  If a divides b and a divides c, then a divides b + c.
+proof
+  Suppose a divides b and a divides c.
+  By definition, there exist integers k and l such that b = ak and c = al.
+  Then b + c = ak + al = a(k + l).
+  Since k + l is an integer, a divides b + c.
+=== ok n squared plus n
+  Let n be an integer.
+  Then n^2 + n is even.
+proof
+  We consider two cases.
+  Case 1: n is even.
+    Then n = 2k for some integer k.
+    So n^2 + n = 4k^2 + 2k = 2(2k^2 + k).
+    Thus n^2 + n is even.
+  Case 2: n is odd.
+    Then n = 2k + 1 for some integer k.
+    So n^2 + n = 4k^2 + 6k + 2 = 2(2k^2 + 3k + 1).
+    Thus n^2 + n is even.
+=== ok union subset
+  Let A, B, and C be sets.
+  Suppose A ⊆ C and B ⊆ C.
+  Then A ∪ B ⊆ C.
+proof
+  Let x ∈ A ∪ B.
+  Then x ∈ A or x ∈ B.
+  If x ∈ A, then x ∈ C since A ⊆ C.
+  If x ∈ B, then x ∈ C since B ⊆ C.
+  In either case, x ∈ C.
+  Therefore A ∪ B ⊆ C.
+=== ok distributive sets
+  Let A, B, and C be sets.
+  Then A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C).
+proof
+  First, we show A ∩ (B ∪ C) ⊆ (A ∩ B) ∪ (A ∩ C).
+    Let x ∈ A ∩ (B ∪ C).
+    Then x ∈ A and x ∈ B ∪ C.
+    So x ∈ B or x ∈ C.
+    If x ∈ B, then x ∈ A ∩ B, so x ∈ (A ∩ B) ∪ (A ∩ C).
+    If x ∈ C, then x ∈ A ∩ C, so x ∈ (A ∩ B) ∪ (A ∩ C).
+  Next, we show (A ∩ B) ∪ (A ∩ C) ⊆ A ∩ (B ∪ C).
+    Let x ∈ (A ∩ B) ∪ (A ∩ C).
+    Then x ∈ A ∩ B or x ∈ A ∩ C.
+    In both cases, x ∈ A and x ∈ B ∪ C.
+    Hence x ∈ A ∩ (B ∪ C).
+=== ok sum of first n
+  For every natural number n, n^2 + n is divisible by 2.
+proof
+  We use induction on n.
+  Base case: When n = 0, 0^2 + 0 = 0, which is divisible by 2.
+  Inductive step: Let k be a natural number and suppose k^2 + k is divisible by 2.
+    Then k^2 + k = 2m for some natural number m.
+    Then (k + 1)^2 + (k + 1) = k^2 + k + 2k + 2 = 2m + 2k + 2 = 2(m + k + 1).
+    So (k + 1)^2 + (k + 1) is divisible by 2.
+=== ok bernoulli power
+  For every natural number n, n < 2^n.
+proof
+  We proceed by induction on n.
+  Base case: 0 < 1 = 2^0.
+  Inductive step: Assume that k < 2^k for some natural number k.
+    Then k + 1 < 2^k + 1 ≤ 2^k + 2^k = 2^(k+1).
+  By induction, n < 2^n for every natural number n.
+=== ok composition injective
+  Let f be a function from A to B, and let g be a function from B to C.
+  If f and g are injective, then g ∘ f is injective.
+proof
+  Assume f and g are injective.
+  Let x, y ∈ A and suppose (g ∘ f)(x) = (g ∘ f)(y).
+  Then g(f(x)) = g(f(y)).
+  Since g is injective, f(x) = f(y).
+  Since f is injective, x = y.
+  Therefore g ∘ f is injective.
+=== ok linear bijection
+  Let f be a function from ℤ to ℤ such that f(x) = x + 3 for every integer x.
+  Then f is bijective.
+proof
+  First we show that f is injective.
+    Suppose f(a) = f(b).
+    Then a + 3 = b + 3.
+    Hence a = b.
+  Next we show that f is surjective.
+    Let y be an integer.
+    Let x = y - 3.
+    Then f(x) = (y - 3) + 3 = y.
+  Therefore f is bijective.
+=== ok contradiction parity
+  There is no integer that is both even and odd.
+proof
+  Suppose for contradiction that there is an integer n that is both even and odd.
+  Then n = 2a and n = 2b + 1 for some integers a and b.
+  So 2a = 2b + 1, and 2(a - b) = 1.
+  This is a contradiction, since 1 is not even.
+=== ok equivalence mod three
+  Let R be the relation on ℤ with x R y if and only if 3 | x - y.
+  Then R is symmetric.
+proof
+  Let x and y be integers and suppose x R y.
+  Then 3 | x - y, so x - y = 3k for some integer k.
+  Then y - x = 3(-k), so 3 | y - x.
+  Therefore y R x.
+=== ok demorgan
+  Let P and Q be propositions.
+  Then ¬(P ∨ Q) if and only if ¬P ∧ ¬Q.
+proof
+  (⇒) Suppose ¬(P ∨ Q).
+    If P were true, then P ∨ Q would be true, a contradiction.
+    So P is false.
+    Similarly, Q is false.
+  (⇐) Suppose ¬P ∧ ¬Q.
+    Suppose for contradiction that P ∨ Q.
+    If P, this contradicts ¬P.
+    If Q, this contradicts ¬Q.
+=== ok counterexample
+  It is not true that for all integers a and b, if a^2 = b^2 then a = b.
+proof
+  Let a = 1 and b = -1.
+  Then a^2 = 1 = b^2, but a ≠ b.
+=== bad same witness
+  Let m and n be integers.
+  Suppose that m and n are even.
+  Then m + n is even.
+proof
+  Since m is even, m = 2k for some integer k.
+  Since n is even, n = 2k for some integer k.
+  Then m + n = 4k.
+  Therefore m + n is even.
+=== bad converse
+  Let n be an integer.
+  If n is odd, then n^2 is odd.
+proof
+  Suppose n^2 is odd.
+  Then n is odd.
+=== bad assumes conclusion
+  Let m and n be integers.
+  Suppose that m and n are odd.
+  Then m + n is even.
+proof
+  Suppose m + n is even.
+  Then m + n = 2k for some integer k.
+  Therefore m + n is even.
+=== bad examples only
+  Let n be an integer.
+  Then n^2 + n is even.
+proof
+  When n = 1, n^2 + n = 2, which is even.
+  When n = 2, n^2 + n = 6, which is even.
+  Therefore n^2 + n is even.
+=== bad algebra slip
+  Let n be an integer.
+  If n is odd, then n^2 is odd.
+proof
+  Suppose n is odd.
+  Then n = 2k + 1 for some integer k.
+  Then n^2 = 4k^2 + 1.
+  Therefore n^2 is odd.
+=== bad missing case
+  Let n be an integer.
+  Then n^2 + n is even.
+proof
+  Suppose n is even.
+  Then n = 2k for some integer k.
+  So n^2 + n = 2(2k^2 + k).
+  Therefore n^2 + n is even.
+=== bad element is subset
+  Let A and B be sets.
+  Suppose A ⊆ B.
+  Then A ∩ B = A.
+proof
+  Let x ∈ A.
+  Then x ⊆ B.
+  Therefore A ∩ B = A.
+=== bad gap
+  Let n be an integer.
+  If n^2 is even, then n is even.
+proof
+  Suppose n^2 is even.
+  Then n^2 = 2k for some integer k.
+  Therefore n is even.
+=== bad no base case
+  For every natural number n, n < 2^n.
+proof
+  We proceed by induction on n.
+  Inductive step: Assume that k < 2^k for some natural number k.
+    Then k + 1 < 2^(k+1).
+=== ok relation equality mod five
+  Let R be the relation on ℤ defined by x R y if and only if 5 | x - y.
+  Then R is transitive.
+proof
+  Let x, y, and z be integers.
+  Suppose x R y and y R z.
+  Then x - y = 5a and y - z = 5b for some integers a and b.
+  So x - z = 5(a + b).
+  Therefore x R z.
+=== bad relation not symmetric
+  Let R be the relation on ℤ defined by x R y if and only if x ≤ y.
+  Then R is symmetric.
+proof
+  Let x and y be integers and suppose x R y.
+  Then x ≤ y.
+  Therefore y R x.
+=== ok distribute intersection
+  Let A, B, and C be sets.
+  Then A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C).
+proof
+  (⊆) Let x ∈ A ∩ (B ∪ C).
+    Then x ∈ A, and x ∈ B or x ∈ C.
+    If x ∈ B, then x ∈ A ∩ B.
+    If x ∈ C, then x ∈ A ∩ C.
+    In either case, x ∈ (A ∩ B) ∪ (A ∩ C).
+  (⊇) Let x ∈ (A ∩ B) ∪ (A ∩ C).
+    Then x ∈ A ∩ B or x ∈ A ∩ C.
+    In both cases, x ∈ A and x ∈ B ∪ C.
+    So x ∈ A ∩ (B ∪ C).
+=== ok divisibility and sums
+  Let a, b, and c be integers.
+  Suppose a | b and a | c.
+  Then a | 3b - 2c.
+proof
+  Since a | b, b = ak for some integer k.
+  Similarly, c = am for some integer m.
+  Then 3b - 2c = 3ak - 2am = a(3k - 2m).
+  Since 3k - 2m is an integer, a | 3b - 2c.
+=== ok not both
+  Let P and Q be propositions.
+  Suppose P implies Q.
+  Then ¬(P ∧ ¬Q).
+proof
+  Suppose for contradiction that P ∧ ¬Q.
+  Then P is true, so Q is true.
+  But Q is false, a contradiction.
+=== ok composition of integer functions
+  Let f : ℤ → ℤ and g : ℤ → ℤ be functions.
+  Suppose that f and g are injective.
+  Then g ∘ f is injective.
+proof
+  Let a and b be integers with (g ∘ f)(a) = (g ∘ f)(b).
+  Then g(f(a)) = g(f(b)).
+  Since g is injective, f(a) = f(b).
+  Since f is injective, a = b.
+=== bad composition wrong order
+  Let f : ℤ → ℤ and g : ℤ → ℤ be functions.
+  Suppose that g ∘ f is injective.
+  Then g is injective.
+proof
+  Let a and b be integers with g(a) = g(b).
+  Then g(f(a)) = g(f(b)).
+  Since g ∘ f is injective, a = b.
+=== ok linear injective
+  Let f : ℤ → ℤ be the function given by f(x) = 4x + 3.
+  Then f is injective and f is not surjective.
+proof
+  First, suppose f(a) = f(b).
+  Then 4a + 3 = 4b + 3, so a = b.
+  Hence f is injective.
+  Suppose for contradiction that f is surjective.
+  Then f(x) = 0 for some integer x.
+  So 4x + 3 = 0, which is impossible.
+=== ok sum of first odds
+  Let s : ℕ → ℕ be the function given by s(n) = n^2.
+  For every natural number n, s(n + 1) = s(n) + 2n + 1.
+proof
+  Let n be a natural number.
+  Then s(n + 1) = (n + 1)^2 = n^2 + 2n + 1 = s(n) + 2n + 1.
+=== ok strict inequality
+  Let a and b be integers.
+  Suppose 0 < a and a < b.
+  Then a^2 < b^2.
+proof
+  Since a < b and 0 < a, we have a * a < a * b.
+  Since a < b and 0 < b, we have a * b < b * b.
+  Therefore a^2 < b^2.
+=== ok quantifier negation
+  It is not the case that for every integer n, n^2 > n.
+proof
+  Consider n = 0.
+  Then 0^2 = 0, so 0^2 > 0 is false.
+=== bad quantifier by example
+  For every integer n, n^2 ≥ n + 1 or n < 2.
+  There is an integer n such that n^2 = 2.
+proof
+  Take n = 1.
+  Then 1^2 = 2.
+=== ok gcd style
+  Let n be an integer.
+  Then n^3 - n is divisible by 2.
+proof
+  We have n^3 - n = (n - 1) * n * (n + 1).
+  If n is even, then n = 2k for some integer k, so 2 | n^3 - n.
+  If n is odd, then n - 1 = 2k for some integer k, so 2 | n^3 - n.
+  In either case, 2 | n^3 - n.
+=== ok union subset
+  Let A, B, and C be sets.
+  Then A ∪ B ⊆ C if and only if A ⊆ C and B ⊆ C.
+proof
+  Suppose A ∪ B ⊆ C.
+  If x ∈ A, then x ∈ A ∪ B, so x ∈ C.
+  Hence A ⊆ C.
+  If x ∈ B, then x ∈ A ∪ B, so x ∈ C.
+  Hence B ⊆ C.
+  Conversely, suppose A ⊆ C and B ⊆ C.
+  Let x ∈ A ∪ B.
+  If x ∈ A, then x ∈ C since A ⊆ C.
+  If x ∈ B, then x ∈ C since B ⊆ C.
+  Thus x ∈ C.
+=== ok one element set
+  Let A be a set.
+  Let x ∈ A.
+  Then {x} ⊆ A.
+proof
+  Let y ∈ {x}.
+  Then y = x.
+  Since x ∈ A, y ∈ A.
+=== ok listed set is positive
+  Let x be an integer.
+  Suppose x ∈ {1, 2, 3}.
+  Then x > 0.
+proof
+  Then x = 1 or x = 2 or x = 3.
+  In each case, x > 0.
+=== ok two element subset
+  Let A be a set.
+  Let a, b ∈ A.
+  Then {a, b} ⊆ A.
+proof
+  Let x ∈ {a, b}.
+  Then x = a or x = b.
+  If x = a, then x ∈ A.
+  If x = b, then x ∈ A.
+=== ok union of listed sets
+  Then {1, 2} ∪ {2, 3} = {1, 2, 3}.
+proof
+  We show both inclusions.
+  · Let x ∈ {1, 2} ∪ {2, 3}.
+    Then x ∈ {1, 2} or x ∈ {2, 3}.
+    Then x = 1 or x = 2 or x = 3.
+    Therefore x ∈ {1, 2, 3}.
+  · Let x ∈ {1, 2, 3}.
+    Then x = 1 or x = 2 or x = 3.
+    Therefore x ∈ {1, 2} ∪ {2, 3}.
+=== ok four is not in the list
+  Then 4 ∉ {1, 2, 3}.
+proof
+  Suppose for contradiction that 4 ∈ {1, 2, 3}.
+  Then 4 = 1 or 4 = 2 or 4 = 3, which is impossible.
+=== bad union of listed sets with one too many
+  Then {1, 2} ∪ {2, 3} = {1, 2, 3, 4}.
+proof
+  We show both inclusions.
+  · Let x ∈ {1, 2} ∪ {2, 3}.
+    Then x = 1 or x = 2 or x = 3.
+    Therefore x ∈ {1, 2, 3, 4}.
+  · Let x ∈ {1, 2, 3, 4}.
+    Then x = 1 or x = 2 or x = 3.
+    Therefore x ∈ {1, 2} ∪ {2, 3}.
+=== bad element for subset
+  Let A be a set.
+  Let x ∈ A.
+  Then {x} ⊆ A.
+proof
+  Let y ∈ {x}.
+  Then y ∈ A since {x} ∈ A.
+
+=== ok set_named_in_theorem
+  Let A be a set of integers.
+  Let S = {x ∈ A | x > 0}.
+  Then S ⊆ A.
+proof
+  Let x ∈ S.
+  Then x ∈ A and x > 0 by the definition of S.
+  Hence x ∈ A.
+
+=== ok member_of_named_set
+  Let S = {n ∈ ℤ | n > 0}.
+  Then 1 ∈ S.
+proof
+  Since 1 > 0, 1 ∈ S.
+
+=== bad member_of_named_set_too_small
+  Let S = {n ∈ ℤ | n > 5}.
+  Then 1 ∈ S.
+proof
+  Then 1 ∈ S by the definition of S.
+
+=== open not_in_named_set
+  Let S = {n ∈ ℤ | n > 5}.
+  Then 1 ∉ S.
+proof
+  Suppose 1 ∈ S.
+  Then 1 > 5.
+  This is a contradiction.
+
+=== ok one_named_set_in_another
+  Let A be a set of integers, let S = {x ∈ A | x > 0}, and let T = {x ∈ A | x > 1}.
+  Then T ⊆ S.
+proof
+  Let x ∈ T.
+  By the definition of T, x ∈ A and x > 1.
+  Hence x ∈ S by the definition of S.
+
+=== bad named_sets_wrong_way
+  Let A be a set of integers, let S = {x ∈ A | x > 0}, and let T = {x ∈ A | x > 1}.
+  Then S ⊆ T.
+proof
+  Let x ∈ S.
+  By the definition of S, x ∈ A and x > 0.
+  Hence x ∈ T by the definition of T.
+
+=== bad definition_of_what_has_none
+  Let A be a set of integers.
+  Let S be a subset of A.
+  Then S ⊆ A.
+proof
+  Let x ∈ S.
+  Then x ∈ A by the definition of S.
+
+=== ok multiples_with_bars
+  Then {n ∈ ℤ | 4 | n} ⊆ {n ∈ ℤ | 2 | n}.
+proof
+  Let x ∈ {n ∈ ℤ | 4 | n}.
+  Then 4 | x.
+  Hence 2 | x.
+
+=== bad multiples_with_bars_wrong_way
+  Then {n ∈ ℤ | 2 | n} ⊆ {n ∈ ℤ | 4 | n}.
+proof
+  Let x ∈ {n ∈ ℤ | 2 | n}.
+  Then 2 | x.
+  Hence 4 | x.
+
+=== ok let_two_members
+  Let A and B be sets. Let x ∈ A and y ∈ B.
+  Then x ∈ A ∪ B.
+proof
+  Since x ∈ A, x ∈ A ∪ B.
+
+=== ok let_x_and_suppose_something_of_it
+  Let A and B be sets. Let x ∈ A and x ∈ B.
+  Then x ∈ A ∩ B.
+proof
+  Since x ∈ A and x ∈ B, x ∈ A ∩ B.
+
+=== ok let_n_and_bound
+  Let n ∈ ℤ and n > 3.
+  Then n > 2.
+proof
+  Since n > 3, n > 2.
+
+=== bad let_the_same_twice
+  Let A and B be sets. Let x ∈ A and let x ∈ B.
+  Then x ∈ A ∪ B.
+proof
+  Since x ∈ A, x ∈ A ∪ B.
+
+=== ok let_two_values
+  Let n be an integer. Let A = {n, 1} and B = {2, n}.
+  Then n ∈ A ∩ B.
+proof
+  We have n ∈ A and n ∈ B.
+  Hence n ∈ A ∩ B.
+
+=== ok let_two_members_in_proof
+  Let A and B be sets of integers with A ⊆ B.
+  Then for all x ∈ A and y ∈ B, x ∈ B and y ∈ B.
+proof
+  Let x ∈ A and y ∈ B.
+  Since x ∈ A, x ∈ B.
+
+=== bad quotient_is_no_integer
+  For all a, b ∈ ℤ with b ≠ 0, a/b ∈ ℤ.
+proof
+  Let a, b ∈ ℤ.
+  Suppose b ≠ 0.
+  Therefore, a/b ∈ ℤ.
+
+=== bad half_is_an_integer
+  Let x be an integer.
+  Then x/2 is an integer.
+proof
+  Then x/2 ∈ ℤ.
+
+=== bad difference_is_natural
+  Let n ∈ ℕ. Then n - 5 ∈ ℕ.
+proof
+  Then n - 5 ∈ ℕ.
+
+=== bad half_as_a_step
+  Let n be an integer. Then n = n.
+proof
+  We have (n + 1)/2 + 1 ∈ ℤ.
+  Hence n = n.
+
+=== ok sums_are_integers
+  Let a, b ∈ ℤ. Then a * b - 2 * a ∈ ℤ.
+proof
+  Then a * b - 2 * a ∈ ℤ.
+
+=== bad letter_of_the_set_inside
+  Let B be a set of integers. Let x be an integer.
+  Let S = {x ∈ B ∪ {x} | x > 5}.
+  Then 7 ∈ S.
+proof
+  Then 7 ∈ S by the definition of S.
+
+=== bad letter_of_the_set_inside_words
+  Let B be a set of integers. Let x be an integer.
+  Let S = {x ∈ B ∪ {x} | x is a multiple of 7}.
+  Then 7 ∈ S.
+proof
+  Then 7 ∈ S by the definition of S.
+
+=== bad definition_of_something_else
+  Let A be a set of integers, let S = {x ∈ A | x > 0}, and let n be an integer with n = 3.
+  Then S ⊆ A.
+proof
+  Let x ∈ S.
+  Then x ∈ A by the definition of n.
+
+=== ok definition_by_every_value
+  Let f be a function from ℤ to ℤ such that for all integers x, f(x) = x + 1.
+  Then f(2) = 3.
+proof
+  Then f(2) = 3 by the definition of f.
+
+=== ok definition_by_its_elements
+  Let S be a set of integers such that for all integers x, x ∈ S if and only if x > 0.
+  Then 2 ∈ S.
+proof
+  Then 2 ∈ S by the definition of S.
+
+=== ok one_name_in_another
+  Let n be an integer. Let A = {n, 1} and let B = {x ∈ A | x = n}.
+  Then n ∈ B.
+proof
+  Then n ∈ B by the definition of B.
+
+=== bad set_of_numbers_as_object
+  Suppose ℕ = ℤ.
+  Then ℕ = ℤ.
+proof
+  Then ℕ = ℤ.
+
+=== ok words_in_a_set
+  Let S = {n ∈ ℤ | n is a multiple of 6 and n > 0} and T = {n ∈ ℤ | n is a multiple of 3}.
+  Then S ⊆ T.
+proof
+  Let x ∈ S.
+  Then x is a multiple of 6 by the definition of S.
+  Hence x is a multiple of 3.
+  Hence x ∈ T.
+
+=== bad words_in_a_set_wrong_way
+  Let S = {n ∈ ℤ | n is a multiple of 6 or n > 0} and T = {n ∈ ℤ | n is a multiple of 3}.
+  Then S ⊆ T.
+proof
+  Let x ∈ S.
+  Hence x ∈ T.
+
+=== bad unknown_word_in_a_set
+  Let S = {n ∈ ℤ | n is a blorp multiple of 3}.
+  Then S ⊆ S.
+proof
+  Then S ⊆ S.
+
+=== ok let_member_and_fact_in_proof
+  Let A and B be sets.
+  Then for all x ∈ A, if x ∈ B, then x ∈ A ∩ B.
+proof
+  Let x ∈ A and x ∈ B.
+  Hence x ∈ A ∩ B.
+
+=== ok bar_and_more
+  Let n ∈ ℤ. Suppose 2 | n ∧ n > 0.
+  Then n > 0.
+proof
+  Then n > 0.
+
+=== bad bar_and_or
+  Let n ∈ ℤ. Suppose 2 | n ∧ n > 0 ∨ n = 1.
+  Then 2 | n.
+proof
+  Then 2 | n.
+
+=== bad half_is_an_integer_by_the_way
+  Let n ∈ ℤ. Then n = n.
+proof
+  Then (n+1)/2 is an integer.
+  Hence n = n.
+
+=== bad half_as_a_reason
+  Let n ∈ ℤ. Then n = n.
+proof
+  Since n/2 is an integer, n = n.
+
+=== bad difference_as_a_reason
+  Let n ∈ ℕ. Then n = n.
+proof
+  Then n - 5 is a natural number.
+  Hence n = n.
+
+=== bad predecessor_is_natural
+  Let n ∈ ℕ. Then n.pred ∈ ℕ.
+proof
+  Then n.pred ∈ ℕ.
+
+=== bad half_is_positive
+  Let n be an integer with n > 0.
+  Then n/2 is a positive integer.
+proof
+  This is clear.
+
+=== bad unknown_kind_in_a_step
+  Let n ∈ ℤ. Then n = n.
+proof
+  Then for all k, k ≥ 0.
+  Hence n = n.
+
+=== bad unknown_kind_in_a_set
+  Let n ∈ ℤ. Then n = n.
+proof
+  Let S = {k | k > 1}. Then 2 ∈ S.
+  Hence n = n.
+
+=== ok kind_that_follows
+  Let n ∈ ℤ. Then n = n.
+proof
+  Let S = {k | k > n}. Then for all k, if k > n, then k ∈ S.
+  Hence n = n.
+
+=== bad let_of_another_kind
+  Then for all natural numbers n and m, n + m = m + n.
+proof
+  Let n ∈ ℤ and m ∈ ℤ.
+  Then n + m = m + n.
+
+=== ok let_both_one_after_the_other
+  Let A be a set. Then for all x, y ∈ A, x ∈ A ∪ {y}.
+proof
+  Let x ∈ A and y ∈ A.
+  Since x ∈ A, x ∈ A ∪ {y}.
+
+=== ok let_and_bound_in_proof
+  Then for all n ∈ ℤ, if n > 0, then n ≥ 1.
+proof
+  Let n ∈ ℤ and n > 0.
+  Hence n ≥ 1.
+
+=== ok definition_among_other_facts
+  Let A, B, S be sets with S = A ∩ B and A ⊆ B. Then S ⊆ A.
+proof
+  Let x ∈ S.
+  Then x ∈ A by the definition of S.
+
+=== ok two_definitions
+  Let S = {n ∈ ℤ | n > 3} and T = {n ∈ ℤ | n > 1}. Then S ⊆ T.
+proof
+  Then S ⊆ T by the definition of S and T.
+
+=== ok bar_below_exists
+  Let n ∈ ℤ. Suppose ∃ k ∈ ℤ, n = k ∧ 2 | n.
+  Then 2 | n.
+proof
+  Then 2 | n.
+
+=== bad fact_with_other_words
+  Let n ∈ ℤ and an even n > 3.
+  Then n > 2.
+proof
+  Then n > 2.
+
+=== bad some_new_and_some_old
+  Let n ∈ ℤ and n, k > 3.
+  Then n > 2.
+proof
+  Then n > 2.
+
+=== ok multiples_as_values
+  Let E = {2k | k ∈ ℤ} and D = {4k | k ∈ ℤ}.
+  Then D ⊆ E.
+proof
+  Let x ∈ D.
+  Then there is an integer k with x = 4k by the definition of D.
+  Hence x = 2(2k).
+  Hence x ∈ E by the definition of E.
+
+=== bad multiples_as_values_wrong_way
+  Let E = {2k | k ∈ ℤ} and D = {4k | k ∈ ℤ}.
+  Then E ⊆ D.
+proof
+  Let x ∈ E.
+  Then x ∈ D.
+
+=== ok sums_of_elements
+  Let A and B be sets of integers. Suppose 1 ∈ A and 2 ∈ B. Let S = {a + b | a ∈ A, b ∈ B}.
+  Then 3 ∈ S.
+proof
+  Then 3 ∈ S by the definition of S.
+
+=== bad values_with_the_letter_of_the_set
+  Let B be a set of integers. Let x be an integer.
+  Let S = {x + 1 | x ∈ B ∪ {x}}.
+  Then 7 ∈ S.
+proof
+  Then 7 ∈ S by the definition of S.
+
+=== bad value_without_the_letter
+  Let A = {5 | k ∈ ℤ}.
+  Then 5 ∈ A.
+proof
+  Then 5 ∈ A.
+
+=== ok several_members_with_commas
+  Let A, B and C be sets of integers with A ⊆ B.
+  Then for all x ∈ A, y ∈ B and z ∈ C, x ∈ B.
+proof
+  Let x ∈ A. Let y ∈ B. Let z ∈ C.
+  Since x ∈ A, x ∈ B.
+
+=== bad several_members_and_too_much
+  Let A and B be sets of integers with A ⊆ B.
+  Then for all x ∈ A, x ∈ B, y ∈ B.
+proof
+  Let x ∈ A.
+  Since x ∈ A, x ∈ B.
+
+=== bad bar_after_implies
+  Let n ∈ ℤ. Suppose n > 5 → 2 | n ∧ n > 0.
+  Then n > 0.
+proof
+  Then n > 0.
+
+=== bad bar_after_or
+  Let n ∈ ℤ. Suppose n = 0 ∨ 2 | n ∧ n > 1.
+  Then n ≠ 0.
+proof
+  Then n ≠ 0.
+
+=== bad bar_after_iff
+  Let n ∈ ℤ. Suppose n = 1 ↔ 2 | n ∧ 3 | n.
+  Then 3 | n.
+proof
+  Then 3 | n.
+
+=== bad bar_in_a_set_after_or
+  Let S = {n ∈ ℤ | n = -1 ∨ 2 | n ∧ n > 0}. Let n ∈ S.
+  Then n > 0.
+proof
+  Then n > 0 by the definition of S.
+
+=== ok bar_after_exists
+  Let n ∈ ℤ. Suppose ∃ k ∈ ℤ, k | n ∧ k > 1 ∧ k < 3.
+  Then 2 | n.
+proof
+  Then there is an integer k with k | n and k > 1 and k < 3.
+  Hence k = 2.
+  Hence 2 | n.
+
+=== ok bar_or_more
+  Let n ∈ ℤ. Suppose 2 | n ∧ n > 0 ∨ n = 1.
+  Then n > 0.
+proof
+  Then n > 0.
+
+=== ok natural_number_is_an_integer
+  Let n ∈ ℕ and m ∈ ℤ. Then n ∈ ℤ and n * m ∈ ℤ.
+proof
+  Then n ∈ ℤ and n * m ∈ ℤ.
+
+=== ok half_of_something_even
+  Let n ∈ ℤ. Suppose 2 | n. Then n = n.
+proof
+  Then n/2 is an integer.
+  Hence n = n.
+
+=== ok one_less_than_something_positive
+  Let n ∈ ℕ with n > 0. Then n = n.
+proof
+  Then n - 1 is a natural number.
+  Hence n = n.
+
+=== ok let_what_is_known_to_exist
+  Let A, B be sets. Suppose there is an x ∈ A with x ∈ B.
+  Then for all x ∈ A, if x ∈ B, then x ∈ A ∪ B.
+proof
+  Let x ∈ A and x ∈ B.
+  Then x ∈ A ∪ B.
+
+=== bad number_of_no_kind_in_a_proof
+  Let n ∈ ℤ. Then n = n.
+proof
+  Let m = 3. Then for all k, m + k ≥ m.
+  Hence n = n.
+
+=== bad set_of_numbers_of_no_kind_in_a_proof
+  Let n ∈ ℤ. Then n = n.
+proof
+  Let S = {1, 2, 3}. Then for all x, if x ∉ S and x < 4, then x = 0.
+  Hence n = n.
+
+=== bad existence_of_no_kind
+  Let n ∈ ℤ. Then n = n.
+proof
+  Choose k such that k > 5:
+    Take k = 6. Then 6 > 5.
+  Hence n = n.
+
+=== ok definition_among_facts_the_other_way
+  Let A, B, S be sets with A ⊆ B and S = A. Then S ⊆ B.
+proof
+  Let x ∈ S.
+  Then x ∈ A by the definition of S.
+  Hence x ∈ B.
+
+=== bad product_is_no_letter_of_a_set
+  Let n, m ∈ ℤ. Then m ∈ {nk | k ∈ ℤ}.
+proof
+  Then m ∈ {nk | k ∈ ℤ}.
+
+=== ok products_as_values
+  Let n ∈ ℤ. Let S = {nk | k ∈ ℤ}. Then 2n ∈ S.
+proof
+  We have 2n = n * 2.
+  Hence 2n ∈ S by the definition of S.
+
+=== bad word_as_a_letter
+  Let n, m, k ∈ ℤ with k > 0. Then m ∈ {nk | k > 0}.
+proof
+  Then m ∈ {nk | k > 0}.
+
+=== bad set_that_says_nothing
+  Let m ∈ ℤ. Then m ∈ {x ∈ ℤ | 1 = 1}.
+proof
+  Then m ∈ {x ∈ ℤ | 1 = 1}.
+
+=== bad letter_of_a_set_twice
+  Let A and B be sets of integers. Suppose 1 ∈ A and 2 ∈ B and 2 ∉ A. Then 1 = 1.
+proof
+  Then 2 ∈ {x | x ∈ A, x ∈ B}.
+  Hence 1 = 1.
+
+=== bad value_twice
+  Let A and B be sets of integers with 1 ∈ A and 2 ∈ B. Then 1 = 1.
+proof
+  Let S = {2a | a ∈ A, a ∈ B}. Then 4 ∈ S.
+  Hence 1 = 1.
+
+=== ok member_of_every_set
+  Let F be a set of sets of integers. Let B ∈ F and y ∈ ℤ. Suppose y ∈ X for all X ∈ F. Then y ∈ B.
+proof
+  Since for all X ∈ F, y ∈ X, we have y ∈ B.
+
+=== ok member_of_every_set_so
+  Let F be a set of sets of integers. Let B ∈ F and y ∈ ℤ. Suppose y ∈ X for all X ∈ F. Then y ∈ B.
+proof
+  Since B ∈ F and for all X ∈ F, y ∈ X, we have y ∈ B.
+
+=== ok element_that_is_a_set
+  Let A be a set of sets of integers. Then for all X ∈ A, X ⊆ X.
+proof
+  Let X ∈ A.
+  Then X ⊆ X.
+
+=== ok set_without_one_element
+  Let A be a set of integers. Let n ∈ ℤ. Then {x ∈ A | x ∉ {n}} ⊆ A.
+proof
+  Let x ∈ {x ∈ A | x ∉ {n}}.
+  Then x ∈ A.
+
+=== bad nothing_says_of_what_the_empty_set_is
+  Let A be a set of integers. Then A ⊆ A.
+proof
+  Let B = ∅. Then B ⊆ A.
+  Hence A ⊆ A.
+
+=== ok number_among_natural_numbers
+  Let n ∈ ℕ. Then n = n.
+proof
+  Let k = 3. Then n + k = k + n.
+  Hence n = n.
+
+=== bad bar_in_a_set_of_one
+  Let n ∈ ℤ. Then 1 = 1.
+proof
+  Then {2n | n} = {2n | n}.
+  Hence 1 = 1.
+
+=== ok index_and_factor
+  Let a_n, k ∈ ℤ. Suppose k = 2.
+  Then a_nk = 2a_n.
+proof
+  Since k = 2, a_nk = 2a_n.
+
+=== ok indices_and_factors
+  Let a_1, a_2, x, y ∈ ℤ. Suppose x = 1 and y = 2.
+  Then a_1x + a_2y = a_1 + 2a_2.
+proof
+  Since x = 1 and y = 2, a_1x + a_2y = a_1 + 2a_2.
+
+=== ok index_power
+  Let a_n, k ∈ ℤ. Suppose a_n = 3 and k = 2.
+  Then a_nk^2 = 12.
+proof
+  Since a_n = 3 and k = 2, a_nk^2 = 12.
+
+=== ok multiples_of_a_letter_with_an_index
+  Let a_n ∈ ℤ. Let S = {a_nk | k ∈ ℤ}.
+  Then 2a_n ∈ S.
+proof
+  We have 2a_n = a_n * 2.
+  Hence 2a_n ∈ S by the definition of S.
+
+=== ok letter_of_a_set_with_an_index
+  Let A be a set of integers.
+  Then {a_n ∈ A | a_n > 0} ⊆ A.
+proof
+  Let a_n ∈ {a_n ∈ A | a_n > 0}.
+  Then a_n ∈ A.
+
+=== ok sums_of_letters_with_indices
+  Let A and B be sets of integers. Let S = {a_1 + b_1 | a_1 ∈ A, b_1 ∈ B}. Suppose 1 ∈ A and 2 ∈ B.
+  Then 3 ∈ S.
+proof
+  Then 3 ∈ S by the definition of S.
+
+=== bad product_with_an_index_is_no_letter
+  Let n, m, a_n, k ∈ ℤ with k > 0. Then m ∈ {a_nk | k > 0}.
+proof
+  Then m ∈ {a_nk | k > 0}.
+
+=== bad index_is_no_factor
+  Let n, a_n ∈ ℤ. Let S = {a_n | n ∈ ℤ}.
+  Then a_n ∈ S.
+proof
+  Then a_n ∈ S by the definition of S.
+
+=== ok name_of_its_own
+  Let a_n, k, a_nk ∈ ℤ. Suppose a_nk = 3.
+  Then a_nk = 3.
+proof
+  Then a_nk = 3.
+
+=== ok empty_set_of_integers
+  Let A be a set of integers. Then A ⊆ A.
+proof
+  Let B = (∅ : Set ℤ). Then B ⊆ A.
+  Hence A ⊆ A.
+
+=== bad number_among_others_in_the_goal
+  Let n ∈ ℕ. Then for all x ∈ ℤ, x + n = n + x.
+proof
+  Let k = 1. Then for all m, m + k ≥ 1.
+  Let x ∈ ℤ. Then x + n = n + x.
+
+=== bad existence_of_what_is_not_there
+  Let n, m ∈ ℤ. Then there is an integer k with n = k and k > m.
+proof
+  Then there is an integer k with n = k and k > m.
+
+=== ok element_of_an_element
+  Let F be a set of sets of integers. Then for all X ∈ F, X ⊆ X.
+proof
+  Let x ∈ X.
+  Then x ∈ X.
+
+=== bad letter_that_is_only_in_a_name
+  Let xy ∈ ℤ. Then 3 ∈ {x ∈ ℤ | xy = xy}.
+proof
+  Then 3 ∈ {x ∈ ℤ | xy = xy}.
+
+=== bad letter_that_is_bound_again
+  Let A be a set of integers. Then 3 ∈ {n ∈ ℤ | A = {n | n ∈ A}}.
+proof
+  Then 3 ∈ {n ∈ ℤ | A = {n | n ∈ A}}.
+
+=== ok course_parity_square
+  If n is an odd integer, then n^2 is odd.
+proof
+  Suppose that n is an odd integer.
+  Then n = 2k + 1 for some integer k.
+  So n^2 = (2k + 1)^2 = 4k^2 + 4k + 1 = 2(2k^2 + 2k) + 1.
+  Since 2k^2 + 2k is an integer, n^2 is odd.
+
+=== ok course_contrapositive
+  Let n be an integer. If n^2 is even, then n is even.
+proof
+  We prove the contrapositive.
+  Suppose that n is not even.
+  Then n is odd, so n = 2k + 1 for some integer k.
+  Then n^2 = 2(2k^2 + 2k) + 1, so n^2 is odd.
+  Therefore n^2 is not even.
+
+=== ok course_divides_sum
+  Let a, b and c be integers. If a | b and a | c, then a | b + c.
+proof
+  Suppose that a | b and a | c.
+  Then there exist integers k and m such that b = ak and c = am.
+  Hence b + c = ak + am = a(k + m).
+  Therefore a | b + c.
+
+=== ok course_divides_trans
+  Let a, b and c be integers. Suppose that a divides b and b divides c. Then a divides c.
+proof
+  Since a divides b, b = ak for some integer k.
+  Since b divides c, c = bm for some integer m.
+  Then c = (ak)m = a(km).
+  Thus a divides c.
+
+=== ok course_demorgan
+  Let A, B and C be sets. Then A \ (B ∪ C) = (A \ B) ∩ (A \ C).
+proof
+  Let x ∈ A \ (B ∪ C).
+  Then x ∈ A and x ∉ B ∪ C.
+  So x ∉ B and x ∉ C.
+  Hence x ∈ A \ B and x ∈ A \ C.
+  Therefore x ∈ (A \ B) ∩ (A \ C).
+  Conversely, let x ∈ (A \ B) ∩ (A \ C).
+  Then x ∈ A, x ∉ B and x ∉ C.
+  So x ∉ B ∪ C.
+  Therefore x ∈ A \ (B ∪ C).
+
+=== ok course_subset_iff
+  Let A and B be sets. Then A ⊆ B if and only if A ∩ B = A.
+proof
+  Suppose that A ⊆ B. We show that A ∩ B = A.
+  Let x ∈ A ∩ B. Then x ∈ A.
+  Now let x ∈ A. Since A ⊆ B, x ∈ B. So x ∈ A ∩ B.
+  Conversely, suppose that A ∩ B = A.
+  Let x ∈ A. Then x ∈ A ∩ B. Hence x ∈ B.
+
+=== ok course_distributive
+  Let A, B and C be sets. Then A ∩ (B ∪ C) = (A ∩ B) ∪ (A ∩ C).
+proof
+  Let x ∈ A ∩ (B ∪ C). Then x ∈ A and x ∈ B ∪ C.
+  So x ∈ B or x ∈ C.
+  Case 1: x ∈ B. Then x ∈ A ∩ B, so x ∈ (A ∩ B) ∪ (A ∩ C).
+  Case 2: x ∈ C. Then x ∈ A ∩ C, so x ∈ (A ∩ B) ∪ (A ∩ C).
+  Conversely, let x ∈ (A ∩ B) ∪ (A ∩ C).
+  Case 1: x ∈ A ∩ B. Then x ∈ A and x ∈ B. So x ∈ A ∩ (B ∪ C).
+  Case 2: x ∈ A ∩ C. Then x ∈ A and x ∈ C. So x ∈ A ∩ (B ∪ C).
+
+=== ok course_surj_comp
+  If f : A → B is surjective and g : B → C is surjective, then g ∘ f is surjective.
+proof
+  Suppose that f : A → B is surjective and g : B → C is surjective.
+  Let z ∈ C.
+  Since g is surjective, there exists y ∈ B such that g(y) = z.
+  Since f is surjective, there exists x ∈ A such that f(x) = y.
+  Then (g ∘ f)(x) = g(f(x)) = g(y) = z.
+  Hence g ∘ f is surjective.
+
+=== ok course_inj_linear
+  Let f : ℤ → ℤ be given by f(n) = 3n + 1. Then f is injective.
+proof
+  Let a, b ∈ ℤ and suppose that f(a) = f(b).
+  Then 3a + 1 = 3b + 1.
+  So 3a = 3b, and hence a = b.
+
+=== ok course_not_surj
+  Let f : ℤ → ℤ be given by f(n) = 2n. Then f is not surjective.
+proof
+  Suppose, for contradiction, that f is surjective.
+  Then there exists n ∈ ℤ such that f(n) = 1.
+  So 2n = 1.
+  This is a contradiction.
+
+=== ok course_equiv_mod
+  Let R be the relation on ℤ defined by a R b if and only if 5 | a - b. Then R is transitive.
+proof
+  Let a, b, c ∈ ℤ. Suppose that a R b and b R c.
+  Then 5 | a - b and 5 | b - c.
+  So a - b = 5k and b - c = 5m for some integers k and m.
+  Then a - c = (a - b) + (b - c) = 5k + 5m = 5(k + m).
+  Hence 5 | a - c, so a R c.
+
+=== ok course_sum_induction
+  For all n ∈ ℕ, 3 | n^3 + 2n.
+proof
+  We use induction on n.
+  Base case: If n = 0, then n^3 + 2n = 0, and 3 | 0.
+  Inductive step: Suppose that 3 | n^3 + 2n.
+  Then (n + 1)^3 + 2(n + 1) = (n^3 + 2n) + 3(n^2 + n + 1).
+  Since 3 | n^3 + 2n and 3 | 3(n^2 + n + 1), 3 | (n + 1)^3 + 2(n + 1).
+
+=== ok course_ineq_induction
+  For every natural number n, n < 2^n.
+proof
+  We proceed by induction on n.
+  If n = 0, then 0 < 1 = 2^0.
+  Suppose that n < 2^n.
+  Then n + 1 < 2^n + 1 ≤ 2^n + 2^n = 2^(n+1).
+
+=== ok course_exists_unique
+  There is a unique integer x such that 2x + 3 = 7.
+proof
+  Let x = 2. Then 2x + 3 = 7.
+  Suppose that y is an integer with 2y + 3 = 7.
+  Then 2y = 4, so y = 2.
+
+=== ok course_counterexample
+  It is not the case that for all integers n, if n^2 > 0 then n > 0.
+proof
+  Take n = -1. Then n^2 = 1 > 0, but n is not positive.
+
+=== ok course_cases_parity
+  For every integer n, n^2 + n is even.
+proof
+  Let n be an integer. Then n is even or n is odd.
+  Case 1: n is even. Then n = 2k for some integer k. So n^2 + n = 4k^2 + 2k = 2(2k^2 + k).
+  Hence n^2 + n is even.
+  Case 2: n is odd. Then n = 2k + 1 for some integer k. So n^2 + n = 2(2k^2 + 3k + 1).
+  Hence n^2 + n is even.
+
+=== ok cases_of_a_union
+  Let A, B and C be sets. Then (A ∩ B) ∪ (A ∩ C) ⊆ A ∩ (B ∪ C).
+proof
+  Let x ∈ (A ∩ B) ∪ (A ∩ C).
+  Case 1: x ∈ A ∩ B. So x ∈ A ∩ (B ∪ C).
+  Case 2: x ∈ A ∩ C. Hence x ∈ A ∩ (B ∪ C).
+
+=== ok cases_of_three_sets
+  Let A, B, C and D be sets. Suppose that A ⊆ D, B ⊆ D and C ⊆ D. Then A ∪ B ∪ C ⊆ D.
+proof
+  Let x ∈ A ∪ B ∪ C.
+  Case 1: x ∈ A. Then x ∈ D.
+  Case 2: x ∈ B. Then x ∈ D.
+  Case 3: x ∈ C. Then x ∈ D.
+
+=== bad a_case_is_missing
+  Let A and B be sets. Then A ∪ B ⊆ A.
+proof
+  Let x ∈ A ∪ B.
+  Case 1: x ∈ A. Then x ∈ A.
+
+=== bad no_integer_is_introduced
+  For every integer n, if n ≥ 2, then n > 1.
+proof
+  Let n ≥ 2 be a natural number. Then n > 1.
+
+=== ok since_with_two_conclusions
+  Let A, B, and C be sets. Then A ∩ B ⊆ A ∪ C.
+proof
+  Let x ∈ A ∩ B. Since x ∈ A ∩ B, x ∈ A and x ∈ B.
+  Since x ∈ A, x ∈ A ∪ C.
+
+=== ok cases_with_two_unions
+  Suppose that x ∈ A ∪ B and x ∈ B ∪ C. Then x ∈ A ∪ B.
+proof
+  Case 1: x ∈ B. Then x ∈ A ∪ B.
+  Case 2: x ∈ A. Then x ∈ A ∪ B.
+
+=== ok cases_of_a_union_of_a_union
+  Let A, B, and C be sets. Then (A ∪ B) ∪ C ⊆ C ∪ (A ∪ B).
+proof
+  Let x ∈ (A ∪ B) ∪ C.
+  Case 1: x ∈ A ∪ B. Then x ∈ C ∪ (A ∪ B).
+  Case 2: x ∈ C. Then x ∈ C ∪ (A ∪ B).
+
+=== ok a_claim_with_a_new_set
+  For every subset A of a set X, A ⊆ X.
+proof
+  We show that for every subset A of a set X, A ⊆ X.
+  Let A be a subset of a set X. Then A ⊆ X.
+
+=== bad shown in other words aa
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Then 2 divides b. So b is even.
+
+=== bad shown in other words ab
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Then b = 2k for some integer k. So b is even.
+
+=== bad shown in other words ae
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Then b is not odd. So b is even.
+
+=== bad shown in other words af
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Suppose for contradiction that b is odd. This is a contradiction.
+
+=== bad shown in other words ai
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Case 1: b is even. Then b is even.
+  Case 2: b is odd. This is a contradiction.
+
+=== bad shown in other words aj
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Then b + 2 is even. So b is even.
+
+=== bad shown in other words ak
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Then b^3 is even and b is even. So b is even.
+
+=== bad shown in other words al
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  Then 4 divides b^2. So b is even.
+
+=== bad shown in other words ao
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  We have b is even or b is odd. So b is even.
+
+=== bad shown in other words ar
+  Let b be an integer. Suppose that b^2 is even. Then b is even.
+proof
+  We show that b is even. Then b is even.
+
+=== bad shown in other words au
+  Let b be an integer. Suppose that b^2 is odd. Then b is odd.
+proof
+  Then b is odd.
+
+=== bad shown in other words ax
+  Let b be an integer. Then b^2 is even if and only if b is even.
+proof
+  If b^2 is even, then b is even. If b is even, then b^2 is even.
+
+=== bad shown in other words ba
+  Let b be an integer. If b^2 is even, then b is even.
+proof
+  If b^2 is even, then b is even.
+
+=== bad shown in other words bf
+  For every integer b, if b^2 is even, then b is even.
+proof
+  For every integer b, if b^2 is even, then b is even.
+
+=== bad shown in other words bi
+  Let b be an integer. Suppose that b^2 is even. Then b is even and b^2 is even.
+proof
+  Then b is even and b^2 is even.
+
+=== bad shown in other words bl
+  Let b be an integer. Suppose that b^2 is even. Then there exists an integer k such that b = 2k.
+proof
+  Let k be an integer such that b = 2k. Then b = 2k.
+
+=== bad shown in other words bo
+  Let b be an integer. Suppose that b^2 is divisible by 3. Then b is divisible by 3.
+proof
+  Then 3 divides b. So b is divisible by 3.
+
+=== bad shown in other words br
+  Let a be an integer. Then a^2 ≡ 0 (mod 3) or a^2 ≡ 1 (mod 3).
+proof
+  Then 3 divides a^2 or 3 divides a^2 - 1. So a^2 ≡ 0 (mod 3) or a^2 ≡ 1 (mod 3).
+
+=== bad shown in other words bu
+  Let a be an integer. Then a^3 - a is divisible by 3.
+proof
+  Then 3 divides a^3 - a.
+
+=== bad shown in other words by
+  Let a and b be integers. Suppose gcd(a, b) = 1. Then a^2 ≠ 2b^2.
+proof
+  Suppose for contradiction that a^2 = 2b^2. This contradicts gcd(a, b) = 1.
+
+=== bad root of two in one step aa
+  Let a and b be positive integers. Then a^2 ≠ 2b^2.
+proof
+  Suppose for contradiction that a^2 = 2b^2. We may assume that gcd(a, b) = 1. This contradicts gcd(a, b) = 1.
+
+=== bad root of two in one step ab
+  Let a and b be positive integers. Then a^2 ≠ 2b^2.
+proof
+  Suppose for contradiction that a^2 = 2b^2. We may assume that gcd(a, b) = 1. Then a is even and b is even. This is a contradiction.
+
+=== ok a number before the letter of the statement
+  Let a be an integer. Suppose 3 divides a. Then for every integer m, 3 divides am.
+proof
+  Let k be an integer such that a = 3k. Let m be an integer. Then am = 3(km). So 3 divides am.
+
+=== ok one is even and the other is odd by symmetry
+  Let a and b be integers. If a + b is odd, then ab is even.
+proof
+  Suppose that a + b is odd. Without loss of generality, assume that a is even and b is odd. Then a = 2k for some integer k. So ab = 2(kb). Hence ab is even.
+
+=== ok a fraction to the power of an integer
+  Let n be an integer and x be a rational number. Suppose x * 2^n = 1. Then 2^n * x = 1.
+proof
+  Then 2^n * x = 1.
+
+=== ok an exponent that is known to be positive
+  Let c and n be integers. Suppose n > 3 and 6 divides c^n. Then n > 2.
+proof
+  Then n > 2.

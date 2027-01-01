@@ -3,7 +3,7 @@
 	import { page } from '$app/state';
 	import { UserButton, useClerkContext } from 'svelte-clerk';
 	import { accountLinks, primaryLinks, visibleLinks, type NavLink } from '$lib/navigation/links';
-	import logo from '$lib/assets/distill-logo.png';
+	import Logo from './Logo.svelte';
 	import ThemeToggle from './ThemeToggle.svelte';
 	import MusicControl from './MusicControl.svelte';
 
@@ -45,7 +45,7 @@
 <header class="site-header">
 	<nav class="site-nav" aria-label="Primary">
 		<a class="brand" href={resolve('/')}>
-			<img src={logo} alt="Distill" width="92" height="32" />
+			<Logo />
 		</a>
 
 		<ul class="links">
@@ -113,25 +113,6 @@
 	.brand {
 		display: inline-flex;
 		align-items: center;
-	}
-
-	.brand img {
-		display: block;
-		width: auto;
-		height: 2rem;
-		/* the logo is pixel art, so keep its edges sharp when scaled */
-		image-rendering: pixelated;
-	}
-
-	/* the logo blue is dark on dark backgrounds, so lift it a little */
-	:global(:root[data-theme='dark']) .brand img {
-		filter: brightness(1.45);
-	}
-
-	@media (prefers-color-scheme: dark) {
-		:global(:root:not([data-theme='light'])) .brand img {
-			filter: brightness(1.45);
-		}
 	}
 
 	.links {

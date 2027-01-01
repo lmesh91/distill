@@ -14,6 +14,34 @@ export interface LevelTheorems {
 	proved: string[];
 }
 
+/** Navigation metadata for a theorem introduced by a published curriculum level. */
+export interface TheoremLevelRef {
+	slug: string;
+	title: string;
+	order: number;
+}
+
+/**
+ * Maps each published level's `libraryTheorem` to its level route metadata so theorem hover cards
+ * can link straight to the level that proved it.
+ */
+export async function loadTheoremLevelMap(
+	levels: Pick<Collection<Level>, 'find'>
+): Promise<Record<string, TheoremLevelRef>> {
+	const docs = (await levels
+		.find(
+			{ published: true, libraryTheorem: { $exists: true } },
+			{ projection: { _id: 0, slug: 1, title: 1, order: 1, libraryTheorem: 1 } }
+		)
+		.toArray()) as Pick<Level, 'slug' | 'title' | 'order' | 'libraryTheorem'>[];
+	const map: Record<string, TheoremLevelRef> = {};
+	for (const doc of docs) {
+		if (!doc.libraryTheorem) continue;
+		map[doc.libraryTheorem] = { slug: doc.slug, title: doc.title, order: doc.order };
+	}
+	return map;
+}
+
 export async function loadLevelTheorems(
 	levels: Pick<Collection<Level>, 'find'>,
 	progress: Pick<Collection<UserLevelProgress>, 'find'>,

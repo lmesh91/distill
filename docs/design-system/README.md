@@ -3,14 +3,14 @@
 Distill's colors, type, spacing and component styles (#20). Open `/design` in the running app to
 see everything below rendered live.
 
-| File                             | What's in it                                                   |
-| -------------------------------- | -------------------------------------------------------------- |
-| `src/lib/styles/tokens.css`      | CSS variables for every color, font, size, space and shadow    |
-| `src/lib/styles/base.css`        | Page defaults: background, body text, links, code, focus ring  |
-| `src/lib/styles/components.css`  | Shared classes: `.button`, `.card`, `.badge`, `.display`, etc. |
-| `src/lib/styles/clerk.ts`        | The same theme for Clerk's sign-in and sign-up components      |
-| `src/lib/styles/global.css`      | Imports the three CSS files; loaded once in `+layout.svelte`   |
-| `src/routes/design/+page.svelte` | The live style guide at `/design`                              |
+| File                             | What's in it                                                                           |
+| -------------------------------- | -------------------------------------------------------------------------------------- |
+| `src/lib/styles/tokens.css`      | CSS variables for every color, font, size, space and shadow                            |
+| `src/lib/styles/base.css`        | Page defaults: background, body text, links, code, focus ring                          |
+| `src/lib/styles/components.css`  | Shared classes: `.button`, `.card`, `.badge`, `.display`, etc.                         |
+| `src/lib/styles/clerk.ts`        | The same theme for Clerk's sign-in and sign-up components                              |
+| `src/lib/styles/global.css`      | Imports the three CSS files; loaded once in a root layout by `src/lib/styles/index.ts` |
+| `src/routes/design/+page.svelte` | The live style guide at `/design`                                                      |
 
 ## Rules
 

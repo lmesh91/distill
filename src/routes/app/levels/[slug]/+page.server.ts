@@ -2,6 +2,7 @@ import { error } from '@sveltejs/kit';
 import { ObjectId } from 'mongodb';
 import { getLevels, getUserLevelProgresses } from '$lib/server/collections';
 import { getNextLevelSlug, getPublishedLevelBySlug, type LevelPageData } from '$lib/server/levels';
+import { loadTheoremLevelMap, type TheoremLevelRef } from '$lib/server/levelTheorems';
 import { getLevelProgress, type LevelProgressSnapshot } from '$lib/server/progress';
 import { getInitialCode } from '$lib/levels/initialCode';
 import { findLockedLines } from '$lib/levels/lockedLines';
@@ -40,6 +41,14 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 		console.error('Finding the next level failed:', err);
 	}
 
+	// Maps cited library theorem names to the curriculum level that introduces them
+	let theoremLevels: Record<string, TheoremLevelRef> = {};
+	try {
+		theoremLevels = await loadTheoremLevelMap(getLevels());
+	} catch (err) {
+		console.error('Loading theorem level map failed:', err);
+	}
+
 	const initialCode = getInitialCode(level, progress);
 	return {
 		level,
@@ -50,6 +59,7 @@ export const load: PageServerLoad = async ({ locals, params }) => {
 		// the server's clock, so autosave timestamps match it even if the device clock is off
 		serverNow: Date.now(),
 		completed: progress?.status === 'completed',
-		nextLevelSlug
+		nextLevelSlug,
+		theoremLevels
 	};
 };

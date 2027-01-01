@@ -1,0 +1,57 @@
+topic contrapositive: Proofs by contrapositive
+with (a b n : ℤ)
+
+step ⊢ Even (n * n) → Even n
+leaves ⊢ ¬Even n → ¬Even (n * n)
+needs contrapositive
+- We prove the contrapositive: if n is not even, then n * n is not even.
+- We show that if n is not even, then n * n is not even.
+- It suffices to prove the contrapositive.
+- We proceed by contraposition.
+
+step ⊢ Even (n * n) → Even n
+leaves (h : ¬Even n) ⊢ ¬Even (n * n)
+needs contrapositive
+- Suppose n is not even.
+- Suppose that n is not even; we show that n * n is not even.
+- For the contrapositive, suppose that n is not even.
+
+step (h : ¬Even n) ⊢ ¬Even (n * n)
+leaves (h' : Odd n) ⊢ ¬Even (n * n)
+needs adjective, arithmetic
+- Then n is odd.
+- Since n is not even, it is odd.
+- So n must be odd.
+
+proof (P Q : Prop) (h : ¬Q → ¬P) : P → Q
+needs contradiction
+says
+  Suppose that ¬Q implies ¬P. Then P implies Q.
+by
+  Suppose P. Assume for contradiction that Q is false. Then P is false. This is a contradiction.
+
+proof (n : ℤ) : Odd (3 * n + 2) → Odd n
+needs contrapositive, obtain, arithmetic
+says
+  Let n be an integer. If 3 * n + 2 is odd, then n is odd.
+by
+  We prove the contrapositive. Suppose n is not odd.
+  Then n is even, so n = 2 * k for some integer k.
+  Hence 3 * n + 2 = 2 * (3 * k + 1), which is even.
+  Therefore 3 * n + 2 is not odd.
+
+proof (a b : ℤ) (h : a + b > 10) : a > 5 ∨ b > 5
+needs contrapositive, arithmetic
+says
+  If a + b > 10, then a > 5 or b > 5.
+by
+  Suppose that a ≤ 5 and b ≤ 5.
+  Then a + b ≤ 10.
+  This proves the contrapositive.
+
+proof (A B : Set α) (x : α) (h : A ⊆ B) : x ∉ B → x ∉ A
+needs contrapositive
+says
+  Let A and B be sets with A ⊆ B. If x ∉ B, then x ∉ A.
+by
+  Suppose that x ∉ B. If x were in A, then x would be in B, since A ⊆ B. So x ∉ A.

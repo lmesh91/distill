@@ -1,14 +1,19 @@
 name = "Distill"
 version = "0.1.0"
-defaultTargets = ["distill", "distill-verifier"]
-testDriver = "Tests"
+defaultTargets = ["Distill", "distill", "distill-verifier"]
+testDriver = "test_runner"
 
 [[lean_lib]]
 name = "Distill"
+globs = ["Distill", "Distill.Course", "Distill.Definitions.Sets"]
+# Run Distill's own code compiled in the language server. Interpreted, it is about 2x slower.
+precompileModules = true
 
+# `lake exe distill FILE.lean`: the English of a file. See `docs/command-line.md`
 [[lean_exe]]
 name = "distill"
 root = "Main"
+supportInterpreter = true
 
 [[lean_exe]]
 name = "distill-verifier"
@@ -19,3 +24,26 @@ supportInterpreter = true
 [[lean_lib]]
 name = "Tests"
 globs = ["Tests.+"]
+
+[[lean_exe]]
+name = "test_runner"
+root = "TestRunner"
+
+# `lake exe benchmark`: how long translation takes, with Distill compiled as in the language server
+[[lean_exe]]
+name = "benchmark"
+root = "benchmark"
+srcDir = "../scripts/informalization"
+supportInterpreter = true
+
+# `lake exe survey`: how much of Lean's library is explained, and how much ordinary English is read
+[[lean_lib]]
+name = "Survey"
+globs = ["Survey.+"]
+srcDir = "../scripts/survey"
+
+[[lean_exe]]
+name = "survey"
+root = "Survey"
+srcDir = "../scripts/survey"
+supportInterpreter = true

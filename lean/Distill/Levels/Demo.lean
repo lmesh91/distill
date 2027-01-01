@@ -2,7 +2,7 @@
 -- `import Distill` brings these into every level. A submission may cite one only once
 -- the user has completed its level (see `libraryTheorem` in docs/api/README.md).
 
-import Distill.Definitions.Sets
+import Distill.Library.Sets
 namespace Distill.Levels.Demo
 open Distill
 

@@ -1,0 +1,225 @@
+topic sets: Sets, their operations, and proofs about them
+with (A B C : Set α) (x : α)
+
+claim x ∈ A
+needs membership
+- x ∈ A.
+- x is an element of A.
+- x is in A.
+- x belongs to A.
+- x is a member of A.
+- A contains x.
+- x lies in A.
+
+claim x ∉ A
+needs membership, negation
+- x ∉ A.
+- x is not in A.
+- x is not an element of A.
+- x does not belong to A.
+- A does not contain x.
+
+claim A ⊆ B
+needs subset
+- A ⊆ B.
+- A is a subset of B.
+- A is contained in B.
+- B contains A.
+- Every element of A is an element of B.
+- Every element of A is in B.
+- Each element of A belongs to B.
+- All elements of A are in B.
+- A is included in B.
+
+claim A ⊆ B ∧ B ⊆ C
+needs subset, connectives
+- A ⊆ B and B ⊆ C.
+- A ⊆ B ⊆ C.
+- A is a subset of B and B is a subset of C.
+
+claim A ∩ B = ∅
+needs adjective
+- A and B are disjoint.
+- A ∩ B is empty.
+- A ∩ B = ∅.
+- The intersection of A and B is empty.
+- A and B have no elements in common.
+- The sets A and B are disjoint.
+
+claim ∃ x, x ∈ A
+needs quantifiers
+- There exists x ∈ A.
+- There is an element x in A.
+- There is some x ∈ A.
+- A has an element.
+- There exists an element x of A.
+
+claim A = B
+needs equality
+- A = B.
+- A and B are equal.
+- A equals B.
+- A and B have the same elements.
+- The sets A and B are equal.
+
+claim A ∪ B ⊆ C
+needs operations in words
+- A ∪ B ⊆ C.
+- The union of A and B is a subset of C.
+- A ∪ B is contained in C.
+
+claim ∀ x, x ∈ A ∩ B → x ∈ C
+needs quantifiers
+- Every x in both A and B is in C.
+- If x ∈ A ∩ B, then x ∈ C.
+- For every x ∈ A ∩ B, x ∈ C.
+- For all x, if x ∈ A and x ∈ B then x ∈ C.
+
+step ⊢ A = B
+leaves ⊢ A ⊆ B
+leaves ⊢ B ⊆ A
+needs both inclusions
+- We show both inclusions.
+- We show that A ⊆ B and B ⊆ A.
+- We prove that each set is contained in the other.
+- To show A = B, we prove both inclusions.
+- We use a double containment argument.
+- We show that A ⊆ B and that B ⊆ A.
+
+step (h : A ⊆ B) (k : B ⊆ A) ⊢ A = B
+leaves nothing
+needs both inclusions
+- Since A ⊆ B and B ⊆ A, we have A = B.
+- Therefore A = B.
+- Hence A = B by extensionality.
+- Since each set is a subset of the other, A = B.
+- We have shown both inclusions, so A = B.
+
+proof (A B : Set α) : A ∩ B ⊆ A
+needs claim
+says
+  For any sets A and B, A ∩ B ⊆ A.
+by
+  Let x ∈ A ∩ B.
+  By definition of intersection, x ∈ A and x ∈ B.
+  In particular, x ∈ A.
+
+proof (A B : Set α) : A ⊆ A ∪ B
+needs claim
+says
+  Let A and B be sets. Then A ⊆ A ∪ B.
+by
+  Let x ∈ A.
+  Then x ∈ A or x ∈ B.
+  Hence x ∈ A ∪ B.
+
+proof (A B : Set α) : A ∩ B = B ∩ A
+needs both inclusions
+says
+  Let A and B be sets. Then A ∩ B = B ∩ A.
+by
+  We show both inclusions.
+  · Let x ∈ A ∩ B.
+    Then x ∈ A and x ∈ B.
+    Hence x ∈ B ∩ A.
+  · Let x ∈ B ∩ A.
+    Then x ∈ B and x ∈ A.
+    Hence x ∈ A ∩ B.
+
+proof (A B : Set α) : A ∪ B = B ∪ A
+needs both inclusions, cases
+says
+  Let A and B be sets. Then A ∪ B = B ∪ A.
+by
+  First we show that A ∪ B ⊆ B ∪ A. Let x ∈ A ∪ B. Then x ∈ A or x ∈ B. In either case, x ∈ B ∪ A.
+  Now we show that B ∪ A ⊆ A ∪ B. Let x ∈ B ∪ A. Then x ∈ B or x ∈ A. In either case, x ∈ A ∪ B.
+  Therefore A ∪ B = B ∪ A.
+
+proof (A B C : Set α) (h : A ⊆ B) (k : B ⊆ C) : A ⊆ C
+needs claim
+says
+  Suppose A, B and C are sets with A ⊆ B and B ⊆ C. Then A ⊆ C.
+by
+  Let x ∈ A. Since A ⊆ B, we have x ∈ B. Since B ⊆ C, it follows that x ∈ C.
+
+proof (A B C : Set α) (h : A ⊆ C) (k : B ⊆ C) : A ∪ B ⊆ C
+needs cases
+says
+  If A ⊆ C and B ⊆ C, then A ∪ B ⊆ C.
+by
+  Let x ∈ A ∪ B.
+  Then x ∈ A or x ∈ B.
+  If x ∈ A, then x ∈ C because A ⊆ C.
+  If x ∈ B, then x ∈ C because B ⊆ C.
+  In either case x ∈ C.
+
+proof (A B C : Set α) : A ∩ (B ∪ C) ⊆ (A ∩ B) ∪ (A ∩ C)
+needs cases
+says
+  Let A, B and C be sets. Then A ∩ (B ∪ C) ⊆ (A ∩ B) ∪ (A ∩ C).
+by
+  Suppose x ∈ A ∩ (B ∪ C).
+  Then x ∈ A and x ∈ B ∪ C.
+  Since x ∈ B ∪ C, we consider two cases.
+  Case x ∈ B holds.
+    Then x ∈ A ∩ B. Hence x ∈ (A ∩ B) ∪ (A ∩ C).
+  Case x ∈ C holds.
+    Then x ∈ A ∩ C. Hence x ∈ (A ∩ B) ∪ (A ∩ C).
+
+proof (A B : Set α) (h : A ⊆ B) : A ∩ B = A
+needs both inclusions
+says
+  Suppose A ⊆ B. Then A ∩ B = A.
+by
+  Clearly A ∩ B ⊆ A.
+  For the other inclusion, let x ∈ A. Then x ∈ B, as A ⊆ B. So x ∈ A ∩ B.
+  Thus A ⊆ A ∩ B, and the two sets are equal.
+
+proof (A B : Set α) (h : A ∩ B = A) : A ⊆ B
+needs equality of sets
+says
+  Suppose that A ∩ B = A. Then A ⊆ B.
+by
+  Let x ∈ A.
+  Since A ∩ B = A, x ∈ A ∩ B.
+  Hence x ∈ B.
+
+proof (A B C : Set α) (h : A ⊆ B) : A \ C ⊆ B \ C
+needs claim, negation
+says
+  If A is a subset of B, then A \ C is a subset of B \ C.
+by
+  Let x ∈ A \ C.
+  By definition of set difference, x ∈ A and x ∉ C.
+  Since A ⊆ B, x ∈ B.
+  Thus x ∈ B and x ∉ C.
+  Therefore x ∈ B \ C.
+
+proof (A : Set α) : (∅ : Set α) ⊆ A
+needs contradiction
+says
+  The empty set is a subset of every set A.
+by
+  Let x ∈ ∅.
+  This is impossible, because the empty set has no elements.
+
+proof (A B : Set α) (h : A \ B = ∅) : A ⊆ B
+needs contradiction, equality of sets
+says
+  Let A and B be sets such that A \ B is empty. Then A ⊆ B.
+by
+  Let x ∈ A.
+  Suppose for contradiction that x ∉ B.
+  Then x ∈ A \ B.
+  But A \ B = ∅, so this is a contradiction.
+  Hence x ∈ B.
+
+proof (A B : Set α) (h : A ⊆ B) : PowerSet A ⊆ PowerSet B
+needs definition
+says
+  If A ⊆ B, then the power set of A is a subset of the power set of B.
+by
+  Let X be an element of the power set of A.
+  Then X ⊆ A by the definition of power set.
+  Since A ⊆ B, X ⊆ B.
+  Hence X is an element of the power set of B.

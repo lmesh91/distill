@@ -1,9 +1,11 @@
-import type { TextPart } from '$lib/lean/client';
+import type { AtomInfo, TextPart } from '../lean/client.ts';
+import { unicodeToLatex } from '../math/notationRegistry.ts';
 
 export type Segment =
 	| { kind: 'text'; text: string }
 	| { kind: 'math'; tex: string; display: boolean }
-	| { kind: 'code'; code: string; lang: string; block: boolean };
+	| { kind: 'code'; code: string; lang: string; block: boolean }
+	| { kind: 'atom'; atom: AtomInfo; children: Segment[] };
 
 export const defaultCodeLang = 'lean4';
 
@@ -68,16 +70,47 @@ function trimInlineCode(code: string) {
 	return /^ .*[^ ].* $/s.test(code) ? code.slice(1, -1) : code;
 }
 
-/** segments for Lean's translated text, which already marks its math and code */
+/** segments for Lean's translated text, which marks its math, code, and semantic atoms; the rest is words */
 export function segmentsFromParts(parts: TextPart[]): Segment[] {
-	return parts.map((part): Segment => {
+	const out: Segment[] = [];
+	for (const part of parts) {
 		switch (part.kind) {
 			case 'math':
-				return { kind: 'math', tex: part.text, display: false };
+				out.push({ kind: 'math', tex: part.latex ?? unicodeToLatex(part.text), display: false });
+				break;
 			case 'code':
-				return { kind: 'code', code: part.text, lang: defaultCodeLang, block: false };
+				out.push({ kind: 'code', code: part.text, lang: defaultCodeLang, block: false });
+				break;
+			case 'atom':
+				out.push({ kind: 'atom', atom: part.atom, children: segmentsFromParts(part.children) });
+				break;
 			default:
-				return { kind: 'text', text: part.text };
+				out.push({ kind: 'text', text: part.text });
 		}
+	}
+	return out;
+}
+
+const withoutAtoms = (parts: TextPart[]): TextPart[] =>
+	parts.flatMap((p) => (p.kind === 'atom' ? withoutAtoms(p.children) : [p]));
+
+/** Text that Lean wrote for a hover card: `$…$` is a formula in Lean's notation. */
+function parseLeanText(source: string): Segment[] {
+	const formula = (raw: string): Segment => ({
+		kind: 'math',
+		tex: /\\[a-zA-Z]+/.test(raw) ? raw : unicodeToLatex(raw),
+		display: false
 	});
+	return parseRichText(source).map((s) => {
+		if (s.kind === 'math') return formula(s.tex);
+		const quoted = s.kind === 'code' && !s.block ? /^\$(.+)\$$/s.exec(s.code) : null;
+		return quoted ? formula(quoted[1]) : s;
+	});
+}
+
+/** What a hover card says about an atom: what it means, and then what its author wrote about it. */
+export function explanationOf(atom: AtomInfo): Segment[][] {
+	const meaning = atom.meaning?.length ? segmentsFromParts(withoutAtoms(atom.meaning)) : null;
+	const note = meaning ? atom.doc : (atom.summary ?? atom.doc);
+	return [...(meaning ? [meaning] : []), ...(note ? [parseLeanText(note)] : [])];
 }

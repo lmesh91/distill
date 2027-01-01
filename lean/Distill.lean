@@ -1,13 +1,13 @@
--- This module serves as the root of the `Distill` library.
--- Import modules here that should be built as part of the library.
 import Distill.Basic
-import Distill.Definitions.Sets
+import Distill.Engine
+import Distill.Library.Base
+import Distill.Library.Sets
+import Distill.Library.SetsInWords
+import Distill.Library.Divisors
 import Distill.Levels.Demo
-import Distill.Translate
-import Distill.Informalizer.IR
-import Distill.Informalizer.Extract
-import Distill.Informalizer.Extract.Frontend
-import Distill.Informalizer.Pipeline
-import Distill.Informalizer.Constants
-import Distill.Informalizer.Coverage
-import Distill.Informalizer.Frontend
+
+/-!
+# Distill, with the library that the levels use
+
+See `Distill.Engine` for the part without mathematics.
+-/

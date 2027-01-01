@@ -41,6 +41,7 @@
 	/* ---- color: status (all at least 4.5:1 on white) ---- */
 	--color-success: #1a7f37;
 	--color-success-soft: #e6f4ea;
+	--color-definition: #08695f; /* cards and labels of definitions */
 	--color-warning: #9a6700;
 	--color-warning-soft: #fdf3d8;
 	--color-error: #b42318;
@@ -53,8 +54,9 @@
 	--font-display:
 		'Jersey 10', 'Space Grotesk Variable', system-ui, sans-serif; /* pixel font: 24px and up only */
 	--font-body: 'Space Grotesk Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
-	/* level text and English translations; a serif that sits well next to KaTeX math */
-	--font-reading: 'Source Serif 4 Variable', Georgia, 'Times New Roman', serif;
+	/* level text and English translations; a serif that sits well next to KaTeX math,
+	   whose font supplies symbols such as ⇒ so that text wraps the same everywhere */
+	--font-reading: 'Source Serif 4 Variable', 'KaTeX_Main', Georgia, 'Times New Roman', serif;
 	/* Departure Mono plus the Lean symbols it was missing (src/lib/assets/fonts/README.md) */
 	--font-mono: 'Distill Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
@@ -134,6 +136,7 @@
 	--color-shadow: #000000;
 	--color-success: #4cc38a;
 	--color-success-soft: #12301f;
+	--color-definition: #4cc7ba;
 	--color-warning: #e3b341;
 	--color-warning-soft: #33290f;
 	--color-error: #ff8a80;
@@ -171,6 +174,7 @@
 		--color-shadow: #000000;
 		--color-success: #4cc38a;
 		--color-success-soft: #12301f;
+		--color-definition: #4cc7ba;
 		--color-warning: #e3b341;
 		--color-warning-soft: #33290f;
 		--color-error: #ff8a80;

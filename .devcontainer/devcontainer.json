@@ -1,0 +1,15 @@
+// Distill on a machine of GitHub, to try it from anywhere, also on a phone. See docs/try-it.md.
+{
+	"name": "Distill",
+	"image": "mcr.microsoft.com/devcontainers/javascript-node:24",
+	"hostRequirements": { "cpus": 2, "memory": "8gb", "storage": "32gb" },
+	// Done once, before the first start. It takes a while, mostly for Lean.
+	"postCreateCommand": "scripts/try/prepare.sh",
+	// At every start.
+	"postStartCommand": "scripts/try/start.sh",
+	"forwardPorts": [4173],
+	"portsAttributes": {
+		"4173": { "label": "Distill", "onAutoForward": "openBrowser" }
+	},
+	"otherPortsAttributes": { "onAutoForward": "ignore" }
+}
