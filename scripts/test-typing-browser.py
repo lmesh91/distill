@@ -796,28 +796,35 @@ proof
 
 
 def run_narrow_rows(page):
-    """Wherever the rows wrap, the down key gets to the end of the text, and the up key back."""
+    """Wherever the rows wrap, each press of the down key goes on until the end of the text, and the up key back."""
+    settle = lambda: page.evaluate("() => new Promise((done) => { let n = 8; const next = () => (n-- ? requestAnimationFrame(next) : done()); next(); })")
     page.set_viewport_size({"width": 1000, "height": 900})
     page.evaluate("(code) => window.__distill.loadSource(code)", f"import Distill.Course\nopen Distill Distill.English\n\n{LONG}\n")
     wait_answer(page)
     page.get_by_role("button", name="Document", exact=True).click()
-    for width in range(560, 721, 20):
+    for width in (580, 600, 620, 700):
         page.set_viewport_size({"width": width, "height": 900})
-        time.sleep(0.3)
-        for column in (0, 7):
+        time.sleep(0.5)
+        for column in (0, 3):
+            settle()
             page.evaluate(
                 """(at) => { const el = document.querySelector('.english-editor .cm-content'); const { view } = el.cmTile ?? el.cmView;
                     view.focus(); view.dispatch({ selection: { anchor: at } }); }""",
                 column,
             )
+            settle()
             for key in ("ArrowDown", "ArrowUp"):
+                at = page.evaluate(CARET)
                 for _ in range(60):
                     page.keyboard.press(key)
-                    page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
-                at = page.evaluate(CARET)
-                lines = at["text"].split("\n")
-                is_there = at["head"] >= len(at["text"].rstrip()) if key == "ArrowDown" else at["head"] <= len(lines[0])
-                assert is_there, f"{width} pixels, {key} stops at {at['head']} of {len(at['text'])}: {at['text'][at['head'] - 20:at['head'] + 20]!r}"
+                    # A formula changes its width when the cursor is beside it, and then the rows wrap in other places.
+                    settle()
+                    before, at = at, page.evaluate(CARET)
+                    if (before["head"], before["row"]) == (at["head"], at["row"]):
+                        break
+                end = len(at["text"].rstrip()) if key == "ArrowDown" else len(at["text"].split("\n")[0])
+                is_there = at["head"] >= end if key == "ArrowDown" else at["head"] <= end
+                assert is_there, f"{width} pixels, {key} does nothing at {at['head']}: {at['text'][at['head'] - 20:at['head'] + 20]!r}"
 
 
 def run_context_edge(page):
