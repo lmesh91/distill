@@ -584,9 +584,7 @@ export function reconcileInspection(
 				rangeEndExcl: number,
 				parentPath: StepPath,
 				depth: number,
-				parentIndent: string,
-				/** The step that they are under is in English, and Lean adds lines of its own around them. */
-				isInEnglish = false
+				parentIndent: string
 			): StepNode[] => {
 				const out: StepNode[] = [];
 				const groups: Array<{ startLine: number; endLine: number; items: InteractiveStep[] }> = [];
@@ -612,14 +610,6 @@ export function reconcileInspection(
 
 				let cursor = rangeStart;
 				let gi = 0;
-				/**
-				 * Where the steps of this level begin. An author may indent one claim more than the last one, and the steps under it as far as they like. In Lean they
-				 * are all in one column, and so are the lines around them.
-				 */
-				let levelIndent =
-					isInEnglish && groups.every((g) => isEnglishStep(g.items[0]))
-						? `${parentIndent}  `
-						: undefined;
 				/** "We show both directions" is a level of its own above the directions, so it is no detail. */
 				const isLead = (detail: StepNode, items: InteractiveStep[]) =>
 					detail.kind === 'split' &&
@@ -661,9 +651,7 @@ export function reconcileInspection(
 						const rawLines = slice(firstLine, ownEndExcl);
 						const rawIndent = leadingWhitespace(hybridLines[g.startLine] ?? '') || '  ';
 						const needsDeep = depth > 0 && rawIndent.length <= parentIndent.length;
-						const ownIndent = needsDeep ? `${parentIndent}  ` : rawIndent;
-						levelIndent ??= ownIndent;
-						const displayIndent = isLean ? ownIndent : levelIndent;
+						const displayIndent = needsDeep ? `${parentIndent}  ` : rawIndent;
 						const stepPath = [...parentPath, out.length];
 						// The step that is inside of this one can begin on the same line.
 						const hasOwnText = ownEndExcl > g.startLine;
@@ -730,8 +718,7 @@ export function reconcileInspection(
 										subtreeEndExcl,
 										stepPath,
 										depth + 1,
-										displayIndent,
-										language === 'english'
+										displayIndent
 									)
 								: [];
 						const prevGen = prev?.children.filter((c) => c.origin === 'generated') ?? [];

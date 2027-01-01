@@ -364,15 +364,6 @@ const joinPreludes = (a: PreludeBlock, b: PreludeBlock): PreludeBlock => ({
 });
 
 const spaces = (n: number) => ' '.repeat(n);
-/** Lines that begin `by` columns further to the right, or to the left. */
-const movedBy = (lines: string[], by: number): string[] =>
-	lines.map((l) =>
-		!l.trim()
-			? l
-			: by > 0
-				? ' '.repeat(by) + l
-				: l.slice(Math.min(-by, leadingWhitespace(l).length))
-	);
 const withIndent = (line: string, indent: string) => indent + line.trimStart();
 const isOwnLeanLine = (st: StepNode) =>
 	st.origin === 'authored' && st.language === 'lean' && !st.joined && !isBlankStep(st);
@@ -1796,13 +1787,6 @@ function opFor(
 		}
 	}
 
-	// The steps of a level are shown in one column, and the author can have them in several. What is typed goes where the author's step is.
-	const beside = parentList[minIdx] ?? parentList[minIdx - 1];
-	if (view === 'lean' && beside?.language === 'english' && beside.rawLines.length > 0)
-		stepLines = movedBy(
-			stepLines,
-			leadingWhitespace(beside.rawLines[0]).length - beside.indent.length
-		);
 	const replacementSteps = linesToAuthoredSteps(stepLines, 'ed', view, depth);
 	const isHiddenInLean = (st: StepNode) =>
 		view === 'lean' && st.language === 'english' && st.leanLines !== null && !st.leanLines.length;
