@@ -758,6 +758,25 @@ private def tryParseColonHeader (c : ParserContext) (s : ParserState)
 private def isOneSentence (units : Array Syntax) (input : String) (next : String.Pos.Raw) : Bool :=
   units.size == 1 && units[0]!.isOfKind ``dtSentence && (String.Pos.Raw.get input next).isLower
 
+/-- "Case 1:" and "Base case:" alone on their line, when the first sentence below says which case it is, as in "n is even.", "Suppose that n is even." or "n = 0.". That sentence belongs to
+the heading, as it does on the same line. Returns both as one sentence, and where the steps below begin. -/
+private def tryParseHeadingAbove (c : ParserContext) (s : ParserState) (header : Syntax) (start next : String.Pos.Raw) :
+    Option (Syntax × String.Pos.Raw) := do
+  let input := c.inputString
+  let (lineEnd, _, _) := scanLine input next c.endPos 0 false
+  let dot := findSentenceDotPos input next lineEnd
+  guard (dot < lineEnd)
+  let stop := String.Pos.Raw.next input dot
+  let isNumbered := (header.find? (·.isOfKind ``dcCaseNumber)).isSome
+  let isBase := ((header.reprint.getD "").toLower.splitOn "base case").length > 1
+  let isValue := match (String.Pos.Raw.extract input next dot).splitOn " " with
+    | name :: "=" :: _ :: [] => name.all fun ch => ch.isAlphanum || ch == '_' || ch == '\''
+    | _ => false
+  guard (isNumbered || (isBase && isValue))
+  let #[joined] ← tryParseEnglishSentences c s start stop | none
+  guard (joined.isOfKind ``dtSentence)
+  return (joined[0], skipWsAndComments input stop c.endPos)
+
 /-- Build a `Lean.Parser.Tactic.tacticSeq` node from an array of tactic/proof-step syntax nodes. -/
 private def mkTacticSeqNode (tacs : Array Syntax) (after : Array Syntax := #[]) : Syntax := Id.run do
   let mut sepArgs : Array Syntax := #[]
@@ -846,9 +865,14 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
       if !(sentences?.any (isOneSentence · input next)) then
         if let some header := tryParseColonHeader c s cur colon next then
           let nextCol := (c.fileMap.toPosition next).column
+          let isAbove := next < endPos && nextCol > unitCol
+          let above? := if isAbove then tryParseHeadingAbove c s header cur next else none
           let (steps, afterSteps) :=
-            if next < endPos && nextCol > unitCol then frameProofUnits c s next nextCol false (isUnderHeading := true)
+            if let some (_, first) := above? then
+              if first < endPos && (c.fileMap.toPosition first).column ≥ nextCol then frameProofUnits c s first nextCol false else (#[], first)
+            else if isAbove then frameProofUnits c s next nextCol false (isUnderHeading := true)
             else (#[], next)
+          let header := (above?.map (·.1)).getD header
           let steps := if steps.isEmpty then #[] else #[Syntax.node .none `null steps]
           tacs := tacs.push (Syntax.node .none ``dtSentence (#[header] ++ steps))
           cur := afterSteps

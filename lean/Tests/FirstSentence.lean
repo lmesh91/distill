@@ -5,7 +5,7 @@ import Tests.CodeViewLib
 # The first sentence under a heading
 
 Behind "Base case:", a sentence can begin with a formula, and so can the first one below it. Everywhere else a formula at the start of a sentence is refused, with a
-sentence that says it. What belongs to the heading itself, such as the n = 0 in "Base case: n = 0", still has to stand on its line.
+sentence that says it. What belongs to the heading itself, such as the n = 0 in "Base case: n = 0", can stand on the line below it, too.
 -/
 
 open Distill Distill.English
@@ -73,6 +73,58 @@ proof
   We show that a + 1 = 3:
     a = 3.
 
+distill theorem the value below the heading
+  Let n be a natural number. Then 4 divides 5^n - 1.
+proof
+  We use induction on n.
+  Base case:
+    n = 0. Then 5^0 - 1 = 0, so 4 divides 5^0 - 1.
+  Inductive step:
+    Suppose that 4 divides 5^k - 1. Then 5^(k+1) - 1 = 5 * (5^k - 1) + 4. Hence 4 divides 5^(k+1) - 1.
+
+distill theorem the cases below their headings
+  Let n be an integer. Then n(n + 1) is even.
+proof
+  Case 1:
+    n is even. Hence n(n + 1) is even.
+  Case 2:
+    n is odd.
+    Then n + 1 is even.
+    Hence n(n + 1) is even.
+
+-- "Suppose …" says by itself what it does, as before.
+distill theorem a supposition below the heading
+  Let n be an integer. Then n(n + 1) is even.
+proof
+  Case 1:
+    Suppose n is even.
+    Hence n(n + 1) is even.
+  Case 2:
+    Suppose n is odd. Then n + 1 is even.
+    Hence n(n + 1) is even.
+
+/-- error: this is the case where n = 0 -/
+#guard_msgs (substring := true) in
+distill theorem another value
+  Let n be a natural number. Then 4 divides 5^n - 1.
+proof
+  We use induction on n.
+  Base case:
+    n = 1. Then 5^0 - 1 = 0, so 4 divides 5^0 - 1.
+  Inductive step:
+    Suppose that 4 divides 5^k - 1. Then 5^(k+1) - 1 = 5 * (5^k - 1) + 4. Hence 4 divides 5^(k+1) - 1.
+
+-- What is supposed in a case has to be right for the steps in it.
+/-- error -/
+#guard_msgs (substring := true) in
+distill theorem the other parity
+  Let n be an integer. Then n(n + 1) is even.
+proof
+  Case 1:
+    n is even. Hence n + 1 is even. Hence n(n + 1) is even.
+  Case 2:
+    n is odd. Then n + 1 is even. Hence n(n + 1) is even.
+
 open Lean Elab Command in
 run_cmd below "open Distill Distill.English\nset_option linter.unusedVariables false\n" do
   if let some problem ← codeViewProblem? (← read) "distill theorem t
@@ -83,5 +135,17 @@ proof
     5^0 - 1 = 0, so 4 divides 5^0 - 1.
   Inductive step:
     Suppose that 4 divides 5^k - 1. Then 5^(k+1) - 1 = 5 * (5^k - 1) + 4. Hence 4 divides 5^(k+1) - 1." then throwError problem
+
+open Lean Elab Command in
+run_cmd below "open Distill Distill.English\nset_option linter.unusedVariables false\n" do
+  if let some problem ← codeViewProblem? (← read) "distill theorem t
+  Let n be an integer. Then n(n + 1) is even.
+proof
+  Case 1:
+    n is even. Hence n(n + 1) is even.
+  Case 2:
+    n is odd.
+    Then n + 1 is even.
+    Hence n(n + 1) is even." then throwError problem
 
 end Distill.Tests.FirstSentence
