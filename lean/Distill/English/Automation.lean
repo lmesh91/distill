@@ -953,7 +953,8 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
             if let some run ← search recent then return some run
             restoreState before
             return none
-          free := free.map ofRecentFacts ++ free
+          free := free.map fromNeededFacts
+          let recent := free.map ofRecentFacts
           -- Two facts that contradict each other are found by logic and arithmetic, unless they are about a common divisor.
           let isPlainContradiction ← (← getMainGoal).withContext do
             return (← whnfR (← getMainTarget)).isConstOf ``False && !(← (← getLCtx).anyM fun d => return ((← instantiateMVars d.type).find? fun e => e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || e.isAppOfArity ``Nat.Coprime 2).isSome)
@@ -971,10 +972,11 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
               e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || e.isAppOfArity ``Nat.Coprime 2 || (e.isAppOfArity ``HPow.hPow 6 && e.appArg!.nat?.isNone && !e.appArg!.hasLooseBVars)).isSome)
           -- "b is odd, so b^2 is odd" is a short one. "9 divides 3b^2, so 3 divides b^2" is none, and looking for one would go through everything that is known. So
           -- what says what divides something has little time for it at first.
-          let searches ← if isPlainContradiction || saysHow then pure (runBriefRoutine? :: free)
-            else if !isCalculation then pure (free ++ [runBriefRoutine?])
-            else if ← saysWhatDivides (← getMainGoal) then pure ((runBriefRoutine? · 1000) :: free ++ [runBriefRoutine?])
-            else pure (runBriefRoutine? :: free)
+          let searches ← if isPlainContradiction || saysHow then pure (runBriefRoutine? :: recent ++ free)
+            else if !isCalculation then pure (recent ++ free ++ [runBriefRoutine?])
+            else if ← saysWhatDivides (← getMainGoal) then
+              pure (ofRecentFacts (runBriefRoutine? · 4000) :: recent ++ (runBriefRoutine? · 4000) :: free ++ [runBriefRoutine?])
+            else pure (runBriefRoutine? :: recent ++ free)
           for search in searches do
             if closed then break
             let run? ← search (← getMainGoal)
@@ -1393,9 +1395,15 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
       let some d := (← getLCtx).find? fv | return false
       return ((← Formula.of d.type).conjuncts).contains (← instantiateMVars f.prop)
     let isUsed := usedInner.contains fid || usedOrig || usedInConjunction
-    let isUsed ← if isUsed && just.method?.any (·.isAboutNumbers) then needs curGoal freshIds fid else pure isUsed
     -- What a library says is no claim of the writer, and Lean may know it in another way.
     if isUsed then continue
+    -- "Since 3b^n = 4c^n - 2a^n is even" is one reason, and the step can use either part of it.
+    let isSameReason (j : Nat) : Bool :=
+      let g := facts[j]!
+      let (p, q) := (f.prop.consumeMData, g.prop.consumeMData)
+      let saysMoreOf (eq other : Expr) := eq.isAppOfArity ``Eq 3 && (other.find? (· == eq.getArg! 1)).isSome
+      j != i && f.stx.getPos? == g.stx.getPos? && (saysMoreOf p q || saysMoreOf q p) && (usedInner.contains freshIds[j]! || g.pf.isFVar && usedInner.contains g.pf.fvarId!)
+    if (List.range facts.size).any isSameReason then continue
     let isTheorem ← if f.fvarIds.isEmpty && !f.pf.isFVar then pure (← statedInLibrary? f.prop).isSome else pure false
     if !isTheorem then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := f.stx, value := Dynamic.mk CitationWarning.mk })

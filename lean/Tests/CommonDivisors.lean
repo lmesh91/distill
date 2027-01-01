@@ -208,4 +208,26 @@ distill theorem one of two that would do
 proof
   Then a is even. Since a is even, 4 divides a^2.
 
+/-- warning: This gives as a reason that 'b' is even, but that is not needed to see that '4 ∣ a ^ 2'. -/
+#guard_msgs in
+distill theorem among other facts
+  Let a, b, c, and d be integers. Suppose a is even and b is even and c is odd and d is odd. Then a^2 + 4 is divisible by 4.
+proof
+  Since b is even, 4 divides a^2. So a^2 + 4 is divisible by 4.
+
+-- `omega` has a number for each of "c^2 is odd" and "d + n is even", and uses neither.
+/-- warning: This gives as a reason that 'd + n' is even, but that is not needed to see that '4 ∣ a ^ 2'. -/
+#guard_msgs in
+distill theorem a number in a list
+  Let a, b, c, d, and n be integers. Suppose a + b is even and b is even and c^2 is odd and d + n is even. Then a^2 + 4 is divisible by 4.
+proof
+  Since d + n is even, 4 divides a^2. So a^2 + 4 is divisible by 4.
+
+/-- warning: This gives as a reason that 'b' is even, but that is not needed to see that '8 ∣ a ^ 3'. -/
+#guard_msgs in
+distill theorem a power of the other
+  Let a, b, and c be integers. Suppose a is even and b is even and c^2 is even. Then a^3 + 8 is divisible by 8.
+proof
+  Since b is even, 8 divides a^3. So a^3 + 8 is divisible by 8.
+
 end Distill.Tests.CommonDivisors
