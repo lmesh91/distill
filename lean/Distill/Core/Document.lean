@@ -546,6 +546,8 @@ structure InteractiveStep where
   sourceMode : StepSourceMode := .lean
   origin : StepOrigin := .authored
   folded : Bool := false
+  /-- For a detail: Lean has read `englishSource?` in the place of the sentence, so the author could write it there. -/
+  isRead : Bool := false
   englishSource? : Option String := none
   /-- The words of `englishSource?`, if `text` says it in another way. -/
   sourceText? : Option RichText := none

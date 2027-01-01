@@ -140,6 +140,7 @@ const paragraphs = (lines: string[][]) => ({
 			});
 			return {
 				...leanStep(`s${i}.${j}`, s, [line, line], why),
+				kind: 'have',
 				leanSpans: [span],
 				sourceMode: 'english'
 			};
@@ -492,6 +493,12 @@ test('An explanation can be written into the proof if all of it is in words and 
 	const so = (s: InteractiveStep) => detailOf(leanStep(`${s.id}.1`, 'So that is it.', [3, 3]));
 	const two = (s: InteractiveStep[]) => s.map((x) => ({ ...x, children: [...x.children, so(x)] }));
 	assert.equal(written(two)[0], 'Reason of Then P.\n  So that is it.');
+	// What Lean has not read, and a sentence that supposes something, which a claim cannot replace
+	const unread = (s: InteractiveStep[]) =>
+		s.map((x) => ({ ...x, children: x.children.map((c) => ({ ...c, isRead: false })) }));
+	assert.deepEqual(written(unread), [undefined, undefined]);
+	const supposes = (s: InteractiveStep[]) => s.map((x) => ({ ...x, kind: 'intro' as const }));
+	assert.deepEqual(written(supposes), [undefined, undefined]);
 	const inLean = (s: InteractiveStep[]) =>
 		s.map((x) => ({
 			...x,

@@ -133,11 +133,11 @@ def modifyGoalTracking (f : GoalTrackingState → GoalTrackingState) : TacticM U
 
 /-- Append an implicit child step (unfold, projection, or justification) to the current step's trace. -/
 def recordImplicitDetail (kind : StepKind) (summary : Phrase) (leanTactic : String)
-    (depth : Nat := 0) : TacticM Unit := do
+    (depth : Nat := 0) (isRead : Bool := false) : TacticM Unit := do
   let step : InteractiveStep := {
     id := "", kind, text := summary.text, leanSpans := #[], nestingDepth := depth,
     tactic? := some leanTactic, sourceMode := .english, origin := .generated, folded := true,
-    englishSource? := some summary.source, leanSource? := some leanTactic
+    englishSource? := some summary.source, leanSource? := some leanTactic, isRead
   }
   Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk step })
 
@@ -171,11 +171,11 @@ def recordValidatedEnglishDetail (kind : StepKind) (engSentence : Phrase)
         setInfoState savedInfo
         Core.setMessageLog savedMsgs
   if ← tryValidate engSentence.source then
-    recordImplicitDetail kind engSentence leanTactic
+    recordImplicitDetail kind engSentence leanTactic (isRead := true)
     return engSentence
   if let some fb := fallbackSentence? then
     if ← tryValidate fb.source then
-      recordImplicitDetail kind fb leanTactic
+      recordImplicitDetail kind fb leanTactic (isRead := true)
       return fb
   recordImplicitDetail .explanationUnavailable
     s!"Explanation unavailable (Lean evidence: {leanTactic})" leanTactic
@@ -209,7 +209,7 @@ def recordPassage (kind : StepKind) (sentences : Array Phrase) (start : Tactic.S
   setInfoState savedInfo
   Core.setMessageLog savedMsgs
   let some lean := lean? | return false
-  for sentence in sentences, text in lean do recordImplicitDetail kind sentence text
+  for sentence in sentences, text in lean do recordImplicitDetail kind sentence text (isRead := true)
   return true
 
 /-- Mark the current step as depending on an admitted hypothesis if `pf` references any admitted fvar. -/

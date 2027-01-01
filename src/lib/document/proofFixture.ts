@@ -47,7 +47,8 @@ export const leanStep = (
 export const detailOf = (step: InteractiveStep): InteractiveStep => ({
 	...step,
 	origin: 'generated',
-	folded: true
+	folded: true,
+	isRead: true
 });
 
 /** The document `lines` with one theorem, whose statement is the first line. */

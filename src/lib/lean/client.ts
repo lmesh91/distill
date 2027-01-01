@@ -161,6 +161,8 @@ export type InteractiveStep = {
 	leanFrame?: { opener: string[]; bullet: boolean; closer: string[] };
 	children: InteractiveStep[];
 	hasExpansion: boolean;
+	/** For a detail: Lean has read its English in the place of the sentence. */
+	isRead?: boolean;
 	admitted?: boolean;
 	verifiedGivenAdmitted?: number[];
 };

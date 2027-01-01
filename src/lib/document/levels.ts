@@ -340,10 +340,10 @@ function passageOf(
 	});
 }
 
-/** The sentences of a passage for the text of the author, each on a line of its own. Lean that has no words is not one of them. */
+/** The sentences of a passage for the text of the author, each on a line of its own, if Lean has read all of them. */
 function writtenOf(details: StepNode[], indent: string): string | undefined {
 	const lines = details.map((d) =>
-		isOnlyLean(d) ? undefined : d.englishLines?.map((l) => l.trim()).join(' ')
+		isOnlyLean(d) || !d.isRead ? undefined : d.englishLines?.map((l) => l.trim()).join(' ')
 	);
 	return lines.length > 0 && lines.every(Boolean) ? lines.join(`\n${indent}`) : undefined;
 }
@@ -398,7 +398,7 @@ function explained(
 					d.explains === s.leanStepId ||
 					(i === 0 && !step.sentences!.some((other) => other.leanStepId === d.explains));
 				// What is indented under a sentence is the proof of what it says, and needs it.
-				const canWrite = !isBefore(at.to, at.end);
+				const canWrite = Boolean(s.isClaim) && !isBefore(at.to, at.end);
 				const own = details.filter(isOwn);
 				return explain(at.from, at.to, own, Boolean(s.canExpand), s.leanStepId, canWrite);
 			});

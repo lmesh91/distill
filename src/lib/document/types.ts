@@ -89,6 +89,8 @@ export interface SentencePlace {
 	to: { line: number; character: number };
 	/** Lean has details for it that it has not sent. */
 	canExpand?: boolean;
+	/** It claims something, and supposes or chooses nothing. */
+	isClaim?: boolean;
 }
 
 /** Unified proof step node: authored steps, remarks, sections, and generated details. */
@@ -117,6 +119,8 @@ export interface StepNode {
 	sentences?: SentencePlace[];
 	/** For a detail: the step of Lean that it explains. */
 	explains?: string;
+	/** For a detail: Lean has read its English in the place of the sentence, so the author could write it there. */
+	isRead?: boolean;
 	/** It only announces something, as "We show that P." does, so the proof would seem to stop here without what is below it. */
 	announces?: boolean;
 	/** For a detail: the line of its step that it explains, if the step has several. */

@@ -187,7 +187,7 @@ export function detailNode(c: InteractiveStep, fid: string): StepNode | null {
 	const kids = (c.children ?? [])
 		.map((g, gi) => detailNode(g, `${fid}_${gi}`))
 		.filter((x): x is StepNode => x !== null);
-	return makeGeneratedDetail(
+	const node = makeGeneratedDetail(
 		c.id || fid,
 		c.kind,
 		eng || lean,
@@ -196,6 +196,7 @@ export function detailNode(c: InteractiveStep, fid: string): StepNode | null {
 		Boolean(c.hasExpansion || kids.length > 0),
 		textOf(c)
 	);
+	return { ...node, isRead: c.isRead };
 }
 
 function buildGeneratedChildren(said: SaidStep[], parentId: string): StepNode[] {
@@ -236,6 +237,7 @@ function sentencesOf(
 			{
 				leanStepId: step.id,
 				canExpand: step.hasExpansion && !step.children?.length,
+				isClaim: step.kind === 'have' || step.kind === 'close',
 				from: { line: span.startLine - first, character: span.startChar },
 				to: isWhole
 					? { line: span.endLine - first, character: span.endChar }

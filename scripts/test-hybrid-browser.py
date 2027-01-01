@@ -28,6 +28,18 @@ from servers import running_servers
 from test_browser import launch_browser
 
 ROOT = Path(__file__).resolve().parent.parent
+# A proof with a sentence that leaves something to the reader
+WRITTEN_IN = """import Distill
+open Distill Distill.English
+
+distill theorem chain
+  Let A, B, and C be sets with A ⊆ B and B ⊆ C. Then A ⊆ C.
+proof
+  Let x ∈ A.
+  So x ∈ C.
+"""
+
+
 def wait_verified(page, timeout_ms: int = 30000):
     page.wait_for_function(
         """() => {
@@ -202,14 +214,20 @@ def run_tests():
             print("[PASS] (e) Explanations are closed by default, open and close together, and leave the source alone")
 
             # ── Test (e2): An explanation takes the place of its sentence when the author asks for it ─
+            before = page.evaluate("() => window.__distill.getHybridSource()")
+            page.evaluate("(s) => window.__distill.loadSource(s)", WRITTEN_IN)
+            page.wait_for_function("() => window.__distill.isCurrent()", timeout=60000)
+            marks.first.wait_for(state="visible", timeout=10000)
+            source = page.evaluate("() => window.__distill.getHybridSource()")
             marks.first.click()
-            said = [s.strip() for s in passages.first.inner_text().split("\n")[:1]]
             page.locator(".english-editor .cm-distill-write").first.click()
             time.sleep(0.4)
             promoted = page.evaluate("() => window.__distill.getHybridSource()")
-            assert promoted != source and "definition of subset" in promoted.lower(), (
-                f"Test (e2) FAILED: {said} did not take the place of its sentence in hybrid:\n{promoted}"
+            assert "So x ∈ C." in source and "So x ∈ C." not in promoted and "Since" in promoted, (
+                f"Test (e2) FAILED: the explanation did not take the place of its sentence:\n{promoted}"
             )
+            page.evaluate("(s) => window.__distill.loadSource(s)", before)
+            page.wait_for_function("() => window.__distill.isCurrent()", timeout=60000)
             print("[PASS] (e2) An explanation is written into the proof as sentences of the author")
 
             # ── Test (f): Font isolation (Distill Mono in Lean editor, reading font in Document) ─
