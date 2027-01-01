@@ -974,7 +974,7 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
             else if !isCalculation then pure (free ++ [runBriefRoutine?])
             else if ← saysWhatDivides (← getMainGoal) then pure ((runBriefRoutine? · 1000) :: free ++ [runBriefRoutine?])
             else pure (runBriefRoutine? :: free)
-          for search in searches do
+          for search in runPowers? :: searches do
             if closed then break
             let run? ← search (← getMainGoal)
             method? := run?

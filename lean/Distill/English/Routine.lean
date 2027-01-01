@@ -1279,6 +1279,12 @@ private def runScript? (kind : SyntaxNodeKind) (g : MVarId) (find? : TacticM (Op
   restoreState found
   return none
 
+/-- An equation between powers of numbers of which it is known that they are multiples: see `powersOfMultiples`. This is algebra, and is found at once or not at all. -/
+def runPowers? (g : MVarId) : TacticM (Option MethodRun) := do
+  let ways ← g.withContext do powersOfMultiples (← instantiateMVars (← g.getType))
+  if ways.isEmpty then return none
+  runScript? ``routineTactic g (do return (← closeWith? (← withoutAuxDecls g) ways).map (#[·])) "powers"
+
 /-- `routine?` as a run of the method that names it. -/
 def runRoutine? (g : MVarId) (heartbeats : Nat := 30000) : TacticM (Option MethodRun) :=
   runScript? ``routineTactic g (routine? g heartbeats) s!"{heartbeats}"
@@ -1318,19 +1324,20 @@ private partial def numberFacts? (g : MVarId) (way : NumberMethod) : TacticM (Op
       return (← numberFacts? g' way).map (lines ++ ·)
     if goal.isAppOfArity ``And 2 then
       let some [a, b] ← run? g "refine ⟨?_, ?_⟩" | return none
-      -- "So c^n is even and c is even": what is only arithmetic is seen at once, and the search for everything else takes the time of both.
+      -- "So c^n is even and c is even": what is only arithmetic is seen at once, and is no step about numbers.
       let simply? (g : MVarId) : TacticM (Option Script) := do
         let before ← saveState
         let (g', lines) ← asDivisibility g
         if let some last ← closeWith? g' ["omega"] then return some (lines.push last)
         restoreState before
-        routine? g
-      let first? ← numberFacts? a way
-      let second? ← numberFacts? b way
+        return none
+      let quick? := (← simply? a, ← simply? b)
+      let first? ← if quick?.1.isSome then pure none else numberFacts? a way
+      let second? ← if quick?.2.isSome then pure none else numberFacts? b way
       -- One part can be a routine step, but not both: then this is no step about numbers.
       if first?.isNone && second?.isNone then return none
-      let some first ← first?.elim (simply? a) (pure ∘ some) | return none
-      let some second ← second?.elim (simply? b) (pure ∘ some) | return none
+      let some first ← (first? <|> quick?.1).elim (routine? a) (pure ∘ some) | return none
+      let some second ← (second? <|> quick?.2).elim (routine? b) (pure ∘ some) | return none
       return some #[.tactic "refine ⟨?_, ?_⟩", .goals #[first, second]]
     if let some found ← divisibility? g way then return some found
     restoreState start
