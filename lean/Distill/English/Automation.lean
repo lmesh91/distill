@@ -1216,7 +1216,7 @@ private def recordNumberSteps (kind : StepKind) (run : MethodRun) (facts : Array
   let steps ← numberSteps facts claim
   -- One step of plain arithmetic is what the sentence itself says.
   let isArithmetic := run.method.tactics.any (·.isOfKind ``routineTactic)
-  if steps.size < (if isArithmetic then 2 else 1) then return false
+  if steps.size < (if isArithmetic && !steps.any (·.claims.size > 1) then 2 else 1) then return false
   let mut before : Array Expr := #[]
   let mut last : Array Expr := #[]
   let mut sentences := #[]
@@ -1238,6 +1238,7 @@ private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedR
     (claimType : Expr) (stateBefore : Tactic.SavedState) (lean : Sum String String) (said : Array Expr := #[]) :
     TacticM Unit := do
   let mut used ← usedFacts just.pf
+  let mentioned := used.size
   -- A search can use "n ≥ 2" beside "n = 3". Nobody has to be told.
   if just.method?.isSome then for fact in used do
     let others := used.filter (!·.same fact)
@@ -1251,11 +1252,13 @@ private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedR
   let size ← getStepSize
   -- A document with small steps is told what a sentence could say, and that is one sentence.
   if let (some run, true) := (just.method?, size != .small) then
-    if ← recordNumberSteps kind run (facts.map (·.expr)) claimType stateBefore then
+    if ← recordNumberSteps .detail run (facts.map (·.expr)) claimType stateBefore then
       if size == .large then return
       if ← pure (run.method.tactics.any (·.isOfKind ``routineTactic)) <&&> isLeap run just.pf named then
         logWarningAt (← getRef) m!"This leaves to the reader why {← inWords claimType}. Say it in more detail"
       return
+  -- `Render` can say more of a justification, from the proof. What was left out here would come back.
+  let kind := if facts.size < mentioned then .detail else kind
   let detail? ← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)
   if size == .large || (← getGoalTracking).inDetailValidation then return
   let ref ← getRef

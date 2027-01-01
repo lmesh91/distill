@@ -15,6 +15,7 @@ namespace Distill.English
 
 open Lean Meta Elab Tactic Distill.Core
 
+/-- A step of a passage -/
 structure NumberStep where
   claims : Array Expr
   /-- What they follow from. Some of it can be what the steps before have claimed. -/
@@ -293,15 +294,60 @@ private partial def show_ (goal : Known) (fuel : Nat := 6) : SearchM Bool := do
       set before
   return false
 
-/-- The steps by which `goal` follows from `facts`, if they are about what divides what. -/
+/-- The value of a whole number without variables. Lean checks it afterwards, in the sentence that says it. -/
+private partial def valueOf? (e : Expr) : Option Int := do
+  let e := e.consumeMData
+  if let some n := e.int? <|> e.nat?.map Int.ofNat then return n
+  let isNat := e.isAppOf ``HSub.hSub && (e.getArg! 0).isConstOf ``Nat
+  match e.getAppFnArgs with
+  | (``HAdd.hAdd, #[_, _, _, _, a, b]) => return (← valueOf? a) + (← valueOf? b)
+  | (``HSub.hSub, #[_, _, _, _, a, b]) => if isNat then none else return (← valueOf? a) - (← valueOf? b)
+  | (``HMul.hMul, #[_, _, _, _, a, b]) => return (← valueOf? a) * (← valueOf? b)
+  | (``Neg.neg, #[_, _, a]) => return -(← valueOf? a)
+  | (``HPow.hPow, #[_, _, _, _, a, n]) =>
+    let n ← valueOf? n
+    guard (0 ≤ n && n ≤ 20)
+    return (← valueOf? a) ^ n.toNat
+  | (``Int.toNat, #[a]) => return (← valueOf? a).toNat
+  | (``Nat.cast, #[_, _, a]) => valueOf? a
+  | _ => none
+
+/-- "Since n = 1, 2a^n + 3b^n = 8 and 4c^n = 8", after "Let a = 1, b = 2, and c = 2": both sides of an equation between numbers that are known -/
+private def byValues (facts : Array Expr) (goal : Expr) : TacticM (Array NumberStep) := do
+  let some (T, left, right) := goal.consumeMData.eq? | return #[]
+  unless T.isConstOf ``Int || T.isConstOf ``Nat do return #[]
+  let lctx ← getLCtx
+  -- What the author has just chosen is not said again.
+  let mut values : Array (FVarId × Expr × Option Expr) := #[]
+  for x in (collectFVars {} goal).fvarIds do
+    let some d := lctx.find? x | continue
+    if let some v := d.value? (allowNondep := true) then values := values.push (x, v, none)
+  for fact in facts do
+    let some (_, .fvar x, v) := fact.consumeMData.eq? | continue
+    unless v.hasFVar || values.any (·.1 == x) do values := values.push (x, v, some fact)
+  let side (e : Expr) : TacticM (Option (Expr × Array Expr)) := do
+    let used := values.filter fun (x, _) => e.containsFVar x
+    let some n := valueOf? (used.foldl (fun e (x, v, _) => e.replaceFVar (.fvar x) v) e) | return none
+    return some (← mkEq e (← if (← inferType e).isConstOf ``Nat then pure (mkNatLit n.toNat) else pure (toExpr n)), used.filterMap (·.2.2))
+  if left.hasFVar && right.hasFVar then
+    let (some (l, ofLeft), some (r, ofRight)) := (← side left, ← side right) | return #[]
+    return #[{ claims := #[l, r], facts := ofLeft ++ ofRight.filter (!ofLeft.contains ·) }]
+  return #[]
+
+private partial def conjuncts (fact : Expr) : Array Expr := match fact.consumeMData.and? with
+  | some (p, q) => conjuncts p ++ conjuncts q
+  | none => #[fact.consumeMData]
+
+/-- The steps by which `goal` follows from `facts`, if they are about what divides what, or if they calculate with numbers. -/
 def numberSteps (facts : Array Expr) (goal : Expr) : TacticM (Array NumberStep) := do
   let before ← saveState
   try
     let act : TacticM (Array NumberStep) := do
-      let goal ← asKnown goal
-      let (isShown, found) ← (show_ goal).run { known := ← facts.mapM (asKnown ·) }
+      let (isShown, found) ← (show_ (← asKnown goal)).run { known := ← (facts.flatMap conjuncts).mapM (asKnown ·) }
       return if isShown then found.steps else #[]
-    tryCatchRuntimeEx (withTimeLimit 30000 act) fun _ => return #[]
+    let limited (act : TacticM (Array NumberStep)) := tryCatchRuntimeEx (withTimeLimit 30000 act) fun _ => return #[]
+    let values ← limited (byValues facts goal)
+    if values.isEmpty then limited act else return values
   finally before.restore
 
 end Distill.English
