@@ -719,6 +719,26 @@ proof
         assert other in during["text"]
         page.evaluate("(code) => window.__distill.loadSource(code)", source)
         wait_answer(page)
+    # A closed part opens when something in it breaks. Whoever goes in to repair it stays in it: it does not close around the cursor.
+    broken = source.replace("n ≤ 5. Then", "n ≤ 5. Then n ≥ 2. Then")
+    page.evaluate("(code) => window.__distill.loadSource(code)", broken)
+    wait_answer(page)
+    page.locator(".english-editor .cm-line:has(.cm-distill-all)").first.hover()
+    page.locator(".cm-distill-all-btn", has_text="Close all").first.click()
+    page.evaluate(place, "integer with n ≥ 2")
+    page.keyboard.press("Backspace")
+    type_text(page, "1")
+    wait_answer(page)
+    page.evaluate(place, "5. Then n ≥ 2")
+    page.keyboard.press("Backspace")
+    type_text(page, "1")
+    repaired = broken.replace("with n ≥ 2", "with n ≥ 1").replace("5. Then n ≥ 2", "5. Then n ≥ 1")
+    assert source_of(page).strip() == repaired.strip(), source_of(page)
+    wait_answer(page)
+    type_text(page, " ab")
+    assert source_of(page).strip() == repaired.replace("5. Then n ≥ 1", "5. Then n ≥ 1 ab").strip(), source_of(page)
+    page.evaluate("(code) => window.__distill.loadSource(code)", source)
+    wait_answer(page)
     # The focus stays on a mark that was used with the keyboard.
     mark = page.locator('.english-editor .cm-distill-mark[aria-label="Close this part"]').first
     mark.focus()

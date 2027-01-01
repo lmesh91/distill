@@ -411,13 +411,15 @@ function changesInside(changes: ChangeSet, from: number, to: number): boolean {
 	return isInside;
 }
 
-/** The closed parts that the cursor or an edit of the author goes into. */
+/** The parts that the cursor or an edit of the author goes into, of those that the reader has closed. One of them can be open, since something in it is wrong, and
+it must not close around the cursor as soon as that is repaired. */
 function enteredBy(state: TreeState, tr: Transaction): string[] {
 	if (tr.annotation(shownAgain) || (!tr.docChanged && !tr.selection)) return [];
 	const before = tr.startState.doc;
 	return state.trees.flatMap(({ parts }) =>
 		parts.flatMap((part) => {
-			if (!isClosed(state, part) || !isThere(before, part.hidden.to)) return [];
+			if (!part.isMeantClosed || state.entered.has(part.id) || !isThere(before, part.hidden.to))
+				return [];
 			const from = posOf(before, part.hidden.from);
 			const to = posOf(before, part.hidden.to);
 			const [start, end] = [tr.changes.mapPos(from), tr.changes.mapPos(to)];
@@ -481,7 +483,7 @@ export function levels(fold: OnFold): { field: StateField<TreeState>; extension:
 				if (!e.is(setTrees)) continue;
 				// Until the page has heard of it, a part that is still closed there is open here.
 				const waiting = e.value.flatMap(({ parts }) =>
-					parts.filter((p) => p.isClosed && next.entered.has(p.id)).map((p) => p.id)
+					parts.filter((p) => p.isMeantClosed && next.entered.has(p.id)).map((p) => p.id)
 				);
 				next = { ...next, trees: e.value, entered: new Set(waiting) };
 			}

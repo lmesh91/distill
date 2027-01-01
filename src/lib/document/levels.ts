@@ -58,6 +58,8 @@ export interface Part {
 	status: PartStatus;
 	/** What is not proved, or wrong, is never hidden. So a part with that in it stays open, and so does every part around it. */
 	canClose: boolean;
+	/** The reader has closed it. If it has to stay open, it closes again once it can, unless somebody has gone into it since. */
+	isMeantClosed: boolean;
 	isClosed: boolean;
 }
 
@@ -246,7 +248,7 @@ function sentencesOn(
 	return found;
 }
 
-type Found = Omit<Part, 'depth' | 'status' | 'canClose' | 'isClosed'> & {
+type Found = Omit<Part, 'depth' | 'status' | 'canClose' | 'isMeantClosed' | 'isClosed'> & {
 	isUnfinished: boolean;
 	/** What is true of it in any case, for `closed` */
 	announced: TextPart[];
@@ -589,12 +591,14 @@ export function proofTrees(
 			for (const s of steps) if (s.to >= first && s.from <= last) status = worse(status, s.status);
 			for (const w of wrong)
 				if (w.line >= first && w.line <= last) status = worse(status, w.isError ? 'error' : 'open');
+			const isMeantClosed = folds.closed.includes(part.id);
 			return {
 				...part,
 				depth: found.filter((other) => other !== one && isAround(other, one)).length,
 				status,
 				canClose: canClose(status),
-				isClosed: canClose(status) && folds.closed.includes(part.id)
+				isMeantClosed,
+				isClosed: canClose(status) && isMeantClosed
 			};
 		});
 		return [
