@@ -1696,7 +1696,13 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
           let (numbers, stop) ← inNumbers noun.stop
           let some_ := mkNode dpTerm #[mkNode `Distill.English.someSolutionTerm #[noun.stx[0], numbers], noWords]
           let said := joined #[start.stx, count.stx]
-          found := found.push { stx := if hasWord count.stx ["no"] then mkNode dpNot #[said, some_] else mkNode dpSame #[said, some_, noWords], stop }
+          let claim : Syntax := if hasWord count.stx ["no"] then mkNode dpNot #[said, some_] else mkNode dpSame #[said, some_, noWords]
+          found := found.push { stx := claim, stop }
+          -- "There is no solution when n ≥ 2", "There is no solution for n ≥ 2"
+          if let some word ← oneOf? stop [["when"], ["whenever"], ["if"], ["for"]] then
+            for q in ← simple word.stop do
+              if hasWord word.stx ["for"] && !(q.stx.isOfKind dpTerm && isRelation q.stx[0]) then continue
+              found := found.push { q with stx := mkNode dpWhenever #[claim, word.stx, q.stx] }
     let counts := [["a", "unique"], ["exactly", "one"], ["one", "and", "only", "one"], ["unique"],
       ["at", "least", "one"], ["an"], ["a"], ["some"], ["no"]]
     let count? ← oneOf? start.stop counts

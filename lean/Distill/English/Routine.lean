@@ -427,6 +427,32 @@ def powersOfMultiples (goal : Expr) : MetaM (List String) := do
   let divided := factors.toList.eraseDups.map fun k => s!"({start}; refine Int.eq_of_mul_eq_mul_left (a := {k}) (Int.pow_ne_zero (by decide)) ?_; grobner)"
   return s!"({start}; grobner)" :: divided
 
+/-- "8 divides 2^(n+1) x^n + 3 · 2^n y^n", where `n ≥ 3`: it divides a factor of each part, which is a number or the power of one. -/
+private partial def divisibleParts (goal : Expr) : MetaM (List String) := do
+  let (``Dvd.dvd, #[.const ``Int _, _, d, e]) := goal.consumeMData.getAppFnArgs | return []
+  let some d := d.nat? | return []
+  unless d > 1 && d < 1000 do return []
+  let rec go (e : Expr) : MetaM (Option String) := do
+    match e.getAppFnArgs with
+    | (``HAdd.hAdd, #[_, _, _, _, a, b]) | (``HSub.hSub, #[_, _, _, _, a, b]) =>
+      let some p ← go a | return none
+      let some q ← go b | return none
+      return some s!"(Int.dvd_{if e.isAppOf ``HAdd.hAdd then "add" else "sub"} {p} {q})"
+    | (``HMul.hMul, #[_, _, _, _, a, b]) =>
+      if let some p ← go a then return some s!"(Int.dvd_mul_of_dvd_left {p} _)"
+      return (← go b).map fun q => s!"(Int.dvd_mul_of_dvd_right {q} _)"
+    | (``HPow.hPow, #[_, _, _, _, b, n]) =>
+      let some c := b.nat? | return none
+      if c < 2 || !n.hasFVar then return none
+      let some k := (List.range 11).find? fun k => c ^ k % d == 0 | return none
+      unless ← byArithmetic (← mkAppM ``LE.le #[mkNatLit k, n]) do return none
+      return some s!"(Int.dvd_trans (show ({d} : Int) ∣ {c} ^ {k} by decide) (Distill.pow_dvd_pow {c} {c} {k} ({← ppExprClean n}) (by omega) (Int.dvd_refl _)))"
+    | _ =>
+      let some c := e.nat? | return none
+      return if c % d == 0 then some s!"(show ({d} : Int) ∣ {c} by decide)" else none
+  let some proof ← go e.consumeMData | return []
+  return [s!"exact {proof}"]
+
 /-- The tactics that can close what is left of a routine step. -/
 private def closers (goal : Expr) : MetaM (List String) := do
   let isEquation := goal.isAppOfArity ``Eq 3
@@ -893,7 +919,7 @@ private partial def close? (g : MVarId) (taken : Array Name) (fuel : Nat) : Tact
     -- "There is a y such that R x y", from "for every x there is a y such that R x y"
     if let some line ← closeWith? g (← generalFacts goal) then return some #[line]
     if !given.isAppOf ``Exists then
-      if let some line ← closeWith? g ["assumption", "omega"] then return some #[line]
+      if let some line ← closeWith? g (["assumption", "omega"] ++ (← divisibleParts given)) then return some #[line]
     if fuel == 0 then return none
     let type := goal.appFn!.appArg!
     let pred := goal.appArg!

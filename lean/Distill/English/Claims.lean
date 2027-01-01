@@ -186,8 +186,34 @@ private def isAboutAll (claim : Expr) (g : MVarId) : TacticM Bool := g.withConte
     claim := (claim.bindingBody!.instantiate1 d.toExpr).consumeMData
   return left.isEmpty && (← withReducible (isDefEq claim (← instantiateMVars (← g.getType))))
 
+/-- "Hence there is no solution when n ≥ 2", at the end: it follows from what the whole proof has shown. Nothing of it is recorded, since the proof has ended. -/
+private def followsFromWhole (propStx : Syntax) (reason : ResolvedReason) : TacticM Bool := do
+  unless reason matches .none do return false
+  let some root := (← getGoalTracking).rootGoal? | return false
+  if ((← getMCtx).findDecl? root).isNone || !(← root.isAssigned) then return false
+  let saved ← saveState
+  try
+    root.withContext do
+      let claim ← instantiateMVars (← Term.withoutErrToSorry <| Tactic.elabTermEnsuringType (← distillPropToTerm propStx) (mkSort .zero))
+      let here ← mkFreshExprSyntheticOpaqueMVar claim
+      let (_, g) ← (← here.mvarId!.assert (← mkFreshHypName "shown") (← instantiateMVars (← root.getType)) (.mvar root)).intro1P
+      let (_, g) ← g.intros
+      modifyGoalTracking fun gt => { gt with suppressTacticRecording := true }
+      setGoals [g]
+      withMainContext do discard <| proveClaimWithAudit (← getMainTarget) #[] .none
+    -- What the sentence says is still there for the reader.
+    let messages ← Core.getMessageLog
+    saved.restore
+    Core.setMessageLog messages
+    discard <| root.withContext do Tactic.elabTermEnsuringType (← distillPropToTerm propStx) (mkSort .zero)
+    return true
+  catch _ =>
+    undo saved
+    return false
+
 private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReason) :
     TacticM Unit := do
+  if ← followsFromWhole propStx reason then return
   let term ← distillPropToTerm propStx
   let claimType ← instantiateMVars (← Tactic.elabTermEnsuringType term (mkSort Level.zero))
   if claimType.hasSorry then throwErrorAt propStx "the proof is complete before this sentence"
