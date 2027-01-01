@@ -2447,7 +2447,7 @@ set_option Elab.async false in
       s1f2Split.children.any (·.children.any (·.kind == .opaque)) then
     throwError s!"Or.elim inside And.intro is not explained: {s1f2Split.children.map (·.englishSource?)}"
   let s1f2Rec := (s1f2Insp.declarations[2]!).steps[0]!
-  if s1f2Rec.children[0]!.englishSource? != some "Since 0 = 1, Q." || s1f2Rec.children[0]!.folded then
+  if s1f2Rec.children.map (·.kind) != #[.close, .close] || s1f2Rec.children[0]!.englishSource? != some "Since 0 = 1, Q." || s1f2Rec.children[0]!.folded then
     throwError s!"expected an unfolded part that says what noConfusion rests on, got {s1f2Rec.children.map (·.englishSource?)}"
   let s1f2Have := (s1f2Insp.declarations[1]!).steps[0]!
   if s1f2Have.kind != .goal || s1f2Have.children.toList.map (·.englishSource?.getD "") !=
