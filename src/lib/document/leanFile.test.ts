@@ -157,3 +157,18 @@ test('the lines of a string stay as they are, since their spaces belong to it', 
 		'      x"'
 	]);
 });
+
+test('the sorry of an unfinished proof is in the column of its steps, and not in that of a comment above them', () => {
+	const lines = ['theorem t : P ∧ Q := by', '        -- a plan', '    Then P.'];
+	const doc = proofDocument(
+		lines,
+		[
+			{ ...leanStep('0', '-- a plan', [1, 1]), kind: 'remark' },
+			inEnglish(leanStep('1', 'Then P.', [2, 2]), 'have hp : P := p', 4)
+		],
+		undefined,
+		undefined,
+		{ endsUnfinished: true }
+	);
+	assert.equal(projectView(doc, 'lean').lines.at(-1), '    sorry');
+});

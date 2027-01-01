@@ -329,7 +329,9 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 			// View-only: owned by no step, so it never reaches the stored source unless edited.
 			if (view === 'lean' && b.endsUnfinished) {
 				const last = Math.max(hStart, bSpan.end - 1);
-				const first = b.steps.find((st) => st.origin === 'authored' && !isBlankStep(st));
+				const first = b.steps.find(
+					(st) => st.origin === 'authored' && st.kind !== 'remark' && !isBlankStep(st)
+				);
 				pushOwned([`${first?.indent ?? '  '}sorry`], 'step', b.id, bi, last, { maxLine: last });
 			}
 		}
