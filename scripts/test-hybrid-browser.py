@@ -51,15 +51,20 @@ def wait_lean_view_verified(page, timeout_ms: int = 35000):
 
 
 def edit_single_line(page, cm_locator, line_index: int, new_line_text: str):
-    """Click 0-based line_index in a CodeMirror editor, select only that line's text (not its newline), and replace it."""
-    line_el = cm_locator.locator(".cm-line").nth(line_index)
-    line_el.click()
-    page.keyboard.press("Home")
-    page.keyboard.press("Home")
-    page.keyboard.press("Shift+End")
-    page.keyboard.press("Shift+End")
-    page.keyboard.press("Shift+End")
-    page.keyboard.insert_text(new_line_text)
+    """Select only the words of the 0-based line_index of a CodeMirror editor, and replace them. The indentation stays."""
+    # A row of the page is no line of the source: the lines of a paragraph run on.
+    content = cm_locator if cm_locator.evaluate("el => el.matches('.cm-content')") else cm_locator.locator(".cm-content")
+    content.evaluate(
+        """(content, [n, isWhole]) => {
+            const { view } = content.cmTile ?? content.cmView;
+            const line = view.state.doc.line(n + 1);
+            const begin = line.from + line.text.search(/\\S|$/);
+            view.focus();
+            view.dispatch({ selection: { anchor: isWhole ? begin : line.to, head: line.to }, scrollIntoView: true });
+        }""",
+        [line_index, True],
+    )
+    page.keyboard.insert_text(new_line_text.lstrip())
 
 
 def run_tests():

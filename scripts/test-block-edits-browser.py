@@ -169,11 +169,30 @@ def press_realistic(page, key: str, count: int = 1):
 
 def goto_line_end(page, editor_sel: str, line_index_0: int):
     """Focus the editor and move the caret to the end of 0-based `line_index_0`."""
-    page.locator(f"{editor_sel} .cm-content").click()
-    page.keyboard.press("Control+Home")
-    for _ in range(line_index_0):
-        page.keyboard.press("ArrowDown")
-    page.keyboard.press("End")
+    # A row of the page is no line of the source: the lines of a paragraph run on.
+    page.locator(f"{editor_sel} .cm-content").evaluate(
+        """(content, [n, isWhole]) => {
+            const { view } = content.cmTile ?? content.cmView;
+            const line = view.state.doc.line(n + 1);
+            view.focus();
+            view.dispatch({ selection: { anchor: isWhole ? line.from : line.to, head: line.to }, scrollIntoView: true });
+        }""",
+        [line_index_0, False],
+    )
+    time.sleep(0.08)
+
+
+def select_line(page, editor_sel: str, line_index_0: int):
+    """Select the words of the 0-based line, without its indentation and newline."""
+    page.locator(f"{editor_sel} .cm-content").evaluate(
+        """(content, n) => {
+            const { view } = content.cmTile ?? content.cmView;
+            const { from, to, text } = view.state.doc.line(n + 1);
+            view.focus();
+            view.dispatch({ selection: { anchor: from + text.search(/\\S|$/), head: to }, scrollIntoView: true });
+        }""",
+        line_index_0,
+    )
     time.sleep(0.08)
 
 
@@ -413,9 +432,8 @@ def run_tests():
             wait_settled(page)
             before_paste_doc = page.evaluate("() => window.__distill.getHybridSource()")
             # Click the last step of Decl 1 in Live Preview, then ArrowDown once onto the blank line between Decl 1 and Decl 2
-            last_step_el = page.locator(".english-editor .cm-line", has_text="definition of intersection").first
-            last_step_el.click()
-            page.keyboard.press("End")
+            english = page.evaluate("() => window.__distill.getEnglishText()").split("\n")
+            goto_line_end(page, ".english-editor", next(i for i, l in enumerate(english) if "definition of intersection" in l))
             page.keyboard.press("ArrowDown")
             time.sleep(0.08)
             paste_doc_payload = (
@@ -992,10 +1010,8 @@ proof
             # 16b. Edit Case P branch and confirm sibling Case Q source is byte-for-byte unchanged
             eng_lines_16 = page.evaluate("() => window.__distill.getEnglishText()").splitlines()
             branch_p_idx = next(i for i, l in enumerate(eng_lines_16) if "Since P, Q ∨ P." in l)
-            page.locator(".english-editor .cm-line").nth(branch_p_idx).click()
-            page.keyboard.press("Home")
-            page.keyboard.press("Shift+End")
-            page.keyboard.insert_text("    Therefore, Q ∨ P.")
+            select_line(page, ".english-editor", branch_p_idx)
+            page.keyboard.insert_text("Therefore, Q ∨ P.")
             time.sleep(0.3)
             wait_settled(page)
             page.wait_for_function(
@@ -1013,10 +1029,8 @@ proof
             # 16c. Leave Case Q unfinished: one warning on the Case Q line, no errors
             eng_lines_16c = page.evaluate("() => window.__distill.getEnglishText()").splitlines()
             branch_q_idx = next(i for i, l in enumerate(eng_lines_16c) if "Since Q, Q ∨ P." in l)
-            page.locator(".english-editor .cm-line").nth(branch_q_idx).click()
-            page.keyboard.press("Home")
-            page.keyboard.press("Shift+End")
-            page.keyboard.insert_text("    Remark: still working.")
+            select_line(page, ".english-editor", branch_q_idx)
+            page.keyboard.insert_text("Remark: still working.")
             page.wait_for_function(
                 "() => window.__distill.getDiagnostics().some(d => (d.message || '').includes('This case is not finished:'))",
                 timeout=30000,

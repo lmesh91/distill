@@ -381,6 +381,11 @@
 	overflow-wrap: anywhere;
 }
 
+/* A closed part has the label of the worst step in it, and that of its line would say the same again. */
+.english-editor .cm-editor .cm-distill-closed ~ .cm-distill-admitted-badge {
+	display: none;
+}
+
 /* CodeMirror puts an empty image next to a widget, for the cursor. Next to a block it would be a row of its own. */
 .english-editor .cm-editor .cm-line:has(.cm-distill-passage) > .cm-widgetBuffer {
 	position: absolute;
