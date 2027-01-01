@@ -3,7 +3,6 @@ import {
 	cloneBlockDocument,
 	findStepNode,
 	findStepWithPath,
-	getParentAndIndex,
 	getStepAtPath,
 	isBlankStep,
 	leadingWhitespace,

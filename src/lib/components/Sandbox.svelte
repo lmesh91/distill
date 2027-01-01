@@ -21,7 +21,6 @@
 		projectView,
 		serializeBlocks,
 		withDetails,
-		type StepNode,
 		type ViewChange
 	} from '$lib/document/hybridDocument';
 	import {

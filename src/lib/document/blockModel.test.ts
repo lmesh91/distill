@@ -8,7 +8,6 @@ import { fileURLToPath } from 'node:url';
 import {
 	applyBlockOp,
 	createBlockHistory,
-	getDeclBlocks,
 	mapViewChangeToOp,
 	projectView,
 	pushBlockHistory,

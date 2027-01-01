@@ -156,6 +156,12 @@ def partsOfProof (declName : Name) (ctx : ContextInfo) (planned : Array PlannedS
     let supposes := !(newlyIntroducedDeclsPlan (context s.mctxBefore s.goalsBefore.head?) (context s.mctxAfter made.head?)).isEmpty
     let isAbove := steps[i + 1]?.any (·.isCaseHeading) && !s.isCaseHeading
     { before := s.goalsBefore, after := s.goalsAfter, isHeading := s.isCaseHeading, isInFirst := s.isCaseHeading || (supposes && !isAbove) }
-  sayAll declName ctx (planned.zip steps) (findParts goalSteps)
+  let parts := findParts goalSteps
+  -- "So n = 1." after the last case, when nothing is left to show: it says what the last part has shown.
+  let isAfterwards (part : FoundPart MVarId) := part.isFinished && (goalSteps.extract part.last).all (·.before.isEmpty)
+  let parts := match parts.back? with
+    | some part => if isAfterwards part then parts.pop.push { part with last := steps.size } else parts
+    | none => parts
+  sayAll declName ctx (planned.zip steps) parts
 
 end Distill.Informalize

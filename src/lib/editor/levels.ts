@@ -127,14 +127,16 @@ export class MarkWidget extends TreeWidget {
 export class ClosedWidget extends TreeWidget {
 	readonly part: Part;
 	constructor(part: Part, fold: OnFold) {
-		super([part.id, part.closed, part.status], fold);
+		super([part.id, part.closed, part.status, part.from, part.hidden.from], fold);
 		this.part = part;
 	}
 	toDOM(): HTMLElement {
 		const { closed, status } = this.part;
 		const element = document.createElement('span');
 		element.className = 'cm-distill-closed';
-		if (closed.length) element.append(' ', generated(closed));
+		// After the heading of the author
+		const hasHeading = this.part.hidden.from.character !== this.part.from.character;
+		if (closed.length) element.append(hasHeading ? ' ' : '', generated(closed));
 		const badge = BADGES[status];
 		if (badge) {
 			const b = document.createElement('span');
@@ -217,11 +219,14 @@ class SpaceWidget extends WidgetType {
 	}
 	toDOM(): HTMLElement {
 		const element = document.createElement('span');
+		element.className = 'cm-distill-space';
 		element.textContent = ' ';
 		return element;
 	}
 }
 const SPACE = new SpaceWidget();
+
+const KEEP = Decoration.mark({ class: 'cm-distill-keep', inclusiveStart: true });
 
 const posOf = (doc: Text, { line, character }: Part['from']) => doc.line(line + 1).from + character;
 const isThere = (doc: Text, { line, character }: Part['from']) =>
@@ -255,22 +260,35 @@ function decorate(state: TreeState, { doc }: EditorState, fold: OnFold): Decorat
 			const to = posOf(doc, part.hidden.to);
 			if (from < (hidden.at(-1)?.[1] ?? -1)) continue;
 			const of = { kind: 'part', id: part.id, isOpen: !isClosed(state, part) } as const;
-			add(posOf(doc, part.from), new MarkWidget(of, 'this part', fold), -2);
+			add(posOf(doc, part.from), new MarkWidget(of, 'this part', fold), 1);
 			if (of.isOpen || from >= to) continue;
 			out.push(Decoration.replace({ widget: new ClosedWidget(part, fold) }).range(from, to));
 			hidden.push([from, to]);
 		}
 		const isHidden = (pos: number) => hidden.some(([from, to]) => pos >= from && pos < to);
+		/** The closed parts that begin with a heading. What it leaves to the reader is a part of them. */
+		const headings = new Set(
+			parts.filter((p) => isClosed(state, p)).map((p) => posOf(doc, p.from))
+		);
+		const marked = new Set(parts.map((p) => posOf(doc, p.from)).filter((at) => !isHidden(at)));
 		for (const e of explanations) {
 			const at = posOf(doc, e.from);
-			if (isHidden(at)) continue;
+			if (isHidden(at) || headings.has(at)) continue;
 			const of = { kind: 'explanation', id: e.id, isOpen: e.isOpen } as const;
-			add(at, new MarkWidget(of, 'the explanation', fold), -1);
+			add(at, new MarkWidget(of, 'the explanation', fold), 2);
+			marked.add(at);
 			if (!e.isOpen) continue;
-			// The space after the sentence stays with it, so that the next row does not begin with one.
 			const end = posOf(doc, e.to);
-			const rest = doc.sliceString(end, doc.lineAt(end).to);
-			add(end + (rest.length - rest.trimStart().length), new PassageWidget(e.passage, fold), -3);
+			const widget = new PassageWidget(e.passage, fold);
+			// The space after the sentence would be at the start of the next row.
+			const space = doc.sliceString(end, doc.lineAt(end).to).search(/\S|$/);
+			if (space > 0) out.push(Decoration.replace({ widget }).range(end, end + space));
+			else add(end, widget, 1);
+		}
+		// A mark is never alone at the end of a row. It has a side after the cursor, which puts it into the decoration around the first word.
+		for (const at of marked) {
+			const length = doc.sliceString(at, doc.lineAt(at).to).search(/\s|$/);
+			if (length > 0) out.push(KEEP.range(at, at + length));
 		}
 		for (const n of runOn) {
 			const here = doc.line(n + 1);

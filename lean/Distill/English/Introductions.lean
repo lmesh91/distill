@@ -214,9 +214,7 @@ partial def introduceFact (propStx : Syntax) (canBeCase := false) : TacticM Unit
       let subgoals ← gNow.cases fv #[{ explicit := true, varNames := [xId.getId, hNm] }]
       replaceMainGoal (subgoals.toList.map (·.mvarId))
       recordMove `obtain [("names", s!"{xId.getId}, {hNm}"), ("proof", toString d.userName)]
-      let msg := say "Let {x} be such an object."
-        [("x", mathPhrase (toString xId.getId))]
-      recordImplicitDetail .unpack msg s!"have ⟨{xId.getId}, {hNm}⟩ := {d.userName}"
+      -- The sentence itself names the object, so there is nothing to add for a reader.
       return true
     if !(← match introducedFv? with | some fv => unpackFVar fv | none => pure false) then
       for d in (← gNow.withContext getLCtx).decls.toList.reverse.filterMap id do

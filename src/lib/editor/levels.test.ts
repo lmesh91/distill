@@ -66,7 +66,7 @@ function open() {
 		const { doc } = state;
 		let [text, at] = ['', 0];
 		state.field(field).decorations.between(0, doc.length, (from, to, { spec }) => {
-			if (to <= from) return;
+			if (to <= from || !spec.widget) return;
 			text += doc.sliceString(at, from) + (spec.widget instanceof ClosedWidget ? '' : ' ');
 			at = to;
 		});

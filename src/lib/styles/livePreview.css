@@ -386,6 +386,11 @@
 	position: absolute;
 }
 
+/* The same for what ends a line that has nothing after its last widget. */
+.english-editor .cm-editor .cm-distill-passage ~ br:last-child {
+	display: none;
+}
+
 .english-editor .cm-editor .cm-distill-all {
 	display: inline-flex;
 	gap: 14px;
@@ -425,19 +430,25 @@
 	text-indent: -1em;
 }
 
+/* A narrow window has less room for the start of a row. */
+@media (max-width: 600px) {
+	.english-editor .cm-editor .cm-distill-hang {
+		--more: 0.75em;
+	}
+}
+
 /* A proof is written in paragraphs: a row goes on at the start of the line, and there is a little room between two of them. */
 .english-editor .cm-editor .cm-distill-step-english {
 	--start: 6px;
 	--more: 0px;
 	--width: calc(max(0, var(--indent) - 2) * var(--unit));
 	padding-bottom: 0.45em;
+	/* A row does not begin with the space before it. */
+	white-space: pre-wrap;
 }
 
-/* A narrow window has less room for the start of a row. */
-@media (max-width: 600px) {
-	.english-editor .cm-editor .cm-distill-hang {
-		--more: 0.75em;
-	}
+.english-editor .cm-editor .cm-distill-space {
+	white-space: normal;
 }
 
 /* A row ends inside a formula only where the formula allows it, and no full stop or comma starts a row. */
