@@ -127,6 +127,37 @@ test('A part has the worst status of what is in it, however deep that is', () =>
 	assert.deepEqual(statuses(partsOf(unfinished, [problem(6, 2)])), ['open', 'open', 'shown']);
 });
 
+test('An indented case only says that something is shown if the whole proof is checked', () => {
+	const said = (words: string): TextPart[] => [{ kind: 'text', text: words }];
+	const parts: ProofPart[] = [
+		{
+			steps: ['1'],
+			hasHeading: true,
+			lead: [],
+			shown: said('Therefore, Q.'),
+			announced: said('We show that Q.'),
+			isFinished: true,
+			children: []
+		}
+	];
+	const closed = (verification = checked) =>
+		partsOf(proofDocument(LINES, steps(), verification, undefined, { parts })).at(-1)!.closed;
+	assert.deepEqual(closed(), parts[0].shown);
+	assert.deepEqual(closed({ ...checked, status: 'partial' }), parts[0].announced);
+});
+
+test('The part that a proof stops in is open, and so is every part around it', () => {
+	const lines = LINES.slice(0, 5);
+	const unfinished = [
+		leanStep('0', 'We show that P.', [1, 4], leanStep('0.0', 'Let x.', [2, 2]), inner)
+	];
+	const doc = (endsUnfinished: boolean) =>
+		proofDocument(lines, unfinished, undefined, undefined, { endsUnfinished });
+	const statuses = (isOpen: boolean) => partsOf(doc(isOpen)).map((p) => p.status);
+	assert.deepEqual(statuses(false), ['shown', 'shown']);
+	assert.deepEqual(statuses(true), ['open', 'open']);
+});
+
 /* ── A proof that goes through its parts in one list of sentences ── */
 
 const text = (words: string): TextPart[] => [{ kind: 'text', text: words }];
