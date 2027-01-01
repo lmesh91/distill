@@ -127,6 +127,37 @@ test('A part has the worst status of what is in it, however deep that is', () =>
 	assert.deepEqual(statuses(partsOf(unfinished, [problem(6, 2)])), ['open', 'open', 'shown']);
 });
 
+test('An indented case only says that something is shown if the whole proof is checked', () => {
+	const said = (words: string): TextPart[] => [{ kind: 'text', text: words }];
+	const parts: ProofPart[] = [
+		{
+			steps: ['1'],
+			hasHeading: true,
+			lead: [],
+			shown: said('Therefore, Q.'),
+			announced: said('We show that Q.'),
+			isFinished: true,
+			children: []
+		}
+	];
+	const closed = (verification = checked) =>
+		partsOf(proofDocument(LINES, steps(), verification, undefined, { parts })).at(-1)!.closed;
+	assert.deepEqual(closed(), parts[0].shown);
+	assert.deepEqual(closed({ ...checked, status: 'partial' }), parts[0].announced);
+});
+
+test('The part that a proof stops in is open, and so is every part around it', () => {
+	const lines = LINES.slice(0, 5);
+	const unfinished = [
+		leanStep('0', 'We show that P.', [1, 4], leanStep('0.0', 'Let x.', [2, 2]), inner)
+	];
+	const doc = (endsUnfinished: boolean) =>
+		proofDocument(lines, unfinished, undefined, undefined, { endsUnfinished });
+	const statuses = (isOpen: boolean) => partsOf(doc(isOpen)).map((p) => p.status);
+	assert.deepEqual(statuses(false), ['shown', 'shown']);
+	assert.deepEqual(statuses(true), ['open', 'open']);
+});
+
 /* ── A proof that goes through its parts in one list of sentences ── */
 
 const text = (words: string): TextPart[] => [{ kind: 'text', text: words }];
@@ -383,6 +414,22 @@ test('What the cases rest on is a sentence of its own before the first of them, 
 	);
 });
 
+test('Each case of an explanation begins a line', () => {
+	const cases = ['In the case where A:', 'In the case where B:'].map((s, i) => ({
+		...leanStep(`c${i}`, s, [1, 1], detailOf(leanStep(`c${i}.0`, 'Then P.', [1, 1]))),
+		kind: 'branch' as const
+	}));
+	const split = leanStep('c', 'We consider two cases.', [1, 1]);
+	const step = leanStep('0', 'Then P.', [1, 1], ...[split, ...cases].map(detailOf));
+	const [{ passage }] = treeOf(
+		proofDocument(['theorem t : P := by', '  tac'], [step])
+	).explanations;
+	assert.deepEqual(
+		passage.map((s) => Boolean(s.isCase)),
+		[false, true, true]
+	);
+});
+
 test('All explanations open at once, but Lean only for one sentence', () => {
 	const { explanations } = treeOf(all(directions(), 'open'));
 	assert.ok(explanations.length > 0 && explanations.every((e) => e.isOpen));
@@ -610,6 +657,33 @@ test('An edit leaves what is known of the other sentences on its line until Lean
 	assert.deepEqual(why(inside), [['Reason of Case 2: B.'], ['Reason of So Q.']]);
 	// In the heading: the part is still there, so the line does not move.
 	assert.deepEqual(ids(typed('Case 2: B.', 'Case 2: BC.')), ids(before));
+});
+
+test('The end of a heading can be deleted letter by letter, and its part stays where it is', () => {
+	let doc = directions();
+	const part = () => treeOf(doc).parts.find((p) => p.id === whole.id);
+	const whole = treeOf(doc).parts.at(-1)!;
+	for (const [from, to] of [
+		['Case 2: B. ', 'Case 2: B '],
+		['Case 2: B ', 'Case 2:  '],
+		['Case 2:  ', 'Case 2: '],
+		['Case 2: ', 'Case 2:']
+	]) {
+		const { lines } = projectView(doc, 'english');
+		const n = lines.findIndex((l) => l.includes('Case 2'));
+		const after = lines.map((l, i) => (i === n ? l.replace(from, to) : l));
+		const change = {
+			fromLine: n,
+			toLineExclusive: n + 1,
+			replacementLines: [after[n]],
+			fullText: after.join('\n')
+		};
+		doc = applyBlockOp(
+			doc,
+			mapViewChangeToOp(doc, 'english', projectView(doc, 'english'), change)!
+		);
+		assert.deepEqual(part()?.from, whole.from, `after '${to}'`);
+	}
 });
 
 test('What is below an edit is not said to be shown until Lean answers, and what is above it is', () => {

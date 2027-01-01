@@ -66,6 +66,8 @@ export interface Said {
 	below: Said[];
 	lean?: string;
 	isOpen: boolean;
+	/** "In the case where x ∈ A:" begins a line, so that the cases are below each other. */
+	isCase?: true;
 }
 
 /** What a sentence of the author leaves to the reader. */
@@ -360,6 +362,7 @@ function passageOf(
 					: [{ kind: 'text', text: words }],
 			below,
 			...(!isLean && isCode && below.length === 0 && { lean }),
+			...(detail.kind === 'branch' && { isCase: true as const }),
 			isOpen: opened[id] ?? announces
 		};
 	});

@@ -803,12 +803,14 @@ function stillSaying(step: StepNode, before: StepNode | undefined): StepNode {
 		const isAfter = from >= old.length - end;
 		// The edit is in this sentence, which stays where it is: a part can begin with it.
 		const isAround = from <= start && to >= old.length - end;
-		if (!isBefore && !isAfter && !isAround) return [];
+		// Of two spaces after it, nobody can say which one is gone.
+		const isOnlySpace = to === start && !old.slice(start, old.length - end).trim();
+		if (!isBefore && !isAfter && !isAround && !isOnlySpace) return [];
 		return [
 			{
 				...s,
 				from: placeIn(text, isAfter && !isBefore ? from + by : from),
-				to: placeIn(text, isBefore ? to : to + by),
+				to: placeIn(text, isBefore || (isOnlySpace && !isAround) ? to : to + by),
 				...(!isBefore && !isAfter && { isChanged: true })
 			}
 		];

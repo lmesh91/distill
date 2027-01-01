@@ -201,7 +201,9 @@ export class PassageWidget extends TreeWidget {
 		const element = document.createElement('span');
 		element.className = 'cm-distill-passage';
 		if (passage.length === 0) element.append('…');
-		for (const { id, text, below, lean, isOpen } of passage) {
+		let isOnLine = false;
+		for (const { id, text, below, lean, isOpen, isCase } of passage) {
+			if (isCase && isOnLine) element.append(document.createElement('br'));
 			const what = lean === undefined ? 'the explanation' : 'the Lean';
 			if (below.length > 0 || lean !== undefined)
 				element.append(
@@ -215,6 +217,8 @@ export class PassageWidget extends TreeWidget {
 				code.textContent = lean;
 				element.append(code);
 			}
+			// What is open below a sentence is a block of its own.
+			isOnLine = !isOpen;
 		}
 		return element;
 	}

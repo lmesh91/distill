@@ -57,6 +57,8 @@ structure ExtractedStep where
   generatedChildren : Array InteractiveStep := #[]
   /-- The proofs of those of them that Lean has read as sentences. -/
   generatedProofs : Array DetailProof := #[]
+  /-- What the sentence claims, if it does nothing else -/
+  onlyClaims? : Option (Array Expr) := none
   /-- Exact Lean tactic syntax recorded during elaboration of an English step (`RecordedLeanTactic`). -/
   recordedLeanTactics : Array String := #[]
   /-- What to show instead if a later step names one of these facts: see `ShownLean`. -/
@@ -791,6 +793,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
                 generatedChildren := (collectGeneratedChildren fm childSpans children).filter fun detail =>
                   onlyWords (detail.englishSource?.getD "") != onlyWords raw
                 generatedProofs := collectOwnCustomInfo DetailProof fm childSpans children
+                onlyClaims? := (collectOwnCustomInfo OnlyClaims fm childSpans children).back?.map (·.claims)
                 recordedLeanTactics := recTactics
                 keepingAll?
                 leanFrame?

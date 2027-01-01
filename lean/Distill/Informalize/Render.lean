@@ -461,7 +461,11 @@ private partial def isHalfInWords (step : InteractiveStep) : Bool :=
 private def theoremAsDetail (stepId : String) (c : Name) : MetaM InteractiveStep := do
   let phrase ← match citedFact? (← getEnv) c with
     | some fact => pure <| say "We use that {fact}." [("fact", { source := fact, text := factText fact })]
-    | none => return ← ofPhrase (say "We use this theorem. {theorem}" [("theorem", (← renderStatement c (← getConstInfo c).type).1)])
+    | none =>
+      let isProved := !(← collectAxioms c).contains ``sorryAx
+      let statement := (← renderStatement c (← getConstInfo c).type).1
+      return ← ofPhrase <| if isProved then say "We use this theorem. {theorem}" [("theorem", statement)]
+        else say "We use this theorem, which is not proved yet. {theorem}" [("theorem", statement)]
   ofPhrase phrase
 where
   ofPhrase (phrase : Phrase) : MetaM InteractiveStep := return {
@@ -472,9 +476,13 @@ where
 private def withoutSame (facts : Array InteractiveStep) : Array InteractiveStep :=
   facts.foldl (fun out f => if out.any (·.englishSource? == f.englishSource?) then out else out.push f) #[]
 
+/-- These theorems, below a step that uses them. The Lean of that step is what comes after them, since it says how they are used. -/
+private def withLeanOf (step : InteractiveStep) (more : Array InteractiveStep) : Array InteractiveStep :=
+  more.map fun m => if m.kind == .lemma then { m with leanSource? := step.leanSource? <|> m.leanSource? } else m
+
 /-- The details with `more` below the one that says `sentence`, if nothing is below it yet -/
 private partial def explainedBy (sentence : String) (more : Array InteractiveStep) (step : InteractiveStep) : InteractiveStep :=
-  if step.englishSource? == some sentence && step.children.isEmpty then { step with children := more, hasExpansion := !more.isEmpty }
+  if step.englishSource? == some sentence && step.children.isEmpty then { step with children := withLeanOf step more, hasExpansion := !more.isEmpty }
   else { step with children := step.children.map (explainedBy sentence more) }
 
 /-- Render a `PlannedStep` (and recursively all its children) into an `InteractiveStep` with
@@ -514,7 +522,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   let words (text : String) := (onlyWordsOf text).mergeSort
   let facts ← withoutSame <$> pstep.theorems.mapM fun c => ctx.runMetaM {} (theoremAsDetail stepId c)
   let explained := match genChildren, details with
-    | #[one], details => if details.isEmpty then #[if facts.isEmpty then one else { one with children := one.children ++ facts, hasExpansion := true }] else
+    | #[one], details => if details.isEmpty then #[if facts.isEmpty then one else { one with children := one.children ++ withLeanOf one facts, hasExpansion := true }] else
       if words (one.englishSource?.getD "") == words (pstep.primaryStep?.elim "" (·.rawSource)) then details
       else #[{ one with children := one.children ++ details, hasExpansion := true }]
     | others, details => others ++ details

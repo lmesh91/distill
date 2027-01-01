@@ -140,6 +140,18 @@ proof
 "   [
     "Case 1: n ≥ 3. Therefore, n = 2. | We show that n = 2. | 1"]
 
+-- A case that leaves something out does not say that it is done.
+run_meta do
+  check s!"distill theorem indented and not finished
+  {powers}
+proof
+  Case 1: n ≥ 3.
+    Proof omitted.
+  Case 2: n = 2.
+    Then n < 3.
+"   [
+    "Case 1: n ≥ 3. Therefore, n = 2. | We show that n = 2. | 1 …"]
+
 -- The cases of a split are next to each other, however many there are. "We show all parts" is not what two cases do.
 run_meta do
   check "distill theorem three cases
