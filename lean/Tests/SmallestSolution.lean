@@ -368,6 +368,30 @@ distill theorem not divisible
 proof
   Since n ≥ 2, the right-hand side is divisible by 8.
 
+/-! ## What a reader is told of a choice -/
+
+open Lean Elab Command Distill.Core in
+private def explained (text : String) : CommandElabM (List String) := do
+  let state := { Command.mkState (← getEnv) {} (Elab.async.set {} false) with infoState := { enabled := true } }
+  let s ← liftIO <| IO.processCommands (Parser.mkInputContext ("open Distill Distill.English\n" ++ text) "choice") {} state
+  let doc ← liftTermElabM <| inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
+  return doc.declarations.toList.flatMap fun d => (d.steps.flatMap (·.children)).toList.filterMap (·.englishSource?)
+
+open Lean Elab Command in
+run_cmd do
+  for (text, told) in [("distill theorem t
+  Let n be an integer with n ≥ 0. Then n^2 + n is even.
+proof
+  Take a counterexample with n smallest.", ["Here we suppose, for contradiction, that there is a counterexample.",
+      "Among numbers that are not negative, there is a smallest one, so there is a solution where n is as small as possible."]),
+      ("distill theorem t
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Choose a solution with b minimal.", ["A solution consists of a, b here.",
+      "Among numbers that are not negative, there is a smallest one, so there is a solution where b is as small as possible."])] do
+    let found ← explained text
+    for sentence in told do unless found.contains sentence do throwError "'{sentence}' is not in {found}"
+
 /-! ## The Lean for it checks, too, and is about the same theorem -/
 
 open Lean Elab Command in
