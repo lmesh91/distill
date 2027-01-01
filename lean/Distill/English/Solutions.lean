@@ -28,13 +28,6 @@ private def Solutions.ofNumbers? (objects : Array Expr) (P : Expr) : MetaM (Opti
   unless areNumbers do return none
   return some { property := ← mkLambdaFVars objects P, count := objects.size }
 
-/-- The fact that the chosen solution is the smallest one, with the objects that it consists of -/
-def smallest? : MetaM (Option (LocalDecl × Array FVarId)) := do
-  let some (h, objects) := (← getGoalTracking).smallest? | return none
-  let lctx ← getLCtx
-  let some d := lctx.find? h | return none
-  return if objects.all lctx.contains then some (d, objects) else none
-
 /-- Take "for all x, y, z, if P and Q, then m ≤ m'" apart. -/
 def withSmallest (type : Expr) (k : (objects facts : Array Expr) → (least other : Expr) → MetaM α) : MetaM α := do
   forallTelescope (← instantiateMVars type) fun xs claim => do
@@ -174,6 +167,28 @@ where
     | And P Q => partsOf P (mkApp3 (mkConst ``And.left) P Q pf) s!"{lean}.left" ++
         partsOf Q (mkApp3 (mkConst ``And.right) P Q pf) s!"{lean}.right"
     | _ => #[(type, pf, lean)]
+
+/-- That some numbers are a solution, one part after the other: each is known, or is arithmetic, or is an equation of a solution that is divided by what all of
+its numbers have in common. -/
+partial def bySolution (claim : Expr) : TacticM (Option (Expr × String)) := withMainContext do
+  let saved ← saveState
+  let known ← knownParts
+  let rec go (e : Expr) : TacticM (Option (Expr × String)) := do
+    if let some (p, q) := e.consumeMData.and? then
+      let some (first, one) ← go p | return none
+      let some (second, two) ← go q | return none
+      return some (← mkAppM ``And.intro #[first, second], s!"⟨{one}, {two}⟩")
+    for (type, pf, lean) in known do
+      if ← withReducible (isDefEq type e) then return some (pf, lean)
+    for lean in "omega" :: (← powersOfMultiples e) ++ ["grobner"] do
+      let new ← mkFreshExprSyntheticOpaqueMVar e
+      if ← closes new.mvarId! lean then return some (← instantiateMVars new, s!"by {lean}")
+    let new ← mkFreshExprSyntheticOpaqueMVar e
+    let some run ← runRoutine? new.mvarId! | return none
+    return some (← instantiateMVars new, byBlock (← run.print) 4)
+  let found? ← go claim
+  if found?.isNone then restoreState saved
+  return found?
 
 /-- "…, contradicting the minimality of a + b + c": something that is known to be a solution is smaller. Which one that is, the facts say: everything that is
 asked of a solution has to be known of it, up to arithmetic. Closes the goal, which is a contradiction. -/

@@ -408,7 +408,7 @@ def powersOfMultiples (goal : Expr) : MetaM (List String) := do
     if let (``HDiv.hDiv, #[_, _, _, _, whole, k]) := b.getAppFnArgs then
       if (k.nat?.any (· > 1)) && (← byArithmetic (← mkAppM ``Dvd.dvd #[k, whole])) then
         let (whole, k) := (← ppExprClean whole, ← ppExprClean k)
-        lines := lines.push s!"have : ({whole}) ^ ({exponent}) = {k} ^ ({exponent}) * ({base}) ^ ({exponent}) := by rw [← Int.mul_pow, Int.mul_ediv_cancel' (by omega)]"
+        lines := lines.push s!"have : ({whole}) ^ ({exponent}) = {k} ^ ({exponent}) * ({base}) ^ ({exponent}) := (by rw [← Int.mul_pow, Int.mul_ediv_cancel' (show ({k} : Int) ∣ {whole} by omega)])"
         factors := factors.push s!"({k} : Int) ^ ({exponent})"
       continue
     -- `b`, where `b = 2 * y`
@@ -419,7 +419,7 @@ def powersOfMultiples (goal : Expr) : MetaM (List String) := do
         guard !(r.containsFVar (← b.fvarId?))
         return (h, k, y)
       | continue
-    lines := lines.push s!"have : ({base}) ^ ({exponent}) = _ := by rw [{h}, Int.mul_pow]"
+    lines := lines.push s!"have : ({base}) ^ ({exponent}) = _ := (by rw [{h}, Int.mul_pow])"
     if k.nat?.any (· > 1) then factors := factors.push s!"({← ppExprClean k} : Int) ^ ({exponent})"
   if lines.isEmpty then return []
   let same ← powersOfSameBase equations

@@ -1,4 +1,5 @@
 import Distill.English.Automation
+import Distill.English.Solutions
 import Distill.English.Splitting
 
 /-!
@@ -312,6 +313,10 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
     let saved ← saveState
     let goal ← getMainGoal
     modifyGoalTracking fun gt => { gt with goalOfClaim? := some goal }
+    -- "(x, y, z) is a solution" says several things, and each has its own reason.
+    if factStxs.isEmpty && reason matches .none && (propStx.find? (·.isOfKind ``solutionTerm)).isSome then
+      if let some (pf, lean) ← bySolution claimType then
+        return ← applyOrAssertClaim claimType { pf, usedFVars := exprFVarIds pf, usedDefs := #[], recordedLean := .inl lean }
     let res ← try withOptions (distill.numberFacts.set · "free") (proveClaimWithAudit claimType resolvedFacts reason) catch e =>
       -- "Hence A = B", when both inclusions are shown and another part of the proof is left.
       undo saved

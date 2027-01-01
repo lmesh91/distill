@@ -332,7 +332,8 @@ private def chooseSmallest (ref said : Syntax) (steps : Array Syntax) : TacticM 
       let otherMeasure ← withOthers fun put _ => ppExprOneLine (put least)
       let lean := descentLean this nonneg names others hs measure otherMeasure claims s!"{binders}, " isNat
       let descend : TacticM (String × Phrase) := do
-        runWritten .missing (asOneTactic lean)
+        let .ok tactic := Parser.runParserCategory (← getEnv) `tactic (asOneTactic lean) | throwError "this cannot be read"
+        withEnableInfoTree false <| withoutRecover <| evalTactic tactic
         return (lean, say "Among numbers that are not negative, there is a smallest one, so there is a solution where {m} is as small as possible." [("m", ← (← Formula.of least).phrase)])
       let needed : Obligation := { claim := target, given := #[(this, type)], asSaid? := some descend }
       let (pf, evidence) ← needed.prove ref #[]

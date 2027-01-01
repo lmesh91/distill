@@ -109,6 +109,13 @@ initialize goalTrackingExt : EnvExtension GoalTrackingState ←
 def getGoalTracking : MetaM GoalTrackingState := do
   return goalTrackingExt.getState (← getEnv)
 
+/-- The fact that the chosen solution is the smallest one, with the objects that it consists of -/
+def smallest? : MetaM (Option (LocalDecl × Array FVarId)) := do
+  let some (h, objects) := (← getGoalTracking).smallest? | return none
+  let lctx ← getLCtx
+  let some d := lctx.find? h | return none
+  return if objects.all lctx.contains then some (d, objects) else none
+
 /-- Replace the current `GoalTrackingState` in the environment extension. -/
 def setGoalTracking (st : GoalTrackingState) : TacticM Unit :=
   modifyEnv fun env => goalTrackingExt.setState env st

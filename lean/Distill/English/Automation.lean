@@ -1391,8 +1391,20 @@ private def proveDirectly (claimType : Expr) (facts : Array ResolvedFact) (reaso
     return proved
 
 @[inherit_doc proveReading]
-def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
+partial def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
     TacticM JustificationResult := do
+  -- That nothing smaller is a solution is said to be used where it is used. Everywhere else, a search would only try it for all numbers there are.
+  if let some (h, _) ← withMainContext smallest? then
+    let isCited := facts.any (·.pf.containsFVar h.fvarId) || reason.parts.any fun | .nameOf _ _ facts => facts.contains h.fvarId | _ => false
+    unless isCited do
+      let goals ← getGoals
+      let g ← getMainGoal
+      let here ← g.withContext do mkFreshExprSyntheticOpaqueMVar (← g.getType)
+      let without ← here.mvarId!.tryClear h.fvarId
+      if without != here.mvarId! then
+        setGoals [without]
+        try return ← withMainContext (proveClaimWithAudit claimType facts reason)
+        finally setGoals goals
   let readings := reason.readings
   if let #[reading] := readings then return ← proveDirectly claimType facts reading
   let mut failure? : Option Exception := none
