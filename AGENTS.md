@@ -87,7 +87,7 @@ Before a build, compile the file that you changed by itself: `lake env lean Dist
    - **Checks that share code with what they check.** Break the shared part. Does a test notice?
    - **The architecture.** Is this a patch for one case? What will the next feature have to know about it?
 3. **A finding is a demonstration**: input that can be run (a file, a countermodel without `sorry`, a mutation, steps in the browser with a screenshot), what happens, and what should happen. An opinion about the architecture names the change that would go wrong. The author runs each one. A real one is fixed before the merge, or becomes an issue if it is not from this change. Each stays as a test.
-   When the review has no blocker left, comment `@codex review` on the pull request. What Codex finds is answered in its thread, and the thread is resolved when it is fixed or refuted.
+   Codex reviews as well, when a pull request to `dev` is opened. This comes in addition to the agent and does not replace it: Codex only shows what it thinks is serious. What it finds is answered in its thread, and the thread is resolved when it is fixed or refuted. The check "Codex review" waits for it. If the change is another one by then, comment `@codex review` once, when the agent has no blocker left, and not after every push, since each review uses up Logan's limit.
 4. A fix is reviewed again, at least by a reviewer who only looks at it. CI asks for a record of the last commit that changes anything.
 5. **The second blocker of one kind is not patched.** If reviews find the same kind of mistake twice, such as something that Lean decided and the author did not, or Lean on the page that does not check, then the next change makes that kind impossible, or makes it show itself wherever it happens: one place that everything goes through, which refuses what it does not know. A list of cases that are handled is not that. The entry in `REVIEWS.md` names the kind, and the place that rules it out now.
 
@@ -95,7 +95,7 @@ Before a build, compile the file that you changed by itself: `lake env lean Dist
 
 ## Code Review Rules
 
-For Codex, which reviews pull requests to `dev` when somebody comments `@codex review`. It is another model than the one that writes most of the code, so it should not take the reasons in a description or a comment for granted.
+For Codex, which reviews pull requests to `dev`. It is another model than the one that writes most of the code, so it should not take the reasons in a description or a comment for granted.
 
 - **The worst mistake is a proof that is shown as verified and is not, or a sentence that means something else in Lean than in English.** Look for it first, and give the sentence that shows it.
 - A test, threshold, `#guard_msgs` or visual baseline that a change weakens, skips or deletes is always a finding.

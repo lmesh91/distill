@@ -1,11 +1,16 @@
 name: Review
 
-# What goes to `dev` has been attacked by an agent that did not write it. A person reviews what goes from there to `main`.
+# What goes to `dev` has been attacked by an agent that did not write it, and by Codex, which is another model. A person reviews what goes from there to `main`.
 # GitHub keeps the result of a check with the commit, and not with the pull request. So for another target the check has another name: a second pull
 # request of the same branch, to `main`, cannot make the one for `dev` green. `edited` is for a pull request that gets another target.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
+
+# A new commit makes waiting for the review of the last one pointless.
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -28,3 +33,35 @@ jobs:
         run: |
           git fetch -q https://github.com/lmesh91/distill refs/heads/dev
           python3 scripts/dev/review.py check FETCH_HEAD
+
+  codex-review:
+    name: ${{ github.base_ref == 'dev' && 'Codex review' || 'Codex review (only for dev)' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      # Codex reviews when a pull request is opened, or when somebody asks. It tells GitHub in a comment, which starts no check, so this waits for it.
+      - name: Has Codex reviewed this change, with nothing left open?
+        if: github.base_ref == 'dev'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          git fetch -q https://github.com/lmesh91/distill refs/heads/dev
+          for _ in $(seq 50); do
+            code=0
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments?per_page=100" > /tmp/comments.json
+            python3 scripts/dev/review.py codex FETCH_HEAD < /tmp/comments.json || code=$?
+            [[ $code = 3 ]] || exit $code
+            sleep 30
+          done
+          echo "::error::Codex has not reviewed this change. Comment '@codex review' on the pull request, and run this check again when it has answered."
+          exit 1
