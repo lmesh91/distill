@@ -419,8 +419,9 @@ where
       return some #[← if first.isIdent then pure #[⟨first⟩] else inParens first, ← inParens second]
     if s.isOfKind `Distill.English.fnAppNoSpace then if let #[arg] := s[2].getSepArgs then
       -- `f_2(3)` can be meant as the function `f_2`, and who reads the application asks.
-      let isNumbered := (lettersOf s[0].getId.eraseMacroScopes.toString).bind (·.back?) |>.bind indexOf? |>.any (·.2.isNat)
-      if isNumbered && ((← getLCtx).findFromUserName? s[0].getId).isNone then return none
+      let lctx ← getLCtx
+      let last? := (lettersOf s[0].getId.eraseMacroScopes.toString).bind (·.back?)
+      if (last?.bind indexOf?).any (·.2.isNat) && (last?.bind fun x => lctx.findFromUserName? (.mkSimple x)).isNone then return none
       return ← apart s[0] arg
     if s.isOfKind `Distill.English.juxtaposed then if let #[arg] := s[4].getSepArgs then return ← apart s[1] arg
     let `($f:term $args:term*) := s | return none
