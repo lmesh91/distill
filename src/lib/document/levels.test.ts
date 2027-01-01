@@ -414,6 +414,22 @@ test('What the cases rest on is a sentence of its own before the first of them, 
 	);
 });
 
+test('Each case of an explanation begins a line', () => {
+	const cases = ['In the case where A:', 'In the case where B:'].map((s, i) => ({
+		...leanStep(`c${i}`, s, [1, 1], detailOf(leanStep(`c${i}.0`, 'Then P.', [1, 1]))),
+		kind: 'branch' as const
+	}));
+	const split = leanStep('c', 'We consider two cases.', [1, 1]);
+	const step = leanStep('0', 'Then P.', [1, 1], ...[split, ...cases].map(detailOf));
+	const [{ passage }] = treeOf(
+		proofDocument(['theorem t : P := by', '  tac'], [step])
+	).explanations;
+	assert.deepEqual(
+		passage.map((s) => Boolean(s.isCase)),
+		[false, true, true]
+	);
+});
+
 test('All explanations open at once, but Lean only for one sentence', () => {
 	const { explanations } = treeOf(all(directions(), 'open'));
 	assert.ok(explanations.length > 0 && explanations.every((e) => e.isOpen));
