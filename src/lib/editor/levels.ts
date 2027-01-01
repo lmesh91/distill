@@ -253,23 +253,30 @@ export class PassageWidget extends TreeWidget {
 	}
 }
 
+/** All that `ProofWidget` shows, and so all that it has to be drawn again for. */
+const proofLine = (tree: ProofTree) => ({
+	declId: tree.declId,
+	lead: mainParts(tree).every((p) => p.isClosed) ? tree.lead : [],
+	isAsWritten: tree.isAsWritten,
+	canClose: tree.parts.some((p) => p.canClose),
+	canExplain: tree.explanations.length + tree.between.length > 0
+});
+
 /** What can be done with a whole proof, and what its closed parts show together */
 export class ProofWidget extends TreeWidget {
-	readonly tree: ProofTree;
+	readonly line: ReturnType<typeof proofLine>;
 	constructor(tree: ProofTree, fold: OnFold) {
-		const { declId, lead, isAsWritten, parts } = tree;
-		const canClose = parts.some((p) => p.canClose);
-		super([declId, lead, isAsWritten, mainParts(tree).every((p) => p.isClosed), canClose], fold);
-		this.tree = tree;
+		const line = proofLine(tree);
+		super(line, fold);
+		this.line = line;
 	}
 	set(to: 'written' | 'open' | 'closed'): void {
-		this.fold({ kind: 'all', declId: this.tree.declId, to });
+		this.fold({ kind: 'all', declId: this.line.declId, to });
 	}
 	toDOM(): HTMLElement {
-		const { tree } = this;
+		const { lead, isAsWritten, canClose, canExplain } = this.line;
 		const element = document.createElement('span');
-		if (tree.lead.length && mainParts(tree).every((p) => p.isClosed))
-			element.append(' ', generated(tree.lead));
+		if (lead.length) element.append(' ', generated(lead));
 		const all = document.createElement('span');
 		all.className = 'cm-distill-all';
 		const add = (label: string, name: string, to: 'written' | 'open' | 'closed') => {
@@ -277,11 +284,9 @@ export class ProofWidget extends TreeWidget {
 			all.append(b);
 			return b;
 		};
-		add('As written', 'Show the proof as it was written', 'written').disabled = tree.isAsWritten;
-		if (tree.parts.some((p) => p.canClose))
-			add('Close all', 'Close all parts of the proof', 'closed');
-		if (tree.explanations.length + tree.between.length > 0)
-			add('Open all', 'Open all explanations', 'open');
+		add('As written', 'Show the proof as it was written', 'written').disabled = isAsWritten;
+		if (canClose) add('Close all', 'Close all parts of the proof', 'closed');
+		if (canExplain) add('Open all', 'Open all explanations', 'open');
 		element.append(all);
 		return element;
 	}

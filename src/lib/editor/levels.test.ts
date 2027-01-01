@@ -186,6 +186,18 @@ test('What is about another text than the one in the editor is not drawn', () =>
 	assert.equal(page.drawn(MarkWidget).length, 5);
 });
 
+test('The buttons of a proof are drawn again when it gets its first explanation', () => {
+	const line = (steps: InteractiveStep[]) => {
+		const doc = proofDocument(LINES, steps);
+		return new ProofWidget(proofTrees(doc, projectView(doc, 'english'))[0], () => {});
+	};
+	const without = STEPS.map((s) =>
+		s.id === '2' ? { ...s, children: [], hasExpansion: false } : s
+	);
+	assert.ok(!line(without).eq(line(STEPS)));
+	assert.ok(line(STEPS).eq(line(STEPS)));
+});
+
 test('An explanation that is written into the proof takes the place of its sentence, as an edit of the author', () => {
 	const line = 3;
 	const step = (id: string, english: string, from: number, ...children: InteractiveStep[]) => ({

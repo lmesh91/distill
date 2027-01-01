@@ -19,13 +19,14 @@ theorem snug_add (m n : Int) (hm : Snug m) (hn : 7 ∣ n) : Snug (m + n) := by
 private partial def passage (s : InteractiveStep) (indent := "") : List String :=
   (indent ++ String.join (s.text.toList.map (·.plain))) :: s.children.toList.flatMap (passage · (indent ++ "  "))
 
-private def check (source : String) (wanted : List String) : MetaM Unit := do
-  let state := { Command.mkState (← getEnv) {} (Elab.async.set {} false) with infoState := { enabled := true } }
+/-- Both as in the command line and as in the editor, where Lean checks proofs beside each other, and nothing may add what belongs to another one. -/
+private def check (source : String) (wanted : List String) : MetaM Unit := for isAsync in [false, true] do
+  let state := { Command.mkState (← getEnv) {} (Elab.async.set {} isAsync) with infoState := { enabled := true } }
   let s ← IO.processCommands (Parser.mkInputContext ("open Distill Distill.English Distill.Set Distill.Tests.WordsForProofs\n" ++ source) "words") {} state
   for m in s.commandState.messages.toList do if m.severity == .error then throwError (← m.data.toString)
   let doc ← inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
   let found := doc.declarations.toList.flatMap fun d => (d.steps.back?.map (·.children)).getD #[] |>.toList.flatMap (passage ·)
-  unless found == wanted do throwError "{"\n".intercalate found}\n\nis not\n\n{"\n".intercalate wanted}"
+  unless found == wanted do throwError "{if isAsync then "In the editor: " else ""}{"\n".intercalate found}\n\nis not\n\n{"\n".intercalate wanted}"
 
 -- "By routine steps" is two cases here.
 run_meta check "distill theorem cases
