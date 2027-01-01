@@ -764,9 +764,8 @@ def run_arrow_keys(page):
             if now["head"] == at["head"]:
                 return at, steps
             assert (now["head"] - at["head"]) * sign > 0, f"{state}, {key}: from {at['head']} back to {now['head']}"
-            # A formula at the start of a row: the cursor can be drawn at the end of the row above, which is the same place (#265).
             if by == "row":
-                assert (now["row"] - at["row"]) * sign > -1, f"{state}, {key}: the row above instead of the one below"
+                assert (now["row"] - at["row"]) * sign > 2, f"{state}, {key}: from {at['head']} to {now['head']}, and not to another row"
             assert now["top"] - 4 <= now["y"] <= now["bottom"] + 4, f"{state}, {key}: the cursor left the screen"
             at, steps = now, steps + 1
 
