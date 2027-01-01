@@ -4,7 +4,7 @@
  *   node --experimental-strip-types scripts/round-trip.ts [--show] FILE.lean …
  *
  * Nobody needs the same words back, and nothing should get worse. So for each proved theorem that is written in English, this counts where
- * the exported Lean has an error, where a step comes back without words, where the proof is clearly longer than before, where a sentence is there twice, and where a
+ * the exported Lean has an error, where Distill does not accept what comes back, where a step comes back without words, where the proof is clearly longer than before, where a sentence is there twice, and where a
  * second round still changes the Lean. `--show` prints these proofs, before and after.
  */
 import { spawnSync } from 'node:child_process';
@@ -20,6 +20,8 @@ import {
 
 const LEAN = process.env.DISTILL_LEAN ?? join(import.meta.dirname, '../lean');
 const place = mkdtempSync(join(tmpdir(), 'round-trip-'));
+
+const OPENS = 'import Distill.Course\nopen Distill Distill.Set Distill.English';
 
 interface Shown {
 	text: string;
@@ -47,7 +49,14 @@ function shown(text: string, view: 'english' | 'lean', name: string): Shown | un
 	const doc = reconcileInspection(createUnstructuredDocument(text), inspection, []);
 	const projected = projectView(doc, view);
 	return {
-		text: view === 'lean' ? leanFileOf(doc, projected).text : projected.text,
+		// A step of Lean can need more than one sentence. The page shows the others as its details, and here they belong to the text.
+		text:
+			view === 'lean'
+				? leanFileOf(doc, projected).text
+				: [
+						OPENS,
+						...inspection.declarations.map((d: { fullEnglish?: string }) => d.fullEnglish ?? '')
+					].join('\n\n'),
 		errors,
 		verified: new Set(
 			inspection.declarations
@@ -96,7 +105,14 @@ const nameOf = (title: string) => title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu
 
 const WITHOUT_WORDS = /no English explanation|\[unresolved\]|⋯/;
 const show = process.argv.includes('--show');
-const KINDS = ['error in Lean', 'without words', 'longer', 'said twice', 'changes again'] as const;
+const KINDS = [
+	'error in Lean',
+	'not proved again',
+	'without words',
+	'longer',
+	'said twice',
+	'changes again'
+] as const;
 const count = Object.fromEntries(KINDS.map((k) => [k, 0])) as Record<
 	(typeof KINDS)[number],
 	number
@@ -125,6 +141,7 @@ for (const file of process.argv.slice(2).filter((a) => !a.startsWith('--'))) {
 		const twice = back.filter((s, i) => back.indexOf(s) < i && s.length > 25);
 		const bad: (typeof KINDS)[number][] = [];
 		if (errors.length > 0) bad.push('error in Lean');
+		if (!again?.verified.has(key)) bad.push('not proved again');
 		if (back.length === 0 || back.some((s) => WITHOUT_WORDS.test(s))) bad.push('without words');
 		if (back.length > Math.max(before.length + 3, before.length * 1.5)) bad.push('longer');
 		if (twice.length > 0) bad.push('said twice');

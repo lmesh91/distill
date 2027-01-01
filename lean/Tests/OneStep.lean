@@ -1,3 +1,4 @@
+import Distill.Course
 import Tests.Methods
 
 /-!
@@ -20,20 +21,24 @@ set_option Elab.async false in
     dsimp only [Membership.mem, SDiff.sdiff, Distill.Set.Diff] at h1 ⊢
     simp only [not_and, Classical.not_not] at h1
     exact h1 h
-  exact hB" ["?"]
+  exact hB" [
+    "Because x ∈ A and x ∉ A \\ B, we have that x ∈ B.", "Therefore, x ∈ B."]
   -- `k + m` is an idea.
   explains "theorem t (m n : Int) (hm : Even m) (hn : Even n) : Even (m + n) := by
   have h : ∃ c, m + n = 2 * c := by
     obtain ⟨a, ha⟩ := hm
     obtain ⟨b, hb⟩ := hn
     exact ⟨a + b, by omega⟩
-  exact h" ["?"]
+  exact h" ["We show that there exists an integer c such that m + n = 2 * c.", "  Since m is even, we can choose a such that m = 2 * a.",
+    "  Since n is even, we can choose b such that n = 2 * b.", "  Take c = a + b.", "  Since m = 2 * a and n = 2 * b, m + n = 2 * (a + b) by arithmetic.",
+    "Therefore, m + n is even."]
   -- The same with a claim of the author inside
   explains "theorem t (a b c : Int) (h : a = b) (k : b = c) (p : Prop) (hp : p) : p ∧ a = c := by
   have h1 : p ∧ a = c := by
     have h2 : a = c := by omega
     exact ⟨hp, h2⟩
-  exact h1" ["?"]
+  exact h1" ["We show that p and a = c.",
+    "  Because a = b and b = c, we have that a = c by arithmetic.", "  Therefore, p and a = c.", "Therefore, p and a = c."]
   -- Objects from a fact: one sentence, though Lean has two lines
   explains "theorem t (m n : Int) (hm : Odd m) (hn : Odd n) : Even (m + n) := by
   have h1 : ∃ a b, m = 2 * a + 1 ∧ n = 2 * b + 1 := by
@@ -41,28 +46,164 @@ set_option Elab.async false in
     obtain ⟨k1, h1⟩ := hn
     exact ⟨k, k1, h, h1⟩
   have ⟨a, b, hm_eq, hn_eq⟩ := h1
-  exact ⟨a + b + 1, by omega⟩" ["?"]
+  exact ⟨a + b + 1, by omega⟩" [
+    "Since m and n are odd, we can choose a and b such that m = 2 * a + 1 and n = 2 * b + 1.",
+    "  Since m is odd, we can choose k such that m = 2 * k + 1.",
+    "  Since n is odd, we can choose k1 such that n = 2 * k1 + 1.",
+    "  Take a = k.",
+    "  Take b = k1.",
+    "  Therefore, m = 2 * k + 1 and n = 2 * k1 + 1.",
+    "We show that m + n is even.",
+    "  Because m = 2 * a + 1 and n = 2 * b + 1, we have that m + n = 2 * (a + b + 1) by arithmetic.",
+    "  Since m + n = 2 * (a + b + 1), m + n is even by the definition of even."]
   -- A calculation says what it shows.
   explains "theorem t (x y z a b : Int) (h5 : x - y = 3 * a) (h6 : y - z = 3 * b) : 3 ∣ x - z := by
   have h7 : x - z = 3 * (a + b) := calc
     x - z = 3 * a + 3 * b := by omega
     _ = 3 * (a + b) := by omega
-  exact ⟨a + b, h7⟩" ["?"]
-  explains "theorem t (a : Int) : ∃ c, c = 3 * a + 4 := by
+  exact ⟨a + b, h7⟩" [
+    "We have x - z = 3 * a + 3 * b (by arithmetic, since x - y = 3 * a and y - z = 3 * b) = 3 * (a + b) (by arithmetic).",
+    "  Since x - y = 3 * a and y - z = 3 * b, x - z = 3 * a + 3 * b by arithmetic.", "  By arithmetic, 3 * a + 3 * b = 3 * (a + b).",
+    "Since x - z = 3 * (a + b), 3 ∣ x - z."]
+  explains "theorem t (a : Int) : 2 ∣ 6 * a + 8 := by
   obtain ⟨b, hb⟩ : ∃ b, b = 3 * a + 4 := ⟨_, rfl⟩
-  exact ⟨b, hb⟩" ["?"]
+  have h : 6 * a + 8 = 2 * b := by omega
+  exact ⟨b, h⟩" ["Let b = 3 * a + 4.", "Because b = 3 * a + 4, we have that 6 * a + 8 = 2 * b by arithmetic.", "Since 6 * a + 8 = 2 * b, 2 ∣ 6 * a + 8."]
   -- What a tactic needs to get ready is no step, and both facts are in the reason.
   explains "theorem t (a b : Int) (ha : Even a) (h3 : a.gcd b = 1) (h5 : Even b) : False := by
   simp only [Distill.Even] at ha h5
   simp only [Distill.exists_eq_mul] at ha h5
   have : ¬((2 : Int) ∣ a ∧ (2 : Int) ∣ b) := Distill.not_dvd_both h3 2 (by decide)
-  omega" ["?"]
+  omega" [
+    "Since a and b are even and a and b are coprime, we have a contradiction by divisibility of powers."]
   -- Beside its parts, nobody has to be told that they exist. What is only in the whole is said.
   explains "theorem t (n : Int) (h : ∃ q r, n = 2 * q + r ∧ 0 ≤ r ∧ r < 2) : True := by
   obtain ⟨q, r, h1, h2⟩ := id h
   have h3 : r = 0 ∨ r = 1 := by
     obtain ⟨_, _, h6, _⟩ := h
     omega
-  trivial" ["?"]
+  trivial" [
+    "Since there exist integers y and z such that n = 2 * y + z and 0 ≤ z and z < 2, we can choose q and r such that n = 2 * q + r and 0 ≤ r and r < 2.",
+    "Because n = 2 * q + r and 0 ≤ r and r < 2, we have that r = 0 or r = 1.", "  Let w and w' be such that n = 2 * w + w' and 0 ≤ w' and w' < 2.",
+    "  Since n = 2 * q + r, 0 ≤ r and r < 2, and n = 2 * w + w', r = 0 or r = 1 by arithmetic.", "Therefore, True."] (readsBack := false)
+
+/-! ## Without loss of generality
+
+What the steps do decides, and not how they are written: afterwards one fact more is known of objects with the same names. This is the Lean that Distill writes for the
+sentence. Distill reads the sentences again, and asks about reasons that the last ones do not need, which `omega` has used (#279). -/
+
+set_option Elab.async false in
+#eval show CommandElabM Unit from do
+  explains "theorem t (a b : Int) (h1 : 0 < a) (h2 : 0 < b) : ¬a ^ 2 = 2 * b ^ 2 := by
+  intro ha2_eq
+  have other : (∀ (a b : Int), 0 < a → 0 < b → a ^ 2 = 2 * b ^ 2 → a.gcd b = 1 → False) → ¬a.gcd b = 1 → False := by
+    intro general h3
+    obtain ⟨d, a', b', hd, rfl, rfl, hcoprime⟩ := Distill.exists_coprime a b (by omega)
+    refine general a' b' ?_ ?_ ?_ hcoprime
+    · exact Distill.pos_of_mul_pos hd (by assumption)
+    · exact Distill.pos_of_mul_pos hd (by assumption)
+    · exact Int.eq_of_mul_eq_mul_left (a := d ^ (2)) (Int.ne_of_gt (Int.pow_pos hd)) (by simp only [Int.mul_pow] at *; grobner)
+  suffices general : ∀ (a b : Int), 0 < a → 0 < b → a ^ 2 = 2 * b ^ 2 → a.gcd b = 1 → False from Classical.byCases (general a b h1 h2 ha2_eq) (other general)
+  clear other a b h1 h2 ha2_eq
+  intro a b h1 h2 ha2_eq h3
+  have ha2_even : Even (a ^ 2) := ⟨b ^ 2, ha2_eq⟩
+  have ha_even : Even a := by
+    simp only [Distill.Even, Distill.exists_eq_mul] at ha2_even ⊢
+    have : (2 : Int) ∣ a := Distill.dvd_of_dvd_pow 2 (by decide) a 2 (by omega)
+    omega
+  have ⟨k, ha_eq⟩ : ∃ k, a = 2 * k := ha_even
+  have h4 : 4 * k ^ 2 = 2 * b ^ 2 := by grobner
+  have hb2_eq : b ^ 2 = 2 * k ^ 2 := by omega
+  have h5 : Even (b ^ 2) ∧ Even b := by
+    refine ⟨?_, ?_⟩
+    · simp only [Distill.Even] at ha2_even ha_even ⊢
+      simp only [Distill.exists_eq_mul]
+      omega
+    · simp only [Distill.Even] at ha2_even ha_even ⊢
+      simp only [Distill.exists_eq_mul]
+      have : (2 : Int) ∣ b := Distill.dvd_of_dvd_pow 2 (by decide) b 2 (by omega)
+      omega
+  simp only [Distill.Even] at ha2_even ha_even h5
+  simp only [Distill.exists_eq_mul] at ha_even h5
+  have : ¬((2 : Int) ∣ a ∧ (2 : Int) ∣ b) := Distill.not_dvd_both h3 2 (by decide)
+  omega" [
+    "Suppose, for contradiction, that a ^ 2 = 2 * b ^ 2.",
+    "Without loss of generality, suppose that a and b are coprime.",
+    "Because a ^ 2 = 2 * b ^ 2, we have that a ^ 2 is even by the definition of even.",
+    "Because a ^ 2 is even, we have that a is even by divisibility of powers.",
+    "Since a is even, we can choose k such that a = 2 * k.",
+    "Because a ^ 2 = 2 * b ^ 2 and a = 2 * k, we have that 4 * k ^ 2 = 2 * b ^ 2 by algebra.",
+    "Because 4 * k ^ 2 = 2 * b ^ 2, we have that b ^ 2 = 2 * k ^ 2 by arithmetic.",
+    "Because a ^ 2 = 2 * b ^ 2, a ^ 2 is even, and 4 * k ^ 2 = 2 * b ^ 2, we have that b ^ 2 is even and b is even.",
+    "  We prove both parts.",
+    "  First, we show that b ^ 2 is even.",
+    "    Since a ^ 2 = 2 * b ^ 2, a ^ 2 and a are even, and 4 * k ^ 2 = 2 * b ^ 2, b ^ 2 is even by arithmetic.",
+    "  Next, we show that b is even.",
+    "    Since a ^ 2 = 2 * b ^ 2, a ^ 2 and a are even, and 4 * k ^ 2 = 2 * b ^ 2, b is even by divisibility of powers.",
+    "Since a and b are coprime, a ^ 2 and a are even, and a = 2 * k, we have a contradiction by divisibility of powers."] (readsBack := false)
+
+set_option Elab.async false in
+#eval show CommandElabM Unit from do
+  explains "theorem t : ¬∃ a b : Int, 0 < a ∧ 0 < b ∧ a ^ 3 = 2 * b ^ 3 := by
+  intro h1
+  have ⟨a, ha⟩ := h1
+  have ⟨b, ⟨h1, ⟨h2, ha3_eq⟩⟩⟩ := ha
+  have nonneg : ∀ (a' b' : Int), 0 < a' → 0 < b' → a' ^ 3 = 2 * b' ^ 3 → 0 ≤ a' + b' := by
+    intro a' b' h h3 h4
+    omega
+  have other : (∀ (a b : Int), 0 < a → 0 < b → a ^ 3 = 2 * b ^ 3 → (∀ (a' b' : Int), 0 < a' → 0 < b' → a' ^ 3 = 2 * b' ^ 3 → a + b ≤ a' + b') → False) → False := by
+    intro general
+    refine Classical.byContradiction fun contrary => ?_
+    have smaller : ∀ (size : Nat) (a : Int) (b : Int), (0 < a) → (0 < b) → (a ^ 3 = 2 * b ^ 3) → (a + b).toNat = size → False := by
+      intro size
+      induction size using Nat.strongRecOn with
+      | _ size smaller =>
+        intro a b h1 h2 ha3_eq hsize
+        refine contrary (general a b h1 h2 ha3_eq ?_)
+        intro a' b' h1' h2' ha3_eq'
+        refine Classical.byContradiction fun larger => ?_
+        have := nonneg a' b' h1' h2' ha3_eq'
+        exact smaller (a' + b').toNat (by omega) a' b' h1' h2' ha3_eq' rfl
+    exact smaller _ a b h1 h2 ha3_eq rfl
+  refine other ?_
+  clear other a b h1 h2 ha3_eq ha nonneg
+  intro a b h1 h2 ha3_eq smallest2
+  have ha3_even : Even (a ^ 3) := ⟨b ^ 3, ha3_eq⟩
+  have ha_even : Even a := by
+    simp only [Distill.Even, Distill.exists_eq_mul] at ha3_even ⊢
+    have : (2 : Int) ∣ a := Distill.dvd_of_dvd_pow 2 (by decide) a 3 (by omega)
+    omega
+  have ⟨x, ha_eq⟩ : ∃ x, a = 2 * x := ha_even
+  have h3 : 8 * x ^ 3 = 2 * b ^ 3 := by grobner
+  have hb3_eq : b ^ 3 = 4 * x ^ 3 := by omega
+  have hb3_even : Even (b ^ 3) := ⟨b ^ 3 / 2, by omega⟩
+  have hb_even : Even b := by
+    simp only [Distill.Even, Distill.exists_eq_mul] at hb3_even ⊢
+    have : (2 : Int) ∣ b := Distill.dvd_of_dvd_pow 2 (by decide) b 3 (by omega)
+    omega
+  have ⟨y, hb_eq⟩ : ∃ y, b = 2 * y := hb_even
+  have hx3_eq : x ^ 3 = 2 * y ^ 3 := by grobner
+  have h4 : (0 < x ∧ 0 < y ∧ x ^ 3 = 2 * y ^ 3) ∧ x + y < a + b := ⟨⟨by omega, ⟨by omega, hx3_eq⟩⟩, by omega⟩
+  exact absurd (smallest2 _ _ h4.left.left h4.left.right.left hx3_eq) (by omega)" [
+    "Suppose, for contradiction, that there exist integers a and b such that 0 < a and 0 < b and a ^ 3 = 2 * b ^ 3.",
+    "Let a and b be such that 0 < a, 0 < b, and a ^ 3 = 2 * b ^ 3.",
+    "Choose a solution (a, b) with a + b minimal.",
+    "  Let a' and b' be integers.\nSuppose that 0 < a'.\nSuppose that 0 < b'.\nSuppose that a' ^ 3 = 2 * b' ^ 3.",
+    "  Since 0 < a' and 0 < b', 0 ≤ a' + b' by arithmetic.",
+    "Because a ^ 3 = 2 * b ^ 3, we have that a ^ 3 is even by the definition of even.",
+    "Because a ^ 3 is even, we have that a is even by divisibility of powers.",
+    "Since a is even, we can choose x such that a = 2 * x.",
+    "Because a ^ 3 = 2 * b ^ 3 and a = 2 * x, we have that 8 * x ^ 3 = 2 * b ^ 3 by algebra.",
+    "Because 8 * x ^ 3 = 2 * b ^ 3, we have that b ^ 3 = 4 * x ^ 3 by arithmetic.",
+    "Because 8 * x ^ 3 = 2 * b ^ 3, we have that b ^ 3 is even.",
+    "  Since 8 * x ^ 3 = 2 * b ^ 3, b ^ 3 = 2 * (b ^ 3 / 2) by arithmetic.",
+    "Because b ^ 3 is even, we have that b is even by divisibility of powers.",
+    "Since b is even, we can choose y such that b = 2 * y.",
+    "Because a ^ 3 = 2 * b ^ 3, a = 2 * x, and b = 2 * y, we have that x ^ 3 = 2 * y ^ 3 by algebra.",
+    "Because 0 < a, 0 < b, a = 2 * x, b = 2 * y, and x ^ 3 = 2 * y ^ 3, we have that (0 < x ∧ 0 < y ∧ x ^ 3 = 2 * y ^ 3) ∧ x + y < a + b.",
+    "  Since 0 < a and a = 2 * x, 0 < x by arithmetic.",
+    "  Since 0 < b and b = 2 * y, 0 < y by arithmetic.",
+    "  Since 0 < a, 0 < b, a = 2 * x, and b = 2 * y, x + y < a + b by arithmetic.",
+    "Since x ^ 3 = 2 * y ^ 3, a = 2 * x, and b = 2 * y, and for every a' and b', if 0 < a', then if 0 < b', then if a' ^ 3 = 2 * b' ^ 3 then a + b ≤ a' + b', we have a contradiction by arithmetic."] (readsBack := false)
 
 end Distill.Tests.OneStep

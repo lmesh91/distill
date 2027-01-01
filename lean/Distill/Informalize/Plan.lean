@@ -506,7 +506,7 @@ private def namedAs : List Name → Expr → Expr
 `(n + 1) / 2`. A sum such as `k + m` is an idea, and a reader has to be told. -/
 private def isDetermined (value : Expr) : Bool :=
   let e := value.consumeMData
-  e.isFVar || e.isMVar || e.isLit || e.isAppOfArity ``OfNat.ofNat 3 || e.isConst || e.isAppOfArity ``HDiv.hDiv 6
+  e.isFVar || e.isBVar || e.isMVar || e.isLit || e.isAppOfArity ``OfNat.ofNat 3 || e.isConst || e.isAppOfArity ``HDiv.hDiv 6
 
 /-- Whether a step is that `0 < 2`, or something else that is only about numbers and that Lean computes -/
 private def isComputation (step : PlannedStep) : Bool :=
@@ -568,7 +568,9 @@ private partial def methodsOf (steps : Array PlannedStep) : Array Method :=
 /-- Why a claim holds whose proof only rearranges what is known. That logic is used for it says nothing, and neither do Distill's own lemmas. -/
 private def reasonForAll (reason : Reason) (steps : Array PlannedStep) : MetaM Reason := do
   let theorems ← reason.theorems.filterM fun c => return !(← isAboutReasoning c.declName)
-  let method? := reason.method? <|> match methodsOf steps with
+  -- "By simplification" is about how the facts are written. Somebody who reads that looks for a `simp` that does all of it.
+  let isNews (m : Method) := m.name != "simplification"
+  let method? := reason.method?.filter isNews <|> match (methodsOf steps).filter isNews with
     | #[one] => if theorems.isEmpty && reason.definition?.isNone then some one else none
     | _ => none
   return { reason with theorems, method? }

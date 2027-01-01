@@ -316,11 +316,23 @@ structure Support where
   found : Array Expr := #[]
   visited : Std.HashSet Expr := {}
 
+/-- `omega` gives a number to everything that a fact says exists, and lists it, also if it does not need it. The fact is only used where something is done with what it says of the
+object, and not where the object is one of those numbers. Lean puts such proofs into theorems of their own, and there is nothing to see in the use of one. -/
+private partial def withoutIdleObjects (env : Environment) (proof : Expr) : Expr :=
+  proof.replace fun e =>
+    match e.getAppFn with
+    | .const ``Exists.choose _ => if e.getAppNumArgs ≥ 3 then some (mkConst ``True) else none
+    | .const c us =>
+      if !c.isInternalDetail then none else match env.find? c with
+        | some (.thmInfo info) => some <| withoutIdleObjects env ((info.value.instantiateLevelParams info.levelParams us).beta e.getAppArgs)
+        | _ => none
+    | _ => none
+
 /-- What a proof rests on: the facts and theorems in it, each theorem with the arguments that it is
 used with. What Lean found by instance resolution is left out, unless it was given. Of a condition that
 a tactic can fill in, such as that a limit superior is bounded, only the facts are kept. -/
-partial def supportOf (e : Expr) : MetaM (Array Expr) :=
-  return (← (visit e).run {}).2.found
+partial def supportOf (e : Expr) (isByMethod := false) : MetaM (Array Expr) :=
+  return (← (if isByMethod then visitMethod e else visit e).run {}).2.found
 where
   /-- Look at `e` only once, since a proof uses many parts again and again. -/
   visit (e : Expr) : StateRefT Support MetaM Unit := do
@@ -334,13 +346,15 @@ where
   onlyFacts (inside : StateRefT Support MetaM Unit) : StateRefT Support MetaM Unit := do
     let (_, inside) ← inside.run {}
     for e in inside.found do if e.isFVar || (← isRecursiveCall e) then add e
+  /-- What `omega` does inside can be long, and only the facts that it starts from are of interest. -/
+  visitMethod (inner : Expr) : StateRefT Support MetaM Unit := do
+    let facts := (collectFVars {} (withoutIdleObjects (← getEnv) (← instantiateMVars inner))).fvarIds
+    if ← facts.anyM fun x => return (← x.getDecl).isAuxDecl then onlyFacts (visit inner) else facts.forM (add ∘ .fvar)
   look (e : Expr) : StateRefT Support MetaM Unit := do
     match e with
     | .mdata _ inner =>
       if (methodOfProof? (← getEnv) e).isNone then return ← visit inner
-      -- What `omega` does inside can be long, and only the facts that it starts from are of interest.
-      let facts := (collectFVars {} (← instantiateMVars inner)).fvarIds
-      if ← facts.anyM fun x => return (← x.getDecl).isAuxDecl then onlyFacts (visit inner) else facts.forM (add ∘ .fvar)
+      visitMethod inner
     | .proj _ _ e => visit e
     | .fvar _ | .mvar _ => add e
     | .const .. | .app .. =>
@@ -438,10 +452,15 @@ private def methodUnderBinders? (env : Environment) : Expr → Option Method
   | .lam _ _ body _ => methodUnderBinders? env body
   | proof => methodOfProof? env proof
 
+private partial def conjunctsOf (e : Expr) : Array Expr :=
+  match e.consumeMData.and? with
+  | some (p, q) => conjunctsOf p ++ conjunctsOf q
+  | none => #[e]
+
 /-- The facts among `known` that say all of `fact`: beside "n^2 = 4k", nobody has to be reminded that "there is an integer y with n^2 = 4y", and beside "a ∣ b" and
 "b ∣ c" not of "a ∣ b and b ∣ c". Arithmetic looks at all of them, and so its proof has all. They have to say which object it is that there is.
-`∃ _ : i < n, m = 2i` also says that i < n, and nothing else has to. -/
-private def partsSaidBy? (fact : Expr) (known : Array Expr) : MetaM (Option (Array Expr)) := do
+`∃ _ : i < n, m = 2i` also says that i < n, and nothing else has to. That object has to be in what the step is `about`: when a step chooses one, it is not there yet. -/
+private def partsSaidBy? (fact : Expr) (known about : Array Expr) : MetaM (Option (Array Expr)) := do
   let whole := fact.consumeMData
   unless whole.isAppOfArity ``Exists 2 || whole.isAppOfArity ``And 2 do return none
   withoutModifyingState do
@@ -459,22 +478,26 @@ private def partsSaidBy? (fact : Expr) (known : Array Expr) : MetaM (Option (Arr
     let mut said := #[]
     for _ in [0:20] do
       let part :: rest := parts |
-        let isKnown ← objects.allM fun object => do return !(← instantiateMVars object).hasExprMVar || (← isProof object)
+        let isKnown ← objects.allM fun object => do
+          if ← isProof object then return true
+          let value ← instantiateMVars object
+          if value.hasExprMVar then return false
+          return !value.hasFVar || about.any fun e => e != fact && (e.find? (· == value)).isSome
         return if isKnown then some said else none
       if let some (p, q) := part.and? then parts := p :: q :: rest
       else
-        let some e ← known.findM? fun e => pure (e != fact) <&&> withReducible (isDefEq part e) | return none
+        let some e ← known.findM? fun e => pure (e != fact) <&&> (conjunctsOf e).anyM fun e => withReducible (isDefEq part e) | return none
         said := said.push e
         parts := rest
     return none
 
 /-- These facts, with the parts that the proof has names for in place of each that says no more than they do. What is `open_` is still to be shown, and stays as it is. -/
-private def inParts (cited open_ : Array Expr) : MetaM (Array Expr) := do
+private def inParts (known : LocalContext) (claim : Expr) (cited open_ : Array Expr) : MetaM (Array Expr) := do
   let mut named := #[]
-  for d in ← getLCtx do if !d.isImplementationDetail then if ← isProp d.type then named := named.push (← instantiateMVars d.type)
+  for d in known do if !d.isImplementationDetail then if ← isProp d.type then named := named.push (← instantiateMVars d.type)
   cited.foldlM (init := #[]) fun out fact => do
     -- What is cited anyway comes first.
-    let parts? ← if open_.contains fact then pure none else partsSaidBy? fact (cited ++ named)
+    let parts? ← if open_.contains fact then pure none else partsSaidBy? fact (cited ++ named) (cited.push claim)
     let parts := parts?.getD #[fact]
     return parts.foldl (init := out) fun out e => if out.contains e || (e != fact && cited.contains e) then out else out.push e
 
@@ -484,8 +507,9 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
     (method? : Option Method := none) (inRewriting := false) (withOpen := true) : MetaM (Array Expr × Reason) := do
   let val ← instantiateMVars val
   let val := (extractHaveProof? val).getD val
+  let isByMethod := method?.any (!·.unfolds) && !val.hasMVar && !isTacticProof val
   let method? := method? <|> methodUnderBinders? (← getEnv) val
-  let support ← supportOf val
+  let support ← supportOf val isByMethod
   -- Nobody writes these, so `simp` did, also if its proof is inside of something else, such as a case.
   let isSimp := support.any fun e => e.getAppFn.constName?.any [``of_eq_true, ``of_eq_false, ``congrFun', ``eq_self].contains
   let isRewriting := inRewriting || isSimp || isRewriting val
@@ -508,7 +532,7 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
   let cited ← types.foldlM (init := #[]) fun out type => do
     let type ← instantiateMVars type
     return if out.contains type then out else out.push type
-  let cited ← inParts cited (← claims.mapM (instantiateMVars ·))
+  let cited ← inParts lctxBefore (← instantiateMVars claim) cited (← claims.mapM (instantiateMVars ·))
   let definition? ← if !theorems.isEmpty then pure none else
     if method?.any (!·.unfolds) || (isRewriting && !cited.isEmpty) then pure none else
     unfoldedConcept? val claim (support.filterMap (·.getAppFn.constName?)) cited

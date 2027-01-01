@@ -498,6 +498,10 @@ private partial def explainedBy (sentence : String) (more : Array InteractiveSte
   if step.englishSource? == some sentence && step.children.isEmpty then { step with children := withLeanOf step more, hasExpansion := !more.isEmpty }
   else { step with children := step.children.map (explainedBy sentence more) }
 
+private def isBranch : PlannedAction → Bool
+  | .branch _ | .move (.case ..) => true
+  | _ => false
+
 /-- Render a `PlannedStep` (and recursively all its children) into an `InteractiveStep` with
 persistent IDs, `anchorHash`, UI `RichText`, canonical `englishSource?`, and `leanSource?`. -/
 partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : PlannedStep)
@@ -507,10 +511,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   let mut renderedChildren : Array InteractiveStep := #[]
   let mut seenBr := false
   for c in pstep.children do
-    let isBr :=
-      match c.action with
-      | .branch _ | .move (.case ..) => true
-      | _ => false
+    let isBr := isBranch c.action
     let rc ← renderPlannedStep declName ctx c path (isFirstBranch := isBr && !seenBr)
     if !rc.isNews renderedChildren then continue
     renderedChildren := renderedChildren.push rc
@@ -528,7 +529,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let facts ← withoutSame <$> theorems.mapM fun c => ctx.runMetaM {} (theoremAsDetail stepId c)
     genChildren := genChildren.map (explainedBy sentence (steps ++ facts))
   let baseChildren := if !renderedChildren.isEmpty then renderedChildren else renderedGrouped
-  let details ← pstep.details.mapM fun d => renderPlannedStep declName ctx d (path ++ [97])
+  let firstBranch? := pstep.details.findIdx? (isBranch ·.action)
+  let details ← pstep.details.mapIdxM fun i d => renderPlannedStep declName ctx d (path ++ [97]) (isFirstBranch := firstBranch? == some i)
   -- A sentence with formulas of logic in it has no words for something, and then the author's own sentence says more.
   let details := if details.any isHalfInWords then #[] else details
   -- A detail that only says the sentence again gives way to them. One that names the facts has them inside.

@@ -20,9 +20,9 @@ private def cases : List (String × String × String × String) := [
   ("/-- Words. -/\nexample (x : Nat) : x = x := rfl", "/-- Words. -/\nexample (x : Nat) : x = x :=", "rfl",
     "Therefore, x = x."),
   ("example (P Q : Prop) (h : P ∧ Q) : Q ∧ P := ⟨h.2, h.1⟩ -- a comment", "example (P Q : Prop) (h : P ∧ Q) : Q ∧ P :=",
-    "⟨h.2, h.1⟩", "Since P and Q, Q and P."),
+    "⟨h.2, h.1⟩", "We show that Q and P."),
   ("example (P Q : Prop) (h : P ∧ Q) : Q ∧ P := ⟨by exact h.2, h.1⟩", "example (P Q : Prop) (h : P ∧ Q) : Q ∧ P :=",
-    "⟨by exact h.2, h.1⟩", "Since P and Q, Q and P."),
+    "⟨by exact h.2, h.1⟩", "We show that Q and P."),
   ("example : ∀ n : Nat, n + 0 = n\n  | 0 => rfl\n  | n + 1 => rfl", "example : ∀ n : Nat, n + 0 = n\n  | 0 => rfl\n  | n + 1 => rfl",
     "", "Let n be a natural number."),
   ("example : 1 = 2 := sorry", "example : 1 = 2 :=", "sorry", "Proof omitted.")]
