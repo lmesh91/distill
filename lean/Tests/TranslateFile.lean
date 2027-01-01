@@ -38,7 +38,7 @@ private unsafe def test : IO Unit := do
     | throw <| IO.userError s!"expected two declarations: {inspection.declarations.map (·.declName)}"
   expect (swap.verification.status == .verified && !(allSteps swap.steps).any (·.isUnexplained))
     "`swap` has to be explained"
-  expect ((allSteps hidden.steps).any (·.isUnexplained)) "`noConfusion` has no words"
+  expect (!(allSteps hidden.steps).any (·.isUnexplained)) "`noConfusion` has no words, and what it rests on is said"
   -- The same file with the import says the same, one line further down.
   let (_, imported) ← inspectText env ("import Distill\n" ++ plain)
   expect (imported.declarations.map (·.fullEnglish?) == inspection.declarations.map (·.fullEnglish?))

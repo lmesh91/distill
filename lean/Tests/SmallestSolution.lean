@@ -334,7 +334,7 @@ proof
 
 /-! ## Which numbers, and which solutions -/
 
-/-- error: for a solution here -/
+/-- error: it is not clear whether -/
 #guard_msgs (substring := true) in
 distill theorem other numbers nonzero
   There are no nonzero integers a and b with a + b = 0 and a = b.
@@ -342,7 +342,7 @@ proof
   Suppose there are nonzero integers a and b with a + b = 0 and a = b. Then a = 0. This is a contradiction.
   Hence there is no solution in integers.
 
-/-- error: for a solution here -/
+/-- error: it is not clear whether -/
 #guard_msgs (substring := true) in
 distill theorem other numbers odd
   There are no odd integers a and b with a + b = 1.
@@ -350,7 +350,7 @@ proof
   Suppose there are odd integers a and b with a + b = 1. Then a + b is even. This is a contradiction.
   Hence there is no solution in integers.
 
-/-- error: for a solution here -/
+/-- error: it is not clear whether -/
 #guard_msgs (substring := true) in
 distill theorem other numbers nonzero natural numbers
   There are no nonzero natural numbers a and b with a = 2b and b = 2a.
@@ -358,7 +358,7 @@ proof
   Suppose there are nonzero natural numbers a and b with a = 2b and b = 2a. Then a = 0. This is a contradiction.
   Hence there is no solution in natural numbers.
 
-/-- error: for a solution here -/
+/-- error: it is not clear whether -/
 #guard_msgs (substring := true) in
 distill theorem other numbers at least one
   There are no integers a and b with a ≥ 1 and b ≥ 1 and a + b = 1.
@@ -476,6 +476,96 @@ proof
   Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
   So (x, y) is a smaller solution. This contradicts the minimality of a + b.
 
+/-- error: it is not clear whether -/
+#guard_msgs (substring := true) in
+distill theorem a condition on both numbers coprime
+  There are no coprime integers a and b with a = 2b and b = 2a.
+proof
+  Suppose there are coprime integers a and b with a = 2b and b = 2a. Then a = 0 and b = 0. This is a contradiction.
+  Hence there is no solution in integers.
+
+/-- error: it is not clear whether -/
+#guard_msgs (substring := true) in
+distill theorem a condition on both numbers gcd
+  There are no integers a and b with a = 2b, b = 2a, and gcd(a, b) = 1.
+proof
+  Suppose there are integers a and b with a = 2b, b = 2a, and gcd(a, b) = 1. Then a = 0 and b = 0. This is a contradiction.
+  Hence there is no solution in integers.
+
+/-- error: it is not clear whether -/
+#guard_msgs (substring := true) in
+distill theorem a condition on both numbers product
+  There are no integers a and b with a = 2b, b = 2a, and a * b ≠ 0.
+proof
+  Suppose there are integers a and b with a = 2b, b = 2a, and a * b ≠ 0. Then a = 0 and b = 0. This is a contradiction.
+  Hence there is no solution in integers.
+
+/-- error: it is not clear whether -/
+#guard_msgs (substring := true) in
+distill theorem a condition on both numbers different
+  There are no integers a and b with a = 2b, b = 2a, and a ≠ b.
+proof
+  Suppose there are integers a and b with a = 2b, b = 2a, and a ≠ b. Then a = 0 and b = 0. This is a contradiction.
+  Hence there is no solution in integers.
+
+/-- error: it is not clear whether -/
+#guard_msgs (substring := true) in
+distill theorem a condition on both numbers squares
+  There are no integers a and b with a = 2b, b = 2a, and a^2 + b^2 > 0.
+proof
+  Suppose there are integers a and b with a = 2b, b = 2a, and a^2 + b^2 > 0. Then a = 0 and b = 0. This is a contradiction.
+  Hence there is no solution in integers.
+
+distill theorem what every such number satisfies
+  There are no integers a and b with a ≥ 1 and b ≥ 1 and a + b = 1.
+proof
+  Suppose there are integers a and b with a ≥ 1 and b ≥ 1 and a + b = 1. This is a contradiction.
+  Hence there is no solution in positive integers.
+
+distill theorem numbers that are a solution
+  Let n be an integer. Then there are odd integers a and b with a + b = 0.
+proof
+  Then (1, -1) is a solution in integers.
+
+/-- error: it is not clear which solutions these are -/
+#guard_msgs (substring := true) in
+distill theorem inside of a claim
+  Let a and b be positive integers with a + b = 7. Then 0 < 1.
+proof
+  Choose a solution (a, b) with a minimal.
+  We claim that there are no positive integers u and v with u + v = 1.
+    Suppose there are positive integers u and v with u + v = 1. Then (3, 4) is a solution. But u + v ≥ 2. This is a contradiction.
+  Then 0 < 1.
+
+/-- error: it is not clear which solutions these are -/
+#guard_msgs (substring := true) in
+distill theorem after a fact about others
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Choose a solution (a, b) with a + b minimal.
+  We know that there are positive integers u and v with u + v = 3. Then (1, 2) is a solution.
+
+distill theorem the equation turned around
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with 2b^3 = a^3. Choose a solution (a, b) with a + b minimal.
+  Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then 2y^3 = x^3.
+  So (x, y) is a smaller solution. This contradicts the minimality of a + b.
+
+/-- then '0 ≤ a' * b' ^ 2 + a''. -/
+#guard_msgs (substring := true) in
+distill theorem a product as small as possible
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Choose a solution (a, b) with a b^2 + a minimal.
+
+/-- error: it is not clear whether 'a ≥ 1' has to hold for a solution in integers -/
+#guard_msgs (substring := true) in
+distill theorem after a contradiction
+  There are no integers a and b with a ≥ 1 and b ≥ 1 and a + b = 1.
+proof
+  Suppose there are integers a and b with a ≥ 1 and b ≥ 1 and a + b = 1. Then a + b ≥ 2. Hence there is no solution in integers. This is a contradiction.
+
 /-! ## Numbers side by side -/
 
 -- As on paper, 2 x^2 is two times a square, and not the square of 2x.
@@ -502,16 +592,26 @@ open Lean Elab Command in
 run_cmd do
   let integers := "Let a, b, c, k, n, and x be integers."
   let fractions := "Let a, b, c, k, n, and x be rational numbers."
+  let sequence := "Let s : ℕ → ℕ. Let k, m, and n be natural numbers."
+  let indexed := "Let a_1, a_2, k, and x be natural numbers."
+  let naturals := "Let a, b, c, k, n, and x be natural numbers."
   for (kinds, written, meant) in [
       -- An exponent belongs to what is right before it, whatever stands before that.
       (integers, "(a+b)(a+b)^2", "(a+b) * (a+b)^2"), (integers, "(n+1)(k+2)^2", "(n+1) * (k+2)^2"), (integers, "(n+1) (k+2)^2", "(n+1) * (k+2)^2"),
       (integers, "(2n+1)(k+2)^3", "(2*n+1) * (k+2)^3"), (integers, "3(n+1)(k+2)^2", "3 * ((n+1) * (k+2)^2)"),
       (integers, "n(k+2)^2", "n * (k+2)^2"), (integers, "2(k+2)^2", "2 * (k+2)^2"), (integers, "2n(k+2)^2", "2 * (n * (k+2)^2)"),
-      (integers, "k n(k+2)^2", "k * (n * (k+2)^2)"), (integers, "3 n(k)^2", "3 * (n * k^2)"), (integers, "(n^2+1)(k+2)^2", "(n^2+1) * (k+2)^2"),
+      (integers, "k n(k+2)^2", "k * n * (k+2)^2"), (integers, "3 n(k)^2", "3 * n * k^2"), (integers, "(n^2+1)(k+2)^2", "(n^2+1) * (k+2)^2"),
       (integers, "(-n)(k+1)^2", "(-n) * (k+1)^2"), (integers, "(2n)(k)^2", "(2*n) * k^2"), (integers, "(n+1)k^2", "(n+1) * k^2"),
       (fractions, "(1/2)(k+1)^2", "(1/2) * (k+1)^2"), (fractions, "(n/2)(k+1)^2", "(n/2) * (k+1)^2"),
       ("Let f : ℤ → ℤ. Let k be an integer.", "(f(k))(k+1)^2", "f(k) * (k+1)^2"), ("Let f : ℤ → ℤ. Let k be an integer.", "f(k+1)^2", "(f (k+1))^2"),
       ("Let f, g : ℤ → ℤ. Let k be an integer.", "(g ∘ f)(k)^2", "((g ∘ f) k)^2"), ("Let f : ℤ → ℤ. Let k be an integer.", "2f(k)^2", "2 * (f k)^2"),
+      -- What is beside a power is no part of its exponent.
+      (naturals, "2^k(n+1)", "2^k * (n+1)"), (naturals, "2^k(n+1)^2", "2^k * (n+1)^2"), (naturals, "x^(k+1)(n+1)", "x^(k+1) * (n+1)"),
+      ("Let f : ℕ → ℕ. Let k be a natural number.", "2^f(k)", "2^(f k)"),
+      (sequence, "2^s_n(m+1)", "2^(s n) * (m+1)"), (sequence, "2^s_n(m+1)^2", "2^(s n) * (m+1)^2"), (sequence, "2^ks_n(m+1)", "2^(k * s n) * (m+1)"),
+      (sequence, "s_n(m+1)^2", "s n * (m+1)^2"), (sequence, "2^s_n m", "2^(s n) * m"), (sequence, "s(n)^2", "(s n)^2"), (sequence, "2^s(n)", "2^(s n)"),
+      (indexed, "2^a_1a_2(x+1)", "2^(a_1 * a_2) * (x+1)"), (indexed, "2^ka_1(x+1)^2", "2^(k * a_1) * (x+1)^2"), (indexed, "2^a_1(x+1)", "2^a_1 * (x+1)"),
+      (naturals, "2^nk(x+1)", "2^(n * k) * (x+1)"), (naturals, "2^nk(x+1)^2", "2^(n * k) * (x+1)^2"), (naturals, "ak(x+1)^2", "a * k * (x+1)^2"),
       -- With a space
       (integers, "2 x^2", "2 * x^2"), (integers, "(2 n) k^2", "(2 * n) * k^2"), (integers, "(n^2+1) k^2", "(n^2+1) * k^2"), (integers, "(-n) k^2", "(-n) * k^2"),
       (fractions, "(1/2) k^2", "(1/2) * k^2"), (integers, "a^2 b^2 c", "a^2 * b^2 * c")] do
@@ -550,11 +650,58 @@ distill theorem operands with two exponents
 proof
   Multiplying both sides by x^2 y^2 gives x^2 * y^2 * a = x^2 * y^2 * b.
 
+distill theorem an operand of letters
+  Let a, b, x, and y be integers with a = b. Then x * y^2 * a = x * y^2 * b.
+proof
+  Multiplying both sides by x y^2 gives x * y^2 * a = x * y^2 * b.
+
+distill theorem an operand for fractions
+  Let a, b, and x be rational numbers with a = b. Then a + 2 * x^2 = b + 2 * x^2.
+proof
+  Adding 2 * x^2 to both sides gives a + 2 * x^2 = b + 2 * x^2.
+
+distill theorem a fact beside another one
+  Let a, b, and x be rational numbers with a = b and x ≠ 0. Then a / (2 * x^2) = b / (2 * x^2).
+proof
+  Dividing both sides by 2 x^2 gives a / (2 * x^2) = b / (2 * x^2).
+
+-- Letters that the formula itself introduces
+distill theorem letters that are bound
+  For all integers u and v, if u = 0 then u v^2 = 0.
+proof
+  Let u and v be integers. Suppose u = 0. Then u v^2 = 0.
+
+/-- error: it is not clear how far this goes after '/' -/
+#guard_msgs (substring := true) in
+distill theorem after a fraction without a space
+  Let m, n, and k be rational numbers. Then m / n(k + 1) = 0.
+proof
+  This is clear.
+
+-- Lean itself reads as always, also where the words of Distill are known.
+example (q : Rat) (h : q = (fun x => x) 1 ^ 2 / 2) : q * 2 = 1 := by rw [h]; grind
+notation "⟦" x "⟧sq" => (id) x ^ 2
+example (f g : Nat → Nat) (n : Nat) (z : Int) (h : ((f ∘ g) n : Int) = z) : ((f ∘ g) n ^ 2 : Int) = z ^ 2 := by rw [h]
+
 -- In "x y", a function is not a factor, and "/" does not say how far it goes.
 /-- error: -/
 #guard_msgs (substring := true) in
 distill theorem no product with a function
   Let f : ℤ → ℤ. Let k be an integer. Then k f = 0.
+proof
+  This is clear.
+
+/-- error: -/
+#guard_msgs (substring := true) in
+distill theorem a number as index after a letter
+  Let s : ℕ → ℕ. Let k and m be natural numbers. Then 2^ks_1(m+1) = 2^(k * s(1) * (m+1)).
+proof
+  This is clear.
+
+/-- error: -/
+#guard_msgs (substring := true) in
+distill theorem a number as index
+  Let s : ℕ → ℕ. Let m be a natural number. Then 2^s_1(m+1) = 0.
 proof
   This is clear.
 

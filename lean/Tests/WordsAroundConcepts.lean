@@ -96,6 +96,31 @@ run_cmd do
     "Because w.size = fun x => 1, we have that w.size = fun x => 1.",
     "Since for every x, if w.size x = 1 then w.mark x, it suffices to show that w.size 3 = 1.",
     "Since w.size = fun x => 1, w.size 3 = 1."]
+  -- Arithmetic looks at every fact. That there is such a number says nothing beside the number itself.
+  says "theorem t (m n : Int) (hm : ∃ a, m = 3 * a) (hn : ∃ b, n = 3 * b) : ∃ c, m + n = 3 * c := by
+  obtain ⟨a, ha⟩ := id hm
+  obtain ⟨b, hb⟩ := id hn
+  exact ⟨a + b, by omega⟩" ["Since there exists an integer y such that m = 3 * y, we can choose a such that m = 3 * a.",
+    "Since there exists an integer y such that n = 3 * y, we can choose b such that n = 3 * b.", "Take c = a + b.",
+    "Since m = 3 * a and n = 3 * b, m + n = 3 * (a + b) by arithmetic."]
+  says "theorem t (a b c d : Nat) (p : Nat → Prop) (h : (a, b) = (c, d)) : p a → p c := by
+  injection h with h1 h2
+  intro k
+  rw [← h1]
+  exact k" ["Because (a, b) = (c, d), we have that a = c and b = d.",
+    "Suppose that p a.",
+    "Since a = c, it suffices to show that p a.",
+    "Therefore, p a."]
+  -- What is left is no fact, and nobody knows this `m`.
+  says "theorem t (p : Nat → Prop) (h0 : p 0) (hs : ∀ n, p n → p (n + 1)) (n : Nat) : p n := by
+  refine Nat.rec h0 (fun m ih => ?_) n
+  exact hs m ih" ["This step is proved in Lean (by refine); no English explanation is available. Goal before: p n. Goal after: p m.succ.",
+    "Since p m, and for every y, if p y then p (y + 1), p m.succ."]
+  -- All of an existence statement has to be there for it to be left out.
+  says "theorem t (p q : Nat → Prop) (r : Prop) (g : p 3 → (∃ x, p x ∧ q x) → r) (hq : q 3) (hp : p 3) (ex : ∃ x, p x ∧ q x) : r := by exact g hp ex" ["Since p 3, and if p 3, then if there exists a natural number x such that p x and q x, then r, and there exists a natural number x such that p x and q x, r."]
+  -- Nobody can look up a private theorem, and without it the reason would be incomplete.
+  says "private theorem hidden (a b : Prop) (h : a) (k : a → b) : b := k h
+theorem t (a b : Prop) (h : a) (k : a → b) : b = True := eq_true (hidden a b h k)" ["This step is proved in Lean (by term); no English explanation is available. Goal before: b = True (closed)."]
   -- This uses the theorem itself, and without the induction that it stands for, it would be circular.
   says "theorem t (n : Nat) : 0 + n = n := by
   cases n with
