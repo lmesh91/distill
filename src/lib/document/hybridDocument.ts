@@ -10,6 +10,9 @@ export {
 export { reconcileInspection, sanitizeEnglishText } from './reconcile.ts';
 export {
 	makeAuthoredStep,
+	leanFileOf,
+	placeInFile,
+	rangeInView,
 	projectView,
 	applyBlockOp,
 	mapViewChangeToOp,

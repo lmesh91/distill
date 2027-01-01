@@ -41,6 +41,18 @@ proof
 """
 
 VERIFIED = {
+    "claims and steps of one level in several columns": """distill theorem columns
+  Let A, B, and C be sets.
+  Suppose that A ⊆ B and B ⊆ C.
+  Then A ⊆ C and A ⊆ B.
+proof
+  We claim that A ⊆ B.
+        Therefore, A ⊆ B.
+    We claim that A ⊆ C.
+          Let x ∈ A.
+          Since A ⊆ B, x ∈ B.
+          Since B ⊆ C, x ∈ C.
+  Therefore, A ⊆ C and A ⊆ B.""",
     "cases that give an object, and a title with Lean's own words": EXISTS_OR
     + """  Case x ∈ A and x ∈ B hold for some x.
     Since x ∈ B, ∃ y, y ∈ B.
