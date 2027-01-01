@@ -113,7 +113,7 @@ private def supposeAsIn (d : LocalDecl) (body : Syntax) : TacticM Bool := do
   return false
 
 /-- Choose what a sentence mentions, or go to the case that it is about. Returns whether there was any. -/
-private def takeForGranted (body : Syntax) : TacticM Bool := do
+def takeForGranted (body : Syntax) : TacticM Bool := do
   if (← getGoals).isEmpty then return false
   let names ← unknownWords body
   if ← introduceNamed names then return true
@@ -170,17 +170,20 @@ def inOwnTime (x : TacticM α) : TacticM α := do
     IO.setNumHeartbeats start
     if e.isRuntime then throwError "this takes too long to see. Add a step before it, or say with 'since' which facts it follows from" else throw e
 
-/-- Run `x` again, after what `body` takes for granted. Returns whether that worked. -/
-partial def againForGranted (body : Syntax) (x : TacticM Unit) : TacticM Bool := do
+/-- Run `x` again, which has failed with `e`, after what `body` takes for granted. If that does not help, this is what is wrong: after "there are a and b with …",
+"Then a > b" is a sentence about these two that cannot be seen, and not one where nobody knows what `b` is. -/
+partial def againForGranted (body : Syntax) (x : TacticM Unit) (e : Exception) : TacticM (Option Exception) := do
   let saved ← saveState
   let known ← try inOwnTime (takeForGranted body) catch _ => pure false
+  let mut e := e
   if known then
     try
       inOwnTime x
-      return true
-    catch _ =>
-      if ← againForGranted body x then return true
+      return none
+    catch later =>
+      let some last ← againForGranted body x later | return none
+      e := last
   undo saved
-  return false
+  return some e
 
 end Distill.English

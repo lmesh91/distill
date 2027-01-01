@@ -26,6 +26,20 @@ private partial def isTrue? (left : IO.Ref Nat) (p : Expr) (fuel : Nat := 2) : M
       pure (if value.isConstOf ``true then some true else if value.isConstOf ``false then some false else none)
     catch _ => pure none
   if decided?.isSome then return decided?
+  -- "x ≡ 1 or x ≡ 2 (mod 3)": Lean decides none of these until its words are unfolded.
+  match p.consumeMData.getAppFnArgs with
+  | (``Or, #[a, b]) =>
+    let a? ← isTrue? left a fuel
+    if a? == some true then return a?
+    let b? ← isTrue? left b fuel
+    return if b? == some true || a? == some false then b? else none
+  | (``And, #[a, b]) =>
+    let a? ← isTrue? left a fuel
+    if a? == some false then return a?
+    let b? ← isTrue? left b fuel
+    return if b? == some false || a? == some true then b? else none
+  | (``Not, #[a]) => return (← isTrue? left a fuel).map (!·)
+  | _ => pure ()
   if fuel == 0 then return none
   -- "n is even" says that there is some `k`.
   let some q ← unfolded? p | return none

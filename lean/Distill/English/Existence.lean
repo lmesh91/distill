@@ -85,7 +85,9 @@ private def Existence.of (objects facts : Array Syntax) : TacticM Existence := w
     if !isDescription phrase then return ← named phrase
     let d ← introduced #[] phrase
     return { objects := d.names, type? := d.type?, facts := d.conditions }
-  return { objects := objects.map (⟨·⟩), facts := ← facts.mapM (distillPropToTerm ·) }
+  -- "Write b = 2 * y, where y is a positive integer"
+  let objects ← if objects.isEmpty && facts.size > 1 && !facts.any isDescription then (·.map (mkIdent ·)) <$> newNames facts[0]! else pure (objects.map (⟨·⟩))
+  return { objects, facts := ← facts.mapM (distillPropToTerm ·) }
 where
   /-- The names that nothing has. A reader does not see the names of facts, so those can be used again. -/
   newNames (claim : Syntax) : TacticM (Array Name) := do
@@ -419,6 +421,11 @@ private def sameCase : AskingElab := fun ref move _ steps => do
 
 private def witness : AskingElab := fun ref move _ steps => do
   let .witness objects values works facts := move | throwUnsupportedSyntax
+  -- "Then (x, y) is a solution", where nothing is to be found: that is a claim about these numbers.
+  if works && facts.isEmpty && steps.isEmpty && objects.all (·.getId.isAnonymous) && !(← getGoals).isEmpty then
+    if ← withMainContext do return (← whnfR (← getMainTarget)).isConstOf ``False then
+      let claim := mkNode dpProp #[mkNode dpTerm #[mkNode ``solutionTerm #[mkNullNode values, mkAtomFrom values[0]! "solution", mkAtom ""], mkNullNode]]
+      return ← elabForwardStep #[] claim .none
   let (objects, values) ← inOrderOfGoal objects values
   for (x, v) in objects.zip values do takeValue x v
   if ← openCounterexample then
@@ -429,7 +436,8 @@ private def witness : AskingElab := fun ref move _ steps => do
       { claim : Obligation }.closeGoal ref steps
     return
   -- "…, since 2 + 3 * 2 = 4 * 2" is a step before it is seen that the values work.
-  if !works then if let some fact := facts[0]? then throwErrorAt fact "a reason is only needed for a counterexample"
+  -- Whoever says why has said that they do.
+  let works := works || !facts.isEmpty
   for fact in ← withMainContext (chooseFacts facts) do elabForwardStep #[] fact .none
   if (← getGoals).isEmpty then return
   -- "n = 5 works", when `n` has to be the only one, only says that it is one.

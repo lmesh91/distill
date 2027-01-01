@@ -260,7 +260,7 @@ def elabApply : ClauseElab := onMove fun c move prefixReason => do
 def elabDone : ClauseElab := fun c _ => do
   if (← getGoals).isEmpty then
     -- "This completes the proof" is how a proof ends.
-    unless hasWord c ["completes", "finishes", "concludes", "proves"] do
+    unless hasWord c ["completes", "finishes", "concludes", "proves", "proved", "proven"] do
       logWarningAt c "The proof is complete before this sentence."
   else
     let saved ← saveState

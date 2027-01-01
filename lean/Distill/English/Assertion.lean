@@ -1,3 +1,4 @@
+import Distill.English.Nodes
 import Distill.English.Unread
 import Distill.Core.WholeNumbers
 import Distill.Core.Around
@@ -367,8 +368,108 @@ private def knowingFractions (read : TermElabM Expr) : TermElabM Expr := do
   start.restore
   withOptions (distill.numeralsAreFractions.set · true) read
 
+/-- Whether nobody reads `word` as a product of letters: it is a word of mathematics, or starts or ends with one that this file has defined. -/
+def isWordInMathematics (word : String) (letters : Array String) (isApplied : Bool := false) : TermElabM Bool := do
+  if isApplied && functionsOfTwoLetters.any (word.endsWith ·) then return true
+  if wordsOfMathematics.any fun w => (word.splitOn w).length > 1 then return true
+  let env ← getEnv
+  for i in [0:letters.size] do
+    for j in [i + 2:letters.size + 1] do
+      let part := letters.extract i j
+      let found ← resolveGlobalName (.mkSimple (String.join part.toList))
+      if found.any fun (c, _) => !isOfLibrary env c then return true
+  return false
+
+/-- A factor in a product that is only written side by side: a base with its exponents, `#[y, n, 2]` for "y^n^2". -/
+private abbrev Factor := Array Term
+
+private def Factor.write (f : Factor) : TermElabM Term := do
+  let some last := f.back? | throwError "there is nothing to multiply"
+  return f.pop.foldr (init := last) fun base power => ⟨powerOnPaper (.fromRef base) base (mkAtom "^") power⟩
+
+/-- "2 x^2", "x^2 y^2 n", "2^(n+1) x^n" and "a b", where the letters are numbers: products, and no function `n` of `y`. On paper, an exponent belongs to the base
+right before it. Lean's parser takes what stands side by side first, so it has `(2 x)^2` and `x^(2 y)^(2 n)`. The text is the same, so the factors are in both in the
+same order, and only what belongs together is another thing. -/
+partial def withProducts (stx : Syntax) : TermElabM Syntax := do
+  let .node info kind args := stx | return stx
+  if let some factors ← factors? stx then
+    if factors.size > 1 then return (← times factors)
+  -- On paper, "1/2 x" is both.
+  if [`«term_/_», `«term_%_»].contains kind then if let some factors ← factors? stx[2] then if factors.size > 1 then
+    throwErrorAt stx[2] "it is not clear how far this goes after '{stx[1].getAtomVal}'. Put parentheses around it, or write '*'"
+  return .node info kind (← args.mapM withProducts)
+where
+  times (factors : Array Factor) : TermElabM Term := do
+    let written ← factors.mapM Factor.write
+    let some first := written[0]? | throwError "there is nothing to multiply"
+    (written.extract 1).foldlM (init := first) fun p f => `($p * $f)
+  /-- The factors of a power or of numbers side by side, in their order, each with its own exponents -/
+  factors? (s : Syntax) : TermElabM (Option (Array Factor)) := do
+    if s.isOfKind `«term_^_» || s.isOfKind `Distill.English.paperPower then
+      let base ← factorsOf s[0]
+      let (isNegative, power) := if s[2].isOfKind `«term-_» then (true, s[2][1]) else (false, s[2])
+      let power ← factorsOf power
+      let (some b, some p) := (base.back?, power[0]?) | return none
+      let p ← if isNegative then pure #[← `(-$(← Factor.write p))] else pure p
+      return some (base.pop.push (b ++ p) ++ power.extract 1)
+    -- `n(k + 1)` and `(n + 1)(k + 1)`: in `2^n(k + 1)`, Lean sees all of it as the exponent.
+    let apart (first second : Syntax) : TermElabM (Option (Array Factor)) := do
+      unless ← isNumber first do return none
+      let inParens (t : Syntax) : TermElabM Factor := return #[← `(($(⟨← withProducts t⟩)))]
+      return some #[← if first.isIdent then pure #[⟨first⟩] else inParens first, ← inParens second]
+    if s.isOfKind `Distill.English.fnAppNoSpace then if let #[arg] := s[2].getSepArgs then
+      -- `f_2(3)` can be meant as the function `f_2`, and who reads the application asks.
+      let lctx ← getLCtx
+      let last? := (lettersOf s[0].getId.eraseMacroScopes.toString).bind (·.back?)
+      if (last?.bind indexOf?).any (·.2.isNat) && (last?.bind fun x => lctx.findFromUserName? (.mkSimple x)).isNone then return none
+      return ← apart s[0] arg
+    if s.isOfKind `Distill.English.juxtaposed then if let #[arg] := s[4].getSepArgs then return ← apart s[1] arg
+    let `($f:term $args:term*) := s | return none
+    unless args.size > 0 && (← isNumber f) do return none
+    -- In "a R b", `R` is a relation, and nobody multiplies by one.
+    if ← args.anyM (isFunction ·) then return none
+    return some (← (#[f] ++ args).flatMapM fun a => factorsOf a)
+  factorsOf (s : Syntax) : TermElabM (Array Factor) := do
+    if let some factors ← factors? s then return factors
+    return #[#[⟨← withProducts s⟩]]
+  isFunction (a : Syntax) : TermElabM Bool := do
+    unless a.isIdent do return false
+    let some d := (← getLCtx).findFromUserName? a.getId | return false
+    return (← whnfR (← instantiateMVars d.type)).isForall
+  isNumber (s : Syntax) : TermElabM Bool := do
+    if s.isNatLit?.isSome then return true
+    -- `(n + 1)`
+    if s.isOfKind ``Lean.Parser.Term.paren then return ← isNumber s[1]
+    if [`«term_+_», `«term_-_», `«term_*_», `«term_/_»].any s.isOfKind then return (← isNumber s[0]) && (← isNumber s[2])
+    if [`«term_^_», `Distill.English.paperPower].any s.isOfKind then return ← isNumber s[0]
+    if [`«term-_», `Distill.English.numeralTimes].any s.isOfKind then return ← isNumber s[1]
+    if s.isOfKind ``Lean.Parser.Term.app then return (← isNumber s[0]) && (← s[1].getArgs.allM (isNumber ·))
+    if s.isOfKind `Distill.English.fnAppNoSpace then return s[2].getSepArgs.size == 1 && (← isNumber s[0]) && (← isNumber s[2][0])
+    if s.isOfKind `Distill.English.juxtaposed then return s[4].getSepArgs.size == 1 && (← isNumber s[1]) && (← isNumber s[4][0])
+    unless s.isIdent do return false
+    let some d := (← getLCtx).findFromUserName? s.getId | do
+      -- `nk` in "2^nk(m + 1)", if nothing has that name
+      let .str .anonymous word := s.getId.eraseMacroScopes | return false
+      let some letters := lettersOf word | return false
+      -- `s_n` is a value of the sequence `s`.
+      let isValue (x : String) : TermElabM Bool := do
+        let some (base, _) := indexOf? x | return false
+        let some d := (← getLCtx).findFromUserName? (.mkSimple base) | return false
+        let .forallE _ _ value info ← whnfR (← instantiateMVars d.type) | return false
+        return info.isExplicit && !value.hasLooseBVars && [``Nat, ``Int, ``Rat].any (← whnfR value).isConstOf
+      if let #[x] := letters then return ← isValue x
+      if (← Term.resolveId? s (withInfo := false)).isSome || (← isWordInMathematics word letters (isApplied := true)) then return false
+      for x in letters, next in letters.toList.tail.map some ++ [none] do
+        unless ← isNumber (mkIdentFrom s (.mkSimple x)) do return false
+        -- In `a_2n`, it is not clear how far the index goes: see `factorsOf?`.
+        if let (some (_, index), some next) := (indexOf? x, next) then
+          if index.isNat && ((← getLCtx).findFromUserName? (.mkSimple x)).isNone && !(← isValue next) then return false
+      return true
+    let type ← whnfR (← instantiateMVars d.type)
+    return [``Nat, ``Int, ``Rat].any type.isConstOf
+
 @[term_elab assertionTerm] def elabAssertion : Term.TermElab := fun stx _ => do
-  let (claim, chosen) ← withNumbers stx[0] (mkSort .zero) (distill.sayNumbers.get (← getOptions))
+  let (claim, chosen) ← withNumbers (← withProducts stx[0]) (mkSort .zero) (distill.sayNumbers.get (← getOptions))
   let checkOperations : TermElabM Unit := do
     let missing ← lacking claim
     let some (K, _) := missing[0]? | return
@@ -425,7 +526,7 @@ syntax (name := valueTerm) "distill_valueTerm% " term : term
 
 /-- In "Let x = 1 + 1", there is no claim, and the question which numbers these are is the same. -/
 @[term_elab valueTerm] def elabValue : Term.TermElab := fun stx type? => do
-  let (value, _) ← withNumbers stx[0] type? false
+  let (value, _) ← withNumbers (← withProducts stx[0]) type? false
   let e ← knowingFractions (Term.elabTerm value type?)
   askInProof value type? e
   return e

@@ -250,12 +250,14 @@ private def proofInWords (declName : Name) (span : RpcSpan) (claim proof : Expr)
   return inside.mapIdx fun i (s : PlannedStep) => { withoutWholes (withoutCircles s) with idx := i, origin := .generated, folded := true }
 
 /-- Whether a theorem only says how to reason, such as "if p is not false, then p", or that equal things can take each other's place. Nobody is told that. The first
-kind is about propositions and nothing else. -/
+kind is about propositions and predicates, and nothing else. -/
 private def isAboutReasoning (c : Name) : MetaM Bool := do
   if congruences.contains c || c == ``congrFun' || [``Eq, ``HEq, ``Ne, ``Iff, ``Not, ``And, ``Or, ``Exists, ``False, `Decidable, `Classical].contains c.getPrefix then return true
   forallTelescope (← getConstInfo c).type fun xs _ => xs.allM fun x => do
     let type ← inferType x
-    return (type.isProp || (← isProp type) || (← isClass? type).isSome : Bool)
+    -- "Not every x is so" is about any kind of object and any predicate.
+    let isAnything := type.isSort || (type.isForall && type.getForallBody.isProp)
+    return (isAnything || (← isProp type) || (← isClass? type).isSome : Bool)
 
 /-- The theorems in a proof that a reader should hear about. -/
 private def theoremsIn (declName : Name) (claim proof : Expr) : MetaM (Array Name) := do

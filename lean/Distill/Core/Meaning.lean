@@ -53,6 +53,16 @@ partial def withoutDefaults (e : Expr) : Expr :=
     if e.isAutoParam || e.isOptParam then some (withoutDefaults e.appFn!.appArg!)
     else if isHint e then some (withoutDefaults e.appArg!) else none
 
+/-- `n`, for the natural number `n` as everybody writes it: `OfNat.ofNat n` with Lean's own instance. In `(0 : Int)`, the number that the instance is for is sometimes
+written so, and sometimes as the bare `0`, depending on how Lean has come to look for it. Both are one number, whatever it is used for. -/
+private partial def naturalNumber? (e : Expr) : Option Nat := do
+  if let .lit (.natVal n) := e then return n
+  let (``OfNat.ofNat, #[.const ``Nat _, n, i]) := e.getAppFnArgs | none
+  let (``instOfNatNat, #[m]) := i.getAppFnArgs | none
+  -- The value is what the instance is for.
+  let m ← naturalNumber? m
+  if (← naturalNumber? n) == m then some m else none
+
 /-- Which arguments a type leaves to Lean, also those of the functions and claims in it. -/
 partial def visibilities : Expr → List BinderInfo
   | .forallE _ t b i => i :: visibilities t ++ visibilities b
@@ -72,6 +82,7 @@ private partial def exprMeaning (env : Environment) (params : List Name) (e : Ex
   if let some known := (← get).exprs[e]? then return known
   let of_ := exprMeaning env params
   let level (l : Level) := levelMeaning params l.normalize
+  if let some n := naturalNumber? e then return .ofString s!"number {n}"
   let m : Meaning ← match e with
     | .mdata _ e => of_ e
     | .bvar i => return .ofString s!"bound {i}"

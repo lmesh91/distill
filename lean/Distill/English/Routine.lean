@@ -339,6 +339,127 @@ private def generalFacts (goal : Expr) : MetaM (List String) := do
         general := s!"apply {d.userName} <;> first | assumption | omega | (and_intros <;> assumption)" :: general
   return general
 
+/-- All parts of `e`, up to a limit -/
+private def subterms (e : Expr) : Array Expr := Id.run do
+  let mut found := #[]
+  let mut left := #[e]
+  repeat
+    let some e := left.back? | break
+    left := left.pop
+    if found.size > 200 then break
+    found := found.push e
+    match e with
+    | .app f a => left := left ++ #[f, a]
+    | .mdata _ e | .proj _ _ e => left := left.push e
+    | .lam _ t b _ | .forallE _ t b _ => left := left ++ #[t, b]
+    | _ => pure ()
+  return found
+
+/-- Whether arithmetic shows `claim` from what is known -/
+private def byArithmetic (claim : Expr) : MetaM Bool := withoutModifyingState do
+  let g ← mkFreshExprMVar claim
+  try
+    let some g' ← g.mvarId!.falseOrByContra | return true
+    g'.withContext do Lean.Elab.Tactic.Omega.omega (← getLocalHyps).toList g' {}
+    return true
+  catch _ => return false
+
+/-- "2^n = 8·2^(n-3)": of two powers of one number, the larger is a multiple of the other, if it is known by how much their exponents differ. Lean for these
+facts, one for each such pair in `claims`. -/
+private def powersOfSameBase (claims : Array Expr) : MetaM (Array String) := do
+  let mut powers : Array (Expr × Expr) := #[]
+  for e in claims.flatMap subterms do
+    let (``HPow.hPow, #[T, _, _, _, b, n]) := e.getAppFnArgs | continue
+    if e.hasLooseBVars || !(T.isConstOf ``Int || T.isConstOf ``Nat) || !n.hasFVar || powers.contains (b, n) then continue
+    powers := powers.push (b, n)
+  let all := powers
+  powers := all.filter fun (b, n) => all.any fun (c, m) => b == c && n != m
+  if powers.size > 6 then return #[]
+  let mut facts : Array String := #[]
+  for (b, n) in powers do for (c, m) in powers do
+    if b != c || n == m || facts.size ≥ 3 then continue
+    for k in [1:9] do
+      if ← byArithmetic (← mkEq n (← mkAdd m (mkNatLit k))) then
+        let suffix := if (← inferType b).isConstOf ``Nat then "_nat" else ""
+        facts := facts.push s!"have := Distill.pow_add_eq{suffix} ({← ppExprClean b}) {k} ({← ppExprClean m}) ({← ppExprClean n}) (by omega)"
+        break
+  return facts
+
+/-- For an equation of integers with powers such as `b ^ n`, where `b = 2 * y` is known: `b ^ n = 2 ^ n * y ^ n`, and the same for `b / 3` if 3 divides `b`.
+With these, it is algebra, also if both sides have to be divided by the common factor `2 ^ n`. -/
+def powersOfMultiples (goal : Expr) : MetaM (List String) := do
+  let some (T, _) := goal.eq? | return []
+  unless T.isConstOf ``Int do return []
+  let facts ← (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => return !d.isImplementationDetail && (← isProp d.type)
+  let known ← facts.mapM fun d => return (d.userName, (← instantiateMVars d.type).consumeMData)
+  let equations := (known.filterMap fun (_, type) => if type.eq?.isSome || type.and?.isSome then some type else none).push goal
+  let mut powers : Array (Expr × Expr) := #[]
+  for e in equations.flatMap subterms do
+    let (``HPow.hPow, #[T, _, _, _, b, n]) := e.getAppFnArgs | continue
+    -- Of `b ^ 2`, other methods know enough, and not of `(b / 3) ^ 2`.
+    if e.hasLooseBVars || !T.isConstOf ``Int || !(n.hasFVar || b.isAppOf ``HDiv.hDiv) || powers.contains (b, n) then continue
+    powers := powers.push (b, n)
+  if powers.size > 12 then return []
+  let mut lines : Array String := #[]
+  let mut factors : Array String := #[]
+  for (b, n) in powers do
+    let exponent ← ppExprClean n
+    let base ← ppExprClean b
+    -- `b / 3`
+    if let (``HDiv.hDiv, #[_, _, _, _, whole, k]) := b.getAppFnArgs then
+      if (k.nat?.any (· > 1)) && (← byArithmetic (← mkAppM ``Dvd.dvd #[k, whole])) then
+        let (whole, k) := (← ppExprClean whole, ← ppExprClean k)
+        lines := lines.push s!"have : ({whole}) ^ ({exponent}) = {k} ^ ({exponent}) * ({base}) ^ ({exponent}) := (by rw [← Int.mul_pow, Int.mul_ediv_cancel' (show ({k} : Int) ∣ {whole} by omega)])"
+        factors := factors.push s!"({k} : Int) ^ ({exponent})"
+      continue
+    -- `2 * y`
+    if let (``HMul.hMul, #[_, _, _, _, k, _]) := b.getAppFnArgs then
+      if k.nat?.any (· > 1) then
+        lines := lines.push s!"have : ({base}) ^ ({exponent}) = _ := Int.mul_pow"
+        factors := factors.push s!"({← ppExprClean k} : Int) ^ ({exponent})"
+      continue
+    -- `b`, where `b = 2 * y`
+    let some (h, k, _) := known.findSome? fun (h, type) => do
+        let (_, l, r) ← type.eq?
+        guard (l == b)
+        let (``HMul.hMul, #[_, _, _, _, k, y]) := r.getAppFnArgs | none
+        guard !(r.containsFVar (← b.fvarId?))
+        return (h, k, y)
+      | continue
+    lines := lines.push s!"have : ({base}) ^ ({exponent}) = _ := (by rw [{h}, Int.mul_pow])"
+    if k.nat?.any (· > 1) then factors := factors.push s!"({← ppExprClean k} : Int) ^ ({exponent})"
+  if lines.isEmpty then return []
+  let same ← powersOfSameBase equations
+  let start := "; ".intercalate (lines ++ same).toList
+  let divided := factors.toList.eraseDups.map fun k => s!"({start}; refine Int.eq_of_mul_eq_mul_left (a := {k}) (Int.pow_ne_zero (by decide)) ?_; grobner)"
+  return s!"({start}; grobner)" :: divided
+
+/-- "8 divides 2^(n+1) x^n + 3 · 2^n y^n", where `n ≥ 3`: it divides a factor of each part, which is a number or the power of one. -/
+private partial def divisibleParts (goal : Expr) : MetaM (List String) := do
+  let (``Dvd.dvd, #[.const ``Int _, _, d, e]) := goal.consumeMData.getAppFnArgs | return []
+  let some d := d.nat? | return []
+  unless d > 1 && d < 1000 do return []
+  let rec go (e : Expr) : MetaM (Option String) := do
+    match e.getAppFnArgs with
+    | (``HAdd.hAdd, #[_, _, _, _, a, b]) | (``HSub.hSub, #[_, _, _, _, a, b]) =>
+      let some p ← go a | return none
+      let some q ← go b | return none
+      return some s!"(Int.dvd_{if e.isAppOf ``HAdd.hAdd then "add" else "sub"} {p} {q})"
+    | (``HMul.hMul, #[_, _, _, _, a, b]) =>
+      if let some p ← go a then return some s!"(Int.dvd_mul_of_dvd_left {p})"
+      return (← go b).map fun q => s!"(Int.dvd_mul_of_dvd_right {q})"
+    | (``HPow.hPow, #[_, _, _, _, b, n]) =>
+      let some c := b.nat? | return none
+      if c < 2 || !n.hasFVar then return none
+      let some k := (List.range 11).find? fun k => c ^ k % d == 0 | return none
+      unless ← byArithmetic (← mkAppM ``LE.le #[mkNatLit k, n]) do return none
+      return some s!"(Int.dvd_trans (show ({d} : Int) ∣ {c} ^ {k} by decide) (Distill.pow_dvd_pow {c} {c} {k} ({← ppExprClean n}) (by omega) (Int.dvd_refl _)))"
+    | _ =>
+      let some c := e.nat? | return none
+      return if c % d == 0 then some s!"(show ({d} : Int) ∣ {c} by decide)" else none
+  let some proof ← go e.consumeMData | return []
+  return [s!"exact {proof}"]
+
 /-- The tactics that can close what is left of a routine step. -/
 private def closers (goal : Expr) : MetaM (List String) := do
   let isEquation := goal.isAppOfArity ``Eq 3
@@ -362,7 +483,11 @@ private def closers (goal : Expr) : MetaM (List String) := do
         if general.isForall && general.getForallBody.isAppOf ``Exists && !(general.bindingDomain!.isProp) then
           refuting := refuting ++ [s!"exact {d.userName} ({h.userName} _)"]
   let products ← if isOrder then products goal else pure []
-  return ["assumption", "rfl", "omega"] ++ (← withPowers goal) ++ (← substitutions goal) ++ (← sameUpToArithmetic goal) ++ (if goal.isConstOf ``False then ["contradiction"] else []) ++ refuting ++ (if isEquation then ["grobner"] else []) ++ general ++
+  -- "(2y)^n = 2^n y^n"
+  let hasPowers := isEquation && (goal.find? fun e => e.isAppOfArity ``HPow.hPow 6 && e.appArg!.nat?.isNone).isSome
+  let sameBases ← if hasPowers then pure <| (match ← powersOfSameBase #[goal] with | #[] => [] | facts => [s!"({"; ".intercalate facts.toList}; grobner)"]) ++ (← powersOfMultiples goal) else pure []
+  let ofProducts := if hasPowers then ["(simp only [Int.mul_pow, Nat.mul_pow, Int.pow_succ, Nat.pow_succ] <;> grobner)"] else []
+  return ["assumption", "rfl", "omega"] ++ ofProducts ++ sameBases ++ (← withPowers goal) ++ (← substitutions goal) ++ (← sameUpToArithmetic goal) ++ (if goal.isConstOf ``False then ["contradiction"] else []) ++ refuting ++ (if isEquation then ["grobner"] else []) ++ general ++
     (if isOrder then ["grind"] ++ products else []) ++ equations
 where
   /-- From `5 ^ k - 1 = 4 * m` to `5 ^ k = 4 * m + 1`: such a power is positive, which arithmetic does not know. -/
@@ -382,20 +507,6 @@ where
         let fact := s!"have := {lemma_} (n := {← ppExprClean n}) (show 0 < ({← ppExprClean b} : {← ppExprClean base}) by decide)"
         unless facts.contains fact || facts.size > 3 do facts := facts.push fact
     return if facts.isEmpty then [] else [s!"({"; ".intercalate facts.toList}; omega)"]
-  subterms (e : Expr) : Array Expr := Id.run do
-    let mut found := #[]
-    let mut left := #[e]
-    repeat
-      let some e := left.back? | break
-      left := left.pop
-      if found.size > 200 then break
-      found := found.push e
-      match e with
-      | .app f a => left := left ++ #[f, a]
-      | .mdata _ e | .proj _ _ e => left := left.push e
-      | .lam _ t b _ | .forallE _ t b _ => left := left ++ #[t, b]
-      | _ => pure ()
-    return found
   /-- From `a < b` and `0 < a` to `a * a < a * b`: two inequalities can be multiplied if both say what is positive. -/
   products (goal : Expr) : MetaM (List String) := do
     let isProduct (e : Expr) := (e.isAppOfArity ``HMul.hMul 6 && (e.getArg! 4).hasFVar && (e.getArg! 5).hasFVar) ||
@@ -525,7 +636,7 @@ private def divisibility? (g : MVarId) (way : NumberMethod) : TacticM (Option Sc
   for e in (facts.map (·.2)).push goal |>.flatMap subterms do
     if e.hasLooseBVars then continue
     match e.getAppFnArgs with
-    | (``HPow.hPow, #[_, _, _, _, b, n]) => if b.hasFVar && !powers.contains (b, n) then if ← isWhole b then powers := powers.push (b, n)
+    | (``HPow.hPow, #[_, _, _, _, b, n]) => if (b.hasFVar || (n.hasFVar && (b.int? <|> b.nat?.map Int.ofNat).any (· > 1))) && !powers.contains (b, n) then if ← isWhole b then powers := powers.push (b, n)
     | (``HMul.hMul, #[_, _, _, _, a, b]) => if a.hasFVar && b.hasFVar && products.size < 3 && !products.contains (a, b) then if ← isWhole a then products := products.push (a, b)
     | (``Dvd.dvd, #[T, _, m, _]) => if T.isConstOf ``Int || T.isConstOf ``Nat then if let some m := m.int? <|> (m.nat?.map Int.ofNat) then
         if m > 1 && !divisors.contains m.toNat then divisors := divisors.push m.toNat
@@ -550,6 +661,10 @@ private def divisibility? (g : MVarId) (way : NumberMethod) : TacticM (Option Sc
     let s ← ppExprClean e
     return if s.contains ' ' then s!"({s})" else s
   let bases := (powers.map (·.1)).toList.eraseDups.toArray ++ common.flatMap (·.2) |>.toList.eraseDups
+  -- What divides a number such as the 2 of `2 ^ n` is no question. First come those that the step is about.
+  let bases := bases.filter (·.hasFVar)
+  let isInGoal (b : Expr) := (goal.find? (· == b)).isSome
+  let bases := bases.filter isInGoal ++ bases.filter (!isInGoal ·)
   /- What divides the bases, and then what divides their powers, one after the other. As implications, `omega` would look at all cases of all of them. -/
   let isLast := way == .commonDivisor
   let chain (g : MVarId) (first : Array String) : TacticM (Option Script) := do
@@ -613,7 +728,9 @@ private def divisibility? (g : MVarId) (way : NumberMethod) : TacticM (Option Sc
   -- "Only 0 and 1 are squares modulo 3": try all remainders.
   unless way == .remainders do return none
   let some m := divisors.foldl (fun m? d => some (max d (m?.getD 0))) none | return none
-  let variables := (powers.flatMap fun (b, n) => if n.nat?.isSome then (collectFVars {} b).fvarIds else #[]).toList.eraseDups
+  -- "The square of x" can be `x * x`.
+  let squares := products.filterMap fun (a, b) => if a == b then some a else none
+  let variables := (powers.filterMap (fun (b, n) => n.nat?.map fun _ => b) ++ squares).flatMap (fun b => (collectFVars {} b).fvarIds) |>.toList.eraseDups
   -- In `2 * a^2 + 3 * b^2 = 4 * c^2`, it makes no difference modulo 3 what `b` is.
   let withoutMultiples (e : Expr) : Expr := e.replace fun e => match e.getAppFnArgs with
     | (``HMul.hMul, #[_, _, _, _, k, _]) => if k.int?.any (· % (m : Int) == 0) then some (mkNatLit 0) else none
@@ -813,7 +930,7 @@ private partial def close? (g : MVarId) (taken : Array Name) (fuel : Nat) : Tact
     -- "There is a y such that R x y", from "for every x there is a y such that R x y"
     if let some line ← closeWith? g (← generalFacts goal) then return some #[line]
     if !given.isAppOf ``Exists then
-      if let some line ← closeWith? g ["assumption", "omega"] then return some #[line]
+      if let some line ← closeWith? g (["assumption", "omega"] ++ (← divisibleParts given)) then return some #[line]
     if fuel == 0 then return none
     let type := goal.appFn!.appArg!
     let pred := goal.appArg!
@@ -1164,6 +1281,12 @@ private def runScript? (kind : SyntaxNodeKind) (g : MVarId) (find? : TacticM (Op
   restoreState found
   return none
 
+/-- An equation between powers of numbers of which it is known that they are multiples: see `powersOfMultiples`. This is algebra, and is found at once or not at all. -/
+def runPowers? (g : MVarId) : TacticM (Option MethodRun) := do
+  let ways ← g.withContext do powersOfMultiples (← instantiateMVars (← g.getType))
+  if ways.isEmpty then return none
+  runScript? ``routineTactic g (do return (← closeWith? (← withoutAuxDecls g) ways).map (#[·])) "powers"
+
 /-- `routine?` as a run of the method that names it. -/
 def runRoutine? (g : MVarId) (heartbeats : Nat := 30000) : TacticM (Option MethodRun) :=
   runScript? ``routineTactic g (routine? g heartbeats) s!"{heartbeats}"
@@ -1203,12 +1326,20 @@ private partial def numberFacts? (g : MVarId) (way : NumberMethod) : TacticM (Op
       return (← numberFacts? g' way).map (lines ++ ·)
     if goal.isAppOfArity ``And 2 then
       let some [a, b] ← run? g "refine ⟨?_, ?_⟩" | return none
-      let first? ← numberFacts? a way
-      let second? ← numberFacts? b way
+      -- "So c^n is even and c is even": what is only arithmetic is seen at once, and is no step about numbers.
+      let simply? (g : MVarId) : TacticM (Option Script) := do
+        let before ← saveState
+        let (g', lines) ← asDivisibility g
+        if let some last ← closeWith? g' ["omega"] then return some (lines.push last)
+        restoreState before
+        return none
+      let quick? := (← simply? a, ← simply? b)
+      let first? ← if quick?.1.isSome then pure none else numberFacts? a way
+      let second? ← if quick?.2.isSome then pure none else numberFacts? b way
       -- One part can be a routine step, but not both: then this is no step about numbers.
       if first?.isNone && second?.isNone then return none
-      let some first ← first?.elim (routine? a) (pure ∘ some) | return none
-      let some second ← second?.elim (routine? b) (pure ∘ some) | return none
+      let some first ← (first? <|> quick?.1).elim (routine? a) (pure ∘ some) | return none
+      let some second ← (second? <|> quick?.2).elim (routine? b) (pure ∘ some) | return none
       return some #[.tactic "refine ⟨?_, ?_⟩", .goals #[first, second]]
     if let some found ← divisibility? g way then return some found
     restoreState start
@@ -1307,7 +1438,9 @@ def isAboutPowers (g : MVarId) : MetaM Bool := g.withContext do
   -- "Squares are 0 or 1 modulo 3"
   if (← getNumberFacts) == .free && (← instantiateMVars (← g.getType)).isForall then return true
   return ((← factsOf).map (·.2)).push (← instantiateMVars (← g.getType)) |>.any fun type => (type.find? fun e =>
-    e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || e.isAppOfArity ``Nat.Coprime 2 || (e.isAppOfArity ``HPow.hPow 6 && !e.hasLooseBVars && (e.getArg! 4).hasFVar)).isSome
+    e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || e.isAppOfArity ``Nat.Coprime 2 || (e.isAppOfArity ``HPow.hPow 6 && !e.hasLooseBVars && ((e.getArg! 4).hasFVar || (e.getArg! 5).hasFVar)) ||
+    -- "a * a ≡ 1 (mod 8)"
+    (e.isAppOfArity ``HMul.hMul 6 && !e.hasLooseBVars && (e.getArg! 4).hasFVar && e.getArg! 4 == e.getArg! 5)).isSome
 
 @[tactic Distill.Core.divisibilityTactic] def elabDivisibility : Tactic := fun _ => do
   if (← numberFacts? (← getMainGoal) .divisibility).isNone then throwError "this does not follow from what divides what"

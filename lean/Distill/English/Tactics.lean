@@ -225,7 +225,7 @@ private def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats
         noteNewObjects before
         return
       catch _ => failed.restore (restoreInfo := true)
-    if e matches .error .. then if ← withRef refStx (againForGranted body (elabSentBody body)) then return
+    let some e ← if e matches .error .. then withRef refStx (againForGranted body (elabSentBody body) e) else pure (some e) | return
     let e := if let .error there := there then there else e
     let isAfterEnd := (← e.toMessageData.toString).toLower.startsWith "no goals"
     let e := if isAfterEnd then .error refStx "the proof is complete before this sentence" else e
@@ -401,7 +401,11 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
     let focused := goals[idx]!
     let rest := goals.take idx ++ goals.drop (idx + 1)
     setGoals [focused]
-    if ← runBlock then recordGoalClosed focused
+    let announced := (← getGoalTracking).announced
+    modifyGoalTracking fun gt => { gt with announced := gt.announced.push focused }
+    let isDone ← runBlock
+    modifyGoalTracking fun gt => { gt with announced }
+    if isDone then recordGoalClosed focused
     setGoals rest
     withRef headerRef (recordSectionWrapper .cdot)
   | none =>
@@ -411,7 +415,10 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
     let gOuter ← getMainGoal
     let subMVar ← gOuter.withContext (mkFreshExprSyntheticOpaqueMVar pTy)
     setGoals [subMVar.mvarId!]
+    let announced := (← getGoalTracking).announced
+    modifyGoalTracking fun gt => { gt with announced := gt.announced.push subMVar.mvarId! }
     let _ ← runBlock
+    modifyGoalTracking fun gt => { gt with announced }
     let pf ← instantiateMVars subMVar
     setGoals goals
     let hypName ← gOuter.withContext (mkPropHypName pTy "h")
@@ -540,7 +547,7 @@ private def runSectionHandler (headerSent : Syntax) (handler : IndentedBlockElab
   let failure? ← withTacticInfoContext headerSent do
     try run; return none catch e =>
       restoreState saved
-      return if ← withRef headerSent (againForGranted headerSent[0] run) then none else some e
+      return ← withRef headerSent (againForGranted headerSent[0] run e)
   if let some e := failure? then logStepErrorAt headerSent e.toMessageData
 
 /-- What comes after the first clause of a sentence, and the sentence without it. -/
