@@ -102,8 +102,13 @@ def hover_glyph(page, line_text: str, glyph: str, nth: int = 0) -> str:
         """([lineText, glyph, nth]) => {
             for (const line of document.querySelectorAll('.english-editor .cm-line')) {
                 if (!line.textContent.includes(lineText)) continue;
+                // Other sentences of the paragraph can have the same words.
+                const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+                let start = texts.nextNode();
+                while (start && !start.nodeValue.includes(lineText)) start = texts.nextNode();
+                const isAfter = (e) => !start || e === start || Boolean(start.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING);
                 const hits = [...line.querySelectorAll('.katex-html *')]
-                    .filter((e) => e.children.length === 0 && e.textContent.trim() === glyph);
+                    .filter((e) => isAfter(e) && e.children.length === 0 && e.textContent.trim() === glyph);
                 if (!hits[nth]) continue;
                 const r = hits[nth].getBoundingClientRect();
                 return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
@@ -129,10 +134,15 @@ def hover_words(page, line_text: str, words: str) -> str:
         """([lineText, words]) => {
             for (const line of document.querySelectorAll('.english-editor .cm-line')) {
                 if (!line.textContent.includes(lineText)) continue;
+                // Other sentences of the paragraph can have the same words.
+                const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+                let start = texts.nextNode();
+                while (start && !start.nodeValue.includes(lineText)) start = texts.nextNode();
+                const isAfter = (e) => !start || e === start || Boolean(start.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING);
                 const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
                 for (let node; (node = walk.nextNode()); ) {
                     const at = node.nodeValue.indexOf(words);
-                    if (at < 0) continue;
+                    if (at < 0 || !isAfter(node)) continue;
                     const range = document.createRange();
                     range.setStart(node, at);
                     range.setEnd(node, at + words.length);

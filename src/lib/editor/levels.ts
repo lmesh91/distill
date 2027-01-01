@@ -252,6 +252,13 @@ const SPACE = new SpaceWidget();
 const KEEP = Decoration.mark({ class: 'cm-distill-keep', inclusiveStart: true });
 
 const posOf = (doc: Text, { line, character }: Part['from']) => doc.line(line + 1).from + character;
+/** Whether the editor has the text that the tree is about. */
+const isShown = (doc: Text, { line, text }: ProofTree): boolean => {
+	if (line >= doc.lines) return false;
+	const { from } = doc.line(line + 1);
+	const to = from + text.length;
+	return to <= doc.length && doc.sliceString(from, to) === text;
+};
 const isThere = (doc: Text, { line, character }: Part['from']) =>
 	line < doc.lines && character <= doc.line(line + 1).length;
 
@@ -263,11 +270,7 @@ function decorate(state: TreeState, { doc }: EditorState, fold: OnFold): Decorat
 		out.push(Decoration.widget({ widget, side }).range(pos));
 	for (const tree of state.trees) {
 		const { declId, line, parts, explanations, runOn } = tree;
-		const places = [
-			...parts.flatMap((p) => [p.from, p.hidden.to]),
-			...explanations.map((e) => e.to)
-		];
-		if (line >= doc.lines || !places.every((p) => isThere(doc, p))) continue;
+		if (!isShown(doc, tree)) continue;
 		if (parts.length + explanations.length > 0) {
 			const heading = doc.line(line + 1);
 			if (mainParts(tree).length > 0) {

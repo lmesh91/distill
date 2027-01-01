@@ -172,3 +172,14 @@ test('A line that the author begins stays a line until the cursor leaves it', ()
 	page.apply({ changes: { from: before, insert: '\n  So' }, selection: { anchor: before + 5 } });
 	assert.deepEqual(page.shown().slice(-2), ['Therefore, P and Q.', 'So We are done.']);
 });
+
+test('What is about another text than the one in the editor is not drawn', () => {
+	const page = closed();
+	const tree = proofTrees(proofDocument(LINES, STEPS), page.proj);
+	page.apply({ changes: { from: 0, to: page.text().length, insert: 'distill theorem t' } });
+	page.apply({ effects: setTrees.of(tree) });
+	assert.equal(page.drawn(MarkWidget).length, 0);
+	page.apply({ changes: { from: 0, to: page.text().length, insert: page.proj.text } });
+	page.apply({ effects: setTrees.of(tree) });
+	assert.equal(page.drawn(MarkWidget).length, 5);
+});

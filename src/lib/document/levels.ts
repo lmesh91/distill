@@ -88,6 +88,8 @@ export interface ProofTree {
 	declName: string;
 	/** The line of its "Proof." */
 	line: number;
+	/** The lines from there to its last step. The editor can have another text for a moment, and then the places are not about it. */
+	text: string;
 	parts: Part[];
 	explanations: Explanation[];
 	/** What the parts show together, while all of them are closed: "We show both directions." */
@@ -437,6 +439,7 @@ export function proofTrees(
 				declId: decl.id,
 				declName: decl.declName,
 				line,
+				text: proj.lines.slice(line, steps.at(-1)!.to + 1).join('\n'),
 				parts,
 				explanations,
 				lead: decl.parts?.[0]?.lead ?? [],
