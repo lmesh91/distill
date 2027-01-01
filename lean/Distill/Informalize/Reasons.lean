@@ -402,10 +402,13 @@ def nameTheorem (declName : Name) (used claim : Expr) : MetaM TheoremName := do
     if (← getLCtx).any fun d => d.type == p || d.type == q then return lean
   return .statement (← Formula.of says)
 
+/-- A theorem of Distill itself -/
+def isFromDistill (env : Environment) (c : Name) : Bool :=
+  isTheorem env c && (env.getModuleIdxFor? c).any fun i => (env.header.moduleNames[i.toNat]?).any ((`Distill).isPrefixOf ·)
+
 /-- A lemma that Distill has for its own search, and has no words for. Its name says nothing to a reader, and it is a small step: "since 0 < d and 0 < d * a, 0 < a". -/
 def isOwnLemma (env : Environment) (c : Name) : Bool :=
-  (findByDecl? env c).isNone && isTheorem env c &&
-    (env.getModuleIdxFor? c).any fun i => (env.header.moduleNames[i.toNat]?).any ((`Distill).isPrefixOf ·)
+  (findByDecl? env c).isNone && (citedFact? env c).isNone && isFromDistill env c
 
 /-- The theorem that `used` is an application of, if a reader should hear about it. -/
 def cite? (declName : Name) (used claim : Expr) : MetaM (Option Citation) := do
@@ -465,13 +468,14 @@ private def partsSaidBy? (fact : Expr) (known : Array Expr) : MetaM (Option (Arr
         parts := rest
     return none
 
-/-- These facts, with the parts that the proof has names for in place of each that says no more than they do -/
-private def inParts (cited : Array Expr) : MetaM (Array Expr) := do
+/-- These facts, with the parts that the proof has names for in place of each that says no more than they do. What is `open_` is still to be shown, and stays as it is. -/
+private def inParts (cited open_ : Array Expr) : MetaM (Array Expr) := do
   let mut named := #[]
   for d in ← getLCtx do if !d.isImplementationDetail then if ← isProp d.type then named := named.push (← instantiateMVars d.type)
   cited.foldlM (init := #[]) fun out fact => do
     -- What is cited anyway comes first.
-    let parts := (← partsSaidBy? fact (cited ++ named)).getD #[fact]
+    let parts? ← if open_.contains fact then pure none else partsSaidBy? fact (cited ++ named)
+    let parts := parts?.getD #[fact]
     return parts.foldl (init := out) fun out e => if out.contains e || (e != fact && cited.contains e) then out else out.push e
 
 /-- Read from a proof of `claim` which facts it uses and the reason to give: the method that made it,
@@ -504,7 +508,7 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
   let cited ← types.foldlM (init := #[]) fun out type => do
     let type ← instantiateMVars type
     return if out.contains type then out else out.push type
-  let cited ← inParts cited
+  let cited ← inParts cited (← claims.mapM (instantiateMVars ·))
   let definition? ← if !theorems.isEmpty then pure none else
     if method?.any (!·.unfolds) || (isRewriting && !cited.isEmpty) then pure none else
     unfoldedConcept? val claim (support.filterMap (·.getAppFn.constName?)) cited

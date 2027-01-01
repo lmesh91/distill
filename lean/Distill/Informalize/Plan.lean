@@ -502,24 +502,6 @@ private def namedAs : List Name → Expr → Expr
   | x :: xs, .forallE _ d b bi => .forallE x d (namedAs xs b) bi
   | _, e => e
 
-/-- Plan steps one after the other. One that has nothing to say, such as `obtain ⟨h1, h2⟩ := h` after "x ∈ A and x ∈ B", belongs to the sentence after it, or to
-the last one. So every line of a proof belongs to a sentence, and one that does not is a mistake that the page shows. -/
-private def planInOrder (steps : Array ExtractedStep) (plan : ExtractedStep → IO (Array PlannedStep)) : IO (Array PlannedStep) := do
-  let mut out : Array PlannedStep := #[]
-  let mut silent : Array ExtractedStep := #[]
-  for step in steps do
-    let planned ← plan step
-    if planned.isEmpty && step.sourceMode == .lean then silent := silent.push step
-    if let some first := planned[0]? then
-      let whole := if first.sourceMode != .lean then first else silent.foldr (init := first) fun before first =>
-        { first with spans := #[before.span] ++ first.spans, source := .both (.written before.rawSource) first.source }
-      out := out ++ planned.set! 0 whole
-      silent := #[]
-  if let some last := out.back? then if last.sourceMode == .lean then
-    out := out.pop.push <| silent.foldl (init := last) fun last after =>
-      { last with spans := last.spans.push after.span, source := .both last.source (.written after.rawSource) }
-  return out
-
 /-- Whether `value` is only what the claim itself determines: in "there is a c with n + 1 = 2c", that is a name that is there already, a number, or the quotient
 `(n + 1) / 2`. A sum such as `k + m` is an idea, and a reader has to be told. -/
 private def isDetermined (value : Expr) : Bool :=
@@ -532,10 +514,18 @@ private def isComputation (step : PlannedStep) : Bool :=
   | .move (.claim #[claim] #[] { method? := some method, theorems := #[], .. } _ _) => method.name == "computation" && !claim.expr.hasFVar && step.children.isEmpty
   | _ => false
 
+/-- `have : P := …` by one of Distill's own theorems, which is there so that the next tactic finds it -/
+private def isForAutomation (step : ExtractedStep) : Bool :=
+  step.rawSource.startsWith "have :" && step.usedConstants.any (isFromDistill step.ctx.env)
+
+/-- Whether a proof has an idea in it: a new object, which the claim does not determine -/
+private def hasIdea (proof : Expr) : Bool :=
+  (proof.find? fun e => e.isAppOfArity ``Exists.intro 4 && !isDetermined (e.getArg! 2)).isSome
+
 /-- Whether these steps only say in other words what is known: they take facts apart, unfold definitions, look at the cases of a fact, and put the parts together,
 and there is no idea in them, which is a claim of the author or a new object. This is what a sentence such as "Then x ∈ B" leaves out, and what Distill looks for when it reads
 one. So the claim is one step, and these are its details. -/
-private partial def onlyRearrange (steps : Array PlannedStep) (fuel : Nat := 16) : Bool :=
+private partial def onlyRearrange (steps : Array PlannedStep) (fuel : Nat := 24) : Bool :=
   (count? steps fuel).isSome
 where
   count? (steps : Array PlannedStep) (fuel : Nat) : Option Nat :=
@@ -557,8 +547,14 @@ where
     | some written =>
       let text := written.rawSource.trimAscii.toString
       let isClaim := ["have", "haveI", "show", "suffices", "calc", "obtain"].any (text.startsWith <| · ++ " ") && ((text.splitOn ":=").headD "").any (· == ':')
-      let isForAutomation := text.startsWith "have :" && written.usedConstants.any (isOwnLemma written.ctx.env)
-      isClaim && !isForAutomation
+      isClaim && !isForAutomation written
+
+/-- Whether these steps only name the parts that the last one puts together, as `⟨hxA, hxB⟩` does for x ∈ A ∩ B. A part by arithmetic is a step. -/
+private partial def onlyPutTogether (steps : Array PlannedStep) : Bool :=
+  onlyRearrange steps && steps.all fun step => match step.action with
+    | .move (.claim _ _ reason ..) => reason.method?.isNone && reason.theorems.isEmpty && onlyPutTogether step.children
+    | .move (.prove ..) => onlyPutTogether step.children
+    | _ => false
 
 /-- The one method that these steps name, if they name the same one -/
 private partial def methodsOf (steps : Array PlannedStep) : Array Method :=
@@ -580,6 +576,97 @@ private def reasonForAll (reason : Reason) (steps : Array PlannedStep) : MetaM R
 private partial def asDetails (steps : Array PlannedStep) : Array PlannedStep :=
   steps.map fun step => { step with
     origin := .generated, folded := true, children := asDetails step.children, groupedChildren := asDetails step.groupedChildren }
+
+/-- The steps from the `i`th one on, if they are the search for one claim: facts and the goal are written in another way, and then a tactic closes the goal. That is one
+sentence. What a tactic does to get ready is a detail of it. -/
+private def closingSearch? (declName : Name) (steps : Array ExtractedStep) (i : Nat) (plan : ExtractedStep → IO (Array PlannedStep)) : IO (Option PlannedStep) := do
+  let rest := steps.extract i
+  let (some first, some last) := (rest[0]?, rest.back?) | return none
+  let getsReady (s : ExtractedStep) : Bool := s.sourceMode == .lean && s.goalsAfter.length == s.goalsBefore.length &&
+    (["simp only", "dsimp only", "exfalso"].any (s.rawSource.startsWith ·) || isForAutomation s)
+  unless rest.size ≥ 2 && rest.pop.all getsReady && last.sourceMode == .lean && last.goalsAfter.length + 1 == last.goalsBefore.length do return none
+  unless rest.all (!·.hasSorry) && (methodExplaining? last.ctx.env last.stxKind).isSome do return none
+  let some g := first.goalsBefore.head? | return none
+  let some goal := first.mctxBefore.findDecl? g | return none
+  let details ← rest.flatMapM plan
+  let action? ← ({ last.ctx with mctx := last.mctxAfter }).runMetaM goal.lctx do
+    let proof ← instantiateMVars (.mvar g)
+    if proof.hasExprMVar then return none
+    let claim ← instantiateMVars goal.type
+    let (facts, reason) ← analyzeProofTerm declName goal.lctx claim proof
+    return some (closingMove (← Formula.of claim) (← facts.mapM (Formula.of ·)) (← reasonForAll reason details), claim)
+  let some (move, claim) := action? | return none
+  return some {
+    idx := first.idx, action := .move move, sourceMode := .lean, spans := rest.map (·.span)
+    source := .written ("\n".intercalate (rest.toList.map (·.rawSource))), primaryStep? := some (first.andThen last)
+    details := asDetails details, concludes? := some claim, admittedDeps := rest.foldl (init := #[]) (mergeNatDeps · ·.admittedDeps) }
+
+/-- The fact that is known after `last` and not before `first`, if nothing else has changed: the same goal, about objects with the same names, of which the same is known. Then
+these steps show that the fact can be supposed without loss of generality, in whatever way. -/
+private def newFact? (first last : ExtractedStep) : IO (Option Formula) := do
+  let (some before, some after) := (first.goalsBefore.head?.bind first.mctxBefore.findDecl?, last.goalsAfter.head?.bind last.mctxAfter.findDecl?) | return none
+  unless first.goalsBefore.length == last.goalsAfter.length do return none
+  let decls (d : MetavarDecl) := (d.lctx.decls.toArray.filterMap id).filter (!·.isImplementationDetail)
+  let some new := (decls after).back? | return none
+  ({ last.ctx with mctx := last.mctxAfter }).runMetaM after.lctx do
+    unless ← isProp new.type do return none
+    let old := decls before
+    let mut (xs, ys) := (#[], #[])
+    for d in (decls after).pop do
+      if before.lctx.contains d.fvarId then continue
+      let some o := old.findRev? fun (o : LocalDecl) => o.userName == d.userName | return none
+      unless ← withReducible (isDefEq d.type ((← instantiateMVars o.type).replaceFVars xs ys)) do return none
+      xs := xs.push o.toExpr
+      ys := ys.push d.toExpr
+    -- It is about objects that have been exchanged, or this is only a fact.
+    unless xs != ys && (← withReducible (isDefEq after.type ((← instantiateMVars before.type).replaceFVars xs ys))) do return none
+    return some (← Formula.of new.type)
+
+/-- "Without loss of generality, suppose that a ≤ b", if the steps from the `i`th one do that. Also returns how many steps these are. -/
+private def withoutLoss? (steps : Array ExtractedStep) (i : Nat) (plan : ExtractedStep → IO (Array PlannedStep)) : IO (Option (PlannedStep × Nat)) := do
+  let some first := steps[i]? | return none
+  -- It begins with why the other case follows.
+  unless first.sourceMode == .lean && first.rawSource.startsWith "have " && first.goalsAfter.length == first.goalsBefore.length do return none
+  for n in [2:7] do
+    let some last := steps[i + n - 1]? | return none
+    unless last.sourceMode == .lean && last.rawSource.startsWith "intro " do continue
+    let some fact ← (try newFact? first last catch _ => pure none) | return none
+    let all := steps.extract i (i + n)
+    let why := (← plan first).flatMap fun step => if step.children.isEmpty then step.details else step.children
+    return some ({
+      idx := first.idx, action := .move (.wlog fact), sourceMode := .lean, spans := all.map (·.span)
+      source := .written ("\n".intercalate (all.toList.map (·.rawSource))), primaryStep? := some (first.andThen last)
+      details := why.map fun step => { step with origin := .generated, folded := true }
+      isAdmitted := all.any (·.hasSorry), admittedDeps := all.foldl (init := #[]) (mergeNatDeps · ·.admittedDeps) }, n)
+  return none
+
+/-- Plan steps one after the other. One that has nothing to say, such as `obtain ⟨h1, h2⟩ := h` after "x ∈ A and x ∈ B", belongs to the sentence after it, or to
+the last one. So every line of a proof belongs to a sentence, and one that does not is a mistake that the page shows. -/
+private def planInOrder (declName : Name) (steps : Array ExtractedStep) (plan : ExtractedStep → IO (Array PlannedStep)) : IO (Array PlannedStep) := do
+  let mut out : Array PlannedStep := #[]
+  let mut silent : Array ExtractedStep := #[]
+  let mut skip := 0
+  for step in steps, i in [0:steps.size] do
+    if skip > 0 then
+      skip := skip - 1
+      continue
+    let planned ← if let some (reduced, count) ← withoutLoss? steps i plan then
+        skip := count - 1
+        pure #[reduced]
+      else if let some closing ← closingSearch? declName steps i plan then
+        skip := steps.size
+        pure #[closing]
+      else plan step
+    if planned.isEmpty && step.sourceMode == .lean then silent := silent.push step
+    if let some first := planned[0]? then
+      let whole := if first.sourceMode != .lean then first else silent.foldr (init := first) fun before first =>
+        { first with spans := #[before.span] ++ first.spans, source := .both (.written before.rawSource) first.source }
+      out := out ++ planned.set! 0 whole
+      silent := #[]
+  if let some last := out.back? then if last.sourceMode == .lean then
+    out := out.pop.push <| silent.foldl (init := last) fun last after =>
+      { last with spans := last.spans.push after.span, source := .both last.source (.written after.rawSource) }
+  return out
 
 mutual
 
@@ -683,7 +770,7 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
   let lctxBefore := goalBefore?.map (·.lctx) |>.getD {}
   let lctxAfter := goalAfter?.map (·.lctx) |>.getD lctxBefore
   let planKids : IO (Array PlannedStep) :=
-    planInOrder step.children (planStep declName)
+    planInOrder declName step.children (planStep declName)
   if step.sourceMode == .english then
     let act :=
       if step.hasSorry && (raw == "Proof omitted." || raw == "proof omitted.") then .move .omit
@@ -818,7 +905,7 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
         catch _ => pure none
       if let some comp := comp? then
         -- "Therefore, x ∈ A ∩ B", and not "We show that x ∈ A ∩ B", if there is nothing else to say below it.
-        if let .move (.prove goal _) := comp.action then if onlyRearrange comp.children then
+        if let .move (.prove goal _) := comp.action then if !goal.expr.consumeMData.isFalse && onlyPutTogether comp.children then
           let (facts, reason) ← ciAfter.runMetaM lctxBefore do
             let (facts, reason) ← analyzeProofTerm declName lctxBefore (← instantiateMVars md.type) val
             return (← facts.mapM (Formula.of ·), ← reasonForAll reason comp.children)
@@ -1029,7 +1116,7 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     if links.size ≥ 2 && kids.all fun k => k.children.isEmpty && k.action matches .move (.claim ..) then
       if let some chain ← ciAfter.runMetaM lctxBefore (calcChain declName links) then
         return #[{ mkStep (.move chain) (concludes? := primary.expr) with details := asDetails kids }]
-    if let (#[_], true) := (claims, kids.size ≥ 2 && onlyRearrange kids) then
+    if let (#[_], true) := (claims, !kids.isEmpty && onlyRearrange kids && !haveVal?.any hasIdea) then
       let reason ← ciAfter.runMetaM lctxBefore (reasonForAll reason kids)
       return #[{ mkStep (.move (.claim claims cited reason .plain (closes := false))) (concludes? := primary.expr) with details := asDetails kids }]
     -- A proof of several steps is announced. The steps give the reason.
@@ -1080,8 +1167,7 @@ private partial def groupPlannedSteps (steps : Array PlannedStep) : Array Planne
     if let some last := out.back? then
       if let .move (.introduce items) := last.action then if let .move (.introduce #[.object x type?]) := cur.action then
         if last.sourceMode == .lean && cur.sourceMode == .lean && last.children.isEmpty && cur.children.isEmpty && items.all (· matches .object ..) then
-          let before := if last.groupedChildren.isEmpty then #[last] else last.groupedChildren
-          out := out.pop.push { last.mergedWith cur (.introduce (items.push (.object x type?))) with idx := last.idx, groupedChildren := before.push cur }
+          out := out.pop.push { last.mergedWith cur (.introduce (items.push (.object x type?))) with idx := last.idx, groupedChildren := #[] }
           i := i + 1
           continue
     out := out.push { cur with idx := out.size }
@@ -1267,7 +1353,7 @@ where
 their steps: that is for someone who works on Distill. -/
 def planDecl (d : ExtractedDecl) (check := true) : IO (Array PlannedStep) := do
   if !d.steps.isEmpty then
-    let flatPlanned ← planInOrder d.steps (planStep d.declName)
+    let flatPlanned ← planInOrder d.declName d.steps (planStep d.declName)
     let (rawPlanned, _) := pairBranchGoals flatPlanned
     let start? := d.steps[0]?.bind fun s => s.goalsBefore.head?.bind s.mctxBefore.findDecl?
     let hypotheses := start?.elim #[] fun g => g.lctx.foldl (init := #[]) fun out x => out.push x.type

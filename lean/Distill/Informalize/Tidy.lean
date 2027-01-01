@@ -81,6 +81,11 @@ private def withoutDetour (steps : Array PlannedStep) : Array PlannedStep := Id.
 private def withChosen (steps : Array PlannedStep) : Array PlannedStep :=
   steps.foldl (init := #[]) fun out step => Id.run do
     let some before := out.back? | return out.push step
+    -- "Let a be such that there is a b with a = 2b. Let b be such that a = 2b."
+    if let .move (.obtain xs #[inner] sources reason) := before.action then if let .move (.obtain ys properties #[] r) := step.action then
+      if inner.expr.consumeMData.isAppOfArity ``Exists 2 && r.isNone && !properties.isEmpty && before.sourceMode == .lean && step.sourceMode == .lean &&
+          before.children.isEmpty && step.children.isEmpty then
+        return out.pop.push { before.mergedWith step (.obtain (xs ++ ys) properties sources reason) with details := before.details ++ step.details }
     let .move (.claim #[claim] facts reason .plain false) := before.action | return out.push step
     let .move (.obtain objects properties #[] r) := step.action | return out.push step
     unless claim.expr.consumeMData.isAppOfArity ``Exists 2 && r.isNone && !properties.isEmpty && !(facts.isEmpty && reason.isNone) do return out.push step

@@ -339,6 +339,24 @@ private def givenValues (objects values : Array Formula) : MetaM (List Phrase) :
     -- If the name is taken, it means something else to the reader.
     return if x.source == v.source || isRenamed x' x.source then both.shownAs v else both
 
+/-- The objects and `m`, if this says that m is as small as possible: "for all a' and b', if they are a solution, then a + b ≤ a' + b'" -/
+private def smallest? (fact : Formula) : MetaM (Option (List Name × Formula)) := withLCtx fact.lctx #[] do
+  forallTelescope fact.expr fun xs body => do
+    let (``LE.le, #[_, _, least, other]) := body.consumeMData.getAppFnArgs | return none
+    let ys ← xs.filterM fun x => return !(← isProp (← inferType x))
+    -- Something has to be known of a solution, or this says only that a number is the smallest one of all.
+    if ys.isEmpty || ys.size == xs.size then return none
+    let rec go (a b : Expr) (found : List (Expr × Expr)) : Option (List (Expr × Expr)) :=
+      if ys.contains b then if found.any fun (y, x) => y == b && x != a then none else if a.isFVar then some ((b, a) :: found) else none
+      else match a, b with
+        | .app f x, .app g y => (go f g found).bind (go x y)
+        | .mdata _ a, b | a, .mdata _ b => go a b found
+        | a, b => if a == b then some found else none
+    let some pairs := go least other [] | return none
+    if pairs.isEmpty then return none
+    let objects ← ys.toList.filterMapM fun y => (pairs.lookup y).mapM fun x => x.fvarId!.getUserName
+    return some (if objects.length == ys.size then objects else [], { fact with expr := least })
+
 /-- The words for a move. Everything that Distill writes about a proof is here, and
 `Tests.MovesRoundTrip` checks that it can read all of it back as the same move. -/
 def Move.say (move : Move Formula Reason) : MetaM Phrase := do
@@ -577,6 +595,9 @@ where go : Move Formula Reason → MetaM Phrase
   | .supposeFor object _ => do
     return Core.say "Suppose that the claim holds for {object}." [("object", ← object.phrase)]
   | .wlog fact => do
+    if let some (objects, measure) ← smallest? fact then
+      let solution : Phrase := if objects.isEmpty then "" else Core.say " ({all})" [("all", mathPhrase (", ".intercalate (objects.map toString)))]
+      return Core.say "Choose a solution{objects} with {measure} minimal." [("objects", solution), ("measure", ← measure.phrase)]
     return Core.say "Without loss of generality, suppose that {fact}." [("fact", ← fact.asClaim)]
   | .done => return "We are done."
   | .omit => return ("Proof omitted (gap)." : Phrase).writtenAs "Proof omitted."
