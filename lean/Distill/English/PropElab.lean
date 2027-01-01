@@ -89,7 +89,7 @@ syntax (name := previousTerm) "distill_previousTerm% " term : term
 /-- `[P]`: `P` for all names in it that are not known. -/
 syntax (name := generalTerm) "distill_generalTerm% " term : term
 
-/-- `[words, [t, …], numbers]`: "(x, y, z) is a solution in positive integers" -/
+/-- `[[t, …], words, numbers]`: "(x, y, z) is a solution in positive integers" -/
 syntax (name := solutionTerm) "distill_solution% " term : term
 /-- `[words, numbers]`: "there is a solution in positive integers" -/
 syntax (name := someSolutionTerm) "distill_someSolution% " term : term

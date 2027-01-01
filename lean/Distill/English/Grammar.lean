@@ -1156,7 +1156,8 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
             let items := values.stx.getArgs.mapIdx fun i s => if i % 2 == 0 then s else if hasWord s ["and"] then mkNullNode #[at_ "or"] else s
             let said := mkNode dcAdjective #[at_ "congruent", at_ "to", mkNode dcSlot items, modulo.stx[0], mkNode dcSlot #[m.stx]]
             found := found.push { values with
-              stx := mkNode dpSaysOf #[mkNullNode #[at_ "all"], noun.stx, mkNode dvAdjectives #[mkNullNode #[at_ "are"], mkNullNode #[said]]]
+              -- The sentence begins where its first word is. A step without its beginning would have no place on the page.
+              stx := mkNode dpSaysOf #[mkNullNode #[the.stx[0], at_ "all"], noun.stx, mkNode dvAdjectives #[mkNullNode #[at_ "are"], mkNullNode #[said]]]
               cost := noun.cost + values.cost }
     -- "The sum of two odd integers is even"
     if let some the ← words? p ["the"] then
@@ -1234,7 +1235,7 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
         unless d.cost < unknownCost && saysMany d.stx do continue
         for v in ← predicate d.stop (isPlural := true) do
           found := found.push { v with
-            stx := mkNode dpSaysOf #[mkNullNode #[mkAtomFrom d.stx "all"], d.stx, v.stx], cost := d.cost + v.cost + 1 }
+            stx := mkNode dpSaysOf #[mkNullNode #[mkAtom "all"], d.stx, v.stx], cost := d.cost + v.cost + 1 }
   if let some opening ← sign? p "(" then
     if let some close := closingOf (← read) p then
       let inner ← withReader ({ · with limit := close }) (proposition opening.stop)
@@ -1403,7 +1404,7 @@ where
       let some noun ← oneOf? ((such? <|> smaller?).elim article.stop (·.stop)) nouns | continue
       if nodes.contains (nextWord WordClass.noun.key noun.stx[0].getAtomVal) then continue
       let (numbers, stop) ← inNumbers noun.stop
-      let solution := mkNode dpTerm #[mkNode `Distill.English.solutionTerm #[noun.stx[0], values, numbers], noWords]
+      let solution := mkNode dpTerm #[mkNode `Distill.English.solutionTerm #[values, noun.stx[0], numbers], noWords]
       let claim := match smaller? with
         | some smaller => mkNode dpAnd #[solution, noWords, mkNode dpTerm #[mkNode `Distill.English.smallerTerm #[smaller.stx, values], noWords]]
         | none => solution

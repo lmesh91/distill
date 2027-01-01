@@ -422,7 +422,7 @@ private def witness : AskingElab := fun ref move _ steps => do
   -- "Then (x, y) is a solution", where nothing is to be found: that is a claim about these numbers.
   if works && facts.isEmpty && steps.isEmpty && objects.all (·.getId.isAnonymous) && !(← getGoals).isEmpty then
     if ← withMainContext do return (← whnfR (← getMainTarget)).isConstOf ``False then
-      let claim := mkNode dpProp #[mkNode dpTerm #[mkNode ``solutionTerm #[mkAtomFrom values[0]! "solution", mkNullNode values, mkAtom ""], mkNullNode]]
+      let claim := mkNode dpProp #[mkNode dpTerm #[mkNode ``solutionTerm #[mkNullNode values, mkAtomFrom values[0]! "solution", mkAtom ""], mkNullNode]]
       return ← elabForwardStep #[] claim .none
   let (objects, values) ← inOrderOfGoal objects values
   for (x, v) in objects.zip values do takeValue x v

@@ -116,9 +116,9 @@ private def readNumbers (place : Syntax) (numbers : Array Syntax) (s : Solutions
     found := found.push (← instantiateMVars v)
   return found
 
-@[term_elab solutionTerm] def elabSolution : Term.TermElab := fun stx _ => withRef stx[0] do
+@[term_elab solutionTerm] def elabSolution : Term.TermElab := fun stx _ => withRef stx[1] do
   let s ← solutions
-  let numbers ← readNumbers stx[0] stx[1].getArgs s
+  let numbers ← readNumbers stx[1] stx[0].getArgs s
   inNumbers stx[2] (s.property.beta numbers) numbers
 
 @[term_elab someSolutionTerm] def elabSomeSolution : Term.TermElab := fun stx _ => withRef stx[0] do

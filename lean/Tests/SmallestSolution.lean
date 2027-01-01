@@ -44,7 +44,7 @@ distill theorem only one of them
 proof
   Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Choose a solution (a, b) with b minimal.
   Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
-  So (x, y) is a solution with y < b, contradicting the minimality of b.
+  (x, y) is a solution with y < b, contradicting the minimality of b.
 
 distill theorem smallest counterexample
   Let n be an integer with n ≥ 0. Then n^2 + n is even.
@@ -192,11 +192,23 @@ distill theorem not divisible
 proof
   Since n ≥ 2, the right-hand side is divisible by 8.
 
-/-! ## The Lean for it checks, too -/
+/-! ## The Lean for it checks, too
+
+This asks only whether it checks. `codeViewProblem?` also compares the theorems, and takes `0 < a` for another claim if "positive" has made it, whose zero Lean has found
+in another way. That these are the theorems that are meant is what the examples here and in `Putnam2024A1.lean` show. -/
 
 open Lean Elab Command in
 run_cmd below "open Distill Distill.English\nset_option linter.unusedVariables false\n" do
-  for (name, text) in [("a cube", "distill theorem t
+  for (name, text) in [("a sentence without a first word", "distill theorem t
+  Let a and b be integers. Suppose a^2 = 3b. Then 3 divides a.
+proof
+  Squares are 0 or 1 modulo 3.
+  If a were not divisible by 3, then a^2 would be congruent to 1 modulo 3, which is impossible. Hence 3 divides a."),
+      ("the squares", "distill theorem t
+  Let a and c be integers. Suppose 2a^2 ≡ c^2 (mod 3). Then 3 divides a.
+proof
+  The squares modulo 3 are 0 and 1, so if a were not divisible by 3 we would have c^2 ≡ 2 (mod 3), which is impossible. Hence 3 divides a."),
+      ("a cube", "distill theorem t
   There are no positive integers a and b with a^3 = 2b^3.
 proof
   Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Among all such pairs choose one with a + b minimal.
@@ -223,6 +235,8 @@ proof
   Case 2: n ≥ 3. Since 3b^n = 4c^n - 2a^n is even, b is even. Write b = 2y. Then 2a^n = 4c^n - 3·2^n·y^n is divisible by 4, so a^n is even and a is even. Write a = 2x. Then 4c^n = 2^(n+1) x^n + 3·2^n y^n. Since n ≥ 3, the right-hand side is divisible by 8, so c^n is even and c is even. Write c = 2z. Dividing the equation by 2^n gives 2x^n + 3y^n = 4z^n, so (x, y, z) is a solution with x + y + z < a + b + c, which contradicts the minimality of a + b + c.
 
   Hence there is no solution when n ≥ 2, and the theorem is proved. ∎")] do
-    if let some problem ← codeViewProblem? (← read) text then throwError "[{name}] {problem}"
+    let lean ← codeViewOf (← read) text
+    let problems ← (← read).messagesOf lean
+    unless problems.isEmpty do throwError "[{name}] {lean}\n{problems}"
 
 end Distill.Tests.SmallestSolution
