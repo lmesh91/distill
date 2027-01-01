@@ -34,7 +34,7 @@ def isCitableConst (env : Environment) (declName c : Name) : Bool :=
     !(c.isInternal || c.isInternalDetail || c.isImplementationDetail ||
       Lean.isReservedName env c || Lean.Meta.isMatcherCore env c ||
       Lean.Meta.isInstanceCore env c || Lean.isAuxRecursor env c ||
-      Lean.isNoConfusion env c || Lean.isRecCore env c || isPropStructProj env c)
+      Lean.isNoConfusion env c || c == ``noConfusion_of_Nat || Lean.isRecCore env c || isPropStructProj env c)
 
 def stdMathConsts : Array Name := #[
   ``Eq, ``Ne, ``And, ``Or, ``Not, ``Iff, ``Exists, ``True, ``False, ``Nat, ``Int,
@@ -468,6 +468,16 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
     -- "x = x" needs no reason.
     return definition?.isNone && !(← readsTheSame (← inferType val) claim)
   return (cited, { theorems, definition?, method? })
+
+/-- The facts and the theorems in a proof that there are no words for, without what it leaves open (`left`). They say what the step rests on, whatever it is about.
+A proof that uses the theorem itself is an induction that nobody has recognized: without that, this would be circular, and so nothing is said. -/
+def usesOf (declName : Name) (lctx : LocalContext) (claim proof : Expr) (left : Array Expr := #[]) : MetaM (Array Formula × Reason) := do
+  if proof.getUsedConstants.contains declName || hasSorry proof then return (#[], {})
+  let (facts, reason) ← analyzeProofTerm declName lctx claim proof
+  let facts ← facts.filterM fun fact => return fact != claim && !(← left.anyM fun goal => withReducible (isDefEq fact goal))
+  return (← facts.mapM (Formula.of ·), { reason with definition? := none })
+where
+  hasSorry (e : Expr) := e.hasSorry || e.getUsedConstants.contains ``sorryAx
 
 /-- Whether tactics inside a proof found more theorems than a reader can follow. What the author named
 does not count, nor what a method uses. -/
