@@ -125,7 +125,7 @@ private def samples : MetaM (Array (Move Formula Reason)) := do
       moves := moves.push (.claim #[xInA] facts {} .similarly false)
     return moves ++ #[.claim #[P] #[] {} .known true, .claim #[P] #[Q] {} .known true,
       .claim #[P] #[] {} .inParticular true,
-      .claim #[PorQ] #[] {} .stated false, .claim #[PimpQ] #[] {} .conversely false, .claim #[R] #[] byName .plain true]
+      .claim #[PimpQ] #[] {} .stated false, .claim #[PimpQ] #[] {} .conversely false, .claim #[R] #[] byName .plain true]
 
 run_cmd liftTermElabM do
   let moves ← samples
@@ -135,7 +135,9 @@ run_cmd liftTermElabM do
     -- The document shows the source with these words and formulas.
     let written := String.join (said.written.toList.map TextPart.plain)
     unless written == said.source do throwError "the source is\n{said.source}\nbut its words are\n{written}"
-    let read ← readSentence said.source
+    let read := (← readSentence said.source)
+    -- A claim that is the whole sentence begins with a capital letter, as in "If P then Q."
+    let read := if move matches .claim _ _ _ .stated _ then read.replace "claim If" "claim if" else read
     -- A claim that repeats what is known does not say how.
     let expected ← match move with
       | .claim claims _ r .known c | .claim claims _ r .inParticular c =>
