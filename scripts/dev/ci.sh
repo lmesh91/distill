@@ -54,7 +54,8 @@ status)
 			ci=$(result "$commit" "CI passed")
 			if [[ -z "$ci" ]] && conflict "$number"; then ci="has a conflict, so CI does not start"; fi
 			review=$(result "$commit" "AI review")
-			echo "#$number $name ${commit:0:7}: CI ${ci:-is running}, review ${review:-is not checked yet} — $title"
+			codex=$(result "$commit" "Codex review")
+			echo "#$number $name ${commit:0:7}: CI ${ci:-is running}, review ${review:-is not checked yet}, Codex ${codex:-is not checked yet} — $title"
 		done ;;
 land)
 	own_branch
@@ -64,10 +65,15 @@ land)
 	if conflict "$number"; then echo "#$number has a conflict with $TARGET. Merge $TARGET into $branch."; exit 1; fi
 	run=$(result "$commit" "CI passed")
 	[[ "$run" = "completed success" ]] || { echo "CI is not green for ${commit:0:7}: ${run:-it has not finished}"; exit 1; }
+	run=$(result "$commit" "Codex review")
+	[[ "$run" = "completed success" ]] || { echo "Codex has not passed ${commit:0:7}: ${run:-it has not finished}"; exit 1; }
 	fetch_target
 	git merge-base --is-ancestor "origin/$TARGET" "$commit" || { echo "$TARGET has moved. Merge it into $branch, and let CI run again."; exit 1; }
 	# CI has checked this. It costs a second to be sure.
 	python3 scripts/dev/review.py check "origin/$TARGET" || exit 1
+	# A comment starts no check. So a green one can be older than what Codex has found since.
+	set -o pipefail
+	gh api --paginate --slurp "repos/$REPO/issues/$number/comments?per_page=100" | python3 scripts/dev/review.py codex "origin/$TARGET" || exit 1
 	# `sha` makes GitHub refuse if somebody has pushed in between.
 	gh api -X PUT "repos/$REPO/pulls/$number/merge" -f merge_method=merge -f sha="$commit" --jq .message ;;
 *) sed -n '2,4p' "$0"; exit 2 ;;
