@@ -587,6 +587,8 @@ export function reconcileInspection(
 
 				let cursor = rangeStart;
 				let gi = 0;
+				/** Where the steps of this level begin. */
+				let levelIndent: string | undefined;
 				/** The first line, right above `cursor`, that waits for the step that it belongs to. */
 				let waitingFrom: number | undefined;
 				while (cursor < rangeEndExcl) {
@@ -624,7 +626,10 @@ export function reconcileInspection(
 						const rawLines = slice(firstLine, ownEndExcl);
 						const rawIndent = leadingWhitespace(hybridLines[g.startLine] ?? '') || '  ';
 						const needsDeep = depth > 0 && rawIndent.length <= parentIndent.length;
-						const displayIndent = needsDeep ? `${parentIndent}  ` : rawIndent;
+						const ownIndent = needsDeep ? `${parentIndent}  ` : rawIndent;
+						levelIndent ??= ownIndent;
+						// An author may indent one claim more than the last one. In Lean, all steps of a proof begin in the same column.
+						const displayIndent = isLean ? ownIndent : levelIndent;
 						const stepPath = [...parentPath, out.length];
 						// The step that is inside of this one can begin on the same line.
 						const hasOwnText = ownEndExcl > g.startLine;

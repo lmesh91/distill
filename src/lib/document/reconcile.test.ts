@@ -1760,3 +1760,29 @@ test('details that a reader asks for come one level at a time', () => {
 	assert.equal(announced.expanded, true);
 	assert.equal(announced.children[0].expanded, true);
 });
+
+test('Steps of one level begin in one column in Code view, however their author has indented them', () => {
+	const inEnglish = (step: ReturnType<typeof leanStep>, lean: string, at: number) => ({
+		...step,
+		leanSpans: [{ ...step.leanSpans[0], startChar: at }],
+		sourceMode: 'english' as const,
+		leanSource: lean
+	});
+	const lines = [
+		'theorem t : P ∧ Q := by',
+		'    We have that P.',
+		'      We have that Q.',
+		'  Therefore, P and Q.'
+	];
+	const doc = proofDocument(lines, [
+		inEnglish(leanStep('0', 'We have that P.', [1, 1]), 'have hp : P := p', 4),
+		inEnglish(leanStep('1', 'We have that Q.', [2, 2]), 'have hq : Q := q', 6),
+		inEnglish(leanStep('2', 'Therefore, P and Q.', [3, 3]), 'exact ⟨hp, hq⟩', 2)
+	]);
+	assert.deepEqual(projectView(doc, 'lean').lines.slice(1), [
+		'    have hp : P := p',
+		'    have hq : Q := q',
+		'    exact ⟨hp, hq⟩'
+	]);
+	assert.equal(serializeBlocks(doc), lines.join('\n'));
+});
