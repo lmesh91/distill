@@ -1,15 +1,17 @@
 name: CI
 
+# A branch is checked by its pull request, a draft too. GitHub starts nothing while the branch has a conflict with its target.
 on:
   push:
-  pull_request:
     branches:
       - main
+      - dev
+  pull_request:
 
-# On `ci/*`, a new push makes the run before it pointless. Everywhere else every run ends: `github.run_id` is a group of its own.
+# In a pull request, a new push makes the run before it pointless. On `main` and `dev` every run ends: `github.run_id` is a group of its own.
 concurrency:
-  group: ${{ startsWith(github.ref, 'refs/heads/ci/') && github.ref || github.run_id }}
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/ci/') }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
@@ -70,6 +72,9 @@ jobs:
 
       - name: Check that blocked time is counted once
         run: scripts/dev/test-timing.sh
+
+      - name: Check that a change after a review is noticed, and that no job is forgotten
+        run: scripts/dev/test-review.sh && python3 scripts/dev/test-ci.py
 
       - name: Check that the reference of sentences is up to date
         run: python3 scripts/make-reference.py --check
@@ -266,3 +271,19 @@ jobs:
           for file in DistillMathlib/Gallery.lean DistillMathlib/Gallery/*.lean; do
             lake env ../.lake/build/bin/survey proofread "$file" --check || exit 1
           done
+
+  # The one check that the rules of a branch ask for, so they need no list of jobs. `scripts/dev/test-ci.py` sees that none is missing here.
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [checks, browser, desktop, lean, mathlib]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Every job has passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [[ "$result" = success ]] || exit 1; done

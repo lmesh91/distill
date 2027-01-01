@@ -29,8 +29,8 @@ def Findings.problems (f : Findings) : List String :=
   let gone := f.numbersBefore.filter fun (k, _) => (f.numbers.lookup k).isNone
   (if f.misread.isEmpty then [] else [s!"Distill takes these to mean something else than their author. That is never \
     right, whatever else is read:\n{list f.misread}"]) ++
-  (if new.isEmpty then [] else [s!"These worked before, and are not in docs/scaling/gaps.txt:\n{list new}"]) ++
-  (if worse.isEmpty then [] else [s!"Worse than docs/scaling/coverage.md: {worse.map (·.1)}. Compare `lake exe \
+  (if new.isEmpty then [] else [s!"These worked before, and are not in scripts/survey/gaps.txt:\n{list new}"]) ++
+  (if worse.isEmpty then [] else [s!"Worse than scripts/survey/coverage.md: {worse.map (·.1)}. Compare `lake exe \
     survey --list` before and after your change. If the change is right anyway, run `lake exe survey --write`."]) ++
   (if gone.isEmpty then [] else [s!"Not counted any more: {gone.map (·.1)}."]) ++
   (if f.galleryIsClean then [] else ["The gallery has mistakes. `lake exe survey proofread` lists them."])

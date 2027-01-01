@@ -1,6 +1,6 @@
 # Adding an area of mathematics
 
-What to do for one area, such as groups or topology. Everything is data and tests: if an area seems to need code, the core is missing something general, which goes in [REQUESTS.md](REQUESTS.md).
+What to do for one area, such as groups or topology. Everything is data and tests: if an area seems to need code, the core is missing something general, which is [an issue](https://github.com/lmesh91/distill/issues) with the label `area: Mathlib`.
 
 ## Files
 

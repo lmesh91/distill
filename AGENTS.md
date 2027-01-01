@@ -12,7 +12,8 @@ Read [`CONSTITUTION.md`](CONSTITUTION.md) first. It takes precedence over this f
 - [`docs/desktop.md`](docs/desktop.md): the desktop app: what it shares with the site, how Lean runs there, and its packages.
 - [`docs/new-project.md`](docs/new-project.md): a Lean project that uses Distill.
 - [`docs/api/README.md`](docs/api/README.md): sign-in, submissions, sandboxing and which theorems a level may cite.
-- [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md): current limits.
+- [Known limits](https://github.com/lmesh91/distill/issues?q=is%3Aissue+is%3Aopen+label%3A%22known+limit%22) and [the roadmap](https://github.com/lmesh91/distill/issues?q=is%3Aissue+is%3Aopen+label%3Aroadmap): issues on GitHub, with a label for each area. What comes first has the label `next`.
+- [`docs/bidirectional/DESIGN.md`](docs/bidirectional/DESIGN.md): how a new subject is added, and what Distill reads and leaves out.
 
 ## Rules
 
@@ -56,17 +57,19 @@ The target is less than 2.5 minutes of blocked time for each commit, with the sa
 
 **CI is the full gate.** Do not run all Lean suites, the survey or the browser suites here, unless to find out why CI failed.
 
-1. `scripts/dev/ci.sh push TOPIC` sends a finished change to `ci/TOPIC`. Go on with the next piece. A newer push to the same branch cancels the run before it.
-2. `scripts/dev/ci.sh status` shows the runs.
-3. `scripts/dev/ci.sh land TOPIC` fast-forwards `lmesh/scaling`, and only to a commit whose own run is green. If the branch has moved, rebase and let CI run again. Never force-push it.
+Work begins at `dev`, on a branch of its own, and ends in a pull request to `dev`:
+
+1. `scripts/dev/ci.sh push` sends the branch and opens a pull request, which starts CI. Go on with the next piece. A newer push cancels the run before it.
+2. `scripts/dev/ci.sh status` shows the pull requests and what CI says.
+3. `scripts/dev/ci.sh land` merges the pull request into `dev`, and only a commit whose CI is green, with the review in it. If `dev` has moved, merge it into the branch, without a rebase, and let CI run again. Never force-push `dev`, and never push to `main`: a person approves what goes there.
 
 Before a build, compile the file that you changed by itself: `lake env lean Distill/….lean` takes seconds. A new module should import only what it uses, since every module after it waits for its imports: `scripts/dev/imports.py` shows the longest chain.
 
 `run.sh NAME COMMAND` runs anything else in the foreground. All of these write to `.dev/timing.tsv` in the main worktree, and `scripts/dev/timing.sh` adds up what each commit waited.
 
-## Review before a push
+## Review before a merge
 
-**Nothing is pushed, not even to `ci/*`, before a reviewer that did not write it has tried to break it.** A change is reviewed as a whole, once it is committed and the light suites pass.
+**Nothing is merged into `dev` before a reviewer that did not write it has tried to break it.** A change is reviewed as a whole, once it is committed and the light suites pass. The pull request can be opened before, so that CI and the reviewer work at the same time. When the review has no blocker left, `scripts/dev/review.py record COMMIT "what it found"` says so in a commit, with the commit that the reviewer had, and CI checks that this is about the change as it is now. That commit starts CI once more.
 
 1. Start an agent with a fresh context. It gets what the change is meant to do, `CONSTITUTION.md` and the diff. **It does not get the author's reasons why the change is right**, what was tried, or which cases the author has thought of. It works in a copy of its own (`/tmp/review-TOPIC`) and changes nothing in the worktrees.
    The reviewers take turns with these roles. A change to how English is understood gets the second one always, one to what an author can write gets the third one too, and a large change gets two:
@@ -83,11 +86,22 @@ Before a build, compile the file that you changed by itself: `lake env lean Dist
    - **What is half typed.** Leave out the full stop, make a mistake in the line above, go on typing. Does the page still have the author's text, and only that?
    - **Checks that share code with what they check.** Break the shared part. Does a test notice?
    - **The architecture.** Is this a patch for one case? What will the next feature have to know about it?
-3. **A finding is a demonstration**: input that can be run (a file, a countermodel without `sorry`, a mutation, steps in the browser with a screenshot), what happens, and what should happen. An opinion about the architecture names the change that would go wrong. The author runs each one. A real one is fixed before the push, or written in `KNOWN_ISSUES.md` if it is not from this change. Each stays as a test.
-4. A fix that changes more than a few lines is reviewed again.
+3. **A finding is a demonstration**: input that can be run (a file, a countermodel without `sorry`, a mutation, steps in the browser with a screenshot), what happens, and what should happen. An opinion about the architecture names the change that would go wrong. The author runs each one. A real one is fixed before the merge, or becomes an issue if it is not from this change. Each stays as a test.
+   When the review has no blocker left, comment `@codex review` on the pull request. What Codex finds is answered in its thread, and the thread is resolved when it is fixed or refuted.
+4. A fix is reviewed again, at least by a reviewer who only looks at it. CI asks for a record of the last commit that changes anything.
 5. **The second blocker of one kind is not patched.** If reviews find the same kind of mistake twice, such as something that Lean decided and the author did not, or Lean on the page that does not check, then the next change makes that kind impossible, or makes it show itself wherever it happens: one place that everything goes through, which refuses what it does not know. A list of cases that are handled is not that. The entry in `REVIEWS.md` names the kind, and the place that rules it out now.
 
-`docs/scaling/REVIEWS.md` has a line for each review: what it found, what was real, what it cost, and what somebody else found later that it had missed. **What it missed decides how the next one is done.** When Astra, Logan or anybody else finds something in a change that was reviewed, find out why the review did not: was the role missing, was the attack not on the list, did the instructions lead away from it, or was it tried and misjudged? Write that down there, and change the instructions so that it would be found. If a kind of attack finds nothing in five reviews in a row, take it out.
+`docs/REVIEWS.md` has a line for each review: what it found, what was real, what it cost, and what somebody else found later that it had missed. **What it missed decides how the next one is done.** When Astra, Logan or anybody else finds something in a change that was reviewed, find out why the review did not: was the role missing, was the attack not on the list, did the instructions lead away from it, or was it tried and misjudged? Write that down there, and change the instructions so that it would be found. If a kind of attack finds nothing in five reviews in a row, take it out.
+
+## Code Review Rules
+
+For Codex, which reviews pull requests to `dev` when somebody comments `@codex review`. It is another model than the one that writes most of the code, so it should not take the reasons in a description or a comment for granted.
+
+- **The worst mistake is a proof that is shown as verified and is not, or a sentence that means something else in Lean than in English.** Look for it first, and give the sentence that shows it.
+- A test, threshold, `#guard_msgs` or visual baseline that a change weakens, skips or deletes is always a finding.
+- So is a list of cases where one rule could decide, a name of a tactic or printed text that is used to find out what a step means, and new global state in `Distill.*`.
+- What the author has supposed, claimed or left open has to stay visible. A step that is not proved is never hidden.
+- Say how to see the mistake: input, what happens, and what should happen. Leave the style to the linter.
 
 ## Checks
 

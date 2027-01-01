@@ -1,0 +1,30 @@
+name: Review
+
+# What goes to `dev` has been attacked by an agent that did not write it. A person reviews what goes from there to `main`.
+# GitHub keeps the result of a check with the commit, and not with the pull request. So for another target the check has another name: a second pull
+# request of the same branch, to `main`, cannot make the one for `dev` green. `edited` is for a pull request that gets another target.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  ai-review:
+    name: ${{ github.base_ref == 'dev' && 'AI review' || 'AI review (only for dev)' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          # The branch itself, and not its merge with `dev`.
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Is what is new since `dev` the change that was reviewed?
+        if: github.base_ref == 'dev'
+        run: |
+          git fetch -q https://github.com/lmesh91/distill refs/heads/dev
+          python3 scripts/dev/review.py check FETCH_HEAD
