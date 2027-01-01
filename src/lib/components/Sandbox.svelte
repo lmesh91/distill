@@ -18,6 +18,9 @@
 		anyAuthoredStep,
 		flattenAuthoredSteps,
 		getDeclBlocks,
+		leanFileOf,
+		placeInFile,
+		rangeInView,
 		projectView,
 		serializeBlocks,
 		withDetails,
@@ -115,6 +118,8 @@
 	const hybridSource = $derived(serializeBlocks(hybrid));
 	const englishProj = $derived(projectView(hybrid, 'english'));
 	const leanProj = $derived(projectView(hybrid, 'lean'));
+	/** The same Lean for Lean, and for a file. An answer is about its columns. */
+	const leanFile = $derived(leanFileOf(hybrid, leanProj));
 
 	const leanStatus = $derived(editor.leanStatus);
 	const leanDiagnostics = $derived(editor.diagnostics);
@@ -468,7 +473,11 @@
 		cursorView = pos;
 		// A problem can be opened in Lean that is not on the screen.
 		if (viewMode === 'document') goalTracker.moved(cursorPos);
-		else goalTracker.moved({ ...cursorPos, inLean: { ...pos, text: leanProj.text } });
+		else
+			goalTracker.moved({
+				...cursorPos,
+				inLean: { ...placeInFile(leanFile, pos), text: leanFile.text }
+			});
 	}
 
 	// An undo with the button, or a translation while the author is in another window, moves the lines around a cursor that nobody has touched.
@@ -665,7 +674,7 @@
 			const note = exportNote(statusSummary.disagreements);
 			const isWritten = await desk.export(
 				name.replace(/(\.lean)?$/, '-exported.lean'),
-				leanProj.text
+				leanFile.text
 			);
 			if (isWritten && note) fileNote = note;
 		});
@@ -825,7 +834,7 @@
 
 	// Check the Lean of Code view by itself whenever it settles.
 	$effect(() => {
-		const leanText = leanProj.text;
+		const leanText = leanFile.text;
 		const isReady =
 			leanEditor !== undefined &&
 			hybrid.structuredFromLean &&
@@ -864,6 +873,7 @@
 			isCurrent: () => isAnswered,
 			getEnglishText: () => englishProj.text,
 			getLeanText: () => leanProj.text,
+			getLeanFile: () => leanFile.text,
 			getStatus: () => leanStatus,
 			getToolbarStatus: () => toolbarStatus,
 			getLeanViewStatus: () => leanViewStatus,
@@ -1095,14 +1105,15 @@
 					ondiagnostics={handleDiagnostics}
 					onleanviewstatus={(s, source) => {
 						// An answer about Lean that Code view does not show any more says nothing.
-						if (source === undefined || source === leanProj.text) leanViewStatus = s;
+						if (source === undefined || source === leanFile.text) leanViewStatus = s;
 					}}
 					onleanviewinspection={(i, source) => {
-						if (source === undefined || source === leanProj.text) leanViewInspection = i;
+						if (source === undefined || source === leanFile.text) leanViewInspection = i;
 					}}
 					leanViewDisagreements={statusSummary.disagreements}
 					onleanviewdiagnostics={(d, source) => {
-						if (source === undefined || source === leanProj.text) leanViewDiagnostics = d;
+						if (source === undefined || source === leanFile.text)
+							leanViewDiagnostics = d.map((x) => ({ ...x, range: rangeInView(leanFile, x.range) }));
 					}}
 					oninspection={handleInspection}
 					oncursor={handleLeanCursor}
