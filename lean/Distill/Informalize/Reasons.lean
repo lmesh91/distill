@@ -402,6 +402,11 @@ def nameTheorem (declName : Name) (used claim : Expr) : MetaM TheoremName := do
     if (← getLCtx).any fun d => d.type == p || d.type == q then return lean
   return .statement (← Formula.of says)
 
+/-- A lemma that Distill has for its own search, and has no words for. Its name says nothing to a reader, and it is a small step: "since 0 < d and 0 < d * a, 0 < a". -/
+def isOwnLemma (env : Environment) (c : Name) : Bool :=
+  (findByDecl? env c).isNone && isTheorem env c &&
+    (env.getModuleIdxFor? c).any fun i => (env.header.moduleNames[i.toNat]?).any ((`Distill).isPrefixOf ·)
+
 /-- The theorem that `used` is an application of, if a reader should hear about it. -/
 def cite? (declName : Name) (used claim : Expr) : MetaM (Option Citation) := do
   let env ← getEnv
@@ -411,7 +416,7 @@ def cite? (declName : Name) (used claim : Expr) : MetaM (Option Citation) := do
     if definition == ``Ne then return none
     let phrase := (findByDecl? env definition).elim (toString <| privateToUserName definition) (·.phrase)
     return some { declName := definition, name := .named s!"the definition of {phrase}" }
-  if isTacticInternal env c || !isCitableConst env declName c || reflProofs.contains c then return none
+  if isTacticInternal env c || isOwnLemma env c || !isCitableConst env declName c || reflProofs.contains c then return none
   let isProof ←
     match env.find? c with
     | some (.thmInfo _) | some (.axiomInfo _) => isProof used
@@ -430,13 +435,14 @@ private def methodUnderBinders? (env : Environment) : Expr → Option Method
   | .lam _ _ body _ => methodUnderBinders? env body
   | proof => methodOfProof? env proof
 
-/-- Whether `fact` says that there is something which another of these facts is about: beside "n^2 = 4k", nobody has to be reminded that "there is an integer y with
-n^2 = 4y". Arithmetic looks at both, and so its proof has both. All that the existence says of the object has to be cited, and these facts have to say which object
-that is. `∃ _ : i < n, m = 2i` also says that i < n, and nothing else has to. -/
-private def isNamedIn (fact : Expr) (cited : Array Expr) : MetaM Bool := do
-  unless fact.consumeMData.isAppOfArity ``Exists 2 do return false
+/-- The facts among `known` that say all of `fact`: beside "n^2 = 4k", nobody has to be reminded that "there is an integer y with n^2 = 4y", and beside "a ∣ b" and
+"b ∣ c" not of "a ∣ b and b ∣ c". Arithmetic looks at all of them, and so its proof has all. They have to say which object it is that there is.
+`∃ _ : i < n, m = 2i` also says that i < n, and nothing else has to. -/
+private def partsSaidBy? (fact : Expr) (known : Array Expr) : MetaM (Option (Array Expr)) := do
+  let whole := fact.consumeMData
+  unless whole.isAppOfArity ``Exists 2 || whole.isAppOfArity ``And 2 do return none
   withoutModifyingState do
-    let mut body := fact.consumeMData
+    let mut body := whole
     let mut objects := #[]
     let mut parts := []
     repeat
@@ -447,14 +453,26 @@ private def isNamedIn (fact : Expr) (cited : Array Expr) : MetaM Bool := do
       body := (mkApp p object).headBeta.consumeMData
     -- A proof is no object, and its statement is a part.
     parts := body :: parts
+    let mut said := #[]
     for _ in [0:20] do
-      let part :: rest := parts | return ← objects.allM fun object => do
-        return !(← instantiateMVars object).hasExprMVar || (← isProof object)
+      let part :: rest := parts |
+        let isKnown ← objects.allM fun object => do return !(← instantiateMVars object).hasExprMVar || (← isProof object)
+        return if isKnown then some said else none
       if let some (p, q) := part.and? then parts := p :: q :: rest
       else
-        unless ← cited.anyM fun e => pure (e != fact) <&&> withReducible (isDefEq part e) do return false
+        let some e ← known.findM? fun e => pure (e != fact) <&&> withReducible (isDefEq part e) | return none
+        said := said.push e
         parts := rest
-    return false
+    return none
+
+/-- These facts, with the parts that the proof has names for in place of each that says no more than they do -/
+private def inParts (cited : Array Expr) : MetaM (Array Expr) := do
+  let mut named := #[]
+  for d in ← getLCtx do if !d.isImplementationDetail then if ← isProp d.type then named := named.push (← instantiateMVars d.type)
+  cited.foldlM (init := #[]) fun out fact => do
+    -- What is cited anyway comes first.
+    let parts := (← partsSaidBy? fact (cited ++ named)).getD #[fact]
+    return parts.foldl (init := out) fun out e => if out.contains e || (e != fact && cited.contains e) then out else out.push e
 
 /-- Read from a proof of `claim` which facts it uses and the reason to give: the method that made it,
 the theorems in it, or else the definition that it unfolds. -/
@@ -486,7 +504,7 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
   let cited ← types.foldlM (init := #[]) fun out type => do
     let type ← instantiateMVars type
     return if out.contains type then out else out.push type
-  let cited ← cited.filterM fun fact => return !(← isNamedIn fact cited)
+  let cited ← inParts cited
   let definition? ← if !theorems.isEmpty then pure none else
     if method?.any (!·.unfolds) || (isRewriting && !cited.isEmpty) then pure none else
     unfoldedConcept? val claim (support.filterMap (·.getAppFn.constName?)) cited

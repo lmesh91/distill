@@ -3,40 +3,57 @@
  *
  *   node --experimental-strip-types scripts/round-trip.ts [--show] FILE.lean …
  *
- * For every verified theorem that is written in English: does the Lean of Code view compile, does it come back with the same sentences, and does a second round
- * change anything? `--show` prints what came back in other words.
+ * Nobody needs the same words back, and nothing should get worse. So for each proved theorem that is written in English, this counts where
+ * the exported Lean has an error, where a step comes back without words, where the proof is clearly longer than before, where a sentence is there twice, and where a
+ * second round still changes the Lean. `--show` prints these proofs, before and after.
  */
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { createUnstructuredDocument, projectView, reconcileInspection } from '../src/lib/document/hybridDocument.ts';
+import { basename, join } from 'node:path';
+import {
+	createUnstructuredDocument,
+	leanFileOf,
+	projectView,
+	reconcileInspection
+} from '../src/lib/document/hybridDocument.ts';
 
 const LEAN = process.env.DISTILL_LEAN ?? join(import.meta.dirname, '../lean');
 const place = mkdtempSync(join(tmpdir(), 'round-trip-'));
 
-function inspect(text: string, name: string) {
-	const file = join(place, name);
-	writeFileSync(file, text);
-	const run = spawnSync('lake', ['env', '.lake/build/bin/distill', '--json', file], { cwd: LEAN, encoding: 'utf8', maxBuffer: 1 << 30 });
-	const json = run.stdout.split('\n').find((line) => line.startsWith('{'));
-	const errors = (run.stdout + run.stderr).split('\n').filter((line) => !line.startsWith('{') && line.includes('error'));
-	return { inspection: json ? JSON.parse(json) : null, errors };
+interface Shown {
+	text: string;
+	errors: { line: number; message: string }[];
+	verified: Set<string>;
 }
 
-/** What the page shows for `text` in one of its views */
-function shown(text: string, view: 'english' | 'lean', name: string) {
-	const { inspection, errors } = inspect(text, name);
-	if (!inspection) return { text: null, errors, steps: [] as { declName: string; verified: boolean; steps: string[] }[] };
+/** What the page shows for `text` in one of its views. Lean is as it is exported. */
+function shown(text: string, view: 'english' | 'lean', name: string): Shown | undefined {
+	const file = join(place, name);
+	writeFileSync(file, text);
+	const run = spawnSync('lake', ['env', '.lake/build/bin/distill', '--json', file], {
+		cwd: LEAN,
+		encoding: 'utf8',
+		maxBuffer: 1 << 30
+	});
+	const lines = (run.stdout + run.stderr).split('\n');
+	const json = lines.find((line) => line.startsWith('{'));
+	const errors = lines.flatMap((line) => {
+		const found = /^[^{].*?:(\d+):\d+: error[^:]*: (.*)/.exec(line);
+		return found ? [{ line: Number(found[1]) - 1, message: found[2] }] : [];
+	});
+	if (!json) return undefined;
+	const inspection = JSON.parse(json);
 	const doc = reconcileInspection(createUnstructuredDocument(text), inspection, []);
+	const projected = projectView(doc, view);
 	return {
-		text: projectView(doc, view).lines.join('\n'),
+		text: view === 'lean' ? leanFileOf(doc, projected).text : projected.text,
 		errors,
-		steps: inspection.declarations.map((d: { declName: string; verification: { status: string }; steps: { englishSource: string }[] }) => ({
-			declName: d.declName,
-			verified: d.verification.status === 'verified',
-			steps: d.steps.map((s) => s.englishSource)
-		}))
+		verified: new Set(
+			inspection.declarations
+				.filter((d: { verification: { status: string } }) => d.verification.status === 'verified')
+				.map((d: { declName: string }) => d.declName)
+		)
 	};
 }
 
@@ -57,47 +74,83 @@ const proofsOf = (english: string): Map<string, string[]> => {
 		else if (/^\S/.test(line)) {
 			if (line.trim() === 'proof') inProof = true;
 			else [name, inProof] = ['', false];
-		} else if (name && inProof && line.trim()) proofs.set(name, [...(proofs.get(name) ?? []), ...sentences(line)]);
+		} else if (name && inProof && line.trim())
+			proofs.set(name, [...(proofs.get(name) ?? []), ...sentences(line)]);
 	}
 	return proofs;
 };
 
+/** By name, the lines of each declaration in Lean, from the line of `theorem` */
+function declarationsOf(lean: string): Map<string, { from: number; text: string }> {
+	const found = new Map<string, { from: number; text: string }>();
+	let last: { from: number; text: string } | undefined;
+	lean.split('\n').forEach((line, from) => {
+		const name = /^(?:theorem|lemma) (\S+)/.exec(line)?.[1];
+		if (name) found.set(name, (last = { from, text: line }));
+		else if (/^\S/.test(line)) last = undefined;
+		else if (last && line.trim()) last.text += `\n${line}`;
+	});
+	return found;
+}
+const nameOf = (title: string) => title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '_');
+
+const WITHOUT_WORDS = /no English explanation|\[unresolved\]|⋯/;
 const show = process.argv.includes('--show');
-const total = { proofs: 0, same: 0, sentences: 0, kept: 0, back: 0, compiles: 0, files: 0, stable: 0 };
+const KINDS = ['error in Lean', 'without words', 'longer', 'said twice', 'changes again'] as const;
+const count = Object.fromEntries(KINDS.map((k) => [k, 0])) as Record<
+	(typeof KINDS)[number],
+	number
+>;
+const total = { proofs: 0, good: 0, written: 0, back: 0 };
 for (const file of process.argv.slice(2).filter((a) => !a.startsWith('--'))) {
-	total.files++;
 	const first = readFileSync(file, 'utf8');
-	const lean = shown(first, 'lean', 'first.lean');
-	if (!lean.text) {
-		console.log(`${file}: cannot be read\n${lean.errors.slice(0, 3).join('\n')}`);
+	const name = basename(file);
+	const lean = shown(first, 'lean', `1-${name}`);
+	const english = lean && shown(lean.text, 'english', `2-${name}`);
+	if (!english) {
+		console.log(`${file}: cannot be read`);
 		continue;
 	}
-	const english = shown(lean.text, 'english', 'lean.lean');
-	if (english.errors.length === 0) total.compiles++;
-	else console.log(`${file}: the Lean has errors\n  ${english.errors.slice(0, 5).join('\n  ')}`);
-	writeFileSync(join(place, 'english.lean'), english.text ?? '');
-	const again = english.text ? shown(english.text, 'lean', 'english.lean') : null;
-	if (again?.text === lean.text) total.stable++;
-	const before = proofsOf(first);
-	const after = proofsOf(english.text ?? '');
-	for (const [name, written] of before) {
-		const back = after.get(name) ?? [];
-		const left = [...back];
-		const lost = written.filter((s) => {
-			const i = left.indexOf(s);
-			if (i >= 0) left.splice(i, 1);
-			return i < 0;
-		});
+	const again = shown(english.text, 'lean', `3-${name}`);
+	const inLean = declarationsOf(lean.text);
+	const inLeanAgain = declarationsOf(again?.text ?? '');
+	const after = new Map([...proofsOf(english.text)].map(([title, s]) => [nameOf(title), s]));
+	for (const [title, before] of proofsOf(first)) {
+		const key = nameOf(title);
+		const declaration = inLean.get(key);
+		if (!declaration || !lean.verified.has(key)) continue;
+		const back = after.get(key) ?? [];
+		const to = declaration.from + declaration.text.split('\n').length;
+		const errors = english.errors.filter((e) => e.line >= declaration.from && e.line < to);
+		const twice = back.filter((s, i) => back.indexOf(s) < i && s.length > 25);
+		const bad: (typeof KINDS)[number][] = [];
+		if (errors.length > 0) bad.push('error in Lean');
+		if (back.length === 0 || back.some((s) => WITHOUT_WORDS.test(s))) bad.push('without words');
+		if (back.length > Math.max(before.length + 3, before.length * 1.5)) bad.push('longer');
+		if (twice.length > 0) bad.push('said twice');
+		if (inLeanAgain.get(key)?.text !== declaration.text) bad.push('changes again');
 		total.proofs++;
-		total.sentences += written.length;
-		total.kept += written.length - lost.length;
+		total.written += before.length;
 		total.back += back.length;
-		if (lost.length === 0 && left.length === 0) total.same++;
-		else if (show) console.log(`\n${name}\n${lost.map((s) => `  - ${s}`).join('\n')}\n${left.map((s) => `  + ${s}`).join('\n')}`);
+		if (bad.length === 0) total.good++;
+		for (const kind of bad) count[kind]++;
+		if (show && bad.length > 0)
+			console.log(
+				[
+					`\n== ${name}: ${title} (${bad.join(', ')})`,
+					...errors.map((e) => `  ! ${e.message}`),
+					...before.map((s) => `  - ${s}`),
+					...declaration.text
+						.split('\n')
+						.slice(1)
+						.map((s) => `  | ${s}`),
+					...back.map((s) => `  + ${s}`)
+				].join('\n')
+			);
 	}
+	if (show) console.log(`-- ${name}`);
 }
 console.log(
-	`${total.files} files, ${total.compiles} with Lean that compiles, ${total.stable} where a second round gives the same Lean\n` +
-		`${total.same} of ${total.proofs} proofs come back word for word\n` +
-		`${total.kept} of ${total.sentences} sentences come back, in proofs that are ${total.back} sentences long then\n${place}`
+	`${total.good} of ${total.proofs} proofs are as good after a round. ${total.written} sentences became ${total.back}.\n` +
+		`${KINDS.map((k) => `${k}: ${count[k]}`).join(', ')}\n${place}`
 );

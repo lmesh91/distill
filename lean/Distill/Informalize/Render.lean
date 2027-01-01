@@ -646,7 +646,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     | .split .. | .cases .. => return mkStep .split phrase
     | .case .. => return mkStep .branch phrase (originRelation := "1:N") (nodeIds := #[pstep.idx])
     | .reduce .. => return mkStep .unfold phrase (children := #[])
-    | .calculate .. | .addUp .. | .shortened => return mkStep .close phrase
+    | .calculate .. => return mkStep (if pstep.primaryStep?.any fun step => step.goalsAfter.length ≥ step.goalsBefore.length then .«have» else .close) phrase
+    | .addUp .. | .shortened => return mkStep .close phrase
     | .apply .. | .obtain .. => return mkStep .«have» phrase
     | .define .. => return mkStep .intro phrase
     | .sameCase .. => return mkStep .close phrase
@@ -658,7 +659,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         let isTactic := written.isEmpty || written.startsWith "exact " || written.startsWith "apply "
         let leanSource := if pstep.primaryStep?.isNone && !isTactic then s!"exact {written}" else source
         return mkStep .close phrase leanSource (children := #[])
-      let inlinable := !allChildren.isEmpty && allChildren.all fun c =>
+      let inlinable := !allChildren.isEmpty && pstep.details.isEmpty && allChildren.all fun c =>
         c.kind.isInlinableChild && c.children.all (·.origin == .generated) && c.englishSource?.isSome
       if !inlinable then return mkStep .«have» phrase
       let steps := allChildren.toList.filterMap fun c => c.englishSource?.map fun s =>

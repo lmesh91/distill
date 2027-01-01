@@ -520,6 +520,67 @@ private def planInOrder (steps : Array ExtractedStep) (plan : ExtractedStep → 
       { last with spans := last.spans.push after.span, source := .both last.source (.written after.rawSource) }
   return out
 
+/-- Whether `value` is only what the claim itself determines: in "there is a c with n + 1 = 2c", that is a name that is there already, a number, or the quotient
+`(n + 1) / 2`. A sum such as `k + m` is an idea, and a reader has to be told. -/
+private def isDetermined (value : Expr) : Bool :=
+  let e := value.consumeMData
+  e.isFVar || e.isMVar || e.isLit || e.isAppOfArity ``OfNat.ofNat 3 || e.isConst || e.isAppOfArity ``HDiv.hDiv 6
+
+/-- Whether a step is that `0 < 2`, or something else that is only about numbers and that Lean computes -/
+private def isComputation (step : PlannedStep) : Bool :=
+  match step.action with
+  | .move (.claim #[claim] #[] { method? := some method, theorems := #[], .. } _ _) => method.name == "computation" && !claim.expr.hasFVar && step.children.isEmpty
+  | _ => false
+
+/-- Whether these steps only say in other words what is known: they take facts apart, unfold definitions, look at the cases of a fact, and put the parts together,
+and there is no idea in them, which is a claim of the author or a new object. This is what a sentence such as "Then x ∈ B" leaves out, and what Distill looks for when it reads
+one. So the claim is one step, and these are its details. -/
+private partial def onlyRearrange (steps : Array PlannedStep) (fuel : Nat := 16) : Bool :=
+  (count? steps fuel).isSome
+where
+  count? (steps : Array PlannedStep) (fuel : Nat) : Option Nat :=
+    steps.foldlM (init := fuel) fun fuel step => do
+      let fuel + 1 := fuel | none
+      guard (step.sourceMode == .lean && !step.isAdmitted && step.block?.isNone && !saysClaim step)
+      match step.action with
+      | .move (.introduce items) => guard (items.all fun | .fact _ | .member _ => true | _ => false)
+      | .move (.witness _ values _ _) => guard (values.all (isDetermined ·.expr))
+      | .move (.claim ..) | .move (.reduce ..) | .move (.prove ..) | .move (.split ..) | .move (.cases ..) | .move (.case ..) | .move (.obtain ..)
+      | .move (.suppose _) | .move (.contradiction ..) | .move .done | .branch _ => pure ()
+      | _ => none
+      count? step.groupedChildren (← count? step.children fuel)
+  /-- `have h : P := …` is a claim that somebody wants to be read. `have : P`, which has no name, is often there for `omega`, and it is no claim if it holds by one of
+  the lemmas that Distill has for that. -/
+  saysClaim (step : PlannedStep) : Bool :=
+    match step.primaryStep? with
+    | none => false
+    | some written =>
+      let text := written.rawSource.trimAscii.toString
+      let isClaim := ["have", "haveI", "show", "suffices", "calc", "obtain"].any (text.startsWith <| · ++ " ") && ((text.splitOn ":=").headD "").any (· == ':')
+      let isForAutomation := text.startsWith "have :" && written.usedConstants.any (isOwnLemma written.ctx.env)
+      isClaim && !isForAutomation
+
+/-- The one method that these steps name, if they name the same one -/
+private partial def methodsOf (steps : Array PlannedStep) : Array Method :=
+  steps.foldl (init := #[]) fun out step =>
+    let own := match step.action with
+      | .move (.claim _ _ reason ..) | .move (.contradiction _ reason) => reason.method?.toArray
+      | _ => #[]
+    (own ++ methodsOf step.children).foldl (init := out) fun out m => if out.any (·.name == m.name) then out else out.push m
+
+/-- Why a claim holds whose proof only rearranges what is known. That logic is used for it says nothing, and neither do Distill's own lemmas. -/
+private def reasonForAll (reason : Reason) (steps : Array PlannedStep) : MetaM Reason := do
+  let theorems ← reason.theorems.filterM fun c => return !(← isAboutReasoning c.declName)
+  let method? := reason.method? <|> match methodsOf steps with
+    | #[one] => if theorems.isEmpty && reason.definition?.isNone then some one else none
+    | _ => none
+  return { reason with theorems, method? }
+
+/-- Steps as the details of one that says what they show -/
+private partial def asDetails (steps : Array PlannedStep) : Array PlannedStep :=
+  steps.map fun step => { step with
+    origin := .generated, folded := true, children := asDetails step.children, groupedChildren := asDetails step.groupedChildren }
+
 mutual
 
 /-- Plan a step, or show it as it is if that fails: one step must not hide the others. -/
@@ -756,6 +817,12 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
               step.idx false step.admittedDeps
         catch _ => pure none
       if let some comp := comp? then
+        -- "Therefore, x ∈ A ∩ B", and not "We show that x ∈ A ∩ B", if there is nothing else to say below it.
+        if let .move (.prove goal _) := comp.action then if onlyRearrange comp.children then
+          let (facts, reason) ← ciAfter.runMetaM lctxBefore do
+            let (facts, reason) ← analyzeProofTerm declName lctxBefore (← instantiateMVars md.type) val
+            return (← facts.mapM (Formula.of ·), ← reasonForAll reason comp.children)
+          return #[{ mkStep (.move (closingMove goal facts reason)) (concludes? := goal.expr) with details := asDetails comp.children }]
         return #[{
           comp with
           primaryStep? := some step
@@ -947,12 +1014,24 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
       | none =>
         return (claims, #[], {})
     let kids ← if isRewrite then pure #[] else planKids
+    -- That 0 < 2, which a theorem asks for, is no step of a proof.
+    let kids := if haveVal?.any (·.consumeMData.getAppFn.isConst) then kids.filter (!isComputation ·) else kids
     let some primary := claims.back? | return kids
     -- `have : P := by omega` is one step, not a step with another one inside.
     -- In `k n (by omega)`, what `omega` proves is something else.
     if let #[{ action := .move (.claim #[inner] facts reason@{ method? := some _, .. } _ true), trace, .. }] := kids then if inner.same primary then
       return #[{ mkStep (.move (.claim claims facts reason .plain (closes := false)))
         (concludes? := primary.expr) with trace }]
+    -- A calculation says what it shows.
+    if let #[{ action := .move chain@(.calculate ..), children := #[], trace, .. }] := kids then
+      return #[{ mkStep (.move chain) (concludes? := primary.expr) with trace }]
+    let links := haveVal?.elim #[] (calcSteps primary.expr ·.consumeMData)
+    if links.size ≥ 2 && kids.all fun k => k.children.isEmpty && k.action matches .move (.claim ..) then
+      if let some chain ← ciAfter.runMetaM lctxBefore (calcChain declName links) then
+        return #[{ mkStep (.move chain) (concludes? := primary.expr) with details := asDetails kids }]
+    if let (#[_], true) := (claims, kids.size ≥ 2 && onlyRearrange kids) then
+      let reason ← ciAfter.runMetaM lctxBefore (reasonForAll reason kids)
+      return #[{ mkStep (.move (.claim claims cited reason .plain (closes := false))) (concludes? := primary.expr) with details := asDetails kids }]
     -- A proof of several steps is announced. The steps give the reason.
     if let (#[claim], true) := (claims, kids.size ≥ 2 && kids.all (·.sourceMode == .lean)) then
       return #[mkStep (.move (.prove claim {})) (children := kids) (concludes? := primary.expr)]
@@ -997,6 +1076,14 @@ private partial def groupPlannedSteps (steps : Array PlannedStep) : Array Planne
           i := i + 2
           continue
       | _, _ => pure ()
+    -- `intro a` and `intro b` on two lines: "Let a and b be integers."
+    if let some last := out.back? then
+      if let .move (.introduce items) := last.action then if let .move (.introduce #[.object x type?]) := cur.action then
+        if last.sourceMode == .lean && cur.sourceMode == .lean && last.children.isEmpty && cur.children.isEmpty && items.all (· matches .object ..) then
+          let before := if last.groupedChildren.isEmpty then #[last] else last.groupedChildren
+          out := out.pop.push { last.mergedWith cur (.introduce (items.push (.object x type?))) with idx := last.idx, groupedChildren := before.push cur }
+          i := i + 1
+          continue
     out := out.push { cur with idx := out.size }
     i := i + 1
   return out

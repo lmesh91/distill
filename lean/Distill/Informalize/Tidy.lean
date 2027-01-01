@@ -77,11 +77,21 @@ private def withoutDetour (steps : Array PlannedStep) : Array PlannedStep := Id.
   unless steps.size > 1 && r.isNone && r'.isNone && isSame goal claim && !isSame goal whole do return steps
   return steps.pop.pop.push (before.mergedWith last (.claim #[whole] #[claim] {} .plain true))
 
+/-- "Since a is even, there is an integer k with a = 2k. Let k be such an integer." is "Since a is even, we can choose k such that a = 2k." -/
+private def withChosen (steps : Array PlannedStep) : Array PlannedStep :=
+  steps.foldl (init := #[]) fun out step => Id.run do
+    let some before := out.back? | return out.push step
+    let .move (.claim #[claim] facts reason .plain false) := before.action | return out.push step
+    let .move (.obtain objects properties #[] r) := step.action | return out.push step
+    unless claim.expr.consumeMData.isAppOfArity ``Exists 2 && r.isNone && !properties.isEmpty && !(facts.isEmpty && reason.isNone) do return out.push step
+    unless before.sourceMode == .lean && step.sourceMode == .lean && before.children.isEmpty && step.children.isEmpty do return out.push step
+    return out.pop.push { before.mergedWith step (.obtain objects properties facts reason) with details := before.details ++ step.details, trace := before.trace ++ step.trace }
+
 /-- Leave out what was just said, in a list of steps and in the ones inside them. -/
 partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : Array PlannedStep := Id.run do
   let mut out : Array PlannedStep := #[]
   let mut said : Said := { goal? }
-  for step in withoutDetour steps do
+  for step in withChosen (withoutDetour steps) do
     let children := withoutEcho (withoutSecondStart step)
     let isShorter := children.size < step.children.size
     let step := { step with children }
@@ -93,7 +103,11 @@ partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : 
       if goal.expr.consumeMData.isFalse || said.goal?.any (isSame goal) || isShorter && closesAlone goal children then
         if !step.children.isEmpty then new := inPlaceOf step
     | .move (.obtain #[x] #[property] #[] r) =>
-      if r.isNone && said.facts.back?.any (saysExists · x property) then
+      let isValue := property.expr.eq?.any fun (_, y, value) => y.consumeMData == x.expr && !value.containsFVar x.expr.fvarId!
+      -- "Let b be such that b = 3a + 4"
+      if let (true, true, some (_, _, value)) := (r.isNone, x.expr.isFVar && isValue, property.expr.eq?) then
+        new := #[{ step with action := .move (.define #[x] #[{ property with expr := value }]) }]
+      else if r.isNone && said.facts.back?.any (saysExists · x property) then
         new := #[{ step with action := .move (.obtain #[x] #[] #[] r) }]
     | _ => pure ()
     for step in new do
