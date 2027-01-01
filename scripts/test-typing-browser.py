@@ -760,13 +760,15 @@ def run_arrow_keys(page):
         at, steps = page.evaluate(CARET), 0
         while True:
             page.keyboard.press(key)
+            # The page scrolls with the next frames, and a letter seldom leads to another row.
+            if by == "row":
+                page.evaluate("() => new Promise((done) => { let n = 8; const next = () => (n-- ? requestAnimationFrame(next) : done()); next(); })")
             now = page.evaluate(CARET)
             if now["head"] == at["head"]:
                 return at, steps
             assert (now["head"] - at["head"]) * sign > 0, f"{state}, {key}: from {at['head']} back to {now['head']}"
-            # A formula at the start of a row: the cursor can be drawn at the end of the row above, which is the same place (#265).
             if by == "row":
-                assert (now["row"] - at["row"]) * sign > -1, f"{state}, {key}: the row above instead of the one below"
+                assert (now["row"] - at["row"]) * sign > 2, f"{state}, {key}: from {at['head']} to {now['head']}, and not to another row"
             assert now["top"] - 4 <= now["y"] <= now["bottom"] + 4, f"{state}, {key}: the cursor left the screen"
             at, steps = now, steps + 1
 
@@ -782,6 +784,47 @@ def run_arrow_keys(page):
             assert end["head"] >= len(end["text"].rstrip()), f"{state}, {key} stops at {end['head']}"
             start, here = go(back, -1, by)
             assert start["head"] == 0 and here >= there, f"{state}, {back} stops at {start['head']}"
+
+
+# Rows of formulas that wrap in many places
+LONG = """distill theorem long
+  Let a, b, and c be integers. Suppose a = b. Suppose b = c. Then a ^ 2 + b ^ 2 + c ^ 2 = 3 * a ^ 2 and a + b + c = 3 * a and a = c and c = a and b = a and a ^ 2 = b ^ 2 and b ^ 2 = c ^ 2 and a ^ 3 = c ^ 3.
+proof
+  Then a = c. Then a + b = b + c and b + c = a + c and a + c = 2 * a and a ^ 2 = b ^ 2 and b ^ 2 = c ^ 2 and a ^ 3 = b ^ 3 and a ^ 4 = b ^ 4 and a ^ 5 = b ^ 5 and a ^ 6 = b ^ 6.
+  Since a = b, a ^ 2 = b ^ 2, so a ^ 3 = b ^ 3, so a ^ 4 = b ^ 4, so a ^ 5 = b ^ 5, so a ^ 6 = b ^ 6, so a ^ 7 = b ^ 7, so a ^ 8 = b ^ 8, so a ^ 9 = b ^ 9.
+  Hence the claim follows."""
+
+
+def run_narrow_rows(page):
+    """Wherever the rows wrap, each press of the down key goes on until the end of the text, and the up key back."""
+    settle = lambda: page.evaluate("() => new Promise((done) => { let n = 8; const next = () => (n-- ? requestAnimationFrame(next) : done()); next(); })")
+    page.set_viewport_size({"width": 1000, "height": 900})
+    page.evaluate("(code) => window.__distill.loadSource(code)", f"import Distill.Course\nopen Distill Distill.English\n\n{LONG}\n")
+    wait_answer(page)
+    page.get_by_role("button", name="Document", exact=True).click()
+    for width in (580, 600, 620, 700):
+        page.set_viewport_size({"width": width, "height": 900})
+        time.sleep(0.5)
+        for column in (0, 3):
+            settle()
+            page.evaluate(
+                """(at) => { const el = document.querySelector('.english-editor .cm-content'); const { view } = el.cmTile ?? el.cmView;
+                    view.focus(); view.dispatch({ selection: { anchor: at } }); }""",
+                column,
+            )
+            settle()
+            for key in ("ArrowDown", "ArrowUp"):
+                at = page.evaluate(CARET)
+                for _ in range(60):
+                    page.keyboard.press(key)
+                    # A formula changes its width when the cursor is beside it, and then the rows wrap in other places.
+                    settle()
+                    before, at = at, page.evaluate(CARET)
+                    if (before["head"], before["row"]) == (at["head"], at["row"]):
+                        break
+                end = len(at["text"].rstrip()) if key == "ArrowDown" else len(at["text"].split("\n")[0])
+                is_there = at["head"] >= end if key == "ArrowDown" else at["head"] <= end
+                assert is_there, f"{width} pixels, {key} does nothing at {at['head']}: {at['text'][at['head'] - 20:at['head'] + 20]!r}"
 
 
 def run_context_edge(page):
@@ -829,6 +872,7 @@ def run_tests(only: str):
             jobs.append(("small parts", lambda: run_small_parts(page)))
             jobs.append(("after a heading", lambda: run_after_a_heading(page)))
             jobs.append(("arrow keys", lambda: run_arrow_keys(page)))
+            jobs.append(("narrow rows", lambda: run_narrow_rows(page)))
             page_size = page.viewport_size
             jobs.append(("context edge", lambda: (page.set_viewport_size(page_size), run_context_edge(page))))
             for name, job in jobs:
