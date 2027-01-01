@@ -158,32 +158,14 @@ def supposeContrary (g : MVarId) (contrary : Expr) : TacticM MVarId := g.withCon
   recordLeanTactic s!"refine Classical.byContradiction fun {h} => ?_" .above
   return (← rest.mvarId!.intro1P).2
 
-/-- "Suppose that P" when `P` is not what the goal assumes, but the opposite of what it says. Then
-the author argues by contradiction, or by contraposition when the goal is an implication. -/
-private def supposeOpposite? (g : MVarId) (fact : Expr) : TacticM Bool := g.withContext do
-  let target ← instantiateMVars (← g.getType)
-  if fact.hasSorry || target.hasSorry then return false
-  if target.isArrow then
-    if ← isDefEq fact (← opposite target.bindingBody!) then
-      let h ← mkPropHypName fact
-      let (_, rest) ← (← contrapose g target.bindingDomain! target.bindingBody!).intro h
-      recordLeanTactic s!"intro {h}"
-      let claim ← (← Formula.of (← mkArrow (← opposite target.bindingBody!) (← opposite target.bindingDomain!))).asClaim
-      recordImplicitDetail .detail (say "Here we show the contrapositive: {claim}." [("claim", claim)]) "-- the contrapositive"
-      replaceMainGoal [rest]
-      return true
-  if !(← isDefEq fact (mkNot target)) then return false
-  replaceMainGoal [← supposeContrary g fact]
-  return true
-
-/-- A proof of `claim` by arithmetic, from nothing else that is known. -/
-private def arithmeticAlone? (claim : Expr) : TacticM (Option Expr) := withMainContext do
+/-- A proof of `claim` by arithmetic, from nothing else that is known than the facts `kept`. -/
+private def arithmeticAlone? (claim : Expr) (kept : Array FVarId := #[]) : TacticM (Option Expr) := withMainContext do
   let saved ← saveState
   try
     let pf ← mkFreshExprSyntheticOpaqueMVar claim
     let goals ← getGoals
     let facts ← (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => isProp d.type
-    setGoals [← pf.mvarId!.tryClearMany (facts.map (·.fvarId))]
+    setGoals [← pf.mvarId!.tryClearMany (facts.map (·.fvarId) |>.filter (!kept.contains ·))]
     withEnableInfoTree false <| withoutRecover <| evalTactic (← `(tactic| (first | omega | (constructor <;> intro h <;> omega))))
     setGoals goals
     return some (← instantiateMVars pf)
@@ -191,9 +173,55 @@ private def arithmeticAlone? (claim : Expr) : TacticM (Option Expr) := withMainC
     undo saved
     return none
 
-/-- "Suppose a ≤ 5 and b ≤ 5", when "a > 5 or b > 5" is to be shown: the opposite in other words. It has to be about the
-same objects, mean the same whatever is known of them, and be possible. If not, "Suppose that n + 1 = n" would be the
-opposite of everything that is true of `n`. -/
+/-- A proof that `fact` is the opposite of `target` in other words. It has to be about the same objects, mean the same whatever is known of them, and be
+possible. If not, "Suppose that n + 1 = n" would be the opposite of everything that is true of `n`. What is known of them can only be how large they are:
+"n ≥ 2" is the opposite of "n = 1" for a positive integer `n`. -/
+private def oppositeInOtherWords? (target fact : Expr) : TacticM (Option Expr) := withMainContext do
+  let objects (e : Expr) : Array FVarId := (collectFVars {} e).fvarIds
+  if (objects fact).any (!(objects target).contains ·) || (objects target).any (!(objects fact).contains ·) then return none
+  let opposite ← opposite target
+  let bounds ← (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => do
+    if d.isImplementationDetail || !(← isProp d.type) then return false
+    let type := (← instantiateMVars d.type).consumeMData
+    return [``LT.lt, ``LE.le, ``GT.gt, ``GE.ge].any type.isAppOf && (objects type).all (objects fact).contains
+  for kept in [#[], bounds.map (·.fvarId)] do
+    if (← arithmeticAlone? (mkNot fact) kept).isSome then return none
+    if let some same ← arithmeticAlone? (mkIff opposite fact) kept then return some same
+    if bounds.isEmpty then break
+  return none
+
+/-- From the opposite of what is to be shown, `h`, to the same in the words of the author -/
+private def sayInOtherWords (h same fact : Expr) : TacticM Unit := do
+  let g ← getMainGoal
+  g.withContext do
+    let name ← mkPropHypName fact
+    let (_, g) ← (← g.assert name fact (← mkAppM ``Iff.mp #[same, h])).intro1P
+    replaceMainGoal [g]
+    recordLeanTactic s!"have {name} : {← ppExprOneLine fact} := by omega"
+
+/-- "Suppose that P" when `P` is not what the goal assumes, but the opposite of what it says. Then
+the author argues by contradiction, or by contraposition when the goal is an implication. -/
+private def supposeOpposite? (g : MVarId) (fact : Expr) : TacticM Bool := g.withContext do
+  let target ← instantiateMVars (← g.getType)
+  if fact.hasSorry || target.hasSorry then return false
+  if target.isArrow then
+    let (P, Q) := (target.bindingDomain!, target.bindingBody!)
+    let isWritten ← isDefEq fact (← opposite Q)
+    let same? ← if isWritten then pure none else oppositeInOtherWords? Q fact
+    if isWritten || same?.isSome then
+      let h ← mkPropHypName (← opposite Q)
+      let (contrary, rest) ← (← contrapose g P Q).intro h
+      recordLeanTactic s!"intro {h}"
+      let claim ← (← Formula.of (← mkArrow fact (← opposite P))).asClaim
+      recordImplicitDetail .detail (say "Here we show the contrapositive: {claim}." [("claim", claim)]) "-- the contrapositive"
+      replaceMainGoal [rest]
+      if let some same := same? then sayInOtherWords (.fvar contrary) same fact
+      return true
+  if !(← isDefEq fact (mkNot target)) then return false
+  replaceMainGoal [← supposeContrary g fact]
+  return true
+
+/-- "Suppose a ≤ 5 and b ≤ 5", when "a > 5 or b > 5" is to be shown: the opposite in other words. -/
 private def supposeEquivalent? (fact : Expr) : TacticM Bool := withMainContext do
   let g ← getMainGoal
   let target ← instantiateMVars (← g.getType)
@@ -202,21 +230,16 @@ private def supposeEquivalent? (fact : Expr) : TacticM Bool := withMainContext d
     return (← (← getLCtx).findDeclRevM? fun d => do
       return if !d.isImplementationDetail && (← withReducible (isDefEq d.type e)) then some d else none).isSome
   if ← isKnown fact then return false
-  let objects (e : Expr) : Array FVarId := (collectFVars {} e).fvarIds
-  if (objects fact).any (!(objects target).contains ·) || (objects target).any (!(objects fact).contains ·) then return false
   let opposite ← opposite target
   if ← withReducible (isDefEq fact opposite) then return false
-  if (← arithmeticAlone? (mkNot fact)).isSome then return false
-  let some same ← arithmeticAlone? (mkIff opposite fact) | return false
+  let some same ← oppositeInOtherWords? target fact | return false
   let saved ← saveState
   try
     let g ← supposeContrary g opposite
     g.withContext do
       let some h := (← getLCtx).lastDecl | throwError "nothing was supposed"
-      let name ← mkPropHypName fact
-      let (_, g) ← (← g.assert name fact (← mkAppM ``Iff.mp #[same, h.toExpr])).intro1P
       replaceMainGoal [g]
-      recordLeanTactic s!"have {name} : {← ppExprOneLine fact} := by omega"
+      sayInOtherWords h.toExpr same fact
     return true
   catch _ =>
     undo saved

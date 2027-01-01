@@ -35,7 +35,11 @@ def syncGoalTrackingDecl : TacticM Bool := do
   let rootValid := st.rootGoal?.map (fun g => (mctx.findDecl? g).isSome) |>.getD false
   let lastValid := st.lastClosedGoal?.map (fun g => (mctx.findDecl? g).isSome) |>.getD true
   if curDecl? != st.declName? || !rootValid || !lastValid then
-    setGoalTracking { declName? := curDecl?, rootGoal? := (← getGoals).head? }
+    -- A goal that was closed on trial is not there any more. The theorem is still the same.
+    let isSame := curDecl? == st.declName? && rootValid
+    let first? := (← getGoals).head?
+    setGoalTracking { declName? := curDecl?, rootGoal? := if isSame then st.rootGoal? else first?
+                      smallest := if isSame then st.smallest else [], refuting := if isSame then st.refuting else #[] }
     return true
   return false
 

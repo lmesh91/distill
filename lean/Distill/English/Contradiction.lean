@@ -1,5 +1,6 @@
 import Distill.English.Automation
 import Distill.English.Obligations
+import Distill.English.Solutions
 
 /-!
 # Contradiction and contraposition
@@ -79,20 +80,6 @@ scoped syntax (name := dcSupposeNot)
 
 /-! ## Reaching a contradiction -/
 
-/-- What is known, and the parts of it when it says "P and Q", with proofs and the Lean for them. -/
-private partial def knownParts : MetaM (Array (Expr × Expr × String)) := do
-  let mut parts := #[]
-  for d in ← getLCtx do
-    if !d.isImplementationDetail && (← isProp d.type) then
-      parts := parts ++ partsOf (← instantiateMVars d.type) (mkFVar d.fvarId) (toString d.userName)
-  return parts
-where
-  partsOf (type pf : Expr) (lean : String) : Array (Expr × Expr × String) :=
-    match_expr type with
-    | And P Q => partsOf P (mkApp3 (mkConst ``And.left) P Q pf) s!"{lean}.left" ++
-        partsOf Q (mkApp3 (mkConst ``And.right) P Q pf) s!"{lean}.right"
-    | _ => #[(type, pf, lean)]
-
 /-- The two facts that contradict each other. -/
 private def knownBoth (P Q : Expr) : MetaM Phrase := do
   return say "We know that {P} and that {Q}." [("P", ← (← Formula.of P).asClaim), ("Q", ← (← Formula.of Q).asClaim)]
@@ -169,6 +156,15 @@ private def byRefuting (facts : Array ResolvedFact) (reason : ResolvedReason) : 
     catch _ => undo saved
   throwError "no fact refutes another one"
 
+/-- "Then (x, y) is a smaller solution. This is a contradiction.": whoever has just said that something is smaller than the smallest one need not name the choice. -/
+private def byOppositeFacts' : TacticM (String × Phrase) := do
+  let saysSmaller ← withMainContext do
+    let (some (h, _), some last) := (← smallest?, (← getGoalTracking).lastClaim?) | return false
+    let some last := (← getLCtx).find? last | return false
+    withSmallest h.type fun _ _ least _ => do
+      return ((← instantiateMVars last.type).find? fun e => e.isAppOfArity ``LT.lt 4 && e.appArg! == least).isSome
+  if saysSmaller then byMinimality else byOppositeFacts
+
 private def contradiction : AskingElab := fun ref move prefixReason steps => do
   let .contradiction facts said := move | throwUnsupportedSyntax
   if (← getGoals).isEmpty then
@@ -176,6 +172,7 @@ private def contradiction : AskingElab := fun ref move prefixReason steps => do
     if let some closed := (← getGoalTracking).lastClosedGoal? then
       if (← closed.withContext do whnfR (← closed.getType)).isConstOf ``False then return ()
     return ← logWarningAt ref "The proof is complete before this sentence."
+  let isOfMinimality := facts.any fun fact => (fact.find? (·.isOfKind ``minimalityTerm)).isSome
   let (facts, reason, followUps) ← readReason facts said prefixReason
   let g ← getMainGoal
   if !(← g.withContext do whnfR (← g.getType)).isConstOf ``False then
@@ -183,7 +180,7 @@ private def contradiction : AskingElab := fun ref move prefixReason steps => do
     recordLeanTactic "exfalso" .above
   let needed : Obligation :=
     { claim := mkConst ``False, facts, reason, solver? := some byContradictingFacts
-      asSaid? := some (if facts.isEmpty then byOppositeFacts else byRefuting facts reason) }
+      asSaid? := some (if isOfMinimality then byMinimality else if facts.isEmpty then byOppositeFacts' else byRefuting facts reason) }
   needed.closeGoal ref steps
   followUps.forM elabClause
 

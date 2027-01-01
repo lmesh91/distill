@@ -40,6 +40,10 @@ structure GoalTrackingState where
   closedSubgoalTypes : Array (MVarId × Expr) := #[]
   /-- Goals about all objects, before a step introduced them. -/
   generalGoals : Array MVarId := #[]
+  /-- The claims with steps of their own that these steps are in, the innermost one last: what "We claim that P" announces, until it is shown -/
+  announced : Array MVarId := #[]
+  /-- What the author has claimed to exist, each with the last fact that was known then: if that is known, the claim is about the same part of the proof. -/
+  existences : Array (Expr × Option FVarId) := #[]
   /-- The goal that the claim which is being read is a step to. -/
   goalOfClaim? : Option MVarId := none
   localLemmas : Array FVarId := #[]
@@ -70,6 +74,10 @@ structure GoalTrackingState where
   pair? : Option (Syntax × Syntax) := none
   /-- What the last sentence was about, for "it". -/
   subject? : Option Syntax := none
+  /-- What says that some objects were chosen to be as small as possible, and these objects: see `Solutions.lean`. -/
+  smallest : List (FVarId × Array FVarId) := []
+  /-- Those of them that were chosen on the way to a contradiction. Only then is a solution a counterexample. -/
+  refuting : Array FVarId := #[]
   /-- Lean that is recorded in one piece, for a claim with a proof in the same sentence. -/
   captured? : Option (Array String) := none
   /-- What a counterexample has to do. The writer can leave it to the reader if it is routine. -/
@@ -123,6 +131,14 @@ initialize goalTrackingExt : EnvExtension GoalTrackingState ←
 def getGoalTracking : MetaM GoalTrackingState := do
   return goalTrackingExt.getState (← getEnv)
 
+/-- The fact that the chosen solution is the smallest one, with the objects that it consists of: the last one that was chosen, and is known in this case -/
+def smallest? : MetaM (Option (LocalDecl × Array FVarId)) := do
+  let lctx ← getLCtx
+  return (← getGoalTracking).smallest.findSome? fun (h, objects) => do
+    let d ← lctx.find? h
+    guard (objects.all lctx.contains)
+    return (d, objects)
+
 /-- Replace the current `GoalTrackingState` in the environment extension. -/
 def setGoalTracking (st : GoalTrackingState) : TacticM Unit :=
   modifyEnv fun env => goalTrackingExt.setState env st
@@ -148,7 +164,12 @@ def modifyGoalTracking (f : GoalTrackingState → GoalTrackingState) : TacticM U
 /-! ## 2. InfoTree Recording (Implicit Details, Recorded Lean, Admitted Dependencies) -/
 
 /-- The sentence that is carried out claims this. See `OnlyClaims`. -/
-def noteClaim (claim : Expr) : TacticM Unit := modifyGoalTracking fun gt => { gt with claims := gt.claims.push claim }
+def noteClaim (claim : Expr) : TacticM Unit := do
+  let last? := (← getLCtx).foldl (init := none) fun last? d => if d.isImplementationDetail then last? else some d.fvarId
+  let claim ← instantiateMVars claim
+  modifyGoalTracking fun gt => { gt with
+    claims := gt.claims.push claim
+    existences := if claim.consumeMData.isAppOf ``Exists then gt.existences.push (claim, last?) else gt.existences }
 
 /-- Append an implicit child step (unfold, projection, or justification) to the current step's trace. -/
 def recordImplicitDetail (kind : StepKind) (summary : Phrase) (leanTactic : String)

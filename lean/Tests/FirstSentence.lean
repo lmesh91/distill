@@ -35,6 +35,12 @@ proof
   We show that a + 1 = 3:
     a + 1 = 2 + 1. So a + 1 = 3.
 
+distill theorem a power below a heading
+  Let a and b be integers. Then (a + b)^3 = (a + b) * (a + b) * (a + b).
+proof
+  We show that (a + b)^3 = (a + b) * (a + b) * (a + b):
+    (a + b)(a + b)^2 = (a + b) * ((a + b) * (a + b)). Then (a + b)^3 = (a + b) * (a + b) * (a + b).
+
 distill theorem below a remark
   Let a be an integer. Suppose a = 2. Then a + 1 = 3.
 proof
