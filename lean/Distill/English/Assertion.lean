@@ -368,6 +368,18 @@ private def knowingFractions (read : TermElabM Expr) : TermElabM Expr := do
   start.restore
   withOptions (distill.numeralsAreFractions.set · true) read
 
+/-- Whether nobody reads `word` as a product of letters: it is a word of mathematics, or starts or ends with one that this file has defined. -/
+def isWordInMathematics (word : String) (letters : Array String) (isApplied : Bool := false) : TermElabM Bool := do
+  if isApplied && functionsOfTwoLetters.any (word.endsWith ·) then return true
+  if wordsOfMathematics.any fun w => (word.splitOn w).length > 1 then return true
+  let env ← getEnv
+  for i in [0:letters.size] do
+    for j in [i + 2:letters.size + 1] do
+      let part := letters.extract i j
+      let found ← resolveGlobalName (.mkSimple (String.join part.toList))
+      if found.any fun (c, _) => !isOfLibrary env c then return true
+  return false
+
 /-- A factor in a product that is only written side by side: a base with its exponents, `#[y, n, 2]` for "y^n^2". -/
 private abbrev Factor := Array Term
 
@@ -405,7 +417,12 @@ where
       unless ← isNumber first do return none
       let inParens (t : Syntax) : TermElabM Factor := return #[← `(($(⟨← withProducts t⟩)))]
       return some #[← if first.isIdent then pure #[⟨first⟩] else inParens first, ← inParens second]
-    if s.isOfKind `Distill.English.fnAppNoSpace then if let #[arg] := s[2].getSepArgs then return ← apart s[0] arg
+    if s.isOfKind `Distill.English.fnAppNoSpace then if let #[arg] := s[2].getSepArgs then
+      -- `f_2(3)` can be meant as the function `f_2`, and who reads the application asks.
+      let lctx ← getLCtx
+      let last? := (lettersOf s[0].getId.eraseMacroScopes.toString).bind (·.back?)
+      if (last?.bind indexOf?).any (·.2.isNat) && (last?.bind fun x => lctx.findFromUserName? (.mkSimple x)).isNone then return none
+      return ← apart s[0] arg
     if s.isOfKind `Distill.English.juxtaposed then if let #[arg] := s[4].getSepArgs then return ← apart s[1] arg
     let `($f:term $args:term*) := s | return none
     unless args.size > 0 && (← isNumber f) do return none
@@ -430,7 +447,24 @@ where
     if s.isOfKind `Distill.English.fnAppNoSpace then return s[2].getSepArgs.size == 1 && (← isNumber s[0]) && (← isNumber s[2][0])
     if s.isOfKind `Distill.English.juxtaposed then return s[4].getSepArgs.size == 1 && (← isNumber s[1]) && (← isNumber s[4][0])
     unless s.isIdent do return false
-    let some d := (← getLCtx).findFromUserName? s.getId | return false
+    let some d := (← getLCtx).findFromUserName? s.getId | do
+      -- `nk` in "2^nk(m + 1)", if nothing has that name
+      let .str .anonymous word := s.getId.eraseMacroScopes | return false
+      let some letters := lettersOf word | return false
+      -- `s_n` is a value of the sequence `s`.
+      let isValue (x : String) : TermElabM Bool := do
+        let some (base, _) := indexOf? x | return false
+        let some d := (← getLCtx).findFromUserName? (.mkSimple base) | return false
+        let .forallE _ _ value info ← whnfR (← instantiateMVars d.type) | return false
+        return info.isExplicit && !value.hasLooseBVars && [``Nat, ``Int, ``Rat].any (← whnfR value).isConstOf
+      if let #[x] := letters then return ← isValue x
+      if (← Term.resolveId? s (withInfo := false)).isSome || (← isWordInMathematics word letters (isApplied := true)) then return false
+      for x in letters, next in letters.toList.tail.map some ++ [none] do
+        unless ← isNumber (mkIdentFrom s (.mkSimple x)) do return false
+        -- In `a_2n`, it is not clear how far the index goes: see `factorsOf?`.
+        if let (some (_, index), some next) := (indexOf? x, next) then
+          if index.isNat && ((← getLCtx).findFromUserName? (.mkSimple x)).isNone && !(← isValue next) then return false
+      return true
     let type ← whnfR (← instantiateMVars d.type)
     return [``Nat, ``Int, ``Rat].any type.isConstOf
 

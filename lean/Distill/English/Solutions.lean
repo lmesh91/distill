@@ -172,8 +172,13 @@ private def checkNumbers (place : Syntax) (s : Solutions) : TermElabM Unit := do
         if numbers.startsWith "positive" then some <$> mkAppM ``LT.lt #[zero, x]
         else if numbers.startsWith "nonnegative" || numbers == "natural numbers" then some <$> mkAppM ``LE.le #[zero, x] else return none
       let goal ← bounds.foldrM (init := e) fun b e => mkArrow b e
+      -- Of all numbers, and not of those that something is known of here: after a contradiction, everything would hold.
+      let lctx ← getLCtx
+      let objects := (collectFVars {} goal).fvarIds.qsort fun x y => (lctx.find? x).elim 0 (·.index) < (lctx.find? y).elim 0 (·.index)
+      let goal ← instantiateMVars (← mkForallFVars (objects.map mkFVar) goal)
+      if goal.hasFVar || goal.hasMVar then return false
       try
-        let m ← mkFreshExprSyntheticOpaqueMVar goal
+        let m ← withLCtx {} #[] <| mkFreshExprSyntheticOpaqueMVar goal
         let left ← Tactic.run m.mvarId! do Tactic.evalTactic (← `(tactic| intros; omega))
         return left.isEmpty
       catch _ => return false

@@ -559,6 +559,13 @@ distill theorem a product as small as possible
 proof
   Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Choose a solution (a, b) with a b^2 + a minimal.
 
+/-- error: it is not clear whether 'a ≥ 1' has to hold for a solution in integers -/
+#guard_msgs (substring := true) in
+distill theorem after a contradiction
+  There are no integers a and b with a ≥ 1 and b ≥ 1 and a + b = 1.
+proof
+  Suppose there are integers a and b with a ≥ 1 and b ≥ 1 and a + b = 1. Then a + b ≥ 2. Hence there is no solution in integers. This is a contradiction.
+
 /-! ## Numbers side by side -/
 
 -- As on paper, 2 x^2 is two times a square, and not the square of 2x.
@@ -585,6 +592,8 @@ open Lean Elab Command in
 run_cmd do
   let integers := "Let a, b, c, k, n, and x be integers."
   let fractions := "Let a, b, c, k, n, and x be rational numbers."
+  let sequence := "Let s : ℕ → ℕ. Let k, m, and n be natural numbers."
+  let indexed := "Let a_1, a_2, k, and x be natural numbers."
   let naturals := "Let a, b, c, k, n, and x be natural numbers."
   for (kinds, written, meant) in [
       -- An exponent belongs to what is right before it, whatever stands before that.
@@ -599,6 +608,10 @@ run_cmd do
       -- What is beside a power is no part of its exponent.
       (naturals, "2^k(n+1)", "2^k * (n+1)"), (naturals, "2^k(n+1)^2", "2^k * (n+1)^2"), (naturals, "x^(k+1)(n+1)", "x^(k+1) * (n+1)"),
       ("Let f : ℕ → ℕ. Let k be a natural number.", "2^f(k)", "2^(f k)"),
+      (sequence, "2^s_n(m+1)", "2^(s n) * (m+1)"), (sequence, "2^s_n(m+1)^2", "2^(s n) * (m+1)^2"), (sequence, "2^ks_n(m+1)", "2^(k * s n) * (m+1)"),
+      (sequence, "s_n(m+1)^2", "s n * (m+1)^2"), (sequence, "2^s_n m", "2^(s n) * m"), (sequence, "s(n)^2", "(s n)^2"), (sequence, "2^s(n)", "2^(s n)"),
+      (indexed, "2^a_1a_2(x+1)", "2^(a_1 * a_2) * (x+1)"), (indexed, "2^ka_1(x+1)^2", "2^(k * a_1) * (x+1)^2"), (indexed, "2^a_1(x+1)", "2^a_1 * (x+1)"),
+      (naturals, "2^nk(x+1)", "2^(n * k) * (x+1)"), (naturals, "2^nk(x+1)^2", "2^(n * k) * (x+1)^2"), (naturals, "ak(x+1)^2", "a * k * (x+1)^2"),
       -- With a space
       (integers, "2 x^2", "2 * x^2"), (integers, "(2 n) k^2", "(2 * n) * k^2"), (integers, "(n^2+1) k^2", "(n^2+1) * k^2"), (integers, "(-n) k^2", "(-n) * k^2"),
       (fractions, "(1/2) k^2", "(1/2) * k^2"), (integers, "a^2 b^2 c", "a^2 * b^2 * c")] do
@@ -675,6 +688,20 @@ example (f g : Nat → Nat) (n : Nat) (z : Int) (h : ((f ∘ g) n : Int) = z) : 
 #guard_msgs (substring := true) in
 distill theorem no product with a function
   Let f : ℤ → ℤ. Let k be an integer. Then k f = 0.
+proof
+  This is clear.
+
+/-- error: -/
+#guard_msgs (substring := true) in
+distill theorem a number as index after a letter
+  Let s : ℕ → ℕ. Let k and m be natural numbers. Then 2^ks_1(m+1) = 2^(k * s(1) * (m+1)).
+proof
+  This is clear.
+
+/-- error: -/
+#guard_msgs (substring := true) in
+distill theorem a number as index
+  Let s : ℕ → ℕ. Let m be a natural number. Then 2^s_1(m+1) = 0.
 proof
   This is clear.
 
