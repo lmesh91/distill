@@ -442,8 +442,8 @@
 		return runtime ? runtime.suggestionsFor(range) : Promise.resolve([]);
 	}
 
-	export function expandStep(decl: string, stepId: string): Promise<InteractiveStep[]> {
-		return runtime ? runtime.expandStep(decl, stepId) : Promise.resolve([]);
+	export function expandStep(decl: string, stepId: string): Promise<InteractiveStep[] | null> {
+		return runtime ? runtime.expandStep(decl, stepId) : Promise.resolve(null);
 	}
 
 	export function convertStep(

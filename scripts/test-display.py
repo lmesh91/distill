@@ -246,6 +246,8 @@ def latex_from_lean(page) -> set[str]:
                 collect(item)
 
     collect(page.evaluate("() => JSON.parse(JSON.stringify(window.__distill.getInspection() ?? {}))"))
+    # What Lean sends when an explanation is opened is in the document.
+    collect(page.evaluate("() => JSON.parse(JSON.stringify(window.__distill.getBlocks()))"))
     return found
 
 
@@ -402,7 +404,10 @@ def unfold(page) -> None:
     for _ in range(300):
         folded = page.locator('.english-editor .cm-content .cm-distill-mark[aria-expanded="false"]:not([aria-label$="the Lean"])')
         if folded.count() == 0:
-            return
+            # What an explanation has inside can still be on its way.
+            page.wait_for_function("() => ![...document.querySelectorAll('.cm-distill-passage')].some((p) => p.textContent === '…')", timeout=20000)
+            if folded.count() == 0:
+                return
         folded.first.click()
         time.sleep(0.04)
 

@@ -78,7 +78,7 @@ private def covered (proof : String) : MetaM Bool := do
   let doc ← inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
   let some step := doc.declarations[0]?.bind (·.steps[0]?) | throwError "no step"
   if step.children.isEmpty then throwError "nothing explains '{proof}'"
-  return step.isCovered
+  return step.children.all (·.isCovering)
 
 run_meta do
   for proof in ["Then 4 divides a^2.", "Hence 4 divides a^2.", "Then a^2 is even and b^2 is even.", "Then a^2 is even, so a^4 is even."] do

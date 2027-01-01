@@ -229,7 +229,7 @@ def recordDetail (kind : StepKind) (facts : Array Formula) (claim : Expr)
 
 /-- Record how `claim` follows from `facts` by the proof `pf`. -/
 def recordDerivation (kind : StepKind) (facts : Array Formula) (claim pf : Expr)
-    (reason : ResolvedReason) (stateBefore : Tactic.SavedState) : TacticM Unit := do
+    (reason : ResolvedReason) (stateBefore : Tactic.SavedState) : TacticM Unit := sayOnDemand (about? := some (claim, facts.map (·.expr))) do
   let reason? ← inferUsedReason? reason ((facts.map (·.expr)).push claim) claim pf
   let term ← try formatCleanProofTerm pf catch _ => pure "assumption"
   discard <| recordDetail kind facts claim reason? term stateBefore
@@ -1103,10 +1103,6 @@ where
   hasName (name line : String) : Bool :=
     (line.split fun c => !isIdRest c).toStringList.contains name
 
-private def leanest (claim : Expr) : Sum String String → TacticM (Sum String String)
-  | .inl term => return .inl term
-  | .inr tactics => .inr <$> leaner claim tactics
-
 /-- What a detail gives as the reason for a proof, and whether it is "the definition of" that. -/
 private def Justified.reason? (just : Justified) (cited : ResolvedReason) (exprs : Array Expr)
     (claimType : Expr) : MetaM (Option (String × Bool)) := do
@@ -1244,31 +1240,46 @@ where
     before := before ++ step.claims
   return sentences
 
-/-- Show what a proof used that the sentence does not say, as a detail of the step, and point it out if
-the steps of this document should be smaller. -/
-private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (named : FVarIdSet)
-    (claimType : Expr) (stateBefore : Tactic.SavedState) (lean : Sum String String) (said : Array Expr := #[]) :
-    TacticM Unit := do
+/-- What was said for the reader of a step -/
+private inductive SaidOfStep where
+  /-- One sentence, with the reason in it -/
+  | sentence (detail? : Option Phrase) (reason? : Option (String × Bool))
+  /-- One step after another -/
+  | passage
+
+/-- Show what a proof used that the sentence does not say, as a detail of the step. -/
+private def sayUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (claimType : Expr) (stateBefore : Tactic.SavedState)
+    (lean : Sum String String) (said : Array Expr) : TacticM SaidOfStep := do
   let used ← usedFacts just.pf
   let mentioned := used.size
   let facts ← if just.method?.isSome then neededFacts used claimType else pure used
   let reason? ← just.reason? cited ((facts.map (·.expr)).push claimType) claimType
   let derivation ← match just.method?, lean with
-    | some _, .inr tactic => pure (byBlock tactic)
+    | some _, .inr tactic => byBlock <$> leaner claimType tactic
     | none, .inl term => pure term
     | _, _ => try formatCleanProofTerm just.pf catch _ => pure "assumption"
-  let size ← getStepSize
   -- A document with small steps is told what a sentence could say, and that is one sentence.
-  if let (some run, true) := (just.method?, size != .small) then
-    if ← recordNumberSteps .detail run (facts.map (·.expr)) claimType said stateBefore then
-      if size == .large then return
-      if ← pure (run.method.tactics.any (·.isOfKind ``routineTactic)) <&&> isLeap run just.pf named then
-        logWarningAt (← getRef) m!"This leaves to the reader why {← inWords claimType}. Say it in more detail"
-      return
+  if let (some run, true) := (just.method?, (← getStepSize) != .small) then
+    if ← recordNumberSteps .detail run (facts.map (·.expr)) claimType said stateBefore then return .passage
   -- `Render` can say more of a justification, from the proof. What was left out here would come back.
   let kind := if facts.size < mentioned then .detail else kind
-  let detail? ← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)
-  if size == .large || (← getGoalTracking).inDetailValidation then return
+  return .sentence (← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)) reason?
+
+/-- `sayUnsaid`, and point it out if the steps of this document should be smaller. Only then does the check need to know what the sentence could say. -/
+private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (named : FVarIdSet)
+    (claimType : Expr) (stateBefore : Tactic.SavedState) (lean : Sum String String) (said : Array Expr := #[]) :
+    TacticM Unit := do
+  if (← getGoalTracking).inDetailValidation then return
+  let size ← getStepSize
+  if size == .large then
+    -- What is known already has no reason to open.
+    if cited matches .none then if let .fvar h := (← instantiateMVars just.pf).consumeMData then
+      if (← instantiateMVars (← h.getType)) == claimType then return
+    return ← sayOnDemand (about? := some (claimType, (← usedFacts just.pf).map (·.expr))) <| discard <| sayUnsaid kind just cited claimType stateBefore lean said
+  let .sentence detail? reason? ← sayUnsaid kind just cited claimType stateBefore lean said
+    | if let some run := just.method? then if run.method.tactics.any (·.isOfKind ``routineTactic) then if ← isLeap run just.pf named then
+        logWarningAt (← getRef) m!"This leaves to the reader why {← inWords claimType}. Say it in more detail"
+      return
   let ref ← getRef
   if let some run := just.method? then
     if run.method.tactics.any (·.isOfKind ``routineTactic) then
@@ -1388,6 +1399,13 @@ private partial def isRightReason (claim : Expr) (reason : ResolvedReason) (cite
     start.restore
     setGoals goals
 
+/-- The Lean of a sentence in a detail. That of a whole step is made shorter where it is shown, and nobody does that for a detail. -/
+private def shorterInDetail (claim : Expr) (lean : Sum String String) : TacticM (Sum String String) := do
+  let gt ← getGoalTracking
+  match lean with
+  | .inr tactics => if gt.inDetailValidation && gt.captured?.isSome then .inr <$> leaner claim tactics else return lean
+  | .inl _ => return lean
+
 /-- Synthesize a proof of `claimType` from `facts` and `reason`, enforcing `must_use` warnings,
 admitted-dependency tracking, validated detail recording, and derived Lean recording. -/
 private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
@@ -1403,7 +1421,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
     let pf := just.pf
     auditReason claimType reason pf
     recordAdmittedDependency pf
-    let recordedLean ← leanest claimType (← just.lean)
+    let recordedLean ← shorterInDetail claimType (← just.lean)
     let usesFacts := !(← usedFacts pf).isEmpty
     if usesFacts || (just.method?.isSome && reason.method?.isNone) then
       recordUnsaid .justification just reason {} claimType stateBefore recordedLean
@@ -1478,7 +1496,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
   for ld in usedDecls (← getLCtx) finalPf do
     if !ld.isImplementationDetail && !citedFvs.contains ld.fvarId then
       if ← isProp ld.type then hasUncitedHyp := true
-  let recordedLean ← leanest claimType (← just.lean cited)
+  let recordedLean ← shorterInDetail claimType (← just.lean cited)
   if hasUncitedHyp || (just.method?.isSome && reason.method?.isNone) then
     recordUnsaid .justification just reason citedFvs claimType stateBefore recordedLean (said := facts.map (·.prop))
   return { pf := finalPf, usedFVars := usedFinal, usedDefs := just.defs, recordedLean }

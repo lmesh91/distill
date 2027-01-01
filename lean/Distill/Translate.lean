@@ -28,7 +28,7 @@ namespace Distill
 /-- Inspect an array of `(InfoTree, hasErrors)` command snapshots into a complete
 `DocumentInspection` (declarations, semantic tokens, line translations, active notations, and
 math spans). -/
-def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) (first? : Option Environment := none) : IO DocumentInspection := do
+def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) (first? : Option Environment := none) (details : Details := .ofAll) : IO DocumentInspection := do
   let cache ← RenderCache.new
   let fileNotations := entries.flatMap (extractFileNotations ·.1)
   let mut commands := #[]
@@ -39,7 +39,7 @@ def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) (first? : Option
     environments := environments.push before?
     let known := environments
     let result ← translateCommand cache tree hasErrors (notationsFor fileNotations) (before? := before?) (above := above)
-      (environmentAbove? := fun n => known[n]?.join)
+      (environmentAbove? := fun n => known[n]?.join) (details := details)
     commands := commands.push (result.translation, 0)
     above := above.push { stx := (commandOf? tree).getD .missing, names := result.extracted.map (·.declName) }
     before? := (commandContext? tree).map (·.env) <|> before?
@@ -86,8 +86,8 @@ def inspectTreesWithMessages (trees : Array InfoTree) (msgs : MessageLog) (first
   inspectTreesWithStatus entries first?
 
 /-- Inspect an array of error-free command `InfoTree`s into a `DocumentInspection`. -/
-def inspectTrees (trees : Array InfoTree) : IO DocumentInspection :=
-  inspectTreesWithStatus (trees.map (·, false))
+def inspectTrees (trees : Array InfoTree) (details : Details := .ofAll) : IO DocumentInspection :=
+  inspectTreesWithStatus (trees.map (·, false)) (details := details)
 
 structure InspectParams where
   /-- An earlier version that this client was sent. Only what changed since then is translated. It
@@ -127,7 +127,7 @@ def inspect (params : InspectParams) : RequestM (RequestTask InspectResult) := d
   let base := (params.base?.map (·.val)).getD {}
   RequestM.mapTaskCostly doc.cmdSnaps.waitAll fun (snaps, error?) => do
     let document ← base.update (snaps.toArray.map fun s => .of doc.meta.text s.stx s.cmdState)
-      (isFinished := error?.isNone) (isOnlyChecked := params.onlyChecked?.getD false) (isDraft := params.draft?.getD false)
+      (isFinished := error?.isNone) (isOnlyChecked := params.onlyChecked?.getD false) (isOnDemand := true) (isDraft := params.draft?.getD false)
     let document? ← if params.keep?.getD false then some <$> WithRpcRef.mk document else pure none
     return { inspection := document.inspection, document? }
 
@@ -345,15 +345,17 @@ private partial def findStepById (steps : Array InteractiveStep) (stepId : Strin
     if let some hit := findStepById s.children stepId then return some hit
   return none
 
-/-- Look up `params.stepId` inside `params.decl` and return its child `InteractiveStep`s. -/
+private def findStepIn (inspection : DocumentInspection) (decl stepId : String) : Option InteractiveStep :=
+  (inspection.declarations.filter (·.declName == decl)).findSome? (findStepById ·.steps stepId)
+
+/-- Look up `params.stepId` inside `params.decl` and return its child `InteractiveStep`s. Only the details of this step are found for that. -/
 def expandStepInTrees (trees : Array InfoTree) (params : ExpandStepParams) :
     IO (Array InteractiveStep) := do
-  let insp ← inspectTrees (treesDeclaring trees params.decl)
-  for d in insp.declarations do
-    if d.declName == params.decl then
-      if let some step := findStepById d.steps params.stepId then
-        return step.children
-  return #[]
+  let trees := treesDeclaring trees params.decl
+  let find? (details : Details) := return findStepIn (← inspectTrees trees details) params.decl params.stepId
+  let some step ← find? .onDemand | return ((← find? .ofAll).map (·.children)).getD #[]
+  let (true, true, some span) := (step.hasExpansion, step.children.isEmpty, step.leanSpans[0]?) | return step.children
+  return ((← find? (.ofStepAt span)).map (·.children)).getD #[]
 
 /-- RPC endpoint returning the child derivation steps of a foldable step. -/
 @[server_rpc_method]
@@ -383,21 +385,21 @@ structure ConvertStepResult where
 /-- Compute the replacement span and target-language source text for a single step in `trees`. -/
 def convertStepInTrees (trees : Array InfoTree) (params : ConvertStepParams) :
     IO ConvertStepResult := do
-  let insp ← inspectTrees (treesDeclaring trees params.decl)
-  for d in insp.declarations do
-    if d.declName == params.decl then
-      if let some step := findStepById d.steps params.stepId then
-        let span? := step.leanSpans[0]?
-        let replacement? :=
-          if params.targetMode == "english" then step.englishSource?
-          else if params.targetMode == "lean" then step.leanSource?
-          else none
-        match span?, replacement? with
-        | some sp, some rep =>
-          return { ok := true, span? := some sp, replacement? := some rep }
-        | _, _ =>
-          let msg := s!"No {params.targetMode} translation available for step {params.stepId}"
-          return { ok := false, reason? := some msg }
+  let trees := treesDeclaring trees params.decl
+  -- A step is the same with its details and without them, and they can be steps themselves.
+  for details in [Details.onDemand, .ofAll] do
+    if let some step := findStepIn (← inspectTrees trees details) params.decl params.stepId then
+      let span? := step.leanSpans[0]?
+      let replacement? :=
+        if params.targetMode == "english" then step.englishSource?
+        else if params.targetMode == "lean" then step.leanSource?
+        else none
+      match span?, replacement? with
+      | some sp, some rep =>
+        return { ok := true, span? := some sp, replacement? := some rep }
+      | _, _ =>
+        let msg := s!"No {params.targetMode} translation available for step {params.stepId}"
+        return { ok := false, reason? := some msg }
   return { ok := false, reason? := some s!"Step {params.stepId} not found in {params.decl}" }
 
 /-- RPC endpoint returning the exact source edit to convert one step between English and Lean. -/

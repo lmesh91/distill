@@ -364,18 +364,19 @@ def commandOf? (tree : InfoTree) : Option Syntax :=
 
 /-- Translate the command `tree`, whose first line is `line`. `extraNotations` is the notation that
 other commands of the file give to a definition, and `before?` is Lean's environment above the command. With `isOnlyChecked`, nobody
-reads it: there are no formulas and no steps. With `isDraft`, nobody waits for what `shownLean?` has to look at. -/
+reads it: there are no formulas and no steps. With `isDraft`, nobody waits for what `shownLean?` has to look at. `details`
+says which steps have their details. -/
 def translateCommand (cache : RenderCache) (tree : InfoTree) (hasErrors : Bool)
     (extraNotations : Name → Array NotationEntry := fun _ => #[]) (line : Nat := 0) (before? : Option Environment := none)
     (above : Array CommandAbove := #[]) (environmentAbove? : Nat → Option Environment := fun _ => none) (isOnlyChecked : Bool := false)
-    (isDraft : Bool := false) : IO CommandResult := do
+    (isDraft : Bool := false) (details : Details := .ofAll) : IO CommandResult := do
   let notations := extractFileNotations tree
   let unconfirmed ← IO.mkRef false
   let tree ← cache.attach tree
   let semanticTokens ← if isOnlyChecked then pure #[] else try extractSemanticTokens tree catch _ => pure #[]
   let (mathSpans, symbols) ← if isOnlyChecked then pure (#[], {}) else try extractMathSpans tree catch _ => pure (#[], {})
   let (wordSpans, symbols) ← if isOnlyChecked then pure (#[], symbols) else try extractWordSpans tree symbols catch _ => pure (#[], symbols)
-  let extracted ← extractTree tree (if isDraft then some unconfirmed else none)
+  let extracted ← extractTree tree (if isDraft then some unconfirmed else none) (if isOnlyChecked then .ofNone else details)
   let declarations ← extracted.filterMapM fun d => do
     let said ← informalizeDecl d (hasErrors := hasErrors) (isOnlyChecked := isOnlyChecked) (extraNotations := extraNotations d.declName) (before? := before?)
     -- Any other instance is Lean, as other commands are.

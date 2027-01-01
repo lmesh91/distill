@@ -8,7 +8,7 @@ import {
 } from './client.ts';
 import { headerOf } from './header.ts';
 
-function setup() {
+function setup(more: Partial<Parameters<typeof connectLean>[2]> = {}) {
 	const sent: { id?: number; method: string; params: Record<string, unknown> }[] = [];
 	const statuses: string[] = [];
 	const diagnostics: Diagnostic[][] = [];
@@ -24,7 +24,8 @@ function setup() {
 	} as unknown as WebSocket;
 	const client = connectLean(socket, 'example : True := by\n  trivial', {
 		onstatus: (status) => statuses.push(status),
-		ondiagnostics: (items) => diagnostics.push(items)
+		ondiagnostics: (items) => diagnostics.push(items),
+		...more
 	});
 	const receive = (message: unknown) =>
 		socket.onmessage?.call(socket, new MessageEvent('message', { data: JSON.stringify(message) }));
@@ -588,6 +589,27 @@ test('another connection goes on with higher versions, and says what to try when
 	// Node has no CloseEvent.
 	socket.onclose?.call(socket, { reason: '' } as CloseEvent);
 	assert.equal(statuses.at(-1), 'Disconnected. Try again.');
+	client.dispose();
+});
+
+test('whoever asks for the details of a step is told when Lean has not answered, which is not the same as none', async () => {
+	const { client, socket, sent, receive, open } = setup({ oninspection: () => {} });
+	const answer = (method: string, body: object) =>
+		receive({ id: sent.findLast((m) => m.method === method)!.id, ...body });
+	open();
+	const textDocument = { uri: 'file:///Scratch.lean', version: 1 };
+	receive({ method: '$/lean/fileProgress', params: { textDocument, processing: [] } });
+	answer('$/lean/rpc/connect', { result: { sessionId: '1' } });
+	const expired = client.expandStep('t', 's0');
+	answer('$/lean/rpc/call', { error: { code: -32900, message: 'expired' } });
+	assert.equal(await expired, null);
+	answer('$/lean/rpc/connect', { result: { sessionId: '2' } });
+	const again = client.expandStep('t', 's0');
+	answer('$/lean/rpc/call', { result: [] });
+	assert.deepEqual(await again, []);
+	const lost = client.expandStep('t', 's1');
+	socket.onclose?.call(socket, { reason: '' } as CloseEvent);
+	assert.equal(await lost, null);
 	client.dispose();
 });
 

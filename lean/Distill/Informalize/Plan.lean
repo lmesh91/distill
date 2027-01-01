@@ -153,7 +153,7 @@ private def isRecorded (step : ExtractedStep) (claim : Expr) : MetaM Bool := do
 /-- The facts and the reason behind a claim that was written in English. The parts of its proof that Lean
 found are recorded while it is checked, and this says them in the same words as for any other proof. -/
 private def justify (declName : Name) (step : ExtractedStep) : IO (Option (Move Formula Reason)) := do
-  if step.generatedChildren.isEmpty then return none
+  if step.generatedChildren.isEmpty && step.detailsOnDemand?.isNone then return none
   -- What is found with the heading of a case is why there is no other case, and not what the steps below it show.
   if step.isCaseHeading then return none
   let some proof := step.assignedExpr? | return none
@@ -168,6 +168,26 @@ private def justify (declName : Name) (step : ExtractedStep) : IO (Option (Move 
     let (facts, reason) ← analyzeProofTerm declName before.lctx claim proof
     if facts.isEmpty && reason.isNone then return none
     return some <| .claim #[← Formula.of claim] (← facts.mapM (Formula.of ·)) reason .plain (closes := false)
+
+/-- "Since P, we have that P" has no words, and "Since P, Q" may be what the author has written. Then a step that says it has details could open to nothing. So these are
+found at once, unless they say more than the sentence: as far as its proof can be read, or else by what the check knows of them already. -/
+private def withDetailsIfUnsaid (declName : Name) (step : ExtractedStep) : IO ExtractedStep := do
+  let some find := step.detailsOnDemand? | return step
+  let inProof : IO (Option Bool) := do
+    (← justify declName step).mapM fun move => step.ctx.runMetaM {} (move.saysMoreThan step.rawSource)
+  let inCheck : IO Bool := do
+    let lctx? := (step.goalsBefore.head?.bind step.mctxBefore.findDecl?).map (·.lctx)
+    step.detailsAbout.anyM fun
+      -- After the end of a proof there is no place that this is about.
+      | some (claim, facts) => lctx?.elim (pure false) fun lctx => ({ step.ctx with mctx := step.mctxAfter }).runMetaM lctx do
+          Move.saysMoreThan (.claim #[← Formula.of claim] (← facts.mapM (Formula.of ·)) {} .plain (closes := false)) step.rawSource
+      | none => pure true
+  let isMore ← match ← try inProof catch _ => pure none with
+    | some isMore => pure isMore
+    | none => try inCheck catch _ => pure false
+  if isMore then return step
+  let { steps, proofs } ← find
+  return { step with generatedChildren := steps, generatedProofs := proofs, detailsOnDemand? := none }
 
 /-- Without the `id` around a fact, which only tells Lean how to read its type. Around a proof it is a step: "by the definition". -/
 private partial def withoutHints (proof : Expr) : Expr :=
@@ -304,7 +324,7 @@ where conjunctsOf (e : Expr) : MetaM (Array Expr) := return partsOf (← instant
 
 /-- What a sentence leaves to the reader. If all that was recorded for it is one claim, the proof that was found still has its parts: what a definition asks for, and why each of that holds. They are read like the proof of any other term. -/
 private def detailsOf (declName : Name) (step : ExtractedStep) : IO (Array PlannedStep × Array Name) := do
-  if step.generatedChildren.size > 1 || step.generatedChildren.any (!·.children.isEmpty) || !step.children.isEmpty || step.hasSorry then return (#[], #[])
+  if step.detailsOnDemand?.isSome || step.generatedChildren.size > 1 || step.generatedChildren.any (!·.children.isEmpty) || !step.children.isEmpty || step.hasSorry then return (#[], #[])
   if step.generatedProofs.any (·.isOfPassage) then return (#[], #[])
   let some proof := step.assignedExpr? | return (#[], #[])
   let some before := step.goalsBefore.head?.bind step.mctxBefore.findDecl? | return (#[], #[])
@@ -487,7 +507,7 @@ mutual
 /-- Plan a step, or show it as it is if that fails: one step must not hide the others. -/
 private partial def planStep (declName : Name) (step : ExtractedStep) : IO (Array PlannedStep) := do
   try
-    let steps ← fillBlocks (← planKnownStep declName step)
+    let steps ← fillBlocks (← planKnownStep declName (← withDetailsIfUnsaid declName step))
     if (← usesRecursion step) && !steps.any saysInduction then return #[asLean]
     -- What `t` and `s` do in `t <;> s` says more than what their proof uses, if it is not one method. But a case can have a step
     -- in it that nothing explains, and then the whole says more.
@@ -589,7 +609,7 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     let act :=
       if step.hasSorry && (raw == "Proof omitted." || raw == "proof omitted.") then .move .omit
       else .english raw
-    let justification? ← try justify declName step catch _ => pure none
+    let justification? ← if step.detailsOnDemand?.isSome then pure none else try justify declName step catch _ => pure none
     let isCovered ← try ({ step.ctx with mctx := step.mctxAfter }).runMetaM {} (isCoveredByPassage step) catch _ => pure false
     let (details, theorems) ← try detailsOf declName step catch _ => pure (#[], #[])
     return #[{ mkStep act (children := ← planKids) (sourceMode := .english) with justification?, details, theorems, why := ← whyOf declName step, isCovered }]

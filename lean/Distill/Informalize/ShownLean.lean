@@ -1,5 +1,6 @@
 import Distill.Core.Phrase
 import Distill.Core.Around
+import Distill.Core.Leaner
 import Distill.Core.Situation
 
 /-!
@@ -9,6 +10,8 @@ Each kind of step writes its Lean while it is carried out, and there are many ki
 them: all of it goes through here. The text is run where the step began, and has to leave what the step left, with the same names, since the
 steps after it use them. If it does not, the proof that was found is written out in full. If Lean does not read that either, there is no Lean for
 the step, and Code view says so.
+
+A text that somebody reads also has nothing in it that it can do without (`Distill.Core.Leaner`).
 -/
 
 namespace Distill.Informalize
@@ -55,21 +58,23 @@ private def Left.missing? (now needed : Left) : Option (Array Name) := do
   guard <| other.all fun (x, _) => !now.known.contains x
   return (other.map (·.1)).toArray
 
-/-- What `text` leaves of these goals. `none` if Lean does not read it, or if it fails. -/
-private def leftBy? (goals : List MVarId) (text : String) : MetaM (Option (List Left)) := do
+/-- What `text` leaves of these goals, and shorter texts that may do the same. `none` if Lean does not read it, or if it fails. -/
+private def leftBy? (goals : List MVarId) (text : String) : MetaM (Option (List Left × List String)) := do
   let indented := "\n".intercalate ((text.splitOn "\n").map ("  " ++ ·))
-  let .ok stx := Parser.runParserCategory (← getEnv) `term s!"by\n{indented}\n" | return none
+  let whole := s!"by\n{indented}\n"
+  let .ok stx := Parser.runParserCategory (← getEnv) `term whole | return none
   let some first := goals.head? | return none
   -- Lean adds definitions of its own for a proof, and nothing of this stays.
   setEnv (← getEnv).unlockAsync
   try
     -- This is Lean, and what is only said on paper means nothing in it.
-    let left ← around ({ · with isOnPaper := false }) <| Term.TermElabM.run' <| Term.withoutErrToSorry <| Tactic.run first do
+    let (left, trees) ← noticingUnused <| around ({ · with isOnPaper := false }) <| Term.TermElabM.run' <| Term.withoutErrToSorry <| Tactic.run first do
       Tactic.setGoals goals
       Tactic.withoutRecover (Tactic.evalTactic stx[1])
       Tactic.pruneSolvedGoals
     if (← Core.getMessageLog).hasErrors || (← instantiateMVars (.mvar first)).hasSorry then return none
-    some <$> left.mapM leftIn
+    let shorter := (← shorterThan whole stx trees).map fun other => "\n".intercalate ((other.trimAsciiEnd.toString.splitOn "\n").drop 1 |>.map fun l => (l.drop 2).toString)
+    return some (← left.mapM leftIn, shorter)
   catch _ => return none
 
 /-- The proof that the step found, with everything in it: `exact …`, or `have h : … := …` for a claim. -/
@@ -94,6 +99,8 @@ structure ShownLean where
   /-- Facts that this text uses up, and that are still known in English. If a later step names one of them, it needs the other text. -/
   usedUp : Array Name := #[]
   keepingAll? : Option String := none
+  /-- It is the proof that the step found, and nothing that the step has written. -/
+  isWrittenOut : Bool := false
   deriving Inhabited
 
 /-- `rcases h with …` uses up `h`, and `rcases id h with …` does not. -/
@@ -136,16 +143,25 @@ private def remember (asked : Asked) (shown : ShownLean) : IO Unit := known.modi
   (new.insert asked.hash (asked, shown), old)
 
 /-- See `shownLean?`. -/
-private def shownLeanNow? (ctx : ContextInfo) (before after : MetavarContext) (goalsBefore goalsAfter : List MVarId) (text : String) : IO (Option ShownLean) := do
+private def shownLeanNow? (ctx : ContextInfo) (before after : MetavarContext) (goalsBefore goalsAfter : List MVarId) (text : String) (isRead : Bool) :
+    IO (Option ShownLean) := do
   if goalsBefore.isEmpty || text.trimAscii.isEmpty then return some { text }
   let left ← ({ ctx with mctx := after }).runMetaM {} <| goalsAfter.mapM leftIn
-  let missing? (text : String) : IO (Option (Array Name)) := do
+  let run? (text : String) : IO (Option (Array Name × List String)) := do
     try ({ ctx with mctx := before }).runMetaM {} <| withinLimit none (heartbeats := 400000) do
-      let some now ← leftBy? goalsBefore text | return none
+      let some (now, shorter) ← leftBy? goalsBefore text | return none
       unless now.length == left.length do return none
-      return missingIn now left
+      return (missingIn now left).map (·, shorter)
     catch _ => return none
-  match ← missing? text with
+  let missing? (text : String) : IO (Option (Array Name)) := return (← run? text).map (·.1)
+  let found? ← run? text
+  let mut text := text
+  if let (some (missing, shorter), true) := (found?, isRead) then
+    for other in shorter do
+      if (← missing? other) == some missing then
+        text := other
+        break
+  match found?.map (·.1) with
   | some #[] => return some { text }
   | some usedUp =>
     let other := keepingAll text
@@ -153,14 +169,14 @@ private def shownLeanNow? (ctx : ContextInfo) (before after : MetavarContext) (g
   | none => pure ()
   let some goal := goalsBefore.head? | return none
   let some written ← (try ({ ctx with mctx := after }).runMetaM {} (writtenOut? goal) catch _ => pure none) | return none
-  return if (← missing? written) == some #[] then some { text := written } else none
+  return if (← missing? written) == some #[] then some { text := written, isWrittenOut := true } else none
 
 /-- `text` if it does what the step from `before` to `after` did, and otherwise something that does. With `unconfirmed?`, nobody waits for Lean: if the answer is
-not known, it is `text`, and `unconfirmed?` becomes true. -/
-def shownLean? (ctx : ContextInfo) (before after : MetavarContext) (goalsBefore goalsAfter : List MVarId) (text : String) (unconfirmed? : Option (IO.Ref Bool) := none) :
+not known, it is `text`, and `unconfirmed?` becomes true. If nobody reads it, it is not made shorter. -/
+def shownLean? (ctx : ContextInfo) (before after : MetavarContext) (goalsBefore goalsAfter : List MVarId) (text : String) (unconfirmed? : Option (IO.Ref Bool) := none) (isRead := true) :
     IO (Option ShownLean) := do
   let look : IO (Option ShownLean) := do
-    let some unconfirmed := unconfirmed? | shownLeanNow? ctx before after goalsBefore goalsAfter text
+    let some unconfirmed := unconfirmed? | shownLeanNow? ctx before after goalsBefore goalsAfter text isRead
     unconfirmed.set true
     return some { text }
   let some asked ← asked? ctx before after goalsBefore goalsAfter text | look
@@ -173,7 +189,7 @@ def shownLean? (ctx : ContextInfo) (before after : MetavarContext) (goalsBefore 
   let shown? ← look
   if unconfirmed?.isSome then return shown?
   -- A proof that is written out in full is not in the question.
-  if let some shown := shown? then if shown.text == text then remember asked shown
+  if let some shown := shown? then if isRead && !shown.isWrittenOut then remember asked shown
   return shown?
 
 end Distill.Informalize

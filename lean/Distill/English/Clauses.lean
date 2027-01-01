@@ -86,7 +86,11 @@ private def reduceTo (ref : Syntax) (move : Move Syntax SaidReason) (prefixReaso
                 stx := ref, prop := newGoalType, pf := mkFVar hFVar, fvarIds := #[hFVar]
               }
               let res ← withOptions (distill.usesAllCited.set · true) <| proveClaimWithAudit target (#[hFact] ++ resolvedExtra) effReason
-              bodyMVar.assign res.pf; pure res.recordedLean
+              -- It stands around the steps below it, and not in a step that is made shorter when somebody reads it.
+              let lean ← match res.recordedLean with
+                | .inr tactics => .inr <$> leaner target tactics
+                | term => pure term
+              bodyMVar.assign res.pf; pure lean
             setGoals savedG; pure rp
           catch e => setGoals savedG; throw e
           let pf ← instantiateMVars implMVar
