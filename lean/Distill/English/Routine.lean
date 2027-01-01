@@ -982,8 +982,8 @@ private structure FoundScript where
 
 /-- Close `g` by a routine step, and return the Lean for it. Definitions are unfolded only if it cannot
 be done without. Where this is called, the facts in context are those that the Lean can be used with. -/
-partial def routine? (g : MVarId) : TacticM (Option Script) := do
-  let found? ← recalling "routine" #[] refusals g (Option.map FoundScript.mk <$> searchFor g)
+partial def routine? (g : MVarId) (heartbeats : Nat := 30000) : TacticM (Option Script) := do
+  let found? ← recalling s!"routine {heartbeats}" #[] refusals g (Option.map FoundScript.mk <$> searchFor g)
   return found?.map (·.script)
 where
   searchFor (g : MVarId) : TacticM (Option Script) := do
@@ -991,7 +991,7 @@ where
     let taken := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail) |>.map (·.userName)
     -- A search that takes long has failed. What the sentence does next still has time. In all proofs of the tests, one that finds something needs less than
     -- 18000, and most need less than 200.
-    tryCatchRuntimeEx (withTimeLimit 30000 <| search g taken) fun _ => do
+    tryCatchRuntimeEx (withTimeLimit heartbeats <| search g taken) fun _ => do
       restoreState start
       return none
   search (g : MVarId) (taken : Array Name) : TacticM (Option Script) := do
@@ -1164,7 +1164,8 @@ private def runScript? (kind : SyntaxNodeKind) (g : MVarId) (find? : TacticM (Op
   return none
 
 /-- `routine?` as a run of the method that names it. -/
-def runRoutine? (g : MVarId) : TacticM (Option MethodRun) := runScript? ``routineTactic g (routine? g)
+def runRoutine? (g : MVarId) (heartbeats : Nat := 30000) : TacticM (Option MethodRun) :=
+  runScript? ``routineTactic g (routine? g heartbeats) s!"{heartbeats}"
 
 /-! ## Facts about numbers that a proof can be about
 
@@ -1222,6 +1223,38 @@ def runMultiples? (g : MVarId) : TacticM (Option MethodRun) := runScript? ``divi
 /-- "This contradicts gcd(a, b) = 1", where it has been said already that 2 divides both -/
 def runCommonDivisor? (g : MVarId) : TacticM (Option MethodRun) := runScript? ``divisibilityTactic g (numberFacts? g .commonDivisor) "common divisor"
 def runRemainders? (g : MVarId) : TacticM (Option MethodRun) := runScript? ``remaindersTactic g (numberFacts? g .remainders)
+
+/-- Whether `run` is one of the methods above. They rewrite every fact before they look, so the proof mentions facts that it does not need. -/
+def MethodRun.isAboutNumbers (run : MethodRun) : Bool := run.tactic.isOfKind ``divisibilityTactic || run.tactic.isOfKind ``remaindersTactic
+
+/-- Whether `g`, which a method for numbers shows, needs `reason`, one of the facts `cited`: whether it is in some smallest set of facts that is enough.
+
+What the proof mentions does not say it, since Lean keeps a fact as a hidden argument that no step looks at. So `reason` is taken away. If the rest is enough,
+something else that is known may say the same, such as "4 divides b" beside "b is even". So everything that is not cited and can go goes first. -/
+def needs (g : MVarId) (cited : Array FVarId) (reason : FVarId) : TacticM Bool := do
+  let start ← saveState
+  let known : Array (FVarId × Expr) ← g.withContext do
+    (← getLCtx).decls.toArray.filterMap id |>.filterMapM fun d => do
+      if d.isImplementationDetail || !(← isProp d.type) then return none
+      return some (d.fvarId, ← instantiateMVars d.type)
+  -- A cited fact is known twice: as what the sentence cites, and where it was said.
+  let sameAs (x : FVarId) : Array FVarId :=
+    let said? := (known.find? (·.1 == x)).map (·.2)
+    (known.filter fun (_, type) => some type == said?).map (·.1)
+  let isEnoughWithout (away : Array FVarId) : TacticM Bool := do
+    let goal ← g.withContext do mkFreshExprSyntheticOpaqueMVar (← g.getType)
+    let left ← goal.mvarId!.tryClearMany away
+    setGoals [left]
+    let found ← [(runRoutine? · 1000), runDivisibilityStep?, runRemainders?].anyM fun search => return (← search left).isSome
+    restoreState start
+    return found
+  let reasons := sameAs reason
+  unless ← isEnoughWithout reasons do return true
+  let kept := cited.flatMap sameAs
+  let mut away : Array FVarId := #[]
+  for (x, _) in known do
+    unless kept.contains x do if ← isEnoughWithout (away.push x) then away := away.push x
+  return !(← isEnoughWithout (away ++ reasons))
 
 /-- Whether anything here is about powers or common divisors -/
 def isAboutPowers (g : MVarId) : MetaM Bool := g.withContext do
