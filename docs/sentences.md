@@ -221,7 +221,8 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 - `(Let|Take|Fix) {object} be such an element`
 - `(Let|Write|Say) {claim}`
 - `We (can|may) write {claim}`
-- `(Let|Write|Say) {claim} (for|with) {described}`
+- `(Let|Write|Say) {claim} (for|with) [(an|a|some)] {described}`
+- `[We (can|may) ] (Write|Say) {claim} [,] where {facts}`
 - `(Take|Choose|Consider) {values}`
 - `(Let|Set|Put|Define|Where) {values}`
 - `(Let|Take) {object} (be|denote) {itsValue}`
@@ -231,7 +232,7 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 - `The {kind} {value} is a counterexample [[,] (since|because|as) {facts}]`
 - `{value} is a counterexample [[,] (since|because|as) {facts}]`
 - `[(We claim that|We show that|Setting|(Then|So|Now|Here|Indeed) [,])] [the {kind}] {values} {works} [[,] (since|because|as) {facts}]`
-- `[(Then|So|Now|Here) [,]] we (can|may) (take|choose|use) {values}`
+- `[(Then|So|Now|Here) [,]] we (can|may) (take|choose|use) {values} [[,] (since|because|as) {facts}]`
 
 ### Contradiction and contraposition
 
@@ -240,6 +241,7 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 - `((This|Which) is (a contradiction|absurd|impossible|not possible)|Which is (false|not true)|(A contradiction|Contradiction|Contradicting) |We [would] (have|get|obtain) a contradiction|We have (reached|obtained|derived|found) a contradiction) [[,] (with|to|since|because|as)] [{facts}] [{reason}] {notes}`
 - `(This|Which) (proves|shows|establishes) the contrapositive`
 - `((This|It|Which) contradicts|Contradicting) [the fact that|(the|our) (assumption|hypothesis) that|that] {facts} [{reason}] {notes}`
+- `((This|It|Which) contradicts|Contradicting) {minimality} {notes}`
 - `((This|It|Which) contradicts|Contradicting) (the|our) (assumption|hypothesis|assumptions|hypotheses)`
 - `(Since|Because|As) {facts}, (we (have|get|obtain|reach)|this is) a contradiction [{reason}] {notes}`
 - `(We [(will|shall)] (prove|show|establish|use)|It suffices to (prove|show|establish)) the contrapositive [(: |,) [that]] [{goal}]`
@@ -271,7 +273,13 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 - `(Without loss of generality|WLOG) [,] {claim}`
 - `[We (may|can)] (Suppose|Assume) [,] without loss of generality [,] that {claim}`
 - `We (may|can) (suppose|assume), by symmetry, [that] {claim}`
-- `[(By symmetry|(Dividing [{objects}]|After dividing [{objects}]) by (their|the|a|any) [greatest] common (divisor|factor|divisors|factors) [of {terms}]),] We (may|can) (suppose|assume) [that] {claim}`
+- `[(By symmetry|(Dividing [({numbers}|{objects})]|After dividing [({numbers}|{objects})]) by (their|the|a|any) [greatest] common (divisor|factor|divisors|factors) [of {terms}]),] We (may|can) (suppose|assume) [that] {claim}`
+- `(Among|Of) all [the] [(such|these|possible)] {solution} [{tuple}] [,] [(we|let us)] [(can|may)] (choose|pick|take|fix|consider) [the] one (with|for which|such that|where) {measure} [is] {minimal}`
+- `[We [(can|may)] ] (Choose|Pick|Take|Fix|Consider) [such] [(a|an|the)] {solution} [{tuple}] (with|for which|such that|where) {measure} [is] {minimal}`
+- `(Let|Take|Fix) ({tuple}|{object}) (be|to be) [such] (a|the) {solution} (with|for which|such that|where) {measure} [is] {minimal}`
+- `(Let|Take|Fix) {object} (be|to be) (a|the) {minimal} [such] {solution}`
+- `(Choose|Pick|Take|Fix|Consider) (a|the) {minimal} [such] {solution} {object}`
+- `We (may|can) (suppose|assume|choose them so) that {measure} is {minimal} [among all such {solution}]`
 
 ### Induction
 
@@ -288,6 +296,7 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 - `As (desired|required|claimed|needed|wanted)`
 - `(This|Which) (completes|finishes|concludes) the (proof|argument|induction)`
 - `This proves the (claim|theorem|lemma|proposition|result)`
+- `The (claim|theorem|lemma|proposition|result|statement) is (proved|proven)`
 - `(This|Which) is what we (wanted|needed|had) to (show|prove)`
 - `(This|The (claim|result|statement)) (is (clear|immediate|true|obvious)|holds|follows) [by (assumption|hypothesis|definition)]`
 - `Which (is (clear|immediate|true|obvious|trivial)|holds)`
