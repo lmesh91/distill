@@ -84,7 +84,7 @@ def codex(start: str) -> int:
     if not any(review["kind"] == "code_review" and review.get("status") == "completed" for review in about_this):
         print("Codex has not reviewed this change yet. If it does not start by itself, comment `@codex review` on the pull request.")
         return 3
-    if any(review in found for review in about_this):
+    if found:
         return 1
     print("Codex has reviewed this change, and nothing that it found is open.")
     return 0

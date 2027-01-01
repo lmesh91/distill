@@ -72,6 +72,7 @@ land)
 	# CI has checked this. It costs a second to be sure.
 	python3 scripts/dev/review.py check "origin/$TARGET" || exit 1
 	# A comment starts no check. So a green one can be older than what Codex has found since.
+	set -o pipefail
 	gh api --paginate --slurp "repos/$REPO/issues/$number/comments?per_page=100" | python3 scripts/dev/review.py codex "origin/$TARGET" || exit 1
 	# `sha` makes GitHub refuse if somebody has pushed in between.
 	gh api -X PUT "repos/$REPO/pulls/$number/merge" -f merge_method=merge -f sha="$commit" --jq .message ;;
