@@ -1,3 +1,4 @@
+import Distill.Core.TimeLimit
 import Distill.Core.Connectives
 import Distill.Core.Phrase
 import Distill.English.Methods
@@ -89,9 +90,7 @@ private def run? (g : MVarId) (lean : String) (heartbeats : Nat := 4000) : Tacti
     let left ← getGoals
     setGoals goals
     return some left
-  let limited := withCurrHeartbeats <|
-    withTheReader Core.Context (fun c => { c with maxHeartbeats := heartbeats * 1000 }) act
-  let left? ← tryCatchRuntimeEx limited fun _ => return none
+  let left? ← tryCatchRuntimeEx (withTimeLimit heartbeats act) fun _ => return none
   if left?.isNone then restoreState saved
   return left?
 
@@ -960,6 +959,16 @@ private def asDivisibility (g : MVarId) : TacticM (MVarId × Script) := do
   let some [g'] ← run? g (Script.write #[line]) | do before.restore; return (g, unfold)
   return (g', unfold.push line)
 
+/-- Whether `g` says what divides something, or what the remainder is, in whatever words -/
+def saysWhatDivides (g : MVarId) : TacticM Bool := do
+  let before ← saveState
+  let (g, _) ← asDivisibility g
+  let goal ← instantiateMVars (← g.getType)
+  restoreState before
+  let isSaid (e : Expr) := e.isAppOfArity ``Dvd.dvd 4 || e.isAppOfArity ``HMod.hMod 6
+  -- "a^2 = 4k + 1 for some k" is a calculation, whatever is divided in what is known.
+  return (goal.find? isSaid).isSome && (goal.find? (·.isAppOf ``Exists)).isNone
+
 /-- Whether `g` is only arithmetic, once "even", "divides" and "congruent" say what divides what -/
 def isArithmetic (g : MVarId) : TacticM Bool := do
   let (g, _) ← asDivisibility (← withoutAuxDecls g)
@@ -973,8 +982,8 @@ private structure FoundScript where
 
 /-- Close `g` by a routine step, and return the Lean for it. Definitions are unfolded only if it cannot
 be done without. Where this is called, the facts in context are those that the Lean can be used with. -/
-partial def routine? (g : MVarId) : TacticM (Option Script) := do
-  let found? ← recalling "routine" #[] refusals g (Option.map FoundScript.mk <$> searchFor g)
+partial def routine? (g : MVarId) (heartbeats : Nat := 30000) : TacticM (Option Script) := do
+  let found? ← recalling s!"routine {heartbeats}" #[] refusals g (Option.map FoundScript.mk <$> searchFor g)
   return found?.map (·.script)
 where
   searchFor (g : MVarId) : TacticM (Option Script) := do
@@ -982,9 +991,7 @@ where
     let taken := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail) |>.map (·.userName)
     -- A search that takes long has failed. What the sentence does next still has time. In all proofs of the tests, one that finds something needs less than
     -- 18000, and most need less than 200.
-    let limited := withCurrHeartbeats <|
-      withTheReader Core.Context (fun c => { c with maxHeartbeats := 30000 * 1000 }) (search g taken)
-    tryCatchRuntimeEx limited fun _ => do
+    tryCatchRuntimeEx (withTimeLimit heartbeats <| search g taken) fun _ => do
       restoreState start
       return none
   search (g : MVarId) (taken : Array Name) : TacticM (Option Script) := do
@@ -1157,7 +1164,8 @@ private def runScript? (kind : SyntaxNodeKind) (g : MVarId) (find? : TacticM (Op
   return none
 
 /-- `routine?` as a run of the method that names it. -/
-def runRoutine? (g : MVarId) : TacticM (Option MethodRun) := runScript? ``routineTactic g (routine? g)
+def runRoutine? (g : MVarId) (heartbeats : Nat := 30000) : TacticM (Option MethodRun) :=
+  runScript? ``routineTactic g (routine? g heartbeats) s!"{heartbeats}"
 
 /-! ## Facts about numbers that a proof can be about
 
@@ -1195,18 +1203,18 @@ private partial def numberFacts? (g : MVarId) (way : NumberMethod) : TacticM (Op
     if goal.isAppOfArity ``And 2 then
       let some [a, b] ← run? g "refine ⟨?_, ?_⟩" | return none
       let first? ← numberFacts? a way
-      let some first ← first?.elim (routine? a) (pure ∘ some) | return none
       let second? ← numberFacts? b way
-      let some second ← second?.elim (routine? b) (pure ∘ some) | return none
+      -- One part can be a routine step, but not both: then this is no step about numbers.
       if first?.isNone && second?.isNone then return none
+      let some first ← first?.elim (routine? a) (pure ∘ some) | return none
+      let some second ← second?.elim (routine? b) (pure ∘ some) | return none
       return some #[.tactic "refine ⟨?_, ?_⟩", .goals #[first, second]]
     if let some found ← divisibility? g way then return some found
     restoreState start
     let (g, lines) ← asDivisibility g
     if lines.isEmpty then return none
     return (← divisibility? g way).map (lines ++ ·)
-  let limited := withCurrHeartbeats <| withTheReader Core.Context (fun c => { c with maxHeartbeats := 30000 * 1000 }) act
-  let found? ← tryCatchRuntimeEx limited fun _ => return none
+  let found? ← tryCatchRuntimeEx (withTimeLimit 30000 act) fun _ => return none
   if found?.isNone then restoreState start
   return found?
 
@@ -1216,6 +1224,82 @@ def runMultiples? (g : MVarId) : TacticM (Option MethodRun) := runScript? ``divi
 /-- "This contradicts gcd(a, b) = 1", where it has been said already that 2 divides both -/
 def runCommonDivisor? (g : MVarId) : TacticM (Option MethodRun) := runScript? ``divisibilityTactic g (numberFacts? g .commonDivisor) "common divisor"
 def runRemainders? (g : MVarId) : TacticM (Option MethodRun) := runScript? ``remaindersTactic g (numberFacts? g .remainders)
+
+private structure Uses where
+  facts : FVarIdSet := {}
+  seen : Std.HashSet Expr := {}
+  /-- Of a lemma that Lean has made for this proof: which of its arguments a step uses -/
+  lemmas : NameMap (Array Bool) := {}
+
+mutual
+/-- Collect the facts that stand where a step of the proof `e` uses them. -/
+private partial def usesOf (e : Expr) : StateT Uses MetaM Unit := do
+  if (← get).seen.contains e then return
+  modify fun s => { s with seen := s.seen.insert e }
+  match e with
+  | .fvar x => modify fun s => { s with facts := s.facts.insert x }
+  | .mdata _ e | .proj _ _ e => usesOf e
+  | .lam _ _ body _ => usesOf (body.instantiate1 (.fvar (← mkFreshFVarId)))
+  | .letE _ _ value body _ => usesOfBound value body
+  | .app .. =>
+    let (f, args) := (e.getAppFn, e.getAppArgs)
+    match f with
+    | .lam _ _ body _ => usesOfBound args[0]! (mkAppN body ((args.extract 1 args.size).map (·.liftLooseBVars 0 1)))
+    | .const c _ =>
+      -- The number that "b is even" gives. What a step knows about it is `Exists.choose_spec`.
+      if c == ``Exists.choose || c == ``Classical.choose then return
+      let isUsed ← argumentsOf c
+      for h : i in [0:args.size] do if isUsed.getD i true then usesOf args[i]
+    | _ => do usesOf f; args.forM usesOf
+  | _ => return
+/-- `have x := value; body`: if nothing uses `x`, nothing uses what is in `value`. -/
+private partial def usesOfBound (value body : Expr) : StateT Uses MetaM Unit := do
+  let x ← mkFreshFVarId
+  usesOf (body.instantiate1 (.fvar x))
+  if (← get).facts.contains x then usesOf value
+/-- Which arguments of `c` a step uses: those that a person would write, and in a lemma of this proof those that its own proof uses -/
+private partial def argumentsOf (c : Name) : StateT Uses MetaM (Array Bool) := do
+  if let some known := (← get).lemmas.find? c then return known
+  let env ← getEnv
+  let some info := env.find? c | return #[]
+  let isOfThisProof := (env.getModuleIdxFor? c).isNone && c.isInternalDetail
+  let value? := if isOfThisProof then info.value? (allowOpaque := true) else none
+  let found ← match value? with
+    | some value => lambdaTelescope value fun xs body => do
+      usesOf body
+      let facts := (← get).facts
+      return xs.map fun x => facts.contains x.fvarId!
+    | none =>
+      let mut explicit := #[]
+      let mut type := info.type
+      while type.isForall do
+        explicit := explicit.push type.bindingInfo!.isExplicit
+        type := type.bindingBody!
+      pure explicit
+  modify fun s => { s with lemmas := s.lemmas.insert c found }
+  return found
+end
+
+/-- What `search` finds for `g`, from facts that the step needs.
+
+The methods above rewrite every fact before they look, and Lean keeps facts as hidden arguments that no step looks at: `omega` takes "b is even" apart, and the
+number that it gets then stands in the list of all numbers. So what a proof mentions does not say what it needs, and a reader would be told of facts that have
+nothing to do with the step, or an author that a wrong reason is right. So the facts that no step uses are taken away, and the search has to succeed again. -/
+def fromNeededFacts (search : MVarId → TacticM (Option MethodRun)) (g : MVarId) : TacticM (Option MethodRun) := do
+  let start ← saveState
+  let some run ← search g | return none
+  let found ← saveState
+  let (_, { facts := used, .. }) ← (usesOf (← instantiateMVars (.mvar g))).run {}
+  restoreState start
+  let idle ← g.withContext do
+    (← getLCtx).decls.toArray.filterMap id |>.filterMapM fun d => do
+      return if !d.isImplementationDetail && !used.contains d.fvarId && (← isProp d.type) then some d.fvarId else none
+  let left ← g.tryClearMany idle
+  if left != g then
+    setGoals [left]
+    if let some run ← search left then return some run
+  restoreState found
+  return some run
 
 /-- Whether anything here is about powers or common divisors -/
 def isAboutPowers (g : MVarId) : MetaM Bool := g.withContext do

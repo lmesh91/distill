@@ -1,3 +1,4 @@
+import Distill.Core.TimeLimit
 import Distill.Core.WholeNumbers
 import Lean.Elab.Tactic.Omega
 
@@ -55,7 +56,7 @@ private def followsForFractions (claim : Expr) : MetaM Bool := withoutModifyingS
     if !d.isImplementationDetail && (← instantiateMVars d.type) == claim then return true
   orFalse do
     let goal ← mkFreshExprMVar claim
-    let left ← withTheReader Core.Context ({ · with maxHeartbeats := 20000 * 1000 }) <| withCurrHeartbeats <|
+    let left ← withTimeLimit 20000 <|
       (Lean.Elab.Tactic.run goal.mvarId! (do Lean.Elab.Tactic.evalTactic (← `(tactic| grind)))).run'
     return left.isEmpty
 

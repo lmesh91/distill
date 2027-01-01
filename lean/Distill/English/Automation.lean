@@ -635,7 +635,7 @@ private def withoutOldFacts (g : MVarId) : TacticM MVarId := do
 
 /-- A routine step. If it takes many facts apart, look whether those of the last two sentences are enough: "This is a contradiction" is about what
 was just said, and neither the Lean for it nor its reader should have to go through everything above. -/
-private def runBriefRoutine? (g : MVarId) : TacticM (Option MethodRun) := do
+private def runBriefRoutine? (g : MVarId) (heartbeats : Nat := 30000) : TacticM (Option MethodRun) := do
   let before ← saveState
   -- In a long proof, a step is nearly always about what was said just before, and everything else that is known makes the search long.
   let facts ← g.withContext do
@@ -644,9 +644,9 @@ private def runBriefRoutine? (g : MVarId) : TacticM (Option MethodRun) := do
     let recent ← withoutOldFacts g
     if recent != g then
       setGoals [recent]
-      if let some run ← runRoutine? recent then return some run
+      if let some run ← runRoutine? recent heartbeats then return some run
       restoreState before
-  let some run ← runRoutine? g | return none
+  let some run ← runRoutine? g heartbeats | return none
   let lines (run : MethodRun) : TacticM Nat := return ((← run.print).splitOn "\n").length
   let [_, _, _] := (← getGoalTracking).knownBefore | return some run
   if (← lines run) < 4 then return some run
@@ -654,7 +654,7 @@ private def runBriefRoutine? (g : MVarId) : TacticM (Option MethodRun) := do
   restoreState before
   let recent ← withoutOldFacts g
   setGoals [recent]
-  if let some shorter ← runRoutine? recent then
+  if let some shorter ← runRoutine? recent heartbeats then
     if (← lines shorter) < (← lines run) then return some shorter
   restoreState found
   return some run
@@ -943,28 +943,40 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
         -- With powers in it, what divides what is found at once or not at all.
         if !closed && distill.uncitedMethods.get (← getOptions) then
           let mut free := if isAboutPowers && mode == .free then numberFacts else if shows == .inOtherWords then [runMultiples?] else []
-          -- "This is a contradiction" is about what was just said, if that is enough.
-          let recentFirst (search : MVarId → TacticM (Option MethodRun)) (g : MVarId) : TacticM (Option MethodRun) := do
-            unless (← g.withContext do whnfR (← g.getType)).isConstOf ``False do return ← search g
+          -- A step is about what was just said, if that is enough. Only then is it worth looking through everything that is known.
+          let ofRecentFacts (search : MVarId → TacticM (Option MethodRun)) (g : MVarId) : TacticM (Option MethodRun) := do
             let before ← saveState
             let recent ← withoutOldFacts g
-            if recent == g then return ← search g
+            if recent == g then return none
             setGoals [recent]
             if let some run ← search recent then return some run
             restoreState before
-            search g
-          free := free.map recentFirst
+            return none
+          free := free.map fromNeededFacts
+          let recent := free.map ofRecentFacts
           -- Two facts that contradict each other are found by logic and arithmetic, unless they are about a common divisor.
           let isPlainContradiction ← (← getMainGoal).withContext do
             return (← whnfR (← getMainTarget)).isConstOf ``False && !(← (← getLCtx).anyM fun d => return ((← instantiateMVars d.type).find? fun e => e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || e.isAppOfArity ``Nat.Coprime 2).isSome)
           -- "Since squares are 0 or 1 modulo 3" is the way that the author means, and not whatever else would do.
-          let saysHow ← mvarId.withContext do factExprs.anyM fun h => return (← instantiateMVars (← inferType h)).isForall
+          -- Without a reason, `factExprs` is everything that is known, and what was said further above is no reason of this sentence.
+          let saysHow ← mvarId.withContext do factExprs.anyM fun h => do
+            let isCited ← match h.fvarId? with
+              | some x => pure ((← x.getUserName).toString.startsWith "_distill_cite_")
+              | none => pure true
+            return isCited && (← instantiateMVars (← inferType h)).isForall
           -- "a is odd, so a^2 = 4k + 1 for some k" is a calculation, and nothing that one has to know about powers.
-          let hasOnlyNumerals ← mvarId.withContext do
+          let isCalculation ← mvarId.withContext do
             let types := ((← (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => return !d.isImplementationDetail && (← isProp d.type)).map (·.type)).push (← mvarId.getType)
             return !(← types.anyM fun type => return ((← instantiateMVars type).find? fun e =>
               e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || e.isAppOfArity ``Nat.Coprime 2 || (e.isAppOfArity ``HPow.hPow 6 && e.appArg!.nat?.isNone && !e.appArg!.hasLooseBVars)).isSome)
-          for search in if isPlainContradiction || saysHow || hasOnlyNumerals then runBriefRoutine? :: free else free ++ [runBriefRoutine?] do
+          -- "b is odd, so b^2 is odd" is a short one. "9 divides 3b^2, so 3 divides b^2" is none, and looking for one would go through everything that is known. So
+          -- what says what divides something has little time for it at first.
+          let searches ← if isPlainContradiction || saysHow then pure (runBriefRoutine? :: recent ++ free)
+            else if !isCalculation then pure (recent ++ free ++ [runBriefRoutine?])
+            else if ← saysWhatDivides (← getMainGoal) then
+              pure (ofRecentFacts (runBriefRoutine? · 4000) :: recent ++ (runBriefRoutine? · 4000) :: free ++ [runBriefRoutine?])
+            else pure (runBriefRoutine? :: recent ++ free)
+          for search in searches do
             if closed then break
             let run? ← search (← getMainGoal)
             method? := run?
@@ -1344,9 +1356,22 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
       -- Facts that were only introduced for this proof are not in context here.
       let some d := (← getLCtx).find? fv | return false
       return ((← Formula.of d.type).conjuncts).contains (← instantiateMVars f.prop)
-    let isUsed := usedInner.contains fid || usedOrig || usedInConjunction
+    -- "Since a and b are even" can be known one by one as well, and then the proof uses those. "Since a and d are even" is wrong if only a matters.
+    let parts := (← Formula.of f.prop).conjuncts
+    let usedInParts ← if parts.size < 2 then pure false else do
+      let known ← usedInner.toArray.filterMapM fun fv => do return (← (← getLCtx).find? fv |>.mapM fun d => instantiateMVars d.type)
+      let parts ← parts.mapM instantiateMVars
+      pure <| parts.all known.contains
+    let isUsed := usedInner.contains fid || usedOrig || usedInConjunction || usedInParts
     -- What a library says is no claim of the writer, and Lean may know it in another way.
     if isUsed then continue
+    -- "Since 3b^n = 4c^n - 2a^n is even" is one reason, and the step can use either part of it.
+    let isSameReason (j : Nat) : Bool :=
+      let g := facts[j]!
+      let (p, q) := (f.prop.consumeMData, g.prop.consumeMData)
+      let saysMoreOf (eq other : Expr) := eq.isAppOfArity ``Eq 3 && (other.find? (· == eq.getArg! 1)).isSome
+      j != i && f.stx.getPos?.isSome && f.stx.getPos? == g.stx.getPos? && (saysMoreOf p q || saysMoreOf q p) && (usedInner.contains freshIds[j]! || g.pf.isFVar && usedInner.contains g.pf.fvarId!)
+    if (List.range facts.size).any isSameReason then continue
     let isTheorem ← if f.fvarIds.isEmpty && !f.pf.isFVar then pure (← statedInLibrary? f.prop).isSome else pure false
     if !isTheorem then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := f.stx, value := Dynamic.mk CitationWarning.mk })
