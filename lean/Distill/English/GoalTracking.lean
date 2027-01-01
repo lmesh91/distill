@@ -39,7 +39,7 @@ def syncGoalTrackingDecl : TacticM Bool := do
     let isSame := curDecl? == st.declName? && rootValid
     let first? := (← getGoals).head?
     setGoalTracking { declName? := curDecl?, rootGoal? := if isSame then st.rootGoal? else first?
-                      smallest := if isSame then st.smallest else [] }
+                      smallest := if isSame then st.smallest else [], refuting := if isSame then st.refuting else #[] }
     return true
   return false
 

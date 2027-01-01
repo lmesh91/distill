@@ -118,6 +118,10 @@ run_cmd do
     "Since p m, and for every y, if p y then p (y + 1), p m.succ."]
   -- All of an existence statement has to be there for it to be left out.
   says "theorem t (p q : Nat → Prop) (r : Prop) (g : p 3 → (∃ x, p x ∧ q x) → r) (hq : q 3) (hp : p 3) (ex : ∃ x, p x ∧ q x) : r := by exact g hp ex" ["Since p 3, and if p 3, then if there exists a natural number x such that p x and q x, then r, and there exists a natural number x such that p x and q x, r."]
+  -- Nothing else says that i < n here, or that there is anything in α.
+  says "theorem t (m i n : Nat) (h : m = 2 * i) (e : ∃ _ : i < n, m = 2 * i) : i < n := by simp_all" ["Since m = 2 * i, and there exists x : i < n such that m = 2 * i, i < n by simplification.",
+    "  By Iff.of_eq, since m = 2 * i, and there exists x : i < n such that m = 2 * i, i < n."]
+  says "theorem t (α : Type) (p : Nat → Prop) (r : Prop) (hp : p 3) (e : ∃ (n : Nat) (_ : α), p n) (g : p 3 → (∃ (n : Nat) (_ : α), p n) → r) : r := by exact g hp e" ["Since p 3, and there exists a natural number n such that there exists x : α such that p n, and if p 3, then if there exists a natural number n such that there exists x : α such that p n, then r, r."]
   -- Nobody can look up a private theorem, and without it the reason would be incomplete.
   says "private theorem hidden (a b : Prop) (h : a) (k : a → b) : b := k h
 theorem t (a b : Prop) (h : a) (k : a → b) : b = True := eq_true (hidden a b h k)" ["This step is proved in Lean (by term); no English explanation is available. Goal before: b = True (closed)."]

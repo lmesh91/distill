@@ -226,15 +226,26 @@ private def readNumbers (place : Syntax) (numbers : Array Syntax) (s : Solutions
     found := found.push (← instantiateMVars v)
   return found
 
+/-- "A counterexample" can only be said where a solution is one: after a choice on the way to a contradiction. -/
+private def checkWord (said : Syntax) : TermElabM Unit := do
+  unless hasWord said ["counterexample", "counterexamples"] do return
+  let some (h, _) ← smallest? | throwErrorAt said "nothing before this says what a counterexample is. Say what holds for it"
+  unless (← getGoalTracking).refuting.contains h.fvarId do
+    throwErrorAt said "the smallest solution was not chosen on the way to a contradiction, so a solution is no counterexample here. Say what holds for these numbers"
+  -- In a claim with steps of its own, a counterexample is one to that claim.
+  if let some d := (← getGoalTracking).announced.back?.bind (← getMCtx).findDecl? then
+    if d.lctx.contains h.fvarId then
+      throwErrorAt said "it is not clear to what this is a counterexample: to this claim, or to the statement for which the smallest solution was chosen. Say what holds for these numbers"
+
 @[term_elab solutionTerm] def elabSolution : Term.TermElab := fun stx _ => withRef stx[1] do
   -- A counterexample is the opposite of what the statement says exists.
-  if hasWord stx[1] ["counterexample"] then if (← smallest?).isNone then
-    throwError "nothing before this says what a counterexample is. Say what holds for it"
+  checkWord stx[1]
   let s ← solutions stx[0].getNumArgs
   let numbers ← readNumbers stx[1] stx[0].getArgs s
   inNumbers stx[2] (s.property.beta numbers) numbers
 
 @[term_elab someSolutionTerm] def elabSomeSolution : Term.TermElab := fun stx _ => withRef stx[0] do
+  checkWord stx[0]
   let s ← solutions
   checkNumbers stx[1] s
   lambdaTelescope s.property fun xs P => do
@@ -243,6 +254,7 @@ private def readNumbers (place : Syntax) (numbers : Array Syntax) (s : Solutions
     xs.foldrM (init := P) fun x e => do mkAppM ``Exists #[← mkLambdaFVars #[x] e]
 
 @[term_elab smallerTerm] def elabSmaller : Term.TermElab := fun stx _ => withRef stx[0] do
+  checkWord stx[0]
   let some (h, objects) ← smallest? | throwError "nothing before this says which one it is smaller than"
   let numbers ← readNumbers stx[0] stx[1].getArgs (← solutions stx[1].getNumArgs)
   if hasWord stx[0] ["sum"] then

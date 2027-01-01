@@ -431,17 +431,25 @@ private def methodUnderBinders? (env : Environment) : Expr → Option Method
   | proof => methodOfProof? env proof
 
 /-- Whether `fact` says that there is something which another of these facts is about: beside "n^2 = 4k", nobody has to be reminded that "there is an integer y with
-n^2 = 4y". Arithmetic looks at both, and so its proof has both. All that the existence says of the object has to be cited. -/
+n^2 = 4y". Arithmetic looks at both, and so its proof has both. All that the existence says of the object has to be cited, and these facts have to say which object
+that is. `∃ _ : i < n, m = 2i` also says that i < n, and nothing else has to. -/
 private def isNamedIn (fact : Expr) (cited : Array Expr) : MetaM Bool := do
   unless fact.consumeMData.isAppOfArity ``Exists 2 do return false
   withoutModifyingState do
     let mut body := fact.consumeMData
+    let mut objects := #[]
+    let mut parts := []
     repeat
       let (``Exists, #[T, p]) := body.getAppFnArgs | break
-      body := (mkApp p (← mkFreshExprMVar T)).headBeta.consumeMData
-    let mut parts := [body]
+      let object ← mkFreshExprMVar T
+      objects := objects.push object
+      if ← isProp T then parts := T :: parts
+      body := (mkApp p object).headBeta.consumeMData
+    -- A proof is no object, and its statement is a part.
+    parts := body :: parts
     for _ in [0:20] do
-      let part :: rest := parts | return true
+      let part :: rest := parts | return ← objects.allM fun object => do
+        return !(← instantiateMVars object).hasExprMVar || (← isProof object)
       if let some (p, q) := part.and? then parts := p :: q :: rest
       else
         unless ← cited.anyM fun e => pure (e != fact) <&&> withReducible (isDefEq part e) do return false
