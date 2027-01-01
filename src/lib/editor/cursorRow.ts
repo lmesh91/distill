@@ -57,10 +57,12 @@ export function cursorRow(): Extension {
 		const moved = view.moveVertically(before, isDown);
 		const from = view.coordsAtPos(before.head, before.assoc < 0 ? -1 : 1)?.top;
 		const [end, start] = [view.coordsAtPos(moved.head, -1), view.coordsAtPos(moved.head, 1)];
-		if (moved.head === before.head || from === undefined || !end || !start) return false;
+		if (from === undefined || !end || !start) return false;
 		const meant = rowMeant(from, isDown, end, start);
 		const assoc = meant === 'end' ? -1 : 1;
-		if (!meant || moved.assoc === assoc) return false;
+		// CodeMirror takes the same place for no move, also where it is in two rows.
+		const isSame = moved.head === before.head;
+		if (!meant || (moved.assoc === assoc && !isSame)) return false;
 		const { head, bidiLevel, goalColumn } = moved;
 		view.dispatch({
 			selection: EditorSelection.create([

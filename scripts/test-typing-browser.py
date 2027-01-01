@@ -786,6 +786,40 @@ def run_arrow_keys(page):
             assert start["head"] == 0 and here >= there, f"{state}, {back} stops at {start['head']}"
 
 
+# Rows of formulas that wrap in many places
+LONG = """distill theorem long
+  Let a, b, and c be integers. Suppose a = b. Suppose b = c. Then a ^ 2 + b ^ 2 + c ^ 2 = 3 * a ^ 2 and a + b + c = 3 * a and a = c and c = a and b = a and a ^ 2 = b ^ 2 and b ^ 2 = c ^ 2 and a ^ 3 = c ^ 3.
+proof
+  Then a = c. Then a + b = b + c and b + c = a + c and a + c = 2 * a and a ^ 2 = b ^ 2 and b ^ 2 = c ^ 2 and a ^ 3 = b ^ 3 and a ^ 4 = b ^ 4 and a ^ 5 = b ^ 5 and a ^ 6 = b ^ 6.
+  Since a = b, a ^ 2 = b ^ 2, so a ^ 3 = b ^ 3, so a ^ 4 = b ^ 4, so a ^ 5 = b ^ 5, so a ^ 6 = b ^ 6, so a ^ 7 = b ^ 7, so a ^ 8 = b ^ 8, so a ^ 9 = b ^ 9.
+  Hence the claim follows."""
+
+
+def run_narrow_rows(page):
+    """Wherever the rows wrap, the down key gets to the end of the text, and the up key back."""
+    page.set_viewport_size({"width": 1000, "height": 900})
+    page.evaluate("(code) => window.__distill.loadSource(code)", f"import Distill.Course\nopen Distill Distill.English\n\n{LONG}\n")
+    wait_answer(page)
+    page.get_by_role("button", name="Document", exact=True).click()
+    for width in range(560, 721, 20):
+        page.set_viewport_size({"width": width, "height": 900})
+        time.sleep(0.3)
+        for column in (0, 7):
+            page.evaluate(
+                """(at) => { const el = document.querySelector('.english-editor .cm-content'); const { view } = el.cmTile ?? el.cmView;
+                    view.focus(); view.dispatch({ selection: { anchor: at } }); }""",
+                column,
+            )
+            for key in ("ArrowDown", "ArrowUp"):
+                for _ in range(60):
+                    page.keyboard.press(key)
+                    page.evaluate("() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+                at = page.evaluate(CARET)
+                lines = at["text"].split("\n")
+                is_there = at["head"] >= len(at["text"].rstrip()) if key == "ArrowDown" else at["head"] <= len(lines[0])
+                assert is_there, f"{width} pixels, {key} stops at {at['head']} of {len(at['text'])}: {at['text'][at['head'] - 20:at['head'] + 20]!r}"
+
+
 def run_context_edge(page):
     """The proof context opens and closes by dragging its edge, in one movement or in two."""
     page.get_by_role("button", name="Document", exact=True).click()
@@ -831,6 +865,7 @@ def run_tests(only: str):
             jobs.append(("small parts", lambda: run_small_parts(page)))
             jobs.append(("after a heading", lambda: run_after_a_heading(page)))
             jobs.append(("arrow keys", lambda: run_arrow_keys(page)))
+            jobs.append(("narrow rows", lambda: run_narrow_rows(page)))
             page_size = page.viewport_size
             jobs.append(("context edge", lambda: (page.set_viewport_size(page_size), run_context_edge(page))))
             for name, job in jobs:
