@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Whether the change that is merged into `dev` is the one that was reviewed.
+
+    review.py record COMMIT "what it found"   after a review of COMMIT without blockers: an empty commit that says so
+    review.py check BASE                      what CI asks: has exactly this been reviewed?
+
+The record names the commit that the reviewer had, which is not always the last one. After it, nothing may have changed but docs/REVIEWS.md and what came with a
+merge of `dev` that Git can do by itself. A conflict that somebody has resolved needs another review, and so does a
+rebase, since the reviewed commit is gone then. So merge `dev` into a branch, and do not rebase it.
+It is a statement of the author, as a signature is. It shows a review that was forgotten, not one that was made up."""
+
+import re
+import subprocess
+import sys
+
+LEDGER = "docs/REVIEWS.md"
+EVERYTHING_ELSE = ["--", ":(top)", f":(top,exclude,literal){LEDGER}"]
+TRAILER = re.compile(r"^AI-review: ([0-9a-f]{40}) no blocker$", re.MULTILINE)
+
+
+def run(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], capture_output=True, text=True)
+
+
+def git(*args: str) -> str:
+    done = run(*args)
+    if done.returncode != 0:
+        sys.exit(f"git {' '.join(args[:3])}: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def commit(name: str) -> str:
+    """The hash of a commit that somebody has named. Only hashes go on to other commands, since Git takes a name such as `--all` for an option."""
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./~^@{}-]*", name):
+        sys.exit(f"{name!r} is not the name of a commit.")
+    found = run("rev-parse", "--verify", "--quiet", "--end-of-options", f"{name}^{{commit}}")
+    return found.stdout.strip() or sys.exit(f"There is no commit {name!r} here.")
+
+
+def conflicts(output: str) -> set[str]:
+    """The files that `git merge-tree` could not merge: lines of mode, object, stage, a tab and the name, up to an empty line"""
+    return {line.split("\t", 1)[1] for line in output.split("\n\n")[0].split("\n")[1:] if "\t" in line}
+
+
+def is_what_was_reviewed(reviewed: str, start: str) -> bool:
+    """Whether HEAD is `reviewed`, with `start` merged into it by Git alone."""
+    if run("merge-base", "--is-ancestor", reviewed, "HEAD").returncode != 0:
+        return False
+    merged = run("merge-tree", "--write-tree", reviewed, start)
+    if merged.returncode != 0 and conflicts(merged.stdout) != {LEDGER}:
+        return False
+    return run("diff", "--quiet", "--no-ext-diff", "--ignore-submodules=none", merged.stdout.split()[0], "HEAD", *EVERYTHING_ELSE).returncode == 0
+
+
+def main() -> int:
+    if [*sys.argv[1:2], len(sys.argv)] not in (["record", 4], ["check", 3]):
+        print(__doc__)
+        return 2
+    if sys.argv[1] == "record":
+        if git("status", "--porcelain"):
+            print("Commit first: the review is about what is committed.")
+            return 1
+        reviewed = commit(sys.argv[2])
+        if run("merge-base", "--is-ancestor", reviewed, "HEAD").returncode != 0:
+            print("The reviewed commit is not in this branch any more, after a rebase or an amended commit.")
+            return 1
+        git("commit", "--allow-empty", f"--message=Review: {sys.argv[3]}\n\nAI-review: {reviewed} no blocker")
+        print(git("log", "-1", "--format=%h %s"))
+        if run("diff", "--quiet", reviewed, "HEAD", *EVERYTHING_ELSE).returncode != 0:
+            print("There are changes after the reviewed commit. Unless they came with a merge of dev, CI will ask for another review.")
+        return 0
+    # What of `dev` is in this branch
+    start = run("merge-base", commit(sys.argv[2]), "HEAD").stdout.strip()
+    if not start:
+        sys.exit("This branch and dev have no commit in common here. If the clone is shallow, run: git fetch --unshallow")
+    records = TRAILER.findall(git("log", "--format=%B", f"{start}..HEAD"))
+    if any(is_what_was_reviewed(reviewed, start) for reviewed in records):
+        print("This change is the one that was reviewed.")
+        return 0
+    print("The branch has changed since its review." if records else "No review is recorded.")
+    print(
+        'Let an agent with a fresh context attack the change as it is now (AGENTS.md, "Review before a merge"), and then run\n'
+        '    python3 scripts/dev/review.py record COMMIT "what it found"'
+    )
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

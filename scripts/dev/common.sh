@@ -19,3 +19,10 @@ log_time() {
 	printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$3" "$4" "$1" "$5" "$2" \
 		"$(git -C "$ROOT" branch --show-current)" "$(git -C "$ROOT" rev-parse --short HEAD)" "$ROOT" >> "$DEV/timing.tsv"
 }
+
+# Where work goes
+TARGET=dev
+# Whoever compares with `origin/dev` calls this first. A clone does not always know `dev`: Git can be told to fetch only some branches.
+fetch_target() {
+	git fetch -q origin "+refs/heads/$TARGET:refs/remotes/origin/$TARGET" || { echo "$TARGET could not be fetched."; exit 1; }
+}

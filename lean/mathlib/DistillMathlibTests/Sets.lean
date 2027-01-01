@@ -132,7 +132,7 @@ theorem comp_surj {α β γ : Type*} {g : β → γ} {f : α → β} (hg : Funct
   obtain ⟨x, hx⟩ := hf y
   exact ⟨x, by simp [hx, hy]⟩
 
--- Reading does not find the element whose image this is: see REQUESTS.md.
+-- Reading does not find the element whose image this is: see issue #237.
 /-- info: distill theorem image preserves subset
   Let f be a function from α to β.
   Let A and B be sets of elements of α.

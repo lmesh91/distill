@@ -3,7 +3,7 @@ import Tests.CodeViewLib
 /-!
 # How a statement can be put
 
-The first things that stop a text from a course (`docs/scaling/BENCHMARK.md`): the claim after "Prove that", an object that is defined where it is
+The first things that stop a text from a course: the claim after "Prove that", an object that is defined where it is
 introduced, and a second part in a sentence. Each has to be the theorem that the plain way to say it is.
 -/
 
