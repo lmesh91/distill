@@ -399,6 +399,13 @@ structure CaseInOtherWords where
   said : Expr
   deriving Inhabited, TypeName
 
+/-- `CustomInfo` marker of a sentence that explains another one: the proof that Lean found when it read `sentence`. That can be put into words as well. -/
+structure DetailProof where
+  sentence : String
+  lctx : LocalContext
+  found : Expr
+  deriving Inhabited, TypeName
+
 /-- `CustomInfo` marker recording an unused-citation warning inside an English proof step. -/
 structure CitationWarning where
   deriving Inhabited, Repr, BEq, TypeName

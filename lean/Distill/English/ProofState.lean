@@ -198,7 +198,7 @@ partial def recordPassage (kind : StepKind) (sentences : Array Explained) (start
   let saved ← saveState
   let savedMsgs ← Core.getMessageLog
   let savedInfo ← getInfoState
-  let read : TacticM (Option (Array (String × Tactic.SavedState))) := do
+  let read : TacticM (Option (Array (String × Tactic.SavedState × DetailProof))) := do
     restoreState start
     -- What is to be shown is not for these sentences to show.
     let goal ← withMainContext (mkFreshExprSyntheticOpaqueMVar (mkConst ``False))
@@ -210,17 +210,20 @@ partial def recordPassage (kind : StepKind) (sentences : Array Explained) (start
       let place ← saveState
       modifyGoalTracking fun gt => { gt with inDetailValidation := true, captured? := some #[] }
       Core.setMessageLog {}
+      let goal ← getMainGoal
       evalTactic (Syntax.node .none ``dtSentence #[stx])
       if (← Core.getMessageLog).toList.any fun m => m.severity == .error || m.severity == .warning then return none
-      lean := lean.push ("\n".intercalate ((← getGoalTracking).captured?.getD #[]).toList, place)
+      lean := lean.push ("\n".intercalate ((← getGoalTracking).captured?.getD #[]).toList, place,
+        ({ sentence := sentence.sentence.source, lctx := (← goal.getDecl).lctx, found := ← instantiateMVars (.mvar goal) } : DetailProof))
     return lean
   let lean? ← try Elab.withEnableInfoTree false read catch _ => pure none
   restoreState saved
   setInfoState savedInfo
   Core.setMessageLog savedMsgs
   let some lean := lean? | return false
-  for { sentence, why } in sentences, (text, place) in lean do
+  for { sentence, why } in sentences, (text, place, found) in lean do
     recordImplicitDetail kind sentence text depth (isRead := true)
+    Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk found })
     if !why.isEmpty then
       place.restore
       modifyGoalTracking fun gt => { gt with inDetailValidation := false }

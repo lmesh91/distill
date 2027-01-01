@@ -261,9 +261,10 @@ def boundName (x : Name) (index : Nat := 0) : MetaM String := do
   if !(← isTaken name) then return name
   return (← ["y", "z", "w", "u", "v", s!"{name}'"].findM? fun n => return !(← isTaken n)).getD name
 
-/-- `b < a` for `¬ a ≤ b`, if that is the same in this order. A number comes last: `x < 0`. -/
+/-- `a ≠ b` for `¬ a = b`, and `b < a` for `¬ a ≤ b`, if that is the same in this order. A number comes last: `x < 0`. -/
 private def opposite? (e : Expr) : MetaM (Option Expr) := do
   let (``Not, #[p]) := e.getAppFnArgs | return none
+  if let (``Eq, #[_, a, b]) := p.consumeMData.getAppFnArgs then return some (← mkAppM ``Ne #[a, b])
   let (c, #[_, _, a, b]) := p.consumeMData.getAppFnArgs | return none
   let (theorem_, a, b) ← match c with
     | ``LE.le => pure (``Std.not_le, a, b)

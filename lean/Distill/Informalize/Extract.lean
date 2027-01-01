@@ -55,6 +55,8 @@ structure ExtractedStep where
   nested : Array ExtractedStep := #[]
   /-- Implicit automation steps recorded via `CustomInfo` inside this step's `InfoTree` subtree. -/
   generatedChildren : Array InteractiveStep := #[]
+  /-- The proofs of those of them that Lean has read as sentences. -/
+  generatedProofs : Array DetailProof := #[]
   /-- Exact Lean tactic syntax recorded during elaboration of an English step (`RecordedLeanTactic`). -/
   recordedLeanTactics : Array String := #[]
   /-- What to show instead if a later step names one of these facts: see `ShownLean`. -/
@@ -801,6 +803,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
                 -- A detail that says the sentence again explains nothing.
                 generatedChildren := (collectGeneratedChildren fm childSpans children).filter fun detail =>
                   onlyWords (detail.englishSource?.getD "") != onlyWords raw
+                generatedProofs := collectOwnCustomInfo DetailProof fm childSpans children
                 recordedLeanTactics := recTactics
                 keepingAll?
                 leanFrame?

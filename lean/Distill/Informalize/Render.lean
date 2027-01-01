@@ -454,7 +454,24 @@ private def hasDottedName (sentence : String) : Bool :=
 
 /-- Whether something inside is said with a formula of logic or with a name from Lean, since there are no words for it. -/
 private partial def isHalfInWords (step : InteractiveStep) : Bool :=
-  (step.englishSource?.getD "").any (['∧', '∨', '∃', '∀', '¬'].contains ·) || hasDottedName (step.englishSource?.getD "") || step.children.any isHalfInWords
+  let said := String.join (step.text.toList.map (·.plain))
+  said.any (['∧', '∨', '∃', '∀', '¬'].contains ·) || hasDottedName said || step.children.any isHalfInWords
+
+/-- What a theorem says, for a reader who asks for more than its name: in the words of its library, or else its statement -/
+private def theoremAsDetail (stepId : String) (c : Name) : MetaM InteractiveStep := do
+  let phrase ← match citedFact? (← getEnv) c with
+    | some fact => pure <| say "We use that {fact}." [("fact", { source := fact, text := factText fact })]
+    | none => return ← ofPhrase (say "We use this theorem. {theorem}" [("theorem", (← renderStatement c (← getConstInfo c).type).1)])
+  ofPhrase phrase
+where
+  ofPhrase (phrase : Phrase) : MetaM InteractiveStep := return {
+    id := s!"{stepId}:{c}", kind := .lemma, text := phrase.text, leanSpans := #[], nestingDepth := 0, origin := .generated, folded := true
+    sourceMode := .english, englishSource? := some phrase.source, sourceText? := phrase.sourceText?, leanSource? := some s!"#check {c}" }
+
+/-- The details with `more` below the one that says `sentence`, if nothing is below it yet -/
+private partial def explainedBy (sentence : String) (more : Array InteractiveStep) (step : InteractiveStep) : InteractiveStep :=
+  if step.englishSource? == some sentence && step.children.isEmpty then { step with children := more, hasExpansion := !more.isEmpty }
+  else { step with children := step.children.map (explainedBy sentence more) }
 
 /-- Render a `PlannedStep` (and recursively all its children) into an `InteractiveStep` with
 persistent IDs, `anchorHash`, UI `RichText`, canonical `englishSource?`, and `leanSource?`. -/
@@ -479,15 +496,21 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   let why? ← match pstep.justification?, pstep.primaryStep? with
     | some move, some step => some <$> step.ctx.runMetaM {} move.say
     | _, _ => pure none
-  let genChildren ← enrichGeneratedChildren stepId sp0 pstep.generatedChildren pstep.primaryStep? why?
+  let mut genChildren ← enrichGeneratedChildren stepId sp0 pstep.generatedChildren pstep.primaryStep? why?
+  for (sentence, steps, theorems) in pstep.why do
+    let steps ← steps.mapM fun d => renderPlannedStep declName ctx d (path ++ [96])
+    let steps := if steps.any isHalfInWords then #[] else steps
+    let facts ← theorems.mapM fun c => ctx.runMetaM {} (theoremAsDetail stepId c)
+    genChildren := genChildren.map (explainedBy sentence (steps ++ facts))
   let baseChildren := if !renderedChildren.isEmpty then renderedChildren else renderedGrouped
   let details ← pstep.details.mapM fun d => renderPlannedStep declName ctx d (path ++ [97])
   -- A sentence with formulas of logic in it has no words for something, and then the author's own sentence says more.
   let details := if details.any isHalfInWords then #[] else details
   -- A detail that only says the sentence again gives way to them. One that names the facts has them inside.
   let words (text : String) := (onlyWordsOf text).mergeSort
+  let facts ← pstep.theorems.mapM fun c => ctx.runMetaM {} (theoremAsDetail stepId c)
   let explained := match genChildren, details with
-    | #[one], details => if details.isEmpty then #[one] else
+    | #[one], details => if details.isEmpty then #[if facts.isEmpty then one else { one with children := one.children ++ facts, hasExpansion := true }] else
       if words (one.englishSource?.getD "") == words (pstep.primaryStep?.elim "" (·.rawSource)) then details
       else #[{ one with children := one.children ++ details, hasExpansion := true }]
     | others, details => others ++ details

@@ -52,6 +52,10 @@ structure PlannedStep where
   groupedChildren : Array PlannedStep := #[]
   /-- What a sentence leaves to the reader, from the proof that Distill has found for it. -/
   details : Array PlannedStep := #[]
+  /-- The theorems in that proof, which a reader can ask about -/
+  theorems : Array Name := #[]
+  /-- The same for the sentences of an explanation, by what they say, and the theorems in their proofs -/
+  why : Array (String × Array PlannedStep × Array Name) := #[]
   /-- What automation did inside the step, for a reader who opens it. -/
   trace : Array (Move Formula Reason) := #[]
   /-- Why an English claim holds, if its author does not say. -/
