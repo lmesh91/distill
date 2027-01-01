@@ -21,21 +21,27 @@ open Lean
 
 namespace Distill.Core
 
+/-- The details of a step, with the proofs of those that Lean has read as sentences -/
+structure FoundDetails where
+  steps : Array InteractiveStep := #[]
+  proofs : Array DetailProof := #[]
+  deriving Inhabited
+
 /-- The details of a step, which nobody has asked for yet -/
 structure DetailsOnDemand where
   private mk ::
   /-- The first who asks waits for it, and everybody after that has it at once. -/
-  find : IO (Array InteractiveStep)
+  find : IO FoundDetails
   deriving TypeName
 
 /-- What `find` finds, for as long as Lean keeps the step. -/
-def DetailsOnDemand.of (find : IO (Array InteractiveStep)) : BaseIO DetailsOnDemand := do
-  let found ← Std.Mutex.new (none : Option (Array InteractiveStep))
+def DetailsOnDemand.of (find : IO FoundDetails) : BaseIO DetailsOnDemand := do
+  let found ← Std.Mutex.new (none : Option FoundDetails)
   return ⟨found.atomically do
-    if let some steps ← get then return steps
-    let steps ← find
-    set (some steps)
-    return steps⟩
+    if let some found ← get then return found
+    let found ← find
+    set (some found)
+    return found⟩
 
 /-- Whose details a translation has -/
 inductive Details where

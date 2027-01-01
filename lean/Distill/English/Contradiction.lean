@@ -156,6 +156,15 @@ private def byRefuting (facts : Array ResolvedFact) (reason : ResolvedReason) : 
     catch _ => undo saved
   throwError "no fact refutes another one"
 
+/-- "Then (x, y) is a smaller solution. This is a contradiction.": whoever has just said that something is smaller than the smallest one need not name the choice. -/
+private def byOppositeFacts' : TacticM (String × Phrase) := do
+  let saysSmaller ← withMainContext do
+    let (some (h, _), some last) := (← smallest?, (← getGoalTracking).lastClaim?) | return false
+    let some last := (← getLCtx).find? last | return false
+    withSmallest h.type fun _ _ least _ => do
+      return ((← instantiateMVars last.type).find? fun e => e.isAppOfArity ``LT.lt 4 && e.appArg! == least).isSome
+  if saysSmaller then byMinimality else byOppositeFacts
+
 private def contradiction : AskingElab := fun ref move prefixReason steps => do
   let .contradiction facts said := move | throwUnsupportedSyntax
   if (← getGoals).isEmpty then
@@ -171,7 +180,7 @@ private def contradiction : AskingElab := fun ref move prefixReason steps => do
     recordLeanTactic "exfalso" .above
   let needed : Obligation :=
     { claim := mkConst ``False, facts, reason, solver? := some byContradictingFacts
-      asSaid? := some (if isOfMinimality then byMinimality else if facts.isEmpty then byOppositeFacts else byRefuting facts reason) }
+      asSaid? := some (if isOfMinimality then byMinimality else if facts.isEmpty then byOppositeFacts' else byRefuting facts reason) }
   needed.closeGoal ref steps
   followUps.forM elabClause
 

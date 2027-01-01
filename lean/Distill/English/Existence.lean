@@ -286,9 +286,11 @@ private def claim (ref : Syntax) (facts : Array Syntax) (claim : Syntax) (said :
 where claimOne (ref : Syntax) (facts : Array Syntax) (claim : Syntax) (said : SaidReason)
     (prefixReason : ResolvedReason) : TacticM Unit := do
   -- "Then m + 1 is an integer, so m + 1 ≤ m."
-  if !(← getGoals).isEmpty then if ← onlySaysType claim then return
+  if !(← getGoals).isEmpty then if ← onlySaysType claim then return ← noteClaim (mkConst ``True)
   match ← existenceIn? claim with
-  | some (e, type) => claimExistence ref e type facts said prefixReason #[]
+  | some (e, type) =>
+    noteClaim type
+    claimExistence ref e type facts said prefixReason #[]
   | none => claimWithReason facts claim said prefixReason
 
 @[distill_clause Move.claim]

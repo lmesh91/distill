@@ -308,6 +308,8 @@ private def chooseSmallest (ref said : Syntax) (steps : Array Syntax) : TacticM 
   let isNat := type.isConstOf ``Nat
   unless isNat || type.isConstOf ``Int do
     throwErrorAt said[1] "only among natural numbers and integers that are not negative, there is always a smallest one"
+  -- "With a - b minimal", where a - b is 0 for every a ≤ b, is not what anybody means.
+  if let some surprise := (← withMainContext <| Informalize.unexpectedIn least)[0]? then throwErrorAt said[1] surprise.warning
   let (objects, facts, gone) ← solutionHere said least
   let g ← getMainGoal
   g.withContext do
@@ -367,7 +369,7 @@ private def chooseSmallest (ref said : Syntax) (steps : Array Syntax) : TacticM 
       let idle := gone ++ (if isNat then #[] else ((lctx.findFromUserName? nonneg).map (·.fvarId)).toArray)
       let (new, g) ← (← rest.mvarId!.tryClearMany (objects ++ facts ++ idle)).introN (names.size + hs.size + 1) (names ++ hs |>.push h).toList
       replaceMainGoal [g]
-      modifyGoalTracking fun gt => { gt with smallest? := new.back?.map fun h => (h, new.extract 0 names.size) }
+      modifyGoalTracking fun gt => { gt with smallest := (new.back?.map fun h => (h, new.extract 0 names.size)).toList ++ gt.smallest }
       recordImplicitDetail .detail (say "A solution consists of {numbers} here." [("numbers", mathPhrase (", ".intercalate (names.toList.map toString)))]) "-- what is chosen"
       let enough ← mkFreshHypName "other"
       needed.record s!"have {enough} : {← ppExprOneLine needed.statement}" evidence

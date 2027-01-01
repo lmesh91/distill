@@ -3,6 +3,7 @@ import Distill.English.FalseFor
 import Distill.English.Laws
 import Distill.English.Logic
 import Distill.English.ProofState
+import Distill.English.NumberSteps
 import Distill.English.Routine
 
 /-!
@@ -952,7 +953,8 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
             if let some run ← search recent then return some run
             restoreState before
             return none
-          free := free.map ofRecentFacts ++ free
+          free := free.map fromNeededFacts
+          let recent := free.map ofRecentFacts
           -- Two facts that contradict each other are found by logic and arithmetic, unless they are about a common divisor.
           let isPlainContradiction ← (← getMainGoal).withContext do
             return (← whnfR (← getMainTarget)).isConstOf ``False && !(← (← getLCtx).anyM fun d => return ((← instantiateMVars d.type).find? fun e => e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || e.isAppOfArity ``Nat.Coprime 2).isSome)
@@ -970,10 +972,11 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
               e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || e.isAppOfArity ``Nat.Coprime 2 || (e.isAppOfArity ``HPow.hPow 6 && e.appArg!.nat?.isNone && !e.appArg!.hasLooseBVars)).isSome)
           -- "b is odd, so b^2 is odd" is a short one. "9 divides 3b^2, so 3 divides b^2" is none, and looking for one would go through everything that is known. So
           -- what says what divides something has little time for it at first.
-          let searches ← if isPlainContradiction || saysHow then pure (runBriefRoutine? :: free)
-            else if !isCalculation then pure (free ++ [runBriefRoutine?])
-            else if ← saysWhatDivides (← getMainGoal) then pure ((runBriefRoutine? · 1000) :: free ++ [runBriefRoutine?])
-            else pure (runBriefRoutine? :: free)
+          let searches ← if isPlainContradiction || saysHow then pure (runBriefRoutine? :: recent ++ free)
+            else if !isCalculation then pure (recent ++ free ++ [runBriefRoutine?])
+            else if ← saysWhatDivides (← getMainGoal) then
+              pure (ofRecentFacts (runBriefRoutine? · 4000) :: recent ++ (runBriefRoutine? · 4000) :: free ++ [runBriefRoutine?])
+            else pure (runBriefRoutine? :: recent ++ free)
           for search in runPowers? :: searches do
             if closed then break
             let run? ← search (← getMainGoal)
@@ -1204,16 +1207,62 @@ private partial def isSaidAgain (pf : Expr) : Bool :=
   | .proj ``And _ p, #[] => isSaidAgain p
   | _, _ => false
 
-/-- Show what a proof used that the sentence does not say, as a detail of the step. Returns that sentence, and the reason in it. -/
+/-- Say how a fact about divisibility follows, step by step. Returns whether there was something to say. -/
+private partial def recordNumberSteps (kind : StepKind) (run : MethodRun) (facts : Array Expr) (claim : Expr) (said : Array Expr)
+    (start : Tactic.SavedState) : TacticM Bool := do
+  if (← getGoalTracking).inDetailValidation then return false
+  let saved ← saveState
+  let steps ← numberSteps facts claim
+  -- What the sentence says itself is no news.
+  let steps := steps.filter fun step => !step.claims.all said.contains
+  -- One step of plain arithmetic is what the sentence itself says.
+  let isArithmetic := run.method.tactics.any (·.isOfKind ``routineTactic)
+  if steps.size < (if isArithmetic && !steps.any (·.claims.size > 1) then 2 else 1) then return false
+  let sentences ← sentencesFor (nested steps)
+  restoreState saved
+  recordPassage kind sentences start
+where
+  sentencesFor (steps : Array NumberStep) : TacticM (Array Explained) := do
+  let mut before : Array Expr := #[]
+  let mut last : Array Expr := #[]
+  let mut sentences := #[]
+  for step in steps do
+    let isNext := step.facts.any last.contains && step.facts.all before.contains
+    let facts ← if isNext then pure #[] else step.facts.mapM (Formula.of ·)
+    let claims ← step.claims.mapM (Formula.of ·)
+    let isConditional := step.facts.isEmpty && step.reason.isEmpty && step.claims.all (·.isArrow)
+    let method? := (allMethods (← getEnv)).find? (·.names.contains step.reason) |>.map ({ · with names := #[step.reason] })
+    let move : Move Formula Reason := .claim claims facts { method? } (if isNext then .next else if isConditional then .stated else .plain) (closes := !step.facts.isEmpty)
+    let sentence := Phrase.oneLine (← withOptions (distill.saysDivides.set · true) move.say)
+    sentences := sentences.push { sentence, why := ← sentencesFor step.why }
+    last := step.claims
+    before := before ++ step.claims
+  return sentences
+
+/-- What was said for the reader of a step -/
+private inductive SaidOfStep where
+  /-- One sentence, with the reason in it -/
+  | sentence (detail? : Option Phrase) (reason? : Option (String × Bool))
+  /-- One step after another -/
+  | passage
+
+/-- Show what a proof used that the sentence does not say, as a detail of the step. -/
 private def sayUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (claimType : Expr) (stateBefore : Tactic.SavedState)
-    (lean : Sum String String) : TacticM (Option Phrase × Option (String × Bool)) := do
-  let facts ← usedFacts just.pf
+    (lean : Sum String String) (said : Array Expr) : TacticM SaidOfStep := do
+  let used ← usedFacts just.pf
+  let mentioned := used.size
+  let facts ← if just.method?.isSome then neededFacts used claimType else pure used
   let reason? ← just.reason? cited ((facts.map (·.expr)).push claimType) claimType
   let derivation ← match just.method?, lean with
     | some _, .inr tactic => byBlock <$> leaner claimType tactic
     | none, .inl term => pure term
     | _, _ => try formatCleanProofTerm just.pf catch _ => pure "assumption"
-  return (← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome), reason?)
+  -- A document with small steps is told what a sentence could say, and that is one sentence.
+  if let (some run, true) := (just.method?, (← getStepSize) != .small) then
+    if ← recordNumberSteps .detail run (facts.map (·.expr)) claimType said stateBefore then return .passage
+  -- `Render` can say more of a justification, from the proof. What was left out here would come back.
+  let kind := if facts.size < mentioned then .detail else kind
+  return .sentence (← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)) reason?
 
 /-- `sayUnsaid`, and point it out if the steps of this document should be smaller. Only then does the check need to know what the sentence could say. -/
 private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (named : FVarIdSet)
@@ -1225,8 +1274,11 @@ private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedR
     -- What is known already has no reason to open.
     if cited matches .none then if let .fvar h := (← instantiateMVars just.pf).consumeMData then
       if (← instantiateMVars (← h.getType)) == claimType then return
-    return ← sayOnDemand <| discard <| sayUnsaid kind just cited claimType stateBefore lean
-  let (detail?, reason?) ← sayUnsaid kind just cited claimType stateBefore lean
+    return ← sayOnDemand <| discard <| sayUnsaid kind just cited claimType stateBefore lean said
+  let .sentence detail? reason? ← sayUnsaid kind just cited claimType stateBefore lean said
+    | if let some run := just.method? then if run.method.tactics.any (·.isOfKind ``routineTactic) then if ← isLeap run just.pf named then
+        logWarningAt (← getRef) m!"This leaves to the reader why {← inWords claimType}. Say it in more detail"
+      return
   let ref ← getRef
   if let some run := just.method? then
     if run.method.tactics.any (·.isOfKind ``routineTactic) then
@@ -1359,10 +1411,22 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
       -- Facts that were only introduced for this proof are not in context here.
       let some d := (← getLCtx).find? fv | return false
       return ((← Formula.of d.type).conjuncts).contains (← instantiateMVars f.prop)
-    let isUsed := usedInner.contains fid || usedOrig || usedInConjunction
-    let isUsed ← if isUsed && just.method?.any (·.isAboutNumbers) then needs curGoal freshIds fid else pure isUsed
+    -- "Since a and b are even" can be known one by one as well, and then the proof uses those. "Since a and d are even" is wrong if only a matters.
+    let parts := (← Formula.of f.prop).conjuncts
+    let usedInParts ← if parts.size < 2 then pure false else do
+      let known ← usedInner.toArray.filterMapM fun fv => do return (← (← getLCtx).find? fv |>.mapM fun d => instantiateMVars d.type)
+      let parts ← parts.mapM instantiateMVars
+      pure <| parts.all known.contains
+    let isUsed := usedInner.contains fid || usedOrig || usedInConjunction || usedInParts
     -- What a library says is no claim of the writer, and Lean may know it in another way.
     if isUsed then continue
+    -- "Since 3b^n = 4c^n - 2a^n is even" is one reason, and the step can use either part of it.
+    let isSameReason (j : Nat) : Bool :=
+      let g := facts[j]!
+      let (p, q) := (f.prop.consumeMData, g.prop.consumeMData)
+      let saysMoreOf (eq other : Expr) := eq.isAppOfArity ``Eq 3 && (other.find? (· == eq.getArg! 1)).isSome
+      j != i && f.stx.getPos?.isSome && f.stx.getPos? == g.stx.getPos? && (saysMoreOf p q || saysMoreOf q p) && (usedInner.contains freshIds[j]! || g.pf.isFVar && usedInner.contains g.pf.fvarId!)
+    if (List.range facts.size).any isSameReason then continue
     let isTheorem ← if f.fvarIds.isEmpty && !f.pf.isFVar then pure (← statedInLibrary? f.prop).isSome else pure false
     if !isTheorem then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := f.stx, value := Dynamic.mk CitationWarning.mk })

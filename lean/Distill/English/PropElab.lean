@@ -103,6 +103,8 @@ chooses it can say what that means: see `WithoutLoss.lean`. -/
 syntax (name := smallestTerm) "distill_smallest% " term : term
 /-- `[name]`: a side of the equation that the sentence is about, or what is to be shown. See `leftSide`. -/
 syntax (name := goalWordTerm) "distill_goalWord% " ident : term
+/-- `[P]`, where `P` says that everything is one of several values: and that each of them occurs. See `Solutions.lean`. -/
+syntax (name := exactListTerm) "distill_exactList% " term : term
 
 /-- The concepts whose words are in this node. -/
 def conceptsOf (env : Environment) (node : Syntax) : Array Concept := Id.run do

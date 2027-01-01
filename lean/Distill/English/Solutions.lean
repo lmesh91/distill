@@ -1,3 +1,4 @@
+import Distill.English.FalseFor
 import Distill.English.Routine
 import Distill.English.ProofState
 
@@ -101,7 +102,8 @@ private partial def partsOf (e : Expr) : Array Expr := match e.consumeMData.and?
   | some (p, q) => partsOf p ++ partsOf q
   | none => #[e]
 
-/-- `P`, and that these are numbers of the kind that is said, if `P` does not say it -/
+/-- `P`, and that these are numbers of the kind that is said, if `P` does not say it. That can only ask for more: where the statement is about positive integers,
+"there is no solution in integers" claims more than anybody has shown, and `P` would hide that. -/
 private def inNumbers (place : Syntax) (P : Expr) (objects : Array Expr) : TermElabM Expr := do
   let numbers := place.getAtomVal
   if numbers.isEmpty then return P
@@ -112,6 +114,11 @@ private def inNumbers (place : Syntax) (P : Expr) (objects : Array Expr) : TermE
     let isNat := type.isConstOf ``Nat
     unless isNat || type.isConstOf ``Int do throwErrorAt place "these are no integers"
     let zero ← mkNumeral type 0
+    let isKnown (e : Expr) := known.anyM fun k => withReducibleAndInstances (isDefEq k e)
+    let (isPositive, isNotNegative) := (← isKnown (← mkAppM ``LT.lt #[zero, t]), isNat || (← isKnown (← mkAppM ``LE.le #[zero, t])))
+    let areAll := !(numbers.startsWith "positive" || numbers.startsWith "nonnegative" || numbers == "natural numbers")
+    if (isPositive && !numbers.startsWith "positive") || (isNotNegative && areAll) then
+      throwErrorAt place "a solution here consists of {if isPositive then "positive integers" else if isNat then "natural numbers" else "integers that are not negative"}, and nothing is known of other numbers"
     let said? ← if numbers.startsWith "positive" then some <$> mkAppM ``LT.lt #[zero, t]
       else if !isNat && (numbers.startsWith "nonnegative" || numbers == "natural numbers") then some <$> mkAppM ``LE.le #[zero, t]
       else pure none
@@ -251,5 +258,26 @@ partial def byMinimality : TacticM (String × Phrase) := withMainContext do
     go rest (leans.push (fact, "(by omega)")) (fuel - 1)
   let some found ← go facts.toList #[] 12 | throwError "nothing before this is a smaller solution"
   return found
+
+/-- `P`, `Q` and `R` of `P ∨ Q ∨ R` -/
+private partial def eachOption (e : Expr) : Array Expr := match e.consumeMData.getAppFnArgs with
+  | (``Or, #[p, q]) => eachOption p ++ eachOption q
+  | _ => #[e]
+
+/-- "The squares modulo 3 are 0 and 1" gives all of them and no others. That no other one occurs is what has to be shown, and that each of these does is looked up here,
+with small numbers. -/
+@[term_elab exactListTerm] def elabExactList : Term.TermElab := fun stx type? => do
+  let P ← Term.elabTerm (← distillPropToTerm stx[1]) (type? <|> some (mkSort .zero))
+  Term.synthesizeSyntheticMVarsNoPostponing
+  let P ← instantiateMVars P
+  forallTelescope P fun _ body => do
+    let all := eachOption body
+    if all.size < 2 then return
+    for one in all, i in [0:all.size] do
+      let others := (all.eraseIdxIfInBounds i).toList
+      let claim := others.dropLast.foldr mkOr others.getLast!
+      if (← falseFor? claim).isNone then
+        throwErrorAt stx m!"this says that each of the values occurs, and Distill finds none for which '{← ppExpr one}'. If only the others are impossible, say 'can only be'"
+  return P
 
 end Distill.English

@@ -4,6 +4,7 @@ import type {
 	DocumentInspection,
 	MemberLine,
 	NotationEntry,
+	ProofPart,
 	RpcSpan,
 	TextPart
 } from '$lib/lean/client';
@@ -35,22 +36,19 @@ export const STEP_KINDS = [
 	'lemma',
 	'substep',
 	'explanation_unavailable',
-	'detail'
+	'detail',
+	'cases'
 ] as const;
 export type StepKind = (typeof STEP_KINDS)[number];
 
 /**
- * The line of `step` that `detail` explains, which has the triangle for it. What the author wrote in
+ * The line of `step` that `detail` explains, which has the mark for it. What the author wrote in
  * English is one sentence, however many lines it takes.
  */
 export const lineOfDetail = (step: StepNode, detail: StepNode): number =>
 	step.language === 'english'
 		? 0
 		: Math.min(detail.afterLine ?? 0, Math.max(0, (step.englishLines?.length ?? 1) - 1));
-
-/** Whether the details of a line of `step` are shown. */
-export const isOpenAt = (step: StepNode, line: number): boolean =>
-	step.expanded && (step.openLines?.includes(line) ?? true);
 
 /** Structural path of child indices from `DeclBlock.steps` down to an authored `StepNode`. */
 export type StepPath = number[];
@@ -85,6 +83,17 @@ export interface SaidPart {
 	isOpen: boolean;
 }
 
+/** Where a sentence is in the lines of its step, which can have several. */
+export interface SentencePlace {
+	leanStepId: string;
+	from: { line: number; character: number };
+	to: { line: number; character: number };
+	/** Lean has details for it that it has not sent. */
+	canExpand?: boolean;
+	/** The author has changed it, and Lean has not answered yet. */
+	isChanged?: boolean;
+}
+
 /** Unified proof step node: authored steps, remarks, sections, and generated details. */
 export interface StepNode {
 	id: string;
@@ -104,14 +113,19 @@ export interface StepNode {
 	verifiedGivenAdmitted?: number[];
 	errorMessage?: string;
 	children: StepNode[];
-	expanded: boolean;
-	/** The lines of the step whose details are shown, if it is not all of them. */
-	openLines?: number[];
-	/** The reader has folded or unfolded it. Until then, Lean's steps decide. */
-	isToggled?: boolean;
 	hasExpansion?: boolean;
 	/** The steps that this node says, if some of them are inside others. */
 	parts?: SaidPart[];
+	/** The sentences of the author on these lines. */
+	sentences?: SentencePlace[];
+	/** For a detail: the step of Lean that it explains. */
+	explains?: string;
+	/** For a detail: Lean has read its English in the place of the sentence, so the author could write it there. */
+	isRead?: boolean;
+	/** For a detail: its explanation says all that the sentence of the author does, so the author can put it in its place. */
+	isCovering?: boolean;
+	/** It only announces something, as "We show that P." does, so the proof would seem to stop here without what is below it. */
+	announces?: boolean;
 	/** For a detail: the line of its step that it explains, if the step has several. */
 	afterLine?: number;
 	richText?: TextPart[];
@@ -168,6 +182,8 @@ export interface DeclBlock {
 	isTermProof: boolean;
 	/** Lean accepts all of it, so its warnings are only about style. */
 	isVerified?: boolean;
+	/** The first step at the outer level that the author has changed since Lean has looked at it. What is said of the steps from there on may not be so any more. */
+	changedAt?: number;
 	/** English proof with goals still open at the end: the Lean view closes it with `sorry`. */
 	endsUnfinished?: boolean;
 	attachedNotations?: NotationEntry[];
@@ -177,6 +193,8 @@ export interface DeclBlock {
 	inlineTermEnglishLines?: string[];
 	inlineTermRichText?: TextPart[];
 	steps: StepNode[];
+	/** The directions and cases that the steps go through. */
+	parts?: ProofPart[];
 }
 
 export interface RemarkBlock {
@@ -189,8 +207,17 @@ export interface RemarkBlock {
 
 export type DocBlock = PreludeBlock | ProseBlock | DeclBlock | RemarkBlock;
 
+/** What a reader has opened or closed. It is about the view, and not in the text. */
+export interface Folds {
+	/** The parts of proofs that are closed. */
+	closed: readonly string[];
+	/** The explanations that were opened or closed, and whether they are open. The others are as they are at first. */
+	opened: Readonly<Record<string, boolean>>;
+}
+
 export interface BlockDocument {
 	blocks: DocBlock[];
+	folds?: Folds;
 	structuredFromLean: boolean;
 	/** What Lean says that a command can start with here, also commands that the author has made. */
 	commandWords?: readonly string[];
@@ -199,7 +226,7 @@ export interface BlockDocument {
 }
 
 export interface ViewLineOwner {
-	kind: 'prelude' | 'prose' | 'header' | 'step' | 'remark' | 'detail';
+	kind: 'prelude' | 'prose' | 'header' | 'step' | 'remark';
 	blockId: string;
 	blockIdx: number;
 	lineOffset: number;
@@ -215,9 +242,6 @@ export interface ViewLineOwner {
 	isRaw?: boolean;
 	/** What else is on this line: pieces of the source that go on in it. */
 	others?: ViewLineOwner[];
-	detailId?: string;
-	detailDepth?: number;
-	detailKind?: StepKind;
 	hybridLine: number;
 }
 
@@ -282,7 +306,6 @@ export type BlockOp =
 			deleteCount: number;
 	  }
 	| { op: 'replace_remark'; blockId: string; stepId: string; rawLines: string[] }
-	| { op: 'promote_detail'; blockId: string; stepId: string; lines: string[] }
 	| { op: 'insert_block'; index: number; block: DocBlock }
 	| { op: 'delete_block'; blockId: string }
 	| { op: 'replace_block_range'; startIdx: number; deleteCount: number; blocks: DocBlock[] }
@@ -453,6 +476,7 @@ export function cloneBlock(b: DocBlock): DocBlock {
 export const cloneBlockDocument = (doc: BlockDocument): BlockDocument => ({
 	structuredFromLean: doc.structuredFromLean,
 	blocks: doc.blocks.map(cloneBlock),
+	...(doc.folds && { folds: doc.folds }),
 	...(doc.commandWords && { commandWords: doc.commandWords }),
 	...(doc.openId !== undefined && { openId: doc.openId })
 });

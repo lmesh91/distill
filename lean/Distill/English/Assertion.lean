@@ -367,47 +367,59 @@ private def knowingFractions (read : TermElabM Expr) : TermElabM Expr := do
   start.restore
   withOptions (distill.numeralsAreFractions.set · true) read
 
-/-- "2^n y^n", "2^(n+1) x^n" and "a b", where `n` and `a` are numbers: a product, and no function `n` of `y`. Lean's parser puts all of it in the exponent. -/
+/-- A factor in a product that is only written side by side: a base with its exponents, `#[y, n, 2]` for "y^n^2". -/
+private abbrev Factor := Array Term
+
+private def Factor.write (f : Factor) : TermElabM Term := do
+  let some last := f.back? | throwError "there is nothing to multiply"
+  f.pop.foldrM (init := last) fun base power => `($base ^ $power)
+
+/-- "2 x^2", "x^2 y^2 n", "2^(n+1) x^n" and "a b", where the letters are numbers: products, and no function `n` of `y`. On paper, an exponent belongs to the base
+right before it. Lean's parser takes what stands side by side first, so it has `(2 x)^2` and `x^(2 y)^(2 n)`. The text is the same, so the factors are in both in the
+same order, and only what belongs together is another thing. -/
 partial def withProducts (stx : Syntax) : TermElabM Syntax := do
-  let lctx ← getLCtx
-  let rec isNumber (s : Syntax) : TermElabM Bool := do
+  let .node info kind args := stx | return stx
+  if let some factors ← factors? stx then
+    if factors.size > 1 then return (← times factors)
+  -- On paper, "1/2 x" is both.
+  if [`«term_/_», `«term_%_»].contains kind then if let some factors ← factors? stx[2] then if factors.size > 1 then
+    throwErrorAt stx[2] "it is not clear how far this goes after '{stx[1].getAtomVal}'. Put parentheses around it, or write '*'"
+  return .node info kind (← args.mapM withProducts)
+where
+  times (factors : Array Factor) : TermElabM Term := do
+    let written ← factors.mapM Factor.write
+    let some first := written[0]? | throwError "there is nothing to multiply"
+    (written.extract 1).foldlM (init := first) fun p f => `($p * $f)
+  /-- The factors of a power or of numbers side by side, in their order, each with its own exponents -/
+  factors? (s : Syntax) : TermElabM (Option (Array Factor)) := do
+    if s.isOfKind `«term_^_» then
+      let base ← factorsOf s[0]
+      let (isNegative, power) := if s[2].isOfKind `«term-_» then (true, s[2][1]) else (false, s[2])
+      let power ← factorsOf power
+      let (some b, some p) := (base.back?, power[0]?) | return none
+      let p ← if isNegative then pure #[← `(-$(← Factor.write p))] else pure p
+      return some (base.pop.push (b ++ p) ++ power.extract 1)
+    let `($f:term $args:term*) := s | return none
+    unless args.size > 0 && (← isNumber f) do return none
+    -- In "a R b", `R` is a relation, and nobody multiplies by one.
+    if ← args.anyM (isFunction ·) then return none
+    return some (← (#[f] ++ args).mapM fun a => return #[(⟨← withProducts a⟩ : Term)])
+  factorsOf (s : Syntax) : TermElabM (Array Factor) := do
+    if let some factors ← factors? s then return factors
+    return #[#[⟨← withProducts s⟩]]
+  isFunction (a : Syntax) : TermElabM Bool := do
+    unless a.isIdent do return false
+    let some d := (← getLCtx).findFromUserName? a.getId | return false
+    return (← whnfR (← instantiateMVars d.type)).isForall
+  isNumber (s : Syntax) : TermElabM Bool := do
     if s.isNatLit?.isSome then return true
     -- `(n + 1)`
     if s.isOfKind ``Lean.Parser.Term.paren then return ← isNumber s[1]
     if [`«term_+_», `«term_-_», `«term_*_»].any s.isOfKind then return (← isNumber s[0]) && (← isNumber s[2])
     unless s.isIdent do return false
-    let some d := lctx.findFromUserName? s.getId | return false
+    let some d := (← getLCtx).findFromUserName? s.getId | return false
     let type ← whnfR (← instantiateMVars d.type)
     return [``Nat, ``Int, ``Rat].any type.isConstOf
-  /- `n` and `y` for `n y` -/
-  let apart? (s : Syntax) : TermElabM (Option (Term × Array Term)) := do
-    let `($f:term $args:term*) := s | return none
-    unless args.size > 0 && (← isNumber f) do return none
-    -- In "a R b", `R` is a relation, and nobody multiplies by one.
-    let isFunction (a : Term) : TermElabM Bool := do
-      let some d := if a.raw.isIdent then lctx.findFromUserName? a.raw.getId else none | return false
-      return (← whnfR (← instantiateMVars d.type)).isForall
-    if ← args.anyM isFunction then return none
-    return some (f, args)
-  let times (first : Term) (rest : Array Term) : TermElabM Term := rest.foldlM (init := first) fun p a => `($p * $a)
-  let .node info kind args := stx | return stx
-  let stx' := Syntax.node info kind (← args.mapM withProducts)
-  if kind == ``Lean.Parser.Term.app then
-    if let some (f, args) ← apart? stx' then return (← times f args)
-    return stx'
-  if kind == `«term_^_» then
-    -- What is in the exponent is read before what is around it, so this looks at the text as it was.
-    let (base, exponent) := (⟨stx'[0]⟩, stx[2])
-    let (inner, power?) := if exponent.isOfKind `«term_^_» then (exponent[0], some exponent[2]) else (exponent, none)
-    if let some (n, ys) ← apart? inner then
-      let ys ← ys.mapM fun y => return (⟨← withProducts y⟩ : Term)
-      let ys ← match power? with
-        | some m => do
-          let last : Term ← `($(ys.back!) ^ $(⟨← withProducts m⟩))
-          pure (ys.pop.push last)
-        | none => pure ys
-      return (← times (← `($base ^ $n)) ys)
-  return stx'
 
 @[term_elab assertionTerm] def elabAssertion : Term.TermElab := fun stx _ => do
   let (claim, chosen) ← withNumbers (← withProducts stx[0]) (mkSort .zero) (distill.sayNumbers.get (← getOptions))

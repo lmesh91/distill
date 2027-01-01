@@ -161,6 +161,10 @@ export type InteractiveStep = {
 	leanFrame?: { opener: string[]; bullet: boolean; closer: string[] };
 	children: InteractiveStep[];
 	hasExpansion: boolean;
+	/** For a detail: Lean has read its English in the place of the sentence. */
+	isRead?: boolean;
+	/** For a detail: the explanation that it is in says all that the sentence of the author does, so that can take its place. */
+	isCovering?: boolean;
 	admitted?: boolean;
 	verifiedGivenAdmitted?: number[];
 };
@@ -207,6 +211,24 @@ export type InteractiveDecl = {
 	members?: MemberLine[];
 	verification: VerificationSummary;
 	steps: InteractiveStep[];
+	/** The directions and cases that `steps` go through, if the author has not indented them. */
+	parts?: ProofPart[];
+};
+
+/** Steps next to each other that show one of several goals, such as a direction or a case. */
+export type ProofPart = {
+	/** The ids of its steps, in order, with those of `children`. */
+	steps: string[];
+	/** The first step says what the part is about, and `shown` and `announced` only what follows. */
+	hasHeading: boolean;
+	/** What the parts have been made by, on the first of them: "We show both directions." */
+	lead: TextPart[];
+	/** What the part has shown. Only one without anything open can say this. */
+	shown: TextPart[];
+	/** What it is there to show, which is true in any case. */
+	announced: TextPart[];
+	isFinished: boolean;
+	children: ProofPart[];
 };
 
 export type EnglishDoubt = 'use' | 'meaning';

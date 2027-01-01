@@ -147,6 +147,10 @@ Lean keeps the last translation for the editor and translates only what an edit 
 | `src/lib/math/`     | LaTeX and the meaning of each symbol, as reported by Lean                                                                                                                                       |
 | `src/lib/lean/`     | The language server client, diagnostics, highlighting and Unicode input                                                                                                                         |
 
+### Levels of detail
+
+Document view shows a proof as it was written, with marks that close a part of it or add an explanation. See [LEVELS.md](LEVELS.md).
+
 ### Pieces of text
 
 One line can hold the end of a header, a whole proof, a comment and the next theorem. So a part of the document does not own lines. It owns a _piece_ of the source, cut at any character, and a piece knows whether it goes on in the line where the one above it ends (`pieces.ts`). The pieces one after the other are the source, byte for byte, and an edit only replaces the pieces of what it edits. Lean says where to cut: `headerSpan`, `bodySpan`, `stepStarts` (steps that can stand on a line of their own) and `comments`.

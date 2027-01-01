@@ -90,7 +90,7 @@ run_cmd do
   let later ← DetailsOnDemand.of do
     IO.sleep 20
     times.modify (· + 1)
-    return #[]
+    return {}
   let readers ← (List.range 4).mapM fun _ => IO.asTask (prio := .dedicated) later.find
   for reader in readers do discard <| IO.ofExcept reader.get
   unless (← times.get) == 1 do throwError "the same details are found {← times.get} times"
