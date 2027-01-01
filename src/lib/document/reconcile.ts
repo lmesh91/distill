@@ -102,7 +102,6 @@ function makeGeneratedDetail(
 	leanTactic: string,
 	children: StepNode[],
 	hasExpansion: boolean,
-	expanded: boolean,
 	richText?: TextPart[]
 ): StepNode {
 	return {
@@ -117,7 +116,6 @@ function makeGeneratedDetail(
 		englishLines: [englishText],
 		leanLines: leanTactic ? [leanTactic] : null,
 		children,
-		expanded,
 		hasExpansion,
 		richText
 	};
@@ -181,68 +179,45 @@ const startLineOf = (step: InteractiveStep): number =>
 const announces = ({ step }: SaidStep) =>
 	step.kind === 'goal' && !step.children?.some(isAuthoredVisible);
 
+/** A detail as Lean sent it, with those inside it. */
+export function detailNode(c: InteractiveStep, fid: string): StepNode | null {
+	const eng = (c.englishSource ?? '').trim() || flattenTextParts(textOf(c)).trim();
+	const lean = (c.leanSource ?? '').trim();
+	if (!eng && !lean) return null;
+	const kids = (c.children ?? [])
+		.map((g, gi) => detailNode(g, `${fid}_${gi}`))
+		.filter((x): x is StepNode => x !== null);
+	return makeGeneratedDetail(
+		c.id || fid,
+		c.kind,
+		eng || lean,
+		lean,
+		kids,
+		Boolean(c.hasExpansion || kids.length > 0),
+		textOf(c)
+	);
+}
+
 function buildGeneratedChildren(said: SaidStep[], parentId: string): StepNode[] {
 	const out: StepNode[] = [];
 	const seen = new Set<string>();
-	const toNode = (c: InteractiveStep, fid: string, isShown: boolean): StepNode | null => {
-		const eng = (c.englishSource ?? '').trim() || flattenTextParts(textOf(c)).trim();
-		const lean = (c.leanSource ?? '').trim();
-		if (!eng && !lean) return null;
-		const kids = (c.children ?? [])
-			.map((g, gi) => toNode(g, `${fid}_${gi}`, isShown))
-			.filter((x): x is StepNode => x !== null);
-		return makeGeneratedDetail(
-			c.id || fid,
-			c.kind,
-			eng || lean,
-			lean,
-			kids,
-			Boolean(c.hasExpansion || kids.length > 0),
-			isShown && c.kind === 'goal' && kids.length > 0,
-			textOf(c)
-		);
-	};
 	for (const one of said) {
 		const { step, firstLine, lastLine } = one;
-		// Details that are there from the start leave no claim open. Those that a reader asks for come one level at a time.
-		const isShown = announces(one);
 		for (const c of step.children ?? []) {
 			if (c.origin !== 'generated' && !c.folded) continue;
-			const node = toNode(c, `${parentId}_ch_${out.length}`, isShown);
+			const node = detailNode(c, `${parentId}_ch_${out.length}`);
 			if (!node) continue;
-			const key = `${node.kind}::${node.englishLines?.[0] ?? ''}::${node.leanLines?.[0] ?? ''}`;
+			const of = isEnglishStep(step) ? step.id : '';
+			const key = `${of}::${node.kind}::${node.englishLines?.[0] ?? ''}::${node.leanLines?.[0] ?? ''}`;
 			if (seen.has(key)) continue;
 			seen.add(key);
 			node.afterLine = Math.max(0, Math.min(firstLine, lastLine));
+			node.explains = step.id;
+			if (announces(one)) node.announces = true;
 			out.push(node);
 		}
 	}
 	return out;
-}
-
-/**
- * Which details of a step are shown at first. "We show that P." only announces something, so without
- * its details the proof would seem to stop there.
- */
-function foldingOf(
-	said: SaidStep[],
-	details: StepNode[],
-	language: StepLanguage,
-	prev: StepNode | undefined
-): Pick<StepNode, 'expanded' | 'openLines' | 'isToggled' | 'opensAtFirst'> {
-	const opensAtFirst =
-		details.length > 0 &&
-		said.length > 0 &&
-		(language === 'english' ? said.every(announces) : said.some(announces));
-	if (prev?.isToggled)
-		return { expanded: prev.expanded, openLines: prev.openLines, isToggled: true, opensAtFirst };
-	// A sentence of the author can stand for several steps, of which one says more than the goal.
-	if (language === 'english') return { expanded: opensAtFirst, opensAtFirst };
-	const openLines = said
-		.filter(announces)
-		.map((s) => s.firstLine)
-		.filter((line) => details.some((d) => d.afterLine === line));
-	return { expanded: openLines.length > 0, openLines, opensAtFirst: openLines.length > 0 };
 }
 
 /** Where each sentence of the author is on the lines from `first` up to `end`, without it. */
@@ -260,6 +235,7 @@ function sentencesOf(
 		return [
 			{
 				leanStepId: step.id,
+				canExpand: step.hasExpansion && !step.children?.length,
 				from: { line: span.startLine - first, character: span.startChar },
 				to: isWhole
 					? { line: span.endLine - first, character: span.endChar }
@@ -279,20 +255,6 @@ function leadsOf(parts: ProofPart[] = [], out = new Map<string, string>()): Map<
 	return out;
 }
 
-/** `details`, folded as the reader left them, and with what was loaded for them. */
-const keepFolding = (details: StepNode[], before: StepNode[]): StepNode[] =>
-	details.map((d) => {
-		const old = before.find(
-			(b) => b.kind === d.kind && b.englishLines?.[0] === d.englishLines?.[0]
-		);
-		if (!old) return d;
-		return {
-			...d,
-			...(old.isToggled && { expanded: old.expanded, isToggled: true }),
-			children: d.children.length > 0 ? keepFolding(d.children, old.children) : old.children
-		};
-	});
-
 /** Kinds of steps that are shown as Lean. */
 export const UNEXPLAINED: ReadonlySet<StepKind> = new Set(['opaque', 'explanation_unavailable']);
 
@@ -306,14 +268,13 @@ const NON_PROOF_ROLES = new Set([
 ]);
 
 const makeAuthoredNode = (
-	fields: Omit<StepNode, 'origin' | 'englishLines' | 'leanLines' | 'children' | 'expanded'> &
-		Partial<Pick<StepNode, 'englishLines' | 'leanLines' | 'children' | 'expanded'>>
+	fields: Omit<StepNode, 'origin' | 'englishLines' | 'leanLines' | 'children'> &
+		Partial<Pick<StepNode, 'englishLines' | 'leanLines' | 'children'>>
 ): StepNode => ({
 	origin: 'authored',
 	englishLines: null,
 	leanLines: null,
 	children: [],
-	expanded: false,
 	...fields
 });
 
@@ -583,7 +544,6 @@ export function reconcileInspection(
 					verifiedGivenAdmitted: vga.length ? vga : undefined,
 					errorMessage: errMsg,
 					children: termDetails,
-					...foldingOf(termSaid, termDetails, 'lean', prev),
 					richText: joinTexts(rawSteps),
 					leanStepId: rawSteps[0]?.id,
 					hybridSpan: { startLine: bodyStart, startChar: 0, endLine: bodyEndExcl - 1, endChar }
@@ -744,7 +704,7 @@ export function reconcileInspection(
 						const isUnchanged = prev?.rawLines.join('\n') === rawLines.join('\n');
 						// Details that were loaded when the reader asked for them are not in this answer.
 						const genChildren =
-							fresh.length === 0 && isUnchanged ? prevGen : keepFolding(fresh, prevGen);
+							fresh.length === 0 && isUnchanged ? prevGen : fresh;
 
 						const endLine = Math.max(g.startLine, subtreeEndExcl - 1);
 						const admitted = hasAdmittedStep(primary) || g.items.some(hasAdmittedStep);
@@ -763,7 +723,6 @@ export function reconcileInspection(
 							verifiedGivenAdmitted: vga.length ? vga : undefined,
 							errorMessage: errMsg,
 							children: [...authoredChildren, ...genChildren],
-							...foldingOf(said, genChildren, language, prev),
 							richText: joinTexts(saidHere.map((s) => s.step)),
 							leanStepId: primary.id,
 							sentences: sentencesOf(g.items, hybridLines, firstLine, ownEndExcl),

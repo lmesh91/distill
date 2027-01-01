@@ -41,17 +41,13 @@ export const STEP_KINDS = [
 export type StepKind = (typeof STEP_KINDS)[number];
 
 /**
- * The line of `step` that `detail` explains, which has the triangle for it. What the author wrote in
+ * The line of `step` that `detail` explains, which has the mark for it. What the author wrote in
  * English is one sentence, however many lines it takes.
  */
 export const lineOfDetail = (step: StepNode, detail: StepNode): number =>
 	step.language === 'english'
 		? 0
 		: Math.min(detail.afterLine ?? 0, Math.max(0, (step.englishLines?.length ?? 1) - 1));
-
-/** Whether the details of a line of `step` are shown. */
-export const isOpenAt = (step: StepNode, line: number): boolean =>
-	step.expanded && (step.openLines?.includes(line) ?? true);
 
 /** Structural path of child indices from `DeclBlock.steps` down to an authored `StepNode`. */
 export type StepPath = number[];
@@ -91,6 +87,8 @@ export interface SentencePlace {
 	leanStepId: string;
 	from: { line: number; character: number };
 	to: { line: number; character: number };
+	/** Lean has details for it that it has not sent. */
+	canExpand?: boolean;
 }
 
 /** Unified proof step node: authored steps, remarks, sections, and generated details. */
@@ -112,18 +110,15 @@ export interface StepNode {
 	verifiedGivenAdmitted?: number[];
 	errorMessage?: string;
 	children: StepNode[];
-	expanded: boolean;
-	/** The lines of the step whose details are shown, if it is not all of them. */
-	openLines?: number[];
-	/** The reader has folded or unfolded it. Until then, Lean's steps decide. */
-	isToggled?: boolean;
 	hasExpansion?: boolean;
 	/** The steps that this node says, if some of them are inside others. */
 	parts?: SaidPart[];
 	/** The sentences of the author on these lines. */
 	sentences?: SentencePlace[];
-	/** It is open until a reader closes it, since the proof would seem to stop here. */
-	opensAtFirst?: boolean;
+	/** For a detail: the step of Lean that it explains. */
+	explains?: string;
+	/** It only announces something, as "We show that P." does, so the proof would seem to stop here without what is below it. */
+	announces?: boolean;
 	/** For a detail: the line of its step that it explains, if the step has several. */
 	afterLine?: number;
 	richText?: TextPart[];
@@ -203,12 +198,12 @@ export interface RemarkBlock {
 
 export type DocBlock = PreludeBlock | ProseBlock | DeclBlock | RemarkBlock;
 
-/** What a reader has closed. It is about the view, and not in the text. */
+/** What a reader has opened or closed. It is about the view, and not in the text. */
 export interface Folds {
-	/** The parts of proofs that are closed. One with something wrong in it is only closed `anyway`, if the reader saw that. */
-	closed: Readonly<Record<string, 'closed' | 'anyway'>>;
-	/** The proofs whose parts have headings, by the ids of their blocks. Without them, a proof reads as its author wrote it. */
-	marked: readonly string[];
+	/** The parts of proofs that are closed. */
+	closed: readonly string[];
+	/** The explanations that were opened or closed, and whether they are open. The others are as they are at first. */
+	opened: Readonly<Record<string, boolean>>;
 }
 
 export interface BlockDocument {
@@ -222,7 +217,7 @@ export interface BlockDocument {
 }
 
 export interface ViewLineOwner {
-	kind: 'prelude' | 'prose' | 'header' | 'step' | 'remark' | 'detail';
+	kind: 'prelude' | 'prose' | 'header' | 'step' | 'remark';
 	blockId: string;
 	blockIdx: number;
 	lineOffset: number;
@@ -238,9 +233,6 @@ export interface ViewLineOwner {
 	isRaw?: boolean;
 	/** What else is on this line: pieces of the source that go on in it. */
 	others?: ViewLineOwner[];
-	detailId?: string;
-	detailDepth?: number;
-	detailKind?: StepKind;
 	hybridLine: number;
 }
 
@@ -305,7 +297,6 @@ export type BlockOp =
 			deleteCount: number;
 	  }
 	| { op: 'replace_remark'; blockId: string; stepId: string; rawLines: string[] }
-	| { op: 'promote_detail'; blockId: string; stepId: string; lines: string[] }
 	| { op: 'insert_block'; index: number; block: DocBlock }
 	| { op: 'delete_block'; blockId: string }
 	| { op: 'replace_block_range'; startIdx: number; deleteCount: number; blocks: DocBlock[] }

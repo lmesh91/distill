@@ -1,8 +1,9 @@
 /**
- * The parts of proofs in the Document view: what is closed says what it shows, and what is open can be closed where it begins.
+ * The levels of detail of a proof in the Document view: a mark in the text, "−" for what can be closed and "+" for what can
+ * be opened. What is on the page, and what is open, is decided in `document/levels.ts`. Here it is drawn.
  *
- * What the levels are, and what is open, is decided in `document/levels.ts`. Here it is drawn. The text of the author stays in
- * the editor, so the cursor, undo and an edit know nothing of it. A part opens when the cursor or an edit goes into it.
+ * The text of the author stays in the editor as it is. What is closed is hidden in it, and what Distill writes stands between
+ * it and is not in it. So the cursor, undo and an edit know nothing of all this.
  */
 import {
 	Annotation,
@@ -17,25 +18,36 @@ import {
 } from '@codemirror/state';
 import { Decoration, EditorView, keymap, WidgetType, type DecorationSet } from '@codemirror/view';
 import type { TextPart } from '../lean/client.ts';
-import type { LevelChange, OpenSet, Part, PartStatus, ProofLevels } from '../document/levels.ts';
+import {
+	isProofClosed,
+	mainParts,
+	type Fold,
+	type Part,
+	type PartStatus,
+	type ProofTree,
+	type Said
+} from '../document/levels.ts';
 import { segmentsFromParts } from '../richText/parse.ts';
 import { renderSegments } from '../richText/render.ts';
 
 /** Marks a change that the author did not make: the same document, shown again. */
 export const shownAgain = Annotation.define<boolean>();
 
-export const setLevels = StateEffect.define<ProofLevels[]>();
+export interface ShownTree extends ProofTree {
+	isAsWritten: boolean;
+}
+export const setTrees = StateEffect.define<ShownTree[]>();
 
-type OnChange = (change: LevelChange) => void;
+type OnFold = (fold: Fold) => void;
 
-interface LevelState {
-	proofs: ProofLevels[];
-	/** The parts that something has just gone into. The page hears of it, and then they are open in `proofs`. */
+interface TreeState {
+	trees: ShownTree[];
+	/** The parts that something has just gone into. The page hears of it, and then they are open in `trees`. */
 	entered: ReadonlySet<string>;
+	/** Where the author has just begun a line. While the cursor is in it, it stays a line of its own. */
+	newLine?: number;
 	decorations: DecorationSet;
 }
-
-const plural = (count: number) => `${count} step${count === 1 ? '' : 's'}`;
 
 const BADGES: Record<PartStatus, { label: string; tip: string } | undefined> = {
 	shown: undefined,
@@ -48,11 +60,11 @@ const BADGES: Record<PartStatus, { label: string; tip: string } | undefined> = {
 	error: { label: 'Has a mistake', tip: 'Something in this part is wrong, or cannot be read.' }
 };
 
-function button(name: string, label: string, onclick: () => void): HTMLButtonElement {
+function button(className: string, name: string, label: string, onclick: () => void) {
 	const element = document.createElement('button');
 	element.type = 'button';
+	element.className = className;
 	element.textContent = label;
-	element.title = name;
 	element.setAttribute('aria-label', name);
 	// The cursor stays where it is.
 	element.addEventListener('mousedown', (e) => e.preventDefault());
@@ -60,23 +72,36 @@ function button(name: string, label: string, onclick: () => void): HTMLButtonEle
 	return element;
 }
 
-const sentence = (className: string, text: TextPart[]): HTMLElement => {
+/** "+" or "−", which belongs to the text after it and stands in the line. */
+function mark(what: string, isOpen: boolean, toggle: () => void): HTMLButtonElement {
+	const element = button(
+		'cm-distill-mark',
+		`${isOpen ? 'Close' : 'Open'} ${what}`,
+		isOpen ? '−' : '+',
+		toggle
+	);
+	element.setAttribute('aria-expanded', String(isOpen));
+	return element;
+}
+
+/** Words of Distill, which are in another color than those of the author. */
+function generated(text: TextPart[]): HTMLElement {
 	const element = document.createElement('span');
-	element.className = className;
+	element.className = 'cm-distill-generated';
 	element.append(renderSegments(segmentsFromParts(text)));
 	return element;
-};
+}
 
 /** A widget is drawn again only if what it shows has changed. */
-abstract class LevelWidget extends WidgetType {
+abstract class TreeWidget extends WidgetType {
 	readonly key: string;
-	readonly change: OnChange;
-	constructor(key: unknown, change: OnChange) {
+	readonly fold: OnFold;
+	constructor(key: unknown, fold: OnFold) {
 		super();
 		this.key = JSON.stringify(key);
-		this.change = change;
+		this.fold = fold;
 	}
-	eq(other: LevelWidget): boolean {
+	eq(other: TreeWidget): boolean {
 		return other.constructor === this.constructor && other.key === this.key;
 	}
 	ignoreEvent(): boolean {
@@ -84,208 +109,179 @@ abstract class LevelWidget extends WidgetType {
 	}
 }
 
-/** "− Outline +" next to "Proof.", and the way back to the text of the author */
-export class LevelControl extends LevelWidget {
-	readonly proof: ProofLevels;
-	constructor(proof: ProofLevels, change: OnChange) {
-		const set = (s?: OpenSet) => s && [s.label, s.isMarked, [...s.open]];
-		super([proof.declId, proof.label, proof.isMarked, set(proof.less), set(proof.more)], change);
-		this.proof = proof;
+/** The mark of a part, of the explanation of a sentence, or of a proof */
+export class MarkWidget extends TreeWidget {
+	readonly of: Fold & { isOpen: boolean };
+	readonly what: string;
+	constructor(of: MarkWidget['of'], what: string, fold: OnFold) {
+		super([of, what], fold);
+		this.of = of;
+		this.what = what;
 	}
-	/** Shows less or more, if there is such a level. */
-	go(to: OpenSet | undefined): void {
-		if (to) this.change({ kind: 'set', declId: this.proof.declId, to });
+	toggle(): void {
+		this.fold({ ...this.of, isOpen: !this.of.isOpen });
 	}
 	toDOM(): HTMLElement {
-		const { less, more, label } = this.proof;
-		const group = document.createElement('span');
-		group.className = 'cm-distill-levels';
-		group.setAttribute('role', 'group');
-		group.setAttribute('aria-label', 'Level of detail');
-		const step = (sign: string, name: string, to?: OpenSet) => {
-			const b = button(to ? `${name}: ${to.label}` : name, sign, () => this.go(to));
-			b.disabled = !to;
-			return b;
-		};
-		const now = document.createElement('span');
-		now.className = 'cm-distill-levels-now';
-		now.setAttribute('aria-live', 'polite');
-		now.textContent = label;
-		group.append(step('−', 'Show less', less), now, step('+', 'Show more', more));
-		if (!this.proof.isMarked) return group;
-		const written = button('Only what the author wrote (Ctrl+Alt+O)', 'As written', () =>
-			this.go(this.proof.written)
-		);
-		written.className = 'cm-distill-levels-written';
-		const both = document.createElement('span');
-		both.append(group, written);
-		return both;
+		return mark(this.what, this.of.isOpen, () => this.toggle());
 	}
 }
 
-/** What stands for a part, or above it: the triangle, and what the part shows. */
-export class PartWidget extends LevelWidget {
+/** What stands in the place of a closed part, after the heading if the author has given it one */
+export class ClosedWidget extends TreeWidget {
 	readonly part: Part;
-	readonly declId: string;
-	/** `mark` is only the triangle, before a heading of the author. */
-	readonly place: 'closed' | 'above' | 'mark';
-	constructor(declId: string, part: Part, place: PartWidget['place'], change: OnChange) {
-		super([declId, part.id, part.said, part.status, part.count, part.isClosed, place], change);
-		this.declId = declId;
+	constructor(part: Part, fold: OnFold) {
+		super([part.id, part.closed, part.status], fold);
 		this.part = part;
-		this.place = place;
-	}
-	toggle(): void {
-		const { id, isClosed } = this.part;
-		this.change({ kind: 'part', declId: this.declId, id, isClosed: !isClosed });
-	}
-	private triangle(): HTMLElement {
-		const { isClosed, count } = this.part;
-		const name = `${isClosed ? 'Show' : 'Hide'} ${plural(count)}`;
-		const b = button(name, isClosed ? '▸' : '▾', () => this.toggle());
-		b.className = 'cm-distill-fold-btn cm-distill-part-btn';
-		b.setAttribute('aria-expanded', String(!isClosed));
-		return b;
 	}
 	toDOM(): HTMLElement {
-		if (this.place === 'mark') return this.triangle();
-		const { said, status, count, isClosed } = this.part;
+		const { closed, status } = this.part;
 		const element = document.createElement('span');
-		element.className = `cm-distill-part cm-distill-part-${this.place}`;
-		if (said?.lead.length) element.append(sentence('cm-distill-part-lead', said.lead));
-		const row = document.createElement('span');
-		row.className = said?.hasHeading || !said ? 'cm-distill-part-rest' : 'cm-distill-part-row';
-		if (said && !said.hasHeading) row.append(this.triangle());
-		if (said) row.append(sentence('cm-distill-part-said', isClosed ? said.closed : said.open));
-		else {
-			const steps = document.createElement('span');
-			steps.className = 'cm-distill-part-count';
-			steps.textContent = plural(count);
-			row.append(steps);
-		}
-		const badge = isClosed ? BADGES[status] : undefined;
+		element.className = 'cm-distill-closed';
+		if (closed.length) element.append(' ', generated(closed));
+		const badge = BADGES[status];
 		if (badge) {
 			const b = document.createElement('span');
-			b.className = 'cm-distill-admitted-badge';
+			b.className = `cm-distill-admitted-badge cm-distill-badge-${status}`;
 			b.textContent = badge.label;
 			b.title = badge.tip;
-			row.append(b);
-		}
-		element.append(row);
-		if (this.place === 'above') {
-			// The row below the heading starts left of the ones that it wraps to.
-			const start = document.createElement('span');
-			start.className = 'cm-distill-row-start';
-			const both = document.createElement('span');
-			both.append(element, start);
-			return both;
-		}
-		if (isClosed) {
-			row.classList.add('cm-distill-part-link');
-			row.addEventListener('mousedown', (e) => e.preventDefault());
-			row.addEventListener('click', (e) => {
-				if (!(e.target as Element).closest('button')) this.toggle();
-			});
+			element.append(b);
 		}
 		return element;
 	}
 }
 
-/** What comes after a heading begins a row of its own. */
-class BreakWidget extends WidgetType {
+/** The passage of Distill after a sentence */
+export class PassageWidget extends TreeWidget {
+	readonly passage: Said[];
+	constructor(passage: Said[], fold: OnFold) {
+		super(passage, fold);
+		this.passage = passage;
+	}
+	private draw(passage: Said[]): HTMLElement {
+		const element = document.createElement('span');
+		element.className = 'cm-distill-passage';
+		if (passage.length === 0) element.append('…');
+		for (const { id, text, below, lean, isOpen } of passage) {
+			const what = lean === undefined ? 'the explanation' : 'the Lean';
+			if (below.length > 0 || lean !== undefined)
+				element.append(
+					mark(what, isOpen, () => this.fold({ kind: 'explanation', id, isOpen: !isOpen }))
+				);
+			element.append(generated(text), ' ');
+			if (isOpen && below.length > 0) element.append(this.draw(below));
+			if (isOpen && lean !== undefined) {
+				const code = document.createElement('code');
+				code.className = 'cm-distill-lean-below';
+				code.textContent = lean;
+				element.append(code);
+			}
+		}
+		return element;
+	}
+	toDOM(): HTMLElement {
+		return this.draw(this.passage);
+	}
+}
+
+/** What can be done with a whole proof, and what its closed parts show together */
+export class ProofWidget extends TreeWidget {
+	readonly tree: ShownTree;
+	constructor(tree: ShownTree, fold: OnFold) {
+		const { declId, lead, isAsWritten, parts } = tree;
+		super([declId, lead, isAsWritten, isProofClosed(tree), parts.length > 0], fold);
+		this.tree = tree;
+	}
+	set(to: 'written' | 'open' | 'closed'): void {
+		this.fold({ kind: 'all', declId: this.tree.declId, to });
+	}
+	toDOM(): HTMLElement {
+		const { tree } = this;
+		const element = document.createElement('span');
+		if (isProofClosed(tree) && tree.lead.length) element.append(' ', generated(tree.lead));
+		const all = document.createElement('span');
+		all.className = 'cm-distill-all';
+		const add = (label: string, name: string, to: 'written' | 'open' | 'closed') => {
+			const b = button('cm-distill-all-btn', name, label, () => this.set(to));
+			all.append(b);
+			return b;
+		};
+		add('As written', 'Show the proof as it was written', 'written').disabled = tree.isAsWritten;
+		if (tree.parts.length > 0) add('Close all', 'Close all parts of the proof', 'closed');
+		if (tree.explanations.length > 0) add('Open all', 'Open all explanations', 'open');
+		element.append(all);
+		return element;
+	}
+}
+
+/** Between two lines of one paragraph */
+class SpaceWidget extends WidgetType {
 	eq(): boolean {
 		return true;
 	}
 	toDOM(): HTMLElement {
 		const element = document.createElement('span');
-		element.className = 'cm-distill-part-break';
-		const start = document.createElement('span');
-		start.className = 'cm-distill-row-start';
-		const both = document.createElement('span');
-		both.append(element, start);
-		return both;
+		element.textContent = ' ';
+		return element;
 	}
 }
+const SPACE = new SpaceWidget();
 
 const posOf = (doc: Text, { line, character }: Part['from']) => doc.line(line + 1).from + character;
-const fits = (doc: Text, { hidden: { to } }: Part) =>
-	to.line < doc.lines && to.character <= doc.line(to.line + 1).length;
+const isThere = (doc: Text, { line, character }: Part['from']) =>
+	line < doc.lines && character <= doc.line(line + 1).length;
 
-/** Where what is hidden begins. A line without anything before it is hidden with its indentation. */
-function startOf(doc: Text, part: Part): number {
-	const at = posOf(doc, part.hidden.from);
-	const line = doc.lineAt(at);
-	if (!line.text.slice(0, at - line.from).trim()) return line.from;
-	return Math.min(line.to, at + line.text.slice(at - line.from).search(/\S|$/));
-}
+const isClosed = ({ entered }: TreeState, part: Part) => part.isClosed && !entered.has(part.id);
 
-const isClosed = ({ entered }: LevelState, part: Part) => part.isClosed && !entered.has(part.id);
-
-function decorate(state: LevelState, { doc }: EditorState, change: OnChange): DecorationSet {
+function decorate(state: TreeState, { doc }: EditorState, fold: OnFold): DecorationSet {
 	const out: Range<Decoration>[] = [];
-	for (const proof of state.proofs) {
-		if (proof.line >= doc.lines || !proof.parts.every((p) => fits(doc, p))) continue;
-		if (proof.less || proof.more) {
-			const widget = new LevelControl(proof, change);
-			out.push(Decoration.widget({ widget, side: 1 }).range(doc.line(proof.line + 1).to));
+	const add = (pos: number, widget: WidgetType, side: number) =>
+		out.push(Decoration.widget({ widget, side }).range(pos));
+	for (const tree of state.trees) {
+		const { declId, line, parts, explanations, runOn } = tree;
+		const places = [...parts.flatMap((p) => [p.from, p.hidden.to]), ...explanations.map((e) => e.to)];
+		if (line >= doc.lines || !places.every((p) => isThere(doc, p))) continue;
+		if (parts.length + explanations.length > 0) {
+			const heading = doc.line(line + 1);
+			if (mainParts(tree).length > 0) {
+				const isOpen = !isProofClosed(tree);
+				add(heading.from, new MarkWidget({ kind: 'proof', declId, isOpen }, 'the proof', fold), -1);
+			}
+			add(heading.to, new ProofWidget(tree, fold), 1);
 		}
-		if (!proof.isMarked) continue;
-		/** How many open parts each line is in */
-		const inside = new Map<number, number>();
-		/** The lines that go on after the heading of a part */
-		const heads = new Set<number>();
-		let hiddenTo = -1;
-		for (const p of proof.parts) {
-			const from = startOf(doc, p);
-			const to = posOf(doc, p.hidden.to);
-			if (from < hiddenTo) continue;
-			const part = { ...p, isClosed: isClosed(state, p) };
-			const isHeadWritten = !part.said || part.said.hasHeading;
-			if (isHeadWritten) {
-				const line = doc.line(part.from.line + 1);
-				const start = Math.max(posOf(doc, part.from), line.from + line.text.search(/\S|$/));
-				const widget = new PartWidget(proof.declId, part, 'mark', change);
-				out.push(Decoration.widget({ widget, side: -2 }).range(start));
-			}
-			if (part.isClosed) {
-				const widget = new PartWidget(proof.declId, part, 'closed', change);
-				out.push(Decoration.replace({ widget }).range(from, to));
-				hiddenTo = to;
-				continue;
-			}
-			if (!isHeadWritten) {
-				const widget = new PartWidget(proof.declId, part, 'above', change);
-				out.push(Decoration.widget({ widget, side: -2 }).range(from));
-			} else if (from < doc.lineAt(from).to) {
-				heads.add(p.hidden.from.line);
-				out.push(Decoration.widget({ widget: new BreakWidget(), side: -2 }).range(from));
-			}
-			const last = lastLineOf(proof, p, doc);
-			for (let n = p.hidden.from.line; n <= last; n++) {
-				// A line that goes on after a heading belongs to the part, and its first row does not.
-				inside.set(
-					n,
-					(inside.get(n) ?? 0) + (isHeadWritten && doc.line(n + 1).to === from ? 0 : 1)
-				);
-			}
+		/** What is hidden, in order */
+		const hidden: [number, number][] = [];
+		for (const part of parts) {
+			const from = posOf(doc, part.hidden.from);
+			const to = posOf(doc, part.hidden.to);
+			if (from < (hidden.at(-1)?.[1] ?? -1)) continue;
+			const of = { kind: 'part', id: part.id, isOpen: !isClosed(state, part) } as const;
+			add(posOf(doc, part.from), new MarkWidget(of, 'this part', fold), -2);
+			if (of.isOpen || from >= to) continue;
+			out.push(Decoration.replace({ widget: new ClosedWidget(part, fold) }).range(from, to));
+			hidden.push([from, to]);
 		}
-		for (const [n, count] of inside)
-			if (count > 0)
-				out.push(
-					Decoration.line({
-						class: 'cm-distill-inside',
-						attributes: { style: `--inside: ${count}${heads.has(n) ? '; --head: 1' : ''}` }
-					}).range(doc.line(n + 1).from)
-				);
+		const isHidden = (pos: number) => hidden.some(([from, to]) => pos >= from && pos < to);
+		for (const e of explanations) {
+			const at = posOf(doc, e.from);
+			if (isHidden(at)) continue;
+			const of = { kind: 'explanation', id: e.id, isOpen: e.isOpen } as const;
+			add(at, new MarkWidget(of, 'the explanation', fold), -1);
+			if (!e.isOpen) continue;
+			// The space after the sentence stays with it, so that the next row does not begin with one.
+			const end = posOf(doc, e.to);
+			const rest = doc.sliceString(end, doc.lineAt(end).to);
+			add(end + (rest.length - rest.trimStart().length), new PassageWidget(e.passage, fold), -3);
+		}
+		for (const n of runOn) {
+			const here = doc.line(n + 1);
+			const from = doc.line(n).to;
+			const to = here.from + here.text.search(/\S|$/);
+			const isNew = state.newLine !== undefined && doc.lineAt(state.newLine).number === n + 1;
+			if (!isNew && !isHidden(from) && !isHidden(to))
+				out.push(Decoration.replace({ widget: SPACE }).range(from, to));
+		}
 	}
 	return Decoration.set(out, true);
-}
-
-/** The last line of a part, with the details below it. */
-function lastLineOf(proof: ProofLevels, part: Part, doc: Text): number {
-	let n = part.hidden.to.line;
-	while (proof.detailLines.has(n + 1) && n + 2 <= doc.lines) n++;
-	return n;
 }
 
 /** Whether an edit goes into the text from `from` to `to`, or adds a line at its start. */
@@ -299,63 +295,88 @@ function changesInside(changes: ChangeSet, from: number, to: number): boolean {
 }
 
 /** The closed parts that the cursor or an edit of the author goes into. */
-function enteredBy(state: LevelState, tr: Transaction): string[] {
+function enteredBy(state: TreeState, tr: Transaction): string[] {
 	if (tr.annotation(shownAgain) || (!tr.docChanged && !tr.selection)) return [];
 	const before = tr.startState.doc;
-	return state.proofs.flatMap(({ parts }) =>
+	return state.trees.flatMap(({ parts }) =>
 		parts.flatMap((part) => {
-			if (!isClosed(state, part) || !fits(before, part)) return [];
+			if (!isClosed(state, part) || !isThere(before, part.hidden.to)) return [];
 			const from = posOf(before, part.hidden.from);
 			const to = posOf(before, part.hidden.to);
 			const [start, end] = [tr.changes.mapPos(from), tr.changes.mapPos(to)];
 			const { main } = tr.newSelection;
-			const isIn = main.from > start && main.to <= end;
+			const isIn = main.from > start && main.to < end;
 			return isIn || changesInside(tr.changes, from, to) ? [part.id] : [];
 		})
 	);
 }
 
-/** The parts of the proofs, and `change` is called with what the reader does. */
-export function levels(change: OnChange): { field: StateField<LevelState>; extension: Extension } {
-	const field = StateField.define<LevelState>({
-		create: () => ({ proofs: [], entered: new Set(), decorations: Decoration.none }),
+/** The line that the author has just begun, until the cursor leaves it. */
+function newLineAfter(value: TreeState, tr: Transaction): number | undefined {
+	if (tr.annotation(shownAgain)) return value.newLine && tr.changes.mapPos(value.newLine);
+	const { doc } = tr.state;
+	const { head } = tr.newSelection.main;
+	const here = doc.lineAt(head);
+	let line = value.newLine === undefined ? undefined : tr.changes.mapPos(value.newLine, 1);
+	tr.changes.iterChanges((_a, _b, from, to, inserted) => {
+		if (inserted.lines > 1 && from <= head && to >= here.from) line = here.from;
+	});
+	return line !== undefined && doc.lineAt(line).number === here.number ? here.from : undefined;
+}
+
+/** The marks of the proofs, and `fold` is called with what the reader does. */
+export function levels(fold: OnFold): { field: StateField<TreeState>; extension: Extension } {
+	const field = StateField.define<TreeState>({
+		create: () => ({ trees: [], entered: new Set(), decorations: Decoration.none }),
 		update(value, tr) {
 			let next = value;
 			const entered = enteredBy(value, tr);
 			if (entered.length) next = { ...next, entered: new Set([...next.entered, ...entered]) };
+			const newLine = newLineAfter(value, tr);
+			if (newLine !== value.newLine) next = { ...next, newLine };
 			for (const e of tr.effects) {
-				if (!e.is(setLevels)) continue;
+				if (!e.is(setTrees)) continue;
 				// Until the page has heard of it, a part that is still closed there is open here.
 				const waiting = e.value.flatMap(({ parts }) =>
 					parts.filter((p) => p.isClosed && entered.includes(p.id)).map((p) => p.id)
 				);
-				next = { ...next, proofs: e.value, entered: new Set(waiting) };
+				next = { ...next, trees: e.value, entered: new Set(waiting) };
 			}
 			if (next === value && !tr.docChanged) return value;
-			if (!tr.docChanged || next.proofs !== value.proofs)
-				return { ...next, decorations: decorate(next, tr.state, change) };
-			// The parts of the new text come next. Until then, only what the edit goes into changes.
+			if (!tr.docChanged || next.trees !== value.trees)
+				return { ...next, decorations: decorate(next, tr.state, fold) };
+			// The tree of the new text comes next. Until then, only what the edit goes into changes.
 			const decorations = value.decorations.map(tr.changes).update({
-				filter: (_from, _to, { spec }) => !entered.includes(spec.widget?.part?.id)
+				filter: (_from, _to, { spec }) =>
+					!(spec.widget instanceof ClosedWidget && entered.includes(spec.widget.part.id))
 			});
 			return { ...next, decorations };
 		},
-		provide: (f) => EditorView.decorations.from(f, (s) => s.decorations)
+		provide: (f) => [
+			EditorView.decorations.from(f, (s) => s.decorations),
+			// The cursor goes over the space between two lines as over any other.
+			EditorView.atomicRanges.of((view) => {
+				const spaces: Range<Decoration>[] = [];
+				view.state.field(f).decorations.between(0, view.state.doc.length, (from, to, value) => {
+					if (value.spec.widget === SPACE && to > from) spaces.push(value.range(from, to));
+				});
+				return Decoration.set(spaces);
+			})
+		]
 	});
 	const tell = EditorView.updateListener.of(({ state, startState }) => {
 		const [before, now] = [startState.field(field).entered, state.field(field).entered];
 		const ids = [...now].filter((id) => !before.has(id));
-		if (ids.length) change({ kind: 'enter', ids });
+		if (ids.length) fold({ kind: 'enter', ids });
 	});
-	/** Closes all parts of the proof at the cursor, or shows it as it was written. */
+	/** Closes the proof at the cursor, or opens it again. */
 	const toggle = (view: EditorView): boolean => {
-		const { proofs } = view.state.field(field);
+		const { trees } = view.state.field(field);
 		const line = view.state.doc.lineAt(view.state.selection.main.head).number - 1;
-		const proof =
-			proofs.findLast((p) => p.line <= line) ?? (proofs.length === 1 ? proofs[0] : undefined);
-		if (!proof?.top) return false;
-		const to = proof.isMarked ? proof.written : proof.top;
-		change({ kind: 'set', declId: proof.declId, to });
+		const tree =
+			trees.findLast((t) => t.line <= line) ?? (trees.length === 1 ? trees[0] : undefined);
+		if (!tree || mainParts(tree).length === 0) return false;
+		fold({ kind: 'proof', declId: tree.declId, isOpen: isProofClosed(tree) });
 		return true;
 	};
 	return { field, extension: [field, tell, keymap.of([{ key: 'Mod-Alt-o', run: toggle }])] };
