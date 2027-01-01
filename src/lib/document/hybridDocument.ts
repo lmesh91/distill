@@ -13,7 +13,5 @@ export {
 	projectView,
 	applyBlockOp,
 	mapViewChangeToOp,
-	toggleStepExpanded,
-	toggleDetailExpanded,
-	setStepExpansionDetails
+	withDetails
 } from './project.ts';

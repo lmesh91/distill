@@ -239,6 +239,7 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 - `(Suppose|Assume) [,] (for [the sake of] [a] contradiction|(to|on) the contrary|by way of contradiction) [,] [that] {claim}`
 - `(For [the sake of] [a] contradiction|(To|On) the contrary|By way of contradiction |Aiming for a contradiction) [,] (suppose|assume) [that] {claim}`
 - `((This|Which) is (a contradiction|absurd|impossible|not possible)|Which is (false|not true)|(A contradiction|Contradiction|Contradicting) |We [would] (have|get|obtain) a contradiction|We have (reached|obtained|derived|found) a contradiction) [[,] (with|to|since|because|as)] [{facts}] [{reason}] {notes}`
+- `(This|It|Which) leads to a contradiction`
 - `(This|Which) (proves|shows|establishes) the contrapositive`
 - `((This|It|Which) contradicts|Contradicting) [the fact that|(the|our) (assumption|hypothesis) that|that] {facts} [{reason}] {notes}`
 - `((This|It|Which) contradicts|Contradicting) {minimality} {notes}`

@@ -386,13 +386,13 @@ private def enrichGeneratedChildren (parentId : String) (span : RpcSpan)
     IO (Array InteractiveStep) := do
   if raws.isEmpty then return #[]
   -- If only one detail says why the claim holds, it is about the whole claim.
-  let isWhy (g : InteractiveStep) := g.kind == .justification || g.kind == .explanationUnavailable
+  let isWhy (g : InteractiveStep) := (g.kind == .justification || g.kind == .explanationUnavailable) && g.nestingDepth == 0 && g.leanSpans.isEmpty
   -- "Since P, we have that P" is not a reason, and `Move.say` has no words for it.
   let raws := if justification?.any (·.text.isEmpty) && (raws.filter isWhy).size == 1 then raws.filter (!isWhy ·) else raws
   let justification? := justification?.filter fun why => !why.text.isEmpty && (raws.filter isWhy).size == 1
   let enrichOne (g : InteractiveStep) (i : Nat) (rt : RichText) : InteractiveStep :=
     let hash := computeAnchorHash g.kind.toWire (g.englishSource?.getD "") (g.leanSource?.getD "")
-    { g with id := s!"{parentId}:gen:{i}", leanSpans := #[span], text := rt, anchorHash := hash }
+    { g with id := s!"{parentId}:gen:{i}", leanSpans := if g.leanSpans.isEmpty then #[span] else g.leanSpans, text := rt, anchorHash := hash }
   let fallback := raws.mapIdx fun i g => enrichOne g i g.text
   let built ← match st? with
     | some st =>
@@ -409,15 +409,13 @@ private def enrichGeneratedChildren (parentId : String) (span : RpcSpan)
           | none => return enrichOne g i (← renderEnglishStepRichText g.text st.usedConstants)
       catch _ => pure fallback
     | none => pure fallback
-  let mut roots : Array InteractiveStep := #[]
-  for step in built do
-    if step.nestingDepth > 0 && !roots.isEmpty then
-      let p := roots.back!
-      let updated := { p with children := p.children.push step, hasExpansion := true }
-      roots := roots.set! (roots.size - 1) updated
-    else
-      roots := roots.push step
-  return roots
+  return built.foldl (fun roots step => within step.nestingDepth step roots) #[]
+where
+  /-- What explains a detail comes after it, and is deeper by 1. -/
+  within (depth : Nat) (step : InteractiveStep) (roots : Array InteractiveStep) : Array InteractiveStep :=
+    match depth, roots.back? with
+    | depth + 1, some last => roots.pop.push { last with children := within depth step last.children, hasExpansion := true }
+    | _, _ => roots.push step
 
 /-- The source of a step, which Distill writes itself if it has none. -/
 def StepSource.print : StepSource → MetaM String
@@ -456,7 +454,28 @@ private def hasDottedName (sentence : String) : Bool :=
 
 /-- Whether something inside is said with a formula of logic or with a name from Lean, since there are no words for it. -/
 private partial def isHalfInWords (step : InteractiveStep) : Bool :=
-  (step.englishSource?.getD "").any (['∧', '∨', '∃', '∀', '¬'].contains ·) || hasDottedName (step.englishSource?.getD "") || step.children.any isHalfInWords
+  let said := String.join (step.text.toList.map (·.plain))
+  said.any (['∧', '∨', '∃', '∀', '¬'].contains ·) || hasDottedName said || step.children.any isHalfInWords
+
+/-- What a theorem says, for a reader who asks for more than its name: in the words of its library, or else its statement -/
+private def theoremAsDetail (stepId : String) (c : Name) : MetaM InteractiveStep := do
+  let phrase ← match citedFact? (← getEnv) c with
+    | some fact => pure <| say "We use that {fact}." [("fact", { source := fact, text := factText fact })]
+    | none => return ← ofPhrase (say "We use this theorem. {theorem}" [("theorem", (← renderStatement c (← getConstInfo c).type).1)])
+  ofPhrase phrase
+where
+  ofPhrase (phrase : Phrase) : MetaM InteractiveStep := return {
+    id := s!"{stepId}:{c}", kind := .lemma, text := phrase.text, leanSpans := #[], nestingDepth := 0, origin := .generated, folded := true
+    sourceMode := .english, englishSource? := some phrase.source, sourceText? := phrase.sourceText?, leanSource? := some s!"#check {c}" }
+
+/-- A theorem about integers and the same about natural numbers have the same words. -/
+private def withoutSame (facts : Array InteractiveStep) : Array InteractiveStep :=
+  facts.foldl (fun out f => if out.any (·.englishSource? == f.englishSource?) then out else out.push f) #[]
+
+/-- The details with `more` below the one that says `sentence`, if nothing is below it yet -/
+private partial def explainedBy (sentence : String) (more : Array InteractiveStep) (step : InteractiveStep) : InteractiveStep :=
+  if step.englishSource? == some sentence && step.children.isEmpty then { step with children := more, hasExpansion := !more.isEmpty }
+  else { step with children := step.children.map (explainedBy sentence more) }
 
 /-- Render a `PlannedStep` (and recursively all its children) into an `InteractiveStep` with
 persistent IDs, `anchorHash`, UI `RichText`, canonical `englishSource?`, and `leanSource?`. -/
@@ -481,15 +500,21 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   let why? ← match pstep.justification?, pstep.primaryStep? with
     | some move, some step => some <$> step.ctx.runMetaM {} move.say
     | _, _ => pure none
-  let genChildren ← enrichGeneratedChildren stepId sp0 pstep.generatedChildren pstep.primaryStep? why?
+  let mut genChildren ← enrichGeneratedChildren stepId sp0 pstep.generatedChildren pstep.primaryStep? why?
+  for (sentence, steps, theorems) in pstep.why do
+    let steps ← steps.mapM fun d => renderPlannedStep declName ctx d (path ++ [96])
+    let steps := if steps.any isHalfInWords then #[] else steps
+    let facts ← withoutSame <$> theorems.mapM fun c => ctx.runMetaM {} (theoremAsDetail stepId c)
+    genChildren := genChildren.map (explainedBy sentence (steps ++ facts))
   let baseChildren := if !renderedChildren.isEmpty then renderedChildren else renderedGrouped
   let details ← pstep.details.mapM fun d => renderPlannedStep declName ctx d (path ++ [97])
   -- A sentence with formulas of logic in it has no words for something, and then the author's own sentence says more.
   let details := if details.any isHalfInWords then #[] else details
   -- A detail that only says the sentence again gives way to them. One that names the facts has them inside.
   let words (text : String) := (onlyWordsOf text).mergeSort
+  let facts ← withoutSame <$> pstep.theorems.mapM fun c => ctx.runMetaM {} (theoremAsDetail stepId c)
   let explained := match genChildren, details with
-    | #[one], details => if details.isEmpty then #[one] else
+    | #[one], details => if details.isEmpty then #[if facts.isEmpty then one else { one with children := one.children ++ facts, hasExpansion := true }] else
       if words (one.englishSource?.getD "") == words (pstep.primaryStep?.elim "" (·.rawSource)) then details
       else #[{ one with children := one.children ++ details, hasExpansion := true }]
     | others, details => others ++ details
@@ -564,7 +589,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       | none => pure (#[.text raw], none, .step)
     let step := mkStep kind { text := uiText, source := raw } leanEq? (sourceMode := .english)
       (originRelation := "1:1") (nodeIds := #[pstep.idx]) (tactic := raw)
-    return { step with leanFrame? := pstep.primaryStep?.bind (·.leanFrame?) }
+    return { step with leanFrame? := pstep.primaryStep?.bind (·.leanFrame?), isCovered := pstep.isCovered }
   | .branch goal? =>
     let goal : Phrase ← ctx.runMetaM {} do goal?.elim (pure {}) (·.asClaim)
     if goal.source.isEmpty then

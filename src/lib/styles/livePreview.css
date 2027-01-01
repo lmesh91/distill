@@ -188,68 +188,6 @@
 	border-radius: 3px;
 }
 
-.english-editor .cm-editor .cm-distill-fold-btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 18px;
-	height: 18px;
-	margin-left: -22px;
-	margin-right: 4px;
-	padding: 0;
-	border: none;
-	border-radius: 4px;
-	background: transparent;
-	color: var(--color-text-muted);
-	cursor: pointer;
-	font-size: 0.8em;
-	vertical-align: middle;
-}
-
-.english-editor .cm-editor .cm-distill-fold-btn:hover {
-	background-color: color-mix(in srgb, var(--color-brand, #2563eb) 14%, transparent);
-	color: var(--color-brand, #2563eb);
-}
-
-.english-editor .cm-editor .cm-distill-unavail-badge {
-	background-color: color-mix(in srgb, #d97706 16%, transparent);
-	color: var(--color-warning);
-}
-
-.english-editor .cm-editor .cm-distill-implicit-detail-unavail {
-	font-family: var(--font-mono);
-	font-size: 0.84em;
-}
-
-.english-editor .cm-editor .cm-distill-implicit-detail.cm-distill-implicit-detail-unavail {
-	--bar: #d97706;
-}
-
-.english-editor .cm-editor .cm-distill-implicit-detail {
-	font-family: var(--font-reading);
-	font-size: 0.92em;
-	line-height: 1.6;
-	color: var(--color-text-muted);
-	background-color: color-mix(in srgb, var(--color-surface-sunken) 65%, transparent);
-	padding-top: 3px;
-	padding-bottom: 3px;
-	border-radius: 0;
-}
-
-.english-editor .cm-editor .cm-distill-implicit-badge {
-	display: inline-block;
-	margin-right: 6px;
-	padding: 0px 5px;
-	border-radius: 4px;
-	font-family: var(--font-body);
-	font-size: 0.72em;
-	font-weight: 600;
-	text-transform: uppercase;
-	letter-spacing: 0.03em;
-	background-color: color-mix(in srgb, var(--color-brand, #2563eb) 14%, transparent);
-	color: var(--color-brand-strong);
-}
-
 .english-editor .cm-editor .cm-distill-callout-badge-editing {
 	margin-right: 8px;
 	vertical-align: middle;
@@ -275,11 +213,6 @@
 .english-editor .cm-editor .cm-distill-hoverable::after {
 	content: '';
 	padding-right: var(--space);
-}
-
-.english-editor .cm-editor .cm-distill-implicit-marker {
-	display: inline-block;
-	width: 0px;
 }
 
 .english-editor .cm-editor .cm-distill-katex {
@@ -386,50 +319,162 @@
 	--start: 22px;
 }
 
-/* The details of a step are a block under it, with a bar for each level that goes through all the lines
-   inside it. Between a bar and the text is room for the triangle. */
-.english-editor .cm-editor .cm-distill-implicit-detail {
-	--level: 24px;
-	--bar: color-mix(in srgb, var(--color-brand, #2563eb) 38%, var(--color-border));
-	margin-left: calc((var(--indent) - 2 * var(--depth)) * 8.4px + 12px);
-	padding-left: calc(var(--depth) * var(--level) + var(--more));
-	text-indent: calc(-1 * var(--more));
-	background-image: repeating-linear-gradient(
-		to right,
-		var(--bar) 0 2px,
-		transparent 2px var(--level)
-	);
-	background-size: calc(var(--depth) * var(--level)) 100%;
-	background-repeat: no-repeat;
-}
-
-.english-editor .cm-editor .cm-distill-implicit-detail .cm-distill-indent {
-	width: 0;
-}
-
-.english-editor .cm-editor .cm-distill-outline-btn {
-	margin-left: 10px;
-	padding: 1px 8px;
+/* "+" and "−" stand in the text, before the sentence or the part that they belong to. Nothing of them is left of it. */
+.english-editor .cm-editor .cm-distill-mark {
+	position: relative;
+	width: 18px;
+	height: 18px;
+	margin: 0 5px 0 0;
+	padding: 0;
 	border: 1px solid var(--color-border-subtle);
-	border-radius: 999px;
-	background: var(--color-surface);
-	color: var(--color-text-muted);
-	font-family: var(--font-body);
-	font-size: 0.72rem;
-	font-weight: 600;
-	line-height: 1.5;
-	vertical-align: middle;
-	white-space: nowrap;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--color-brand);
+	font: 600 14px/1 var(--font-body);
+	text-indent: 0;
+	vertical-align: 1px;
 	cursor: pointer;
 }
 
-.english-editor .cm-editor .cm-distill-outline-btn:hover,
-.english-editor .cm-editor .cm-distill-outline-btn:focus-visible,
-.english-editor .cm-editor .cm-distill-outline-btn[aria-pressed='true'] {
-	border-color: var(--color-brand);
-	outline: none;
+/* A finger needs more room than an eye. */
+.english-editor .cm-editor .cm-distill-mark::after {
+	content: '';
+	position: absolute;
+	inset: -11px -7px;
+}
+
+.english-editor .cm-editor .cm-distill-mark:hover,
+.english-editor .cm-editor .cm-distill-mark[aria-expanded='true']:hover {
 	background: var(--color-brand-soft);
+}
+
+.english-editor .cm-editor .cm-distill-mark:focus-visible,
+.english-editor .cm-editor .cm-distill-all-btn:focus-visible {
+	outline: 2px solid var(--color-brand);
+	outline-offset: 2px;
+}
+
+/* Every word that the author has not written */
+.english-editor .cm-editor .cm-distill-generated {
+	color: var(--color-text-muted);
+	white-space: normal;
+}
+
+.english-editor .cm-editor .cm-distill-passage {
+	display: block;
+	margin: 0.35em 0 0.5em;
+	padding-left: 14px;
+	border-left: 2px solid var(--color-border-subtle);
+	color: var(--color-text-muted);
+	font-style: normal;
+	white-space: normal;
+}
+
+/* A sentence of Distill's own among those of the author has their margin. */
+.english-editor .cm-editor .cm-distill-between {
+	margin: 0;
+	padding-left: 0;
+	border-left: none;
+}
+
+.english-editor .cm-editor .cm-content > .cm-distill-between {
+	/* A proof itself is indented by 2. */
+	padding: 0 2px 0.45em calc(6px + (var(--indent) - 2) * 8.4px);
+}
+
+.english-editor .cm-editor .cm-distill-lean-below {
+	display: block;
+	margin: 4px 0 6px;
+	color: var(--color-text-muted);
+	font-family: var(--font-mono);
+	font-size: 0.78em;
+	line-height: 1.5;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/* A closed part has the label of the worst step in it, and that of its line would say the same again. */
+.english-editor .cm-editor .cm-distill-closed ~ .cm-distill-admitted-badge {
+	display: none;
+}
+
+/* CodeMirror puts an empty image next to a widget, for the cursor. Next to a block it would be a row of its own. */
+.english-editor .cm-editor .cm-line:has(.cm-distill-passage) > .cm-widgetBuffer {
+	position: absolute;
+}
+
+/* The same for what ends a line that has nothing after its last widget. */
+.english-editor .cm-editor .cm-distill-passage ~ br:last-child {
+	display: none;
+}
+
+/* These are only there for who points at them, or comes to them with the keyboard. On a phone, a tap on the line is that. */
+.english-editor .cm-editor .cm-distill-all {
+	position: absolute;
+	z-index: 1;
+	display: inline-flex;
+	gap: 14px;
+	margin-left: 14px;
+	white-space: nowrap;
+}
+
+.english-editor .cm-editor .cm-distill-all,
+.english-editor .cm-editor .cm-distill-write {
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.12s;
+}
+
+.english-editor .cm-editor .cm-line:hover .cm-distill-all,
+.english-editor .cm-editor .cm-distill-all:focus-within,
+.english-editor .cm-editor .cm-distill-passage:hover > .cm-distill-write,
+.english-editor .cm-editor .cm-distill-passage:focus-within > .cm-distill-write,
+.english-editor .cm-editor .cm-distill-write:focus-visible {
+	opacity: 1;
+	pointer-events: auto;
+}
+
+.english-editor .cm-editor .cm-distill-all-btn {
+	position: relative;
+	padding: 2px 0;
+	border: none;
+	background: transparent;
+	color: var(--color-text-muted);
+	font: 500 0.74rem/1.4 var(--font-body);
+	cursor: pointer;
+}
+
+.english-editor .cm-editor .cm-distill-all-btn::after {
+	content: '';
+	position: absolute;
+	inset: -11px -7px;
+}
+
+.english-editor .cm-editor .cm-distill-all-btn:hover:not(:disabled) {
 	color: var(--color-text);
+	text-decoration: underline;
+}
+
+.english-editor .cm-editor .cm-distill-all-btn:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.english-editor .cm-editor .cm-distill-passage:focus {
+	outline: none;
+}
+
+/* After the last word of a passage. Where that leaves no room, it needs a row, but only while it is there. */
+.english-editor .cm-editor .cm-distill-write {
+	position: absolute;
+	margin-left: 0.4em;
+	white-space: nowrap;
+}
+
+.english-editor .cm-editor .cm-distill-passage:hover > .cm-distill-write,
+.english-editor .cm-editor .cm-distill-passage:focus-within > .cm-distill-write,
+.english-editor .cm-editor .cm-distill-write:focus-visible {
+	position: relative;
 }
 
 .english-editor .cm-editor .cm-distill-title-below {
@@ -443,6 +488,20 @@
 	.english-editor .cm-editor .cm-distill-hang {
 		--more: 0.75em;
 	}
+}
+
+/* A proof is written in paragraphs: a row goes on at the start of the line, and there is a little room between two of them. */
+.english-editor .cm-editor .cm-distill-step-english {
+	--start: 6px;
+	--more: 0px;
+	--width: calc(max(0, var(--indent) - 2) * var(--unit));
+	padding-bottom: 0.45em;
+	/* A row does not begin with the space before it. */
+	white-space: pre-wrap;
+}
+
+.english-editor .cm-editor .cm-distill-space {
+	white-space: normal;
 }
 
 /* A row ends inside a formula only where the formula allows it, and no full stop or comma starts a row. */

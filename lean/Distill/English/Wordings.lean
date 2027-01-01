@@ -135,6 +135,7 @@ scoped wording Move.contradiction
   "((This|Which) is (a contradiction|absurd|impossible|not possible)|Which is (false|not true)|(A contradiction|Contradiction|Contradicting)
     |We ~ [would] ~ (have|get|obtain) a contradiction|We have (reached|obtained|derived|found) a contradiction)
    [[,] (with|to|since|because|as)] [{facts}] [{reason}] {notes}"
+scoped wording Move.contradiction "(This|It|Which) ~ leads to a contradiction"
 scoped wording Move.contradiction "(This|Which) ~ (proves|shows|establishes) the contrapositive"
 scoped wording Move.contradiction
   "((This|It|Which) contradicts|Contradicting) [the fact that|(the|our) (assumption|hypothesis) that|that]

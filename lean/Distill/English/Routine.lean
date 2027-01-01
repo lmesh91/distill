@@ -1,3 +1,4 @@
+import Distill.Core.Arithmetic
 import Distill.Core.TimeLimit
 import Distill.Core.Connectives
 import Distill.Core.Phrase
@@ -1057,11 +1058,11 @@ private def withoutNames (g : MVarId) : TacticM (MVarId × Script) := do
   return (g, script)
 
 /-- The goal and the facts with `2 ∣ n` for "n is even", and `m ∣ t` for "t = m * k for some k", if anything says so. -/
-private def asDivisibility (g : MVarId) : TacticM (MVarId × Script) := do
+def asDivisibility (g : MVarId) : TacticM (MVarId × Script) := do
   let given ← g.withContext do return (← factsOf).map (·.1)
   let start ← saveState
   let whole := g
-  let (g, unfolded) ← dsimpGoalWithRegistryTracked g
+  let (_, unfolded) ← dsimpGoalWithRegistryTracked g
   let unfold : Script := if unfolded.isEmpty then #[] else #[.tactic s!"simp only [{", ".intercalate (unfolded.toList.map toString)}] at *" given]
   -- What is written has to lead to the same goals: `3 ∣ a` stays, and is not opened to `∃ k, a = 3 * k`.
   let g ← if unfold.isEmpty then do start.restore; pure whole else do
@@ -1356,37 +1357,81 @@ def runMultiples? (g : MVarId) : TacticM (Option MethodRun) := runScript? ``divi
 def runCommonDivisor? (g : MVarId) : TacticM (Option MethodRun) := runScript? ``divisibilityTactic g (numberFacts? g .commonDivisor) "common divisor"
 def runRemainders? (g : MVarId) : TacticM (Option MethodRun) := runScript? ``remaindersTactic g (numberFacts? g .remainders)
 
-/-- Whether `run` is one of the methods above. They rewrite every fact before they look, so the proof mentions facts that it does not need. -/
-def MethodRun.isAboutNumbers (run : MethodRun) : Bool := run.tactic.isOfKind ``divisibilityTactic || run.tactic.isOfKind ``remaindersTactic
+private structure Uses where
+  facts : FVarIdSet := {}
+  seen : Std.HashSet Expr := {}
+  /-- Of a lemma that Lean has made for this proof: which of its arguments a step uses -/
+  lemmas : NameMap (Array Bool) := {}
 
-/-- Whether `g`, which a method for numbers shows, needs `reason`, one of the facts `cited`: whether it is in some smallest set of facts that is enough.
+mutual
+/-- Collect the facts that stand where a step of the proof `e` uses them. -/
+private partial def usesOf (e : Expr) : StateT Uses MetaM Unit := do
+  if (← get).seen.contains e then return
+  modify fun s => { s with seen := s.seen.insert e }
+  match e with
+  | .fvar x => modify fun s => { s with facts := s.facts.insert x }
+  | .mdata _ e | .proj _ _ e => usesOf e
+  | .lam _ _ body _ => usesOf (body.instantiate1 (.fvar (← mkFreshFVarId)))
+  | .letE _ _ value body _ => usesOfBound value body
+  | .app .. =>
+    let (f, args) := (e.getAppFn, e.getAppArgs)
+    match f with
+    | .lam _ _ body _ => usesOfBound args[0]! (mkAppN body ((args.extract 1 args.size).map (·.liftLooseBVars 0 1)))
+    | .const c _ =>
+      -- The number that "b is even" gives. What a step knows about it is `Exists.choose_spec`.
+      if c == ``Exists.choose || c == ``Classical.choose then return
+      let isUsed ← argumentsOf c
+      for h : i in [0:args.size] do if isUsed.getD i true then usesOf args[i]
+    | _ => do usesOf f; args.forM usesOf
+  | _ => return
+/-- `have x := value; body`: if nothing uses `x`, nothing uses what is in `value`. -/
+private partial def usesOfBound (value body : Expr) : StateT Uses MetaM Unit := do
+  let x ← mkFreshFVarId
+  usesOf (body.instantiate1 (.fvar x))
+  if (← get).facts.contains x then usesOf value
+/-- Which arguments of `c` a step uses: those that a person would write, and in a lemma of this proof those that its own proof uses -/
+private partial def argumentsOf (c : Name) : StateT Uses MetaM (Array Bool) := do
+  if let some known := (← get).lemmas.find? c then return known
+  let env ← getEnv
+  let some info := env.find? c | return #[]
+  let isOfThisProof := (env.getModuleIdxFor? c).isNone && c.isInternalDetail
+  let value? := if isOfThisProof then info.value? (allowOpaque := true) else none
+  let found ← match value? with
+    | some value => lambdaTelescope value fun xs body => do
+      usesOf body
+      let facts := (← get).facts
+      return xs.map fun x => facts.contains x.fvarId!
+    | none =>
+      let mut explicit := #[]
+      let mut type := info.type
+      while type.isForall do
+        explicit := explicit.push type.bindingInfo!.isExplicit
+        type := type.bindingBody!
+      pure explicit
+  modify fun s => { s with lemmas := s.lemmas.insert c found }
+  return found
+end
 
-What the proof mentions does not say it, since Lean keeps a fact as a hidden argument that no step looks at. So `reason` is taken away. If the rest is enough,
-something else that is known may say the same, such as "4 divides b" beside "b is even". So everything that is not cited and can go goes first. -/
-def needs (g : MVarId) (cited : Array FVarId) (reason : FVarId) : TacticM Bool := do
+/-- What `search` finds for `g`, from facts that the step needs.
+
+The methods above rewrite every fact before they look, and Lean keeps facts as hidden arguments that no step looks at: `omega` takes "b is even" apart, and the
+number that it gets then stands in the list of all numbers. So what a proof mentions does not say what it needs, and a reader would be told of facts that have
+nothing to do with the step, or an author that a wrong reason is right. So the facts that no step uses are taken away, and the search has to succeed again. -/
+def fromNeededFacts (search : MVarId → TacticM (Option MethodRun)) (g : MVarId) : TacticM (Option MethodRun) := do
   let start ← saveState
-  let known : Array (FVarId × Expr) ← g.withContext do
+  let some run ← search g | return none
+  let found ← saveState
+  let (_, { facts := used, .. }) ← (usesOf (← instantiateMVars (.mvar g))).run {}
+  restoreState start
+  let idle ← g.withContext do
     (← getLCtx).decls.toArray.filterMap id |>.filterMapM fun d => do
-      if d.isImplementationDetail || !(← isProp d.type) then return none
-      return some (d.fvarId, ← instantiateMVars d.type)
-  -- A cited fact is known twice: as what the sentence cites, and where it was said.
-  let sameAs (x : FVarId) : Array FVarId :=
-    let said? := (known.find? (·.1 == x)).map (·.2)
-    (known.filter fun (_, type) => some type == said?).map (·.1)
-  let isEnoughWithout (away : Array FVarId) : TacticM Bool := do
-    let goal ← g.withContext do mkFreshExprSyntheticOpaqueMVar (← g.getType)
-    let left ← goal.mvarId!.tryClearMany away
+      return if !d.isImplementationDetail && !used.contains d.fvarId && (← isProp d.type) then some d.fvarId else none
+  let left ← g.tryClearMany idle
+  if left != g then
     setGoals [left]
-    let found ← [(runRoutine? · 1000), runDivisibilityStep?, runRemainders?].anyM fun search => return (← search left).isSome
-    restoreState start
-    return found
-  let reasons := sameAs reason
-  unless ← isEnoughWithout reasons do return true
-  let kept := cited.flatMap sameAs
-  let mut away : Array FVarId := #[]
-  for (x, _) in known do
-    unless kept.contains x do if ← isEnoughWithout (away.push x) then away := away.push x
-  return !(← isEnoughWithout (away ++ reasons))
+    if let some run ← search left then return some run
+  restoreState found
+  return some run
 
 /-- Whether anything here is about powers or common divisors -/
 def isAboutPowers (g : MVarId) : MetaM Bool := g.withContext do

@@ -208,4 +208,57 @@ distill theorem one of two that would do
 proof
   Then a is even. Since a is even, 4 divides a^2.
 
+/-- warning: This gives as a reason that 'b' is even, but that is not needed to see that '4 ∣ a ^ 2'. -/
+#guard_msgs in
+distill theorem among other facts
+  Let a, b, c, and d be integers. Suppose a is even and b is even and c is odd and d is odd. Then a^2 + 4 is divisible by 4.
+proof
+  Since b is even, 4 divides a^2. So a^2 + 4 is divisible by 4.
+
+-- `omega` has a number for each of "c^2 is odd" and "d + n is even", and uses neither.
+/-- warning: This gives as a reason that 'd + n' is even, but that is not needed to see that '4 ∣ a ^ 2'. -/
+#guard_msgs in
+distill theorem a number in a list
+  Let a, b, c, d, and n be integers. Suppose a + b is even and b is even and c^2 is odd and d + n is even. Then a^2 + 4 is divisible by 4.
+proof
+  Since d + n is even, 4 divides a^2. So a^2 + 4 is divisible by 4.
+
+/-- warning: This gives as a reason that 'b' is even, but that is not needed to see that '8 ∣ a ^ 3'. -/
+#guard_msgs in
+distill theorem a power of the other
+  Let a, b, and c be integers. Suppose a is even and b is even and c^2 is even. Then a^3 + 8 is divisible by 8.
+proof
+  Since b is even, 8 divides a^3. So a^3 + 8 is divisible by 8.
+
+-- The theorem says it in one piece, and Lean knows it in two.
+#guard_msgs in
+distill theorem both at once
+  Let a, b, c, and n be integers. Suppose n > 1 and a is even and b is even and a^n + b^n = c^n. Then c^n + 4 is divisible by 4.
+proof
+  Since a and b are even, 4 divides c^n. So c^n + 4 is divisible by 4.
+#guard_msgs in
+distill theorem both at the end
+  Let a, b, c, and n be integers. Suppose n > 1 and a and b are even and a^n + b^n = c^n. Then c^n + 4 is divisible by 4.
+proof
+  Then 4 divides c^n, since a and b are even. So c^n + 4 is divisible by 4.
+
+-- The same where arithmetic is enough
+#guard_msgs in
+distill theorem a sum of squares
+  Let a, b, and c be integers. Suppose c = a^2 + b^2 and a is even and b is even. Then c + 4 is divisible by 4.
+proof
+  Since a and b are even, 4 divides c. So c + 4 is divisible by 4.
+#guard_msgs in
+distill theorem a square and a number
+  Let a, b, and c be integers. Suppose c = a^2 + b and a is even and b is even. Then c + 2 is even.
+proof
+  Since a and b are even, c is even. So c + 2 is even.
+
+/-- warning: This gives as a reason that 'a' and 'd' are even, but that is not needed to see that '4 ∣ c ^ n'. -/
+#guard_msgs in
+distill theorem half of it is wrong
+  Let a, b, c, d, and n be integers. Suppose n > 1 and a is even and b is even and d is even and a^n + b^n = c^n. Then c^n + 4 is divisible by 4.
+proof
+  Since a and d are even, 4 divides c^n. So c^n + 4 is divisible by 4.
+
 end Distill.Tests.CommonDivisors

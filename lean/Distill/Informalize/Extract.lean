@@ -55,6 +55,8 @@ structure ExtractedStep where
   nested : Array ExtractedStep := #[]
   /-- Implicit automation steps recorded via `CustomInfo` inside this step's `InfoTree` subtree. -/
   generatedChildren : Array InteractiveStep := #[]
+  /-- The proofs of those of them that Lean has read as sentences. -/
+  generatedProofs : Array DetailProof := #[]
   /-- Exact Lean tactic syntax recorded during elaboration of an English step (`RecordedLeanTactic`). -/
   recordedLeanTactics : Array String := #[]
   /-- What to show instead if a later step names one of these facts: see `ShownLean`. -/
@@ -62,6 +64,10 @@ structure ExtractedStep where
   /-- The Lean around the steps of an indented English section. -/
   leanFrame? : Option SectionFrame := none
   admittedDeps : Array Nat := #[]
+  /-- The sentence says which case comes next. -/
+  isCaseHeading : Bool := false
+  /-- What the sentence supposes of the case that is left, if the split says it in another way. -/
+  caseSaidAs? : Option Expr := none
   hasTermInfo : Bool := false
   hasNestedTactic : Bool := false
   /-- `cases … with`: `goalsAfter` are the goals of the alternatives, which are the next steps. -/
@@ -158,19 +164,6 @@ partial def commandContext? : InfoTree → Option ContextInfo
   | .context _ t => commandContext? t
   | .node _ cs => cs.toList.findSome? commandContext?
   | .hole _ => none
-
-/-- Convert a `Syntax` node's canonical byte range into a 0-based `RpcSpan`. -/
-def syntaxRpcSpan? (fm : FileMap) (stx : Syntax) : Option RpcSpan := do
-  let s ← stx.getPos? (canonicalOnly := true)
-  let e ← stx.getTailPos? (canonicalOnly := true)
-  let sp := editorPosition fm s
-  let ep := editorPosition fm e
-  return {
-    startLine := sp.line - 1
-    startChar := sp.column
-    endLine := ep.line - 1
-    endChar := ep.column
-  }
 
 /-- `text` without blank lines and lines of `-- …` at its beginning and end -/
 private def withoutEdges (text : String) : String :=
@@ -797,10 +790,13 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
                 -- A detail that says the sentence again explains nothing.
                 generatedChildren := (collectGeneratedChildren fm childSpans children).filter fun detail =>
                   onlyWords (detail.englishSource?.getD "") != onlyWords raw
+                generatedProofs := collectOwnCustomInfo DetailProof fm childSpans children
                 recordedLeanTactics := recTactics
                 keepingAll?
                 leanFrame?
                 admittedDeps := collectAdmittedDeps children
+                isCaseHeading := !(collectOwnCustomInfo CaseHeading fm childSpans children).isEmpty
+                caseSaidAs? := (collectOwnCustomInfo CaseInOtherWords fm childSpans children)[0]?.map (·.said)
                 hasTermInfo := hasTerm
                 hasNestedTactic := hasNestedTac
               })
