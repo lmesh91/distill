@@ -1304,10 +1304,17 @@ private partial def numberFacts? (g : MVarId) (way : NumberMethod) : TacticM (Op
       return (← numberFacts? g' way).map (lines ++ ·)
     if goal.isAppOfArity ``And 2 then
       let some [a, b] ← run? g "refine ⟨?_, ?_⟩" | return none
+      -- "So c^n is even and c is even": what is only arithmetic is seen at once, and the search for everything else takes the time of both.
+      let simply? (g : MVarId) : TacticM (Option Script) := do
+        let before ← saveState
+        let (g', lines) ← asDivisibility g
+        if let some last ← closeWith? g' ["omega"] then return some (lines.push last)
+        restoreState before
+        routine? g
       let first? ← numberFacts? a way
-      let some first ← first?.elim (routine? a) (pure ∘ some) | return none
+      let some first ← first?.elim (simply? a) (pure ∘ some) | return none
       let second? ← numberFacts? b way
-      let some second ← second?.elim (routine? b) (pure ∘ some) | return none
+      let some second ← second?.elim (simply? b) (pure ∘ some) | return none
       if first?.isNone && second?.isNone then return none
       return some #[.tactic "refine ⟨?_, ?_⟩", .goals #[first, second]]
     if let some found ← divisibility? g way then return some found

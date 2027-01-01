@@ -1,0 +1,194 @@
+import Distill.Course
+
+/-!
+# The smallest solution
+
+"Choose a solution with a + b + c minimal. Then (x, y, z) is a smaller one, which contradicts the minimality of a + b + c." What is accepted is what somebody
+writes who does not know Distill. What is refused is what makes such an argument wrong: nothing is known to exist, what is to be as small as possible can be negative, what is
+found is not smaller, or is no solution.
+-/
+
+namespace Distill.Tests.SmallestSolution
+
+open Distill Distill.English
+
+/-! ## Ways to say it -/
+
+distill theorem descent for a cube
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Among all such pairs choose one with a + b minimal.
+  Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
+  So (x, y) is a solution with x + y < a + b, which contradicts the minimality of a + b.
+
+example : ¬∃ a b : Int, 0 < a ∧ 0 < b ∧ a ^ 3 = 2 * b ^ 3 := by simpa using descent_for_a_cube
+
+distill theorem as small as possible
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Choose such a solution with a + b as small as possible.
+  Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
+  But then (x, y) is a solution in positive integers with a smaller sum, contradicting minimality.
+
+distill theorem let it be
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Let (a, b) be a solution with a + b minimal.
+  Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
+  Hence (x, y) is a smaller solution. This contradicts the choice of a and b.
+
+-- Only `b` is measured, and `a` belongs to the solution all the same.
+distill theorem only one of them
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Choose a solution (a, b) with b minimal.
+  Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
+  So (x, y) is a solution with y < b, contradicting the minimality of b.
+
+distill theorem smallest counterexample
+  Let n be a natural number. Then n^2 + n is even.
+proof
+  Take a counterexample with n smallest.
+  If n = 0, then n^2 + n = 0 is even, which is a contradiction. So n ≥ 1. Write n = m + 1. Then n^2 + n = m^2 + m + 2(m + 1).
+  Hence m^2 + m is not even. So m is a counterexample with m < n, which contradicts the minimality of n.
+
+/-! ## Refused -/
+
+/-- error: nothing before this says what a solution is -/
+#guard_msgs (substring := true) in
+distill theorem nothing is known
+  Let a and b be integers. Then a + b = b + a.
+proof
+  Choose a solution with a + b minimal.
+
+/-- error: what is to be shown is about these numbers -/
+#guard_msgs (substring := true) in
+distill theorem about the numbers themselves
+  Let a and b be positive integers with a + b = 7. Then a ≤ 6.
+proof
+  Choose a solution (a, b) with a + b minimal.
+
+-- a - b has no smallest value.
+/-- warning: This step needs a proof that -/
+#guard_msgs (substring := true) in
+distill theorem can be negative
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Among all such pairs choose one with a - b minimal.
+
+-- The same numbers are no smaller solution.
+/-- warning: This step needs two facts that contradict each other -/
+#guard_msgs (substring := true) in
+distill theorem not smaller
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Among all such pairs choose one with a + b minimal.
+  Then (a, b) is a solution, which contradicts the minimality of a + b.
+
+/-- error: Distill cannot see that this follows -/
+#guard_msgs (substring := true) in
+distill theorem no smaller sum
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Among all such pairs choose one with a + b minimal.
+  Then (a, b) is a solution in positive integers with a smaller sum.
+
+-- Nothing says that 2 divides `b`, so `b / 2` may not be an integer.
+/-- error: Distill cannot see that this follows -/
+#guard_msgs (substring := true) in
+distill theorem not known to be whole
+  There are no positive integers a and b with a^2 = 3b^2.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^2 = 3b^2. Among all such pairs choose one with a + b minimal.
+  Then (a/2, b/2) is a solution in positive integers with a smaller sum.
+
+-- Zero is not positive: without that, 0 = 2 · 0 would be a solution.
+/-- error: Distill cannot see that this follows -/
+#guard_msgs (substring := true) in
+distill theorem not positive
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Among all such pairs choose one with a + b minimal.
+  Then (0, 0) is a solution with 0 + 0 < a + b.
+
+/-- error: a solution consists of 2 numbers here, and this is 3 -/
+#guard_msgs (substring := true) in
+distill theorem too many numbers
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Among all such pairs choose one with a + b minimal.
+  Then (a, b, 1) is a solution.
+
+/-- error: it is not clear which 3 numbers these are -/
+#guard_msgs (substring := true) in
+distill theorem no triple
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Among all such triples choose one with a + b minimal.
+
+/-- error: what is as small as possible here is a + b -/
+#guard_msgs (substring := true) in
+distill theorem another minimality
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Among all such pairs choose one with a + b minimal.
+  This contradicts the minimality of a.
+
+/-- error: nothing before this was chosen to be as small as possible -/
+#guard_msgs (substring := true) in
+distill theorem no choice
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. This contradicts minimality.
+
+-- x^2 + y^2 = 2z^2 has solutions, and the argument has to fail for it.
+distill theorem has solutions
+  There exist positive integers a, b, and c with a^2 + b^2 = 2c^2.
+proof
+  Take a = 1, b = 1, and c = 1. Then a^2 + b^2 = 2c^2.
+
+/-! ## What is said of solutions at the end -/
+
+distill theorem sums
+  Let n be an integer. Then there exist positive integers a and b with a + b = n if and only if n ≥ 2.
+proof
+  If n ≥ 2, then a = 1, b = n - 1 works.
+  Conversely, suppose that there are positive integers a and b with a + b = n. Then n ≥ 2.
+  Hence there is no solution when n = 1, and the theorem is proved.
+
+/-- error: the proof is complete before this -/
+#guard_msgs (substring := true) in
+distill theorem sums with a wrong end
+  Let n be an integer. Then there exist positive integers a and b with a + b = n if and only if n ≥ 2.
+proof
+  If n ≥ 2, then a = 1, b = n - 1 works.
+  Conversely, suppose that there are positive integers a and b with a + b = n. Then n ≥ 2.
+  Hence there is no solution in positive integers for n ≤ 2.
+
+/-! ## Powers of multiples -/
+
+distill theorem divided by a power
+  Let n, x, y, and z be positive integers with (2x)^n + (2y)^n = (2z)^n. Then x^n + y^n = z^n.
+proof
+  Dividing the equation by 2^n gives x^n + y^n = z^n.
+
+/-- error: this is not what that gives -/
+#guard_msgs (substring := true) in
+distill theorem divided by something else
+  Let n, x, y, and z be positive integers with (2x)^n + (2y)^n = (2z)^n. Then x^n + y^n = 2z^n.
+proof
+  Dividing the equation by 2^n gives x^n + y^n = 2z^n.
+
+distill theorem a side of the equation
+  Let n, c, x, and y be positive integers. Suppose that n ≥ 3 and 4c^n = 2^(n+1) x^n + 3·2^n y^n. Then c is even.
+proof
+  Since n ≥ 3, the right-hand side is divisible by 8. So c^n is even. Hence c is even by divisibility of powers.
+
+/-- error: Distill cannot see that this follows -/
+#guard_msgs (substring := true) in
+distill theorem not divisible
+  Let n, c, x, and y be positive integers. Suppose that n ≥ 2 and 4c^n = 2^(n+1) x^n + 3·2^n y^n. Then c > 0.
+proof
+  Since n ≥ 2, the right-hand side is divisible by 8.
+
+end Distill.Tests.SmallestSolution
