@@ -1,3 +1,4 @@
+import Distill.Core.TimeLimit
 import Distill.Core.Connectives
 import Distill.Core.Phrase
 import Distill.English.Methods
@@ -89,9 +90,7 @@ private def run? (g : MVarId) (lean : String) (heartbeats : Nat := 4000) : Tacti
     let left ← getGoals
     setGoals goals
     return some left
-  let limited := withCurrHeartbeats <|
-    withTheReader Core.Context (fun c => { c with maxHeartbeats := heartbeats * 1000 }) act
-  let left? ← tryCatchRuntimeEx limited fun _ => return none
+  let left? ← tryCatchRuntimeEx (withTimeLimit heartbeats act) fun _ => return none
   if left?.isNone then restoreState saved
   return left?
 
@@ -992,9 +991,7 @@ where
     let taken := (← getLCtx).decls.toArray.filterMap id |>.filter (!·.isImplementationDetail) |>.map (·.userName)
     -- A search that takes long has failed. What the sentence does next still has time. In all proofs of the tests, one that finds something needs less than
     -- 18000, and most need less than 200.
-    let limited := withCurrHeartbeats <|
-      withTheReader Core.Context (fun c => { c with maxHeartbeats := 30000 * 1000 }) (search g taken)
-    tryCatchRuntimeEx limited fun _ => do
+    tryCatchRuntimeEx (withTimeLimit 30000 <| search g taken) fun _ => do
       restoreState start
       return none
   search (g : MVarId) (taken : Array Name) : TacticM (Option Script) := do
@@ -1215,8 +1212,7 @@ private partial def numberFacts? (g : MVarId) (way : NumberMethod) : TacticM (Op
     let (g, lines) ← asDivisibility g
     if lines.isEmpty then return none
     return (← divisibility? g way).map (lines ++ ·)
-  let limited := withCurrHeartbeats <| withTheReader Core.Context (fun c => { c with maxHeartbeats := 30000 * 1000 }) act
-  let found? ← tryCatchRuntimeEx limited fun _ => return none
+  let found? ← tryCatchRuntimeEx (withTimeLimit 30000 act) fun _ => return none
   if found?.isNone then restoreState start
   return found?
 
