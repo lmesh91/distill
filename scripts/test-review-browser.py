@@ -950,15 +950,22 @@ EXAMPLES = [
 
 
 def replace_line(page, view: str, line: int, text: str):
-    """Select a line of a view as it is, and type over it."""
-    ty.put_cursor(page, view, line)
-    page.keyboard.press("End")
-    for _ in range(12):
-        before = page.evaluate("() => getSelection().toString()")
-        page.keyboard.press("Shift+Home")
-        if page.evaluate("() => getSelection().toString()") == before:
-            break
-    page.keyboard.insert_text(text)
+    """Select a line of a view as it is, and type over it. A row of the page can have more than this line, since paragraphs run on."""
+    indent = text[: len(text) - len(text.lstrip())]
+    is_same = page.evaluate(
+        """([sel, n, indent]) => {
+            const el = document.querySelector(sel + ' .cm-content');
+            const { view } = el.cmTile ?? el.cmView;
+            const { from, to, text } = view.state.doc.line(n + 1);
+            const isSame = text.slice(0, text.search(/\\S|$/)) === indent;
+            view.focus();
+            view.dispatch({ selection: { anchor: isSame ? from + indent.length : from, head: to }, scrollIntoView: true });
+            return isSame;
+        }""",
+        [ty.EDITOR[view], line, indent],
+    )
+    time.sleep(0.05)
+    page.keyboard.insert_text(text.lstrip() if is_same else text)
 
 
 def check_compact_theorem(page, lean, name):
