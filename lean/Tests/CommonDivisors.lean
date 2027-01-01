@@ -173,4 +173,39 @@ proof
   Then x^k = x^k.
 example : ∀ (x : Rat) (k : Int), x ≠ 0 → x ^ k = x ^ k := @of_a_fraction
 
+/-! ## A method for numbers mentions every fact that is known
+
+So what the proof mentions does not say what the step needs. -/
+
+/-- warning: This gives as a reason that 'b' is even, but that is not needed to see that '4 ∣ a ^ 2'. -/
+#guard_msgs in
+distill theorem the other number
+  Let a and b be integers. Suppose a is even and b is even. Then 4 divides a^2 + 4.
+proof
+  Since b is even, 4 divides a^2. So 4 divides a^2 + 4.
+
+/--
+warning: This gives as a reason that 'b' is even, but that is not needed to see that 'a ^ 2' is even.
+---
+warning: This gives as a reason that 'a' is even, but that is not needed to see that 'b ^ 2' is even.
+-/
+#guard_msgs in
+distill theorem crossed
+  Let a and b be integers. Suppose a is even and b is even. Then a^2 + b^2 + 2 is even.
+proof
+  Then a^2 is even since b is even. Then b^2 is even since a is even. So a^2 + b^2 + 2 is even.
+
+#guard_msgs in
+distill theorem the right number
+  Let a and b be integers. Suppose a is even and b is even. Then 4 divides a^2 + 4.
+proof
+  Since a is even, 4 divides a^2. So 4 divides a^2 + 4.
+
+-- "4 divides a" says more, and would be enough by itself. That does not make the reason wrong.
+#guard_msgs in
+distill theorem one of two that would do
+  Let a be an integer. Suppose 4 divides a. Then 4 divides a^2.
+proof
+  Then a is even. Since a is even, 4 divides a^2.
+
 end Distill.Tests.CommonDivisors

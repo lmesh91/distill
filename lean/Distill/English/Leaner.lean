@@ -1,3 +1,4 @@
+import Distill.Core.TimeLimit
 import Distill.English.Methods
 import Distill.English.Script
 import Distill.English.Recall
@@ -121,7 +122,7 @@ where
       Term.withoutErrToSorry <| withoutRecover <| evalTactic stx
       let trees := (← getInfoTrees)
       return if (← getGoals).isEmpty then some trees else none
-    let trees? ← tryCatchRuntimeEx (withCurrHeartbeats <| withTheReader Core.Context ({ · with maxHeartbeats := 8000 * 1000 }) <|
+    let trees? ← tryCatchRuntimeEx (withTimeLimit 8000 <|
       withOptions (linter.unusedSimpArgs.set · true) act) fun _ => return none
     if trees?.isNone then restoreState saved
     setInfoState info

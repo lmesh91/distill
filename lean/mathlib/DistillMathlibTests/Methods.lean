@@ -20,7 +20,7 @@ theorem sum_pos {x y : ℝ} (h : x < y) (k : 0 < x) : 0 < x + y := by linarith
 proof
   By positivity, 0 ≤ (x - 1) ^ 2. -/
 #guard_msgs (info, drop warning) in
--- "Positivity" is read as a theorem's name: see REQUESTS.md, 16.
+-- "Positivity" is read as a theorem's name: see issue #237.
 explain (one_way) in
 theorem square_nonneg {x : ℝ} : 0 ≤ (x - 1) ^ 2 := by positivity
 
