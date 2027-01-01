@@ -690,6 +690,8 @@ test('opening a file does not hide what the author has changed in it, and does n
 	for (let i = 0; i < 3; i++) await openFile(app, page, path);
 	assert.equal(await drafts(), 0);
 	await write(page, ['-- something else']);
+	// It is kept a moment after the last key, and only once.
+	await until('the draft is kept', async () => (await drafts()) > 0);
 	assert.equal(await drafts(), 1);
 	// From the list it is what it is in its file.
 	await page.getByRole('button', { name: 'File ▾' }).click();
