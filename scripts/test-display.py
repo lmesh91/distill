@@ -392,7 +392,7 @@ def press(page, name: str) -> None:
     for button in page.locator(".cm-distill-all-btn", has_text=name).all():
         if button.is_enabled():
             # It is only there while something points at its line.
-            button.locator("xpath=ancestor::*[contains(@class, 'cm-line')]").hover()
+            button.locator("xpath=ancestor::*[contains(concat(@class, ' '), 'cm-line ')]").hover()
             button.click()
             time.sleep(0.04)
 
