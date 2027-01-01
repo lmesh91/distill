@@ -8,14 +8,14 @@ what is on screen with what Lean said:
 - Every formula is typeset the way Lean typesets it, without errors, and with no name of Lean in it.
 - Words are in the text font, and nothing that belongs to Lean stands among them.
 - Titles are the titles in the source, and no word is repeated or lost.
-- Steps come in the order of the proof. Those of one depth start at one place, and the rows that a line
-  wraps to start right of it, so that they do not look like steps.
-- A step that only announces something has its reasons below it from the start. The triangle of a
-  sentence is in sight, with the reasons directly below the sentence.
+- Steps come in the order of the proof. Paragraphs of one depth start at one place. Outside of proofs, the rows
+  that a line wraps to start right of it.
+- A step that only announces something has its reasons below it from the start. The marks of sentences and
+  parts are in sight, and an open explanation stands below its sentence.
 - Everything in the toolbar is on the screen, whatever Lean says.
 - Nothing is cut off, lies over something else, or is too faint: in both themes, in Split view, and in
   a window as narrow as a phone.
-- The outline of a proof has only lines of the proof, and leaves the source alone.
+- A closed proof has only words of the author and grey ones of Distill, and closing leaves the source alone.
 - A sentence that cannot be read has buttons for sentences that can.
 - The card of every word that can be pointed at explains it, and the goals read like the proof.
 
@@ -71,7 +71,8 @@ const readPieces = (root) => {
       if (node.textContent.trim() === '') { pieces.push({ words: node.textContent }); return; }
       const style = getComputedStyle(node.parentElement);
       if (style.visibility === 'hidden' || style.display === 'none') return;
-      pieces.push({ words: node.textContent, font: style.fontFamily, contrast: contrastOf(node.parentElement) });
+      pieces.push({ words: node.textContent, font: style.fontFamily, contrast: contrastOf(node.parentElement),
+        isGenerated: node.parentElement.closest('.cm-distill-generated') !== null });
       return;
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
@@ -80,14 +81,14 @@ const readPieces = (root) => {
     if (node.matches('.katex')) {
       const tex = node.querySelector('annotation[encoding="application/x-tex"]');
       pieces.push({
-        latex: tex ? tex.textContent : node.textContent, isError: node.querySelector('.katex-error') !== null,
+        latex: tex ? tex.textContent : node.textContent, isGenerated: node.closest('.cm-distill-generated') !== null, isError: node.querySelector('.katex-error') !== null,
         contrast: contrastOf(node), right: node.getBoundingClientRect().right,
       });
       return;
     }
-    if (node.matches('[class*=badge], [class*=marker]')) return;
-    // The sentence above the first line of a structure is a line of its own.
-    if (node !== root && node.matches('.cm-distill-said-intro, .cm-distill-title-below')) return;
+    if (node.matches('[class*=badge], .cm-distill-all')) return;
+    // The sentence above the first line of a structure is a line of its own, and so is an explanation.
+    if (node !== root && node.matches('.cm-distill-said-intro, .cm-distill-title-below, .cm-distill-passage')) return;
     node.childNodes.forEach(walk);
   };
   walk(root);
@@ -109,8 +110,8 @@ const startsOf = (root) => {
       }
       return;
     }
-    if (node.nodeType !== Node.ELEMENT_NODE || node.matches('button, .katex-mathml, .cm-distill-indent')) return;
-    if (node !== root && node.matches('.cm-distill-said-intro, .cm-distill-title-below')) return;
+    if (node.nodeType !== Node.ELEMENT_NODE || node.matches('button, code, .katex-mathml, .cm-distill-indent, .cm-distill-all')) return;
+    if (node !== root && node.matches('.cm-distill-said-intro, .cm-distill-title-below, .cm-distill-passage')) return;
     if (node.matches('.katex-html')) { node.querySelectorAll('.base, .katex-base').forEach((b) => boxes.push(b.getBoundingClientRect())); return; }
     node.childNodes.forEach(walk);
   };
@@ -151,23 +152,23 @@ READ_PAGE = "() => {" + READ_PIECES + r"""
   const content = document.querySelector('.english-editor .cm-content');
   const { view } = content.cmTile ?? content.cmView;
   const lines = [];
-  const arrowOf = (el) => {
-    const button = el.querySelector('.cm-distill-fold-btn');
-    if (!button) return null;
-    const { left, right } = button.getBoundingClientRect();
-    return { left, right, isOpen: button.getAttribute('aria-expanded') === 'true' };
-  };
-  for (const el of content.querySelectorAll('.cm-line, .cm-distill-theorem-title, .cm-distill-title-below, .cm-distill-said-intro')) {
+  const marksOf = (el) => [...el.querySelectorAll('.cm-distill-mark')]
+    .filter((mark) => (mark.closest('.cm-distill-passage') ?? mark.closest('.cm-line')) === el)
+    .map((mark) => {
+      const { left, right, top } = mark.getBoundingClientRect();
+      return { left, right, top, what: mark.getAttribute('aria-label'), isOpen: mark.getAttribute('aria-expanded') === 'true' };
+    });
+  for (const el of content.querySelectorAll('.cm-line, .cm-distill-theorem-title, .cm-distill-title-below, .cm-distill-said-intro, .cm-distill-passage')) {
     if (el.matches('.cm-line') && el.querySelector('.cm-distill-theorem-title')) continue;
     const pieces = readPieces(el);
     const box = el.getBoundingClientRect();
     let source = '';
     if (el.matches('.cm-line')) { try { source = view.state.doc.lineAt(view.posAtDOM(el)).text; } catch {} }
     lines.push({
-      pieces, source, kind: el.className, isSaid: el.matches('.cm-distill-said') || el.querySelector('.cm-distill-said:not(.cm-distill-said-intro)') !== null,
+      pieces, source, kind: el.className, isSaid: el.matches('.cm-distill-said') || el.querySelector('.cm-distill-said:not(.cm-distill-said-intro)') !== null || el.matches('.cm-distill-passage'),
       title: el.querySelector('strong')?.textContent ?? '',
       badge: Math.min(99, ...[...el.querySelectorAll('[class*=badge]')].map(contrastOf)), ...startsOf(el),
-      underlined: underlinedSpaces(el), arrow: arrowOf(el), bars: getComputedStyle(el).backgroundSize,
+      underlined: underlinedSpaces(el), marks: marksOf(el), passages: el.querySelectorAll('.cm-distill-passage').length,
       isCutOff: el.scrollWidth > el.clientWidth + 2 || pieces.some((p) => p.right > box.right + 2),
       top: box.top, bottom: box.bottom, left: box.left, right: box.right,
     });
@@ -324,7 +325,8 @@ def check(line: dict, from_lean: set[str]) -> list[str]:
         problems.append("more than a title in the title bar")
     if line["badge"] < 4.45:
         problems.append(f"a label that is hard to read: contrast {line['badge']:.1f}")
-    if not re.search("title|prose", line["kind"]) and line.get("wrapped", 99999) < line.get("start", 0) + 8:
+    # A proof has paragraphs, which are told apart by the room between them.
+    if not re.search("title|prose|step-english|passage", line["kind"]) and line.get("wrapped", 99999) < line.get("start", 0) + 8:
         problems.append(f"a row that starts {line['wrapped'] - line['start']:+.0f} px from its line, like a new step")
     if line.get("startsWithStop"):
         problems.append("a row that starts with a full stop or a comma")
@@ -385,10 +387,18 @@ def out_of_order(lines: list[dict], expected: list[str]) -> list[str]:
     return [both[i + 1] for i in range(len(places) - 1) if places[i + 1] < places[i]]
 
 
+def press(page, name: str) -> None:
+    """Open or close all of every proof, or show them as they were written."""
+    for button in page.locator(".cm-distill-all-btn", has_text=name).all():
+        if button.is_enabled():
+            button.click()
+            time.sleep(0.04)
+
+
 def unfold(page) -> None:
-    """Unfold everything, one after another since each one makes room for others."""
+    """Open every explanation, one after another since each one makes room for others. What Lean did is code."""
     for _ in range(300):
-        folded = page.locator('.english-editor .cm-content [aria-expanded="false"]')
+        folded = page.locator('.english-editor .cm-content .cm-distill-mark[aria-expanded="false"]:not([aria-label$="the Lean"])')
         if folded.count() == 0:
             return
         folded.first.click()
@@ -413,29 +423,24 @@ def check_lines(lines: list[dict], from_lean: set[str]) -> list[str]:
     # Steps of one depth start at one place, whatever is the matter with them.
     first_at = {}
     for line in lines:
-        kind = re.search(r"cm-distill-(step|callout-body|implicit-detail)", line["kind"])
+        kind = re.search(r"cm-distill-(step|callout-body)", line["kind"])
         if not kind or "start" not in line or not line["source"].strip():
             continue
         depth = len(line["source"]) - len(line["source"].lstrip())
-        # A detail starts right of its step, by the bars before it.
-        bars = line["bars"] if kind.group(1) == "implicit-detail" else ""
-        first = first_at.setdefault((kind.group(1), depth, bars), line)
-        if abs(first["start"] - line["start"]) > 1.5:
+        begins = min([line["start"], *(m["left"] for m in line["marks"])])
+        first, at = first_at.setdefault((kind.group(1), depth), (line, begins))
+        if abs(at - begins) > 1.5:
             problems.append(
-                f"{line['start'] - first['start']:+.0f} px from another step of its depth\n    in: {shown(line)}\n    and: {shown(first)}"
+                f"{begins - at:+.0f} px from another step of its depth\n    in: {shown(line)}\n    and: {shown(first)}"
             )
-    for line, below in zip(lines, lines[1:] + [None]):
-        if not line.get("arrow"):
-            continue
-        # Bars are drawn in the background, one for each `--level`, up to the text.
-        is_detail = "implicit-detail" in line["kind"]
-        level_at = line["left"] + (float(line["bars"].split("px")[0]) - 24 if is_detail else -99)
-        if line["arrow"]["right"] > line["start"] + 1 or line["arrow"]["left"] < level_at + 2:
-            problems.append(f"a triangle that is covered\n    in: {shown(line)}")
-        if line["arrow"]["isOpen"] and not (below and "implicit-detail" in below["kind"]):
-            problems.append(f"the details are not below the sentence with the triangle\n    in: {shown(line)}")
+    for line in lines:
+        if any(m["left"] < line["left"] - 0.5 or m["right"] > line["right"] + 0.5 for m in line["marks"]):
+            problems.append(f"a mark that is cut off\n    in: {shown(line)}")
+        is_open = [m for m in line["marks"] if m["isOpen"] and m["what"].endswith("the explanation")]
+        if len(is_open) > line["passages"]:
+            problems.append(f"an explanation that is open and not there\n    in: {shown(line)}")
     # Lines that lie over each other.
-    placed = sorted((l for l in lines if l["bottom"] > l["top"] and not re.search("title|intro", l["kind"])), key=lambda l: l["top"])
+    placed = sorted((l for l in lines if l["bottom"] > l["top"] and not re.search("title|intro|passage", l["kind"])), key=lambda l: l["top"])
     for above, below in zip(placed, placed[1:]):
         if above["bottom"] > below["top"] + 3 and above["left"] < below["right"] and below["left"] < above["right"]:
             problems.append(f"one line lies over another\n    in: {shown(below)}")
@@ -515,37 +520,39 @@ def check_goals(page) -> list[str]:
     return problems
 
 
-def check_outline(page, lines: list[dict], from_lean: set[str]) -> list[str]:
-    """Fold the proofs inside the steps, open one of them, and unfold them all."""
-    unpressed = page.locator('.cm-distill-outline-btn[aria-pressed="false"]')
-    folded = page.locator('.cm-distill-outline-btn[aria-expanded="false"]')
-    before = page.evaluate("() => window.__distill.getHybridSource()")
-    proofs = unpressed.count()
-    if proofs == 0:
-        return []
-    for _ in range(proofs):
-        unpressed.first.click()
+def written(line: dict) -> str:
+    """What is there of the author's text."""
+    return shown({"pieces": [p for p in line["pieces"] if not p.get("isGenerated")]})
+
+
+def check_closing(page, from_lean: set[str]) -> list[str]:
+    """Close all parts of every proof, open one of them, and go back to what was written."""
+    source = page.evaluate("() => window.__distill.getHybridSource()")
+    press(page, "As written")
+    everything = [shown(l) for l in show(page, "Document", 1100, "light")]
+    press(page, "Close all")
+    closed = page.locator('.cm-distill-mark[aria-label="Open this part"]')
     problems = []
-    everything = [shown(l) for l in lines]
-    for width in [1100, 420]:
-        there = show(page, "Document", width, "light")
-        texts = [shown(l) for l in there]
-        problems += [f"outline, {width} px: {p}" for p in check_lines(there, from_lean)]
-        rest = iter(everything)
-        if not all(text in rest for text in texts):
-            problems.append(f"outline, {width} px: it has lines that the proof does not have")
-        if folded.count() == 0 or len(texts) >= len(everything):
-            problems.append(f"outline, {width} px: nothing is folded")
-    folded.first.click()
-    if len(page.evaluate(READ_PAGE)) <= len(texts):
-        problems.append("outline: a part does not open by itself")
-    pressed = page.locator('.cm-distill-outline-btn[aria-pressed="true"]')
-    for _ in range(proofs):
-        pressed.first.click()
+    if closed.count() > 0:
+        for width in [1100, 420]:
+            there = show(page, "Document", width, "light")
+            texts = [written(l) for l in there]
+            problems += [f"closed, {width} px: {p}" for p in check_lines(there, from_lean)]
+            rest = iter(everything)
+            # Of a line with a closed part, only the heading is there.
+            if not all(any(line.startswith(text) for line in rest) for text in texts if text):
+                problems.append(f"closed, {width} px: the page has black words that the proof does not have")
+            if len("".join(texts)) >= len("".join(everything)):
+                problems.append(f"closed, {width} px: nothing is closed")
+        closed.first.click()
+        time.sleep(0.1)
+        if len("".join(written(l) for l in page.evaluate(READ_PAGE))) <= len("".join(texts)):
+            problems.append("closed: a part does not open by itself")
+    press(page, "As written")
     if [shown(l) for l in show(page, "Document", 1100, "light")] != everything:
-        problems.append("outline: the proof is not the same after it was folded")
-    if page.evaluate("() => window.__distill.getHybridSource()") != before:
-        problems.append("outline: the source has changed")
+        problems.append("closed: the proof is not the same after it was closed")
+    if page.evaluate("() => window.__distill.getHybridSource()") != source:
+        problems.append("closed: the source has changed")
     return problems
 
 
@@ -644,19 +651,19 @@ def announcements(inspection: dict) -> list[str]:
 
 
 def check_folding(page, lines: list[dict], inspection: dict) -> list[str]:
-    """No proof seems to stop at a step that only announces something, and such a step can be folded."""
+    """No proof seems to stop at a step that only announces something, and such a step can be closed."""
     announced = set(announcements(inspection))
-    folded = [l for l in lines if l.get("arrow") and not l["arrow"]["isOpen"]]
+    closed = [l for l in lines if any(not m["isOpen"] and m["what"].endswith("the explanation") for m in l["marks"])]
     problems = [
-        f"a proof that seems to stop\n    in: {shown(l)}" for l in folded if prose_of(l["pieces"]) in announced
+        f"a proof that seems to stop\n    in: {shown(l)}" for l in closed if prose_of(l["pieces"]) in announced
     ]
-    opened = page.locator('.english-editor .cm-distill-fold-btn[aria-expanded="true"]')
+    opened = page.locator('.english-editor .cm-distill-mark[aria-label="Close the explanation"]')
     count = opened.count()
     if count:
         opened.first.click()
         time.sleep(0.3)
         if opened.count() >= count:
-            problems.append("a step that is open from the start cannot be folded")
+            problems.append("a step that is open from the start cannot be closed")
     return problems
 
 
@@ -690,7 +697,8 @@ def check_file(page, path: Path, is_quick: bool) -> list[str]:
     from_lean = latex_from_lean(page)
     lines = show(page, "Document", 1100, "light")
     problems = folding + check_lines(lines, from_lean)
-    problems += [f"it stays folded\n    in: {shown(l)}" for l in lines if l.get("arrow") and not l["arrow"]["isOpen"]]
+    stay = [l for l in lines if any(not m["isOpen"] and not m["what"].endswith("the Lean") for m in l["marks"])]
+    problems += [f"it stays closed\n    in: {shown(l)}" for l in stay]
     said = sentences_of(inspection)
     problems += [f"out of order\n    in: {text}" for text in out_of_order(lines, said)]
     if not out_of_order(lines[::-1], said):
@@ -718,7 +726,7 @@ def check_file(page, path: Path, is_quick: bool) -> list[str]:
             )
             problems.append(f"{where}: the text is not the same: {one!r} is {other!r} there")
     show(page, "Document", 1100, "light")
-    problems += check_outline(page, lines, from_lean)
+    problems += check_closing(page, from_lean)
     if not is_quick:
         problems += check_hovers(page) + check_goals(page)
     problems = list(dict.fromkeys(problems))

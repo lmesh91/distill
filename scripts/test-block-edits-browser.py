@@ -327,37 +327,19 @@ def run_tests():
             assert_undo_redo_exact(page, base_src, after_rem, "Remark (Document)")
             print("[PASS] 5. Remark realistic typing (Document view): untouched blocks byte-identical + exact undo/redo")
 
-            # ── 6. Promoting a generated detail (Document view) ──
-            # Wait for fold button to be present and expand the first expandable step
+            # ── 6. An explanation is not in the text of the author (Document view) ──
             wait_settled(page)
-            fold_btn = page.locator(".english-editor .cm-distill-fold-btn").first
-            fold_btn.wait_for(state="visible", timeout=10000)
-            fold_btn.click()
-            time.sleep(0.45)
-            eng_with_detail = page.evaluate("() => window.__distill.getEnglishText()")
-            assert "-- [detail]" not in eng_with_detail, "Legacy -- [detail] prefix leaked into Document view!"
-            detail_el = page.locator(".english-editor .cm-distill-implicit-detail").first
-            detail_el.wait_for(state="visible", timeout=5000)
-            # Find the expanded detail line index in projected English text
-            detail_lines = eng_with_detail.split("\n")
-            base_eng_lines = page.evaluate("() => window.__distill.getEnglishText().split('\\n')")
-            # Locate the line corresponding to the detail DOM element's text
-            det_dom_text = detail_el.inner_text().strip()
-            det_ln = next(
-                (i for i, l in enumerate(detail_lines) if det_dom_text and det_dom_text[:15] in l),
-                None,
-            )
-            assert det_ln is not None, f"Could not find expanded detail line for {det_dom_text!r}"
-            before_promote = page.evaluate("() => window.__distill.getHybridSource()")
-            goto_line_end(page, ".english-editor", det_ln)
-            type_realistic(page, " ")
-            time.sleep(0.35)
-            after_promote = page.evaluate("() => window.__distill.getHybridSource()")
-            assert after_promote != before_promote, "Editing expanded detail did not promote it into hybrid source!"
-            assert UNTOUCHED_PROSE in after_promote, "Prose mutated when promoting detail!"
-            assert UNTOUCHED_DECL_2 in after_promote, "Decl 2 mutated when promoting detail!"
-            assert_undo_redo_exact(page, before_promote, after_promote, "Promote detail (Document)")
-            print("[PASS] 6. Promoting generated detail with realistic typing: untouched blocks byte-identical + exact undo/redo")
+            before_open = page.evaluate("() => [window.__distill.getHybridSource(), window.__distill.getEnglishText()]")
+            page.locator('.english-editor .cm-distill-mark[aria-label$="the explanation"]').first.click()
+            passage = page.locator(".english-editor .cm-distill-passage").first
+            passage.wait_for(state="visible", timeout=5000)
+            assert passage.inner_text().strip(), "an explanation without words"
+            assert passage.evaluate("el => !el.isContentEditable"), "the words of Distill can be edited"
+            passage.click()
+            after_open = page.evaluate("() => [window.__distill.getHybridSource(), window.__distill.getEnglishText()]")
+            assert after_open == before_open, "opening an explanation changed the text"
+            assert passage.count(), "a click into the explanation closes it"
+            print("[PASS] 6. An explanation opens below its sentence, cannot be edited, and is not in the text")
 
             # ── Helper for multi-line realistic typing ──
             def type_multiline_realistic(lines_to_type):

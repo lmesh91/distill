@@ -12,6 +12,7 @@ import {
 } from '../math/notationRegistry.ts';
 import { symbolAtGlyph, symbolInText } from '../math/symbolHover.ts';
 import { explanationAt } from '../math/typeset.ts';
+import { generatedAt, generatedAtom } from './levels.ts';
 import { hoverProvider, type HoverSection } from './hoverCard.ts';
 import {
 	extractAtomsFromRichText,
@@ -91,7 +92,10 @@ function atomSectionsAt(view: EditorView, pos: number, target: Element | null): 
 	const line = view.state.doc.lineAt(pos);
 	const viewLine = line.number - 1;
 	const meta = view.state.field(previewMetaField);
-	const richText = meta.lineRichText?.get(viewLine);
+	const own = generatedAt(target);
+	const word = generatedAtom(target);
+	if (word) return [atomSection(word.atom, line.from, line.to, meta.onResolveAtom, word.at)];
+	const richText = own ?? meta.lineRichText?.get(viewLine);
 	const hybridLine = (meta.viewToHybridLine?.[viewLine] ?? viewLine) + 1;
 	const offset = pos - line.from;
 	const role = meta.lineRoles?.get(viewLine);
@@ -105,7 +109,7 @@ function atomSectionsAt(view: EditorView, pos: number, target: Element | null): 
 	const widget = target?.closest('.cm-distill-katex') ?? null;
 
 	// What stands in place of a whole line has its formulas in it, and not at places in the text of the line.
-	const formula = widget?.closest('.cm-distill-said')
+	const formula = widget?.closest('.cm-distill-said, .cm-distill-generated')
 		? { from: 0, to: line.text.length }
 		: getMathSpansForLine(line.number, line.text, hybridLine, richText).find(
 				(sp) => offset >= sp.from && offset < sp.to
@@ -129,6 +133,7 @@ function atomSectionsAt(view: EditorView, pos: number, target: Element | null): 
 		return [atomSection(atom, from, to, meta.onResolveAtom, glyph?.element)];
 	}
 
+	if (own) return [];
 	const words = getWordsForLine(line.text, hybridLine, richText).find(
 		(w) => offset >= w.from && offset <= w.to
 	);

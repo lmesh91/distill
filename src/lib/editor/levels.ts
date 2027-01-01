@@ -17,7 +17,7 @@ import {
 	type Transaction
 } from '@codemirror/state';
 import { Decoration, EditorView, keymap, WidgetType, type DecorationSet } from '@codemirror/view';
-import type { TextPart } from '../lean/client.ts';
+import type { AtomInfo, TextPart } from '../lean/client.ts';
 import {
 	isProofClosed,
 	mainParts,
@@ -81,11 +81,33 @@ function mark(what: string, isOpen: boolean, toggle: () => void): HTMLButtonElem
 	return element;
 }
 
+/** What the words of Distill on the page say, and what each explained word in them is, for the cards of `atomHover.ts` */
+const SAID = new WeakMap<Element, TextPart[]>();
+const ATOMS = new WeakMap<Element, AtomInfo>();
+export const generatedAt = (target: Element | null): TextPart[] | undefined => {
+	const element = target?.closest('.cm-distill-generated');
+	return element ? SAID.get(element) : undefined;
+};
+export const generatedAtom = (
+	target: Element | null
+): { atom: AtomInfo; at: Element } | undefined => {
+	const at = target?.closest('.cm-distill-generated .cm-distill-hoverable');
+	const atom = at ? ATOMS.get(at) : undefined;
+	return at && atom ? { atom, at } : undefined;
+};
+
 /** Words of Distill, which are in another color than those of the author. */
 function generated(text: TextPart[]): HTMLElement {
 	const element = document.createElement('span');
 	element.className = 'cm-distill-generated';
-	element.append(renderSegments(segmentsFromParts(text)));
+	element.append(
+		renderSegments(segmentsFromParts(text), (word, atom) => {
+			if (atom.kind === 'variable' || atom.kind === 'hypothesis') return;
+			word.className = 'cm-distill-hoverable';
+			ATOMS.set(word, atom);
+		})
+	);
+	SAID.set(element, text);
 	return element;
 }
 

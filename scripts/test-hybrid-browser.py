@@ -13,9 +13,8 @@ Tests:
       the single shared hybrid undo history.
   (d) Unparseable text is stored as authored and marked unresolved; the other
       view shows a placeholder for it.
-  (e) Per-step expandable details are folded by default, expand via disclosure
-      button, and editing a detail line replaces the parent step in the hybrid
-      with its expanded English steps.
+  (e) The explanations of sentences are closed by default, open below them, and
+      are no part of the text.
   (f) Frontend polish: --font-reading in Document view, no line numbers in
       Distill view, fullscreen Document default with Proof context hidden and
       hairline toggle.
@@ -180,29 +179,22 @@ def run_tests():
             time.sleep(1.0)
             wait_verified(page)
 
-            # ── Test (e): Expandable details folded by default + detail-line edit ─
-            fold_btns = page.locator(".cm-distill-fold-btn")
-            assert fold_btns.count() >= 1, "Test (e) FAILED: expected at least one expandable step disclosure button"
-            first_btn_text = fold_btns.first.inner_text()
-            assert "▸" in first_btn_text, f"Test (e) FAILED: details should be folded by default, got {first_btn_text!r}"
-            fold_btns.first.click()
+            # ── Test (e): Explanations are closed by default, and are no part of the text ─
+            marks = page.locator('.english-editor .cm-distill-mark[aria-label$="the explanation"]')
+            assert marks.count() >= 1, "Test (e) FAILED: expected at least one sentence with an explanation"
+            passages = page.locator(".english-editor .cm-distill-passage")
+            assert marks.first.inner_text() == "+" and passages.count() == 0, "Test (e) FAILED: an explanation is open by default"
+            source = page.evaluate("() => window.__distill.getHybridSource()")
+            page.locator(".cm-distill-all-btn", has_text="Open all").first.click()
             time.sleep(0.4)
-            eng_expanded = page.evaluate("() => window.__distill.getEnglishText()")
-            assert "▾" in fold_btns.first.inner_text(), "Test (e) FAILED: step did not expand on click"
-            exp_lines = eng_expanded.split("\n")
-            detail_idx = next(
-                (i for i, ln in enumerate(exp_lines) if ln.startswith("    ") and "definition of subset" in ln.lower()),
-                None,
-            )
-            assert detail_idx is not None, f"Test (e) FAILED: expected indented detail line after expand:\n{eng_expanded}"
-            edited_detail = exp_lines[detail_idx].replace("it suffices to show", "we need to show")
-            edit_single_line(page, eng_cm, detail_idx, edited_detail)
-            time.sleep(0.6)
-            hybrid_promoted = page.evaluate("() => window.__distill.getHybridSource()")
-            assert "we need to show" in hybrid_promoted, (
-                f"Test (e) FAILED: editing a detail line did not replace parent step in hybrid:\n{hybrid_promoted}"
-            )
-            print("[PASS] (e) Per-step details folded by default, expand via disclosure, and editing a detail promotes to hybrid English steps")
+            assert marks.first.inner_text() == "−", "Test (e) FAILED: an explanation did not open"
+            said = " ".join(passages.all_inner_texts()).lower()
+            assert "definition of subset" in said, f"Test (e) FAILED: the explanations do not say why: {said}"
+            page.locator(".cm-distill-all-btn", has_text="As written").first.click()
+            time.sleep(0.4)
+            assert passages.count() == 0, "Test (e) FAILED: the way back leaves explanations open"
+            assert page.evaluate("() => window.__distill.getHybridSource()") == source, "Test (e) FAILED: the source has changed"
+            print("[PASS] (e) Explanations are closed by default, open and close together, and leave the source alone")
 
             # ── Test (f): Font isolation (Distill Mono in Lean editor, reading font in Document) ─
             lean_font = page.evaluate("""() => {
