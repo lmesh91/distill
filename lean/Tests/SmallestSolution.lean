@@ -44,7 +44,7 @@ distill theorem only one of them
 proof
   Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Choose a solution (a, b) with b minimal.
   Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
-  (x, y) is a solution with y < b, contradicting the minimality of b.
+  So (x, y) is a solution with y < b, contradicting the minimality of b.
 
 distill theorem smallest counterexample
   Let n be an integer with n ≥ 0. Then n^2 + n is even.
@@ -198,7 +198,7 @@ This asks only whether it checks. `codeViewProblem?` also compares the theorems,
 in another way. That these are the theorems that are meant is what the examples here and in `Putnam2024A1.lean` show. -/
 
 open Lean Elab Command in
-run_cmd below "open Distill Distill.English\nset_option linter.unusedVariables false\n" do
+run_cmd below "open Distill Distill.English\nset_option linter.unusedVariables false\nset_option linter.unusedSimpArgs false\n" do
   for (name, text) in [("a sentence without a first word", "distill theorem t
   Let a and b be integers. Suppose a^2 = 3b. Then 3 divides a.
 proof
