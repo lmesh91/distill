@@ -332,6 +332,150 @@ proof
   Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
   So (x, y) is a solution with x + y < a + b, which contradicts the minimality of a + b.
 
+/-! ## Which numbers, and which solutions -/
+
+/-- error: for a solution here -/
+#guard_msgs (substring := true) in
+distill theorem other numbers nonzero
+  There are no nonzero integers a and b with a + b = 0 and a = b.
+proof
+  Suppose there are nonzero integers a and b with a + b = 0 and a = b. Then a = 0. This is a contradiction.
+  Hence there is no solution in integers.
+
+/-- error: for a solution here -/
+#guard_msgs (substring := true) in
+distill theorem other numbers odd
+  There are no odd integers a and b with a + b = 1.
+proof
+  Suppose there are odd integers a and b with a + b = 1. Then a + b is even. This is a contradiction.
+  Hence there is no solution in integers.
+
+/-- error: for a solution here -/
+#guard_msgs (substring := true) in
+distill theorem other numbers nonzero natural numbers
+  There are no nonzero natural numbers a and b with a = 2b and b = 2a.
+proof
+  Suppose there are nonzero natural numbers a and b with a = 2b and b = 2a. Then a = 0. This is a contradiction.
+  Hence there is no solution in natural numbers.
+
+/-- error: for a solution here -/
+#guard_msgs (substring := true) in
+distill theorem other numbers at least one
+  There are no integers a and b with a ≥ 1 and b ≥ 1 and a + b = 1.
+proof
+  Suppose there are integers a and b with a ≥ 1 and b ≥ 1 and a + b = 1. This is a contradiction.
+  Hence there is no solution in integers.
+
+/-- error: a solution here consists of positive integers, and nothing is known of other numbers -/
+#guard_msgs (substring := true) in
+distill theorem positive integers only
+  There are no positive integers a and b with a^3 = 2b^3 and a = b.
+proof
+  Suppose there are positive integers a and b with a^3 = 2b^3 and a = b. Then a^3 = b^3. This is a contradiction.
+  Hence there is no solution in integers.
+
+distill theorem in the numbers that it says
+  There are no positive integers a and b with a + b = 1.
+proof
+  Suppose there are positive integers a and b with a + b = 1. This is a contradiction.
+  Hence there is no solution in positive integers.
+
+/-- error: it is not clear which solutions these are -/
+#guard_msgs (substring := true) in
+distill theorem another existence statement
+  Let a and b be positive integers with a + b = 7. Then there are no positive integers u and v with u + v = 1.
+proof
+  Choose a solution (a, b) with a minimal. Suppose, for contradiction, that there are positive integers u and v with u + v = 1.
+  Then (3, 4) is a solution.
+
+/-- error: -/
+#guard_msgs (substring := true) in
+distill theorem only is not can only
+  Let a be an integer. Then a = a.
+proof
+  The squares modulo 3 are only 0, 1, and 2. Then a = a.
+
+distill theorem one of these
+  Let a be an integer. Then a = a.
+proof
+  The squares modulo 3 are 0, 1, or 2. The squares modulo 3 can only be 0, 1, and 2. The squares modulo 3 are only 0 and 1. Then a = a.
+
+/-- error: a solution here consists of integers that are not negative, and nothing is known of other numbers -/
+#guard_msgs (substring := true) in
+distill theorem not only those that are not negative
+  There are no integers a and b with a ≥ 0 and b ≥ 0 and a + b = -1.
+proof
+  Suppose there are integers a and b with a ≥ 0 and b ≥ 0 and a + b = -1. This is a contradiction.
+  Hence there is no solution in integers.
+
+/-- error: Distill cannot see that -/
+#guard_msgs (substring := true) in
+distill theorem zero is not positive
+  There are integers a and b with a + b = 0 and a = b.
+proof
+  Then (0, 0) is a solution in positive integers.
+
+/-- error: it is not clear which solutions these are -/
+#guard_msgs (substring := true) in
+distill theorem two kinds of solutions
+  Let a and b be positive integers with a + b = 2. There are positive integers c and d with c + d = 2 if and only if there are positive integers c and d with c + d = 2 and c = d.
+proof
+  Suppose there are positive integers c and d with c + d = 2. Then there is a solution.
+
+/-- error: it is not clear whether 'n' is a part of the solution -/
+#guard_msgs (substring := true) in
+distill theorem a number beside the solution
+  Let n, a, and b be positive integers with n * a = b. Then n * a = b + 1.
+proof
+  Choose a solution with a + b minimal.
+
+/-- error: it is not clear which 3 numbers these are -/
+#guard_msgs (substring := true) in
+distill theorem a triple of two numbers
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Among all such triples choose one with a + b minimal.
+
+/-- error: it is not clear whether this is about the equation that is to be shown or about the last one -/
+#guard_msgs (substring := true) in
+distill theorem which right-hand side
+  Let a, b, c, and d be integers with a = 2b. Then c = 2d.
+proof
+  Then a + 2 = 2b + 2. The right-hand side is even.
+
+/-- error: 'd' stands for 'b - a' of the numbers before this choice -/
+#guard_msgs (substring := true) in
+distill theorem a difference with a name
+  There are no positive integers a and b with a^2 = 2b^2 and b > a.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^2 = 2b^2 and b > a. Let d = b - a. Choose a solution (a, b) with d minimal.
+
+-- The sentence is about a and b, and where it cannot be shown, that is what is said of it.
+/-- error: Distill cannot see that this follows -/
+#guard_msgs (substring := true) in
+distill theorem not shown of these
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Then a > b.
+
+-- What has been found out before the choice belongs to the smallest solution, and it is still a solution of the statement.
+distill theorem more is known before
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Then 2b^3 = a^3. Choose a solution (b, a) with a + b minimal.
+  Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
+  So (y, x) is a smaller solution. This contradicts the minimality of a + b.
+
+-- What has been shown of one number in between is no other kind of pair.
+distill theorem another existence in between
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Choose a solution (a, b) with a + b minimal.
+  Then a^3 is even, so a is even. We claim that there is a positive integer x with a = 2x.
+    Write a = 2k. Then x = k works.
+  Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
+  So (x, y) is a smaller solution. This contradicts the minimality of a + b.
+
 /-! ## Numbers side by side -/
 
 -- As on paper, 2 x^2 is two times a square, and not the square of 2x.
@@ -341,6 +485,85 @@ distill theorem twice a square
   Let x be an integer. Then 2 x^2 is divisible by 4.
 proof
   Then 2 x^2 is divisible by 4.
+
+open Lean Elab Command Meta Distill.Core in
+/-- What a formula means is the same as what the other one means, where every sign is written. -/
+private def sameMeaning? (kinds written meant : String) : CommandElabM (Option String) := do
+  let text := s!"open Distill Distill.English\ndistill theorem t\n  {kinds} Then {written} = {meant}.\n"
+  let s ← liftIO <| IO.processCommands (Parser.mkInputContext text "products") {} (Command.mkState (← getEnv) {} (Elab.async.set {} false))
+  let errors ← (s.commandState.messages.toList.filter (·.severity matches .error)).mapM (·.data.toString)
+  let some info := s.commandState.env.find? `t | return some s!"'{written}' cannot be read: {errors}"
+  liftTermElabM <| withEnv s.commandState.env <| forallTelescope info.type fun _ claim => do
+    let some (_, a, b) := claim.eq? | return some s!"'{written}' is read as {← ppExpr claim}"
+    if ← withReducibleAndInstances (isDefEq a b) then return none
+    return some s!"'{written}' is read as {← ppExpr a}, and not as {← ppExpr b}"
+
+open Lean Elab Command in
+run_cmd do
+  let integers := "Let a, b, c, k, n, and x be integers."
+  let fractions := "Let a, b, c, k, n, and x be rational numbers."
+  for (kinds, written, meant) in [
+      -- An exponent belongs to what is right before it, whatever stands before that.
+      (integers, "(a+b)(a+b)^2", "(a+b) * (a+b)^2"), (integers, "(n+1)(k+2)^2", "(n+1) * (k+2)^2"), (integers, "(n+1) (k+2)^2", "(n+1) * (k+2)^2"),
+      (integers, "(2n+1)(k+2)^3", "(2*n+1) * (k+2)^3"), (integers, "3(n+1)(k+2)^2", "3 * ((n+1) * (k+2)^2)"),
+      (integers, "n(k+2)^2", "n * (k+2)^2"), (integers, "2(k+2)^2", "2 * (k+2)^2"), (integers, "2n(k+2)^2", "2 * (n * (k+2)^2)"),
+      (integers, "k n(k+2)^2", "k * (n * (k+2)^2)"), (integers, "3 n(k)^2", "3 * (n * k^2)"), (integers, "(n^2+1)(k+2)^2", "(n^2+1) * (k+2)^2"),
+      (integers, "(-n)(k+1)^2", "(-n) * (k+1)^2"), (integers, "(2n)(k)^2", "(2*n) * k^2"), (integers, "(n+1)k^2", "(n+1) * k^2"),
+      (fractions, "(1/2)(k+1)^2", "(1/2) * (k+1)^2"), (fractions, "(n/2)(k+1)^2", "(n/2) * (k+1)^2"),
+      ("Let f : ℤ → ℤ. Let k be an integer.", "(f(k))(k+1)^2", "f(k) * (k+1)^2"), ("Let f : ℤ → ℤ. Let k be an integer.", "f(k+1)^2", "(f (k+1))^2"),
+      ("Let f, g : ℤ → ℤ. Let k be an integer.", "(g ∘ f)(k)^2", "((g ∘ f) k)^2"), ("Let f : ℤ → ℤ. Let k be an integer.", "2f(k)^2", "2 * (f k)^2"),
+      -- With a space
+      (integers, "2 x^2", "2 * x^2"), (integers, "(2 n) k^2", "(2 * n) * k^2"), (integers, "(n^2+1) k^2", "(n^2+1) * k^2"), (integers, "(-n) k^2", "(-n) * k^2"),
+      (fractions, "(1/2) k^2", "(1/2) * k^2"), (integers, "a^2 b^2 c", "a^2 * b^2 * c")] do
+    if let some problem ← sameMeaning? kinds written meant then throwError problem
+
+/-- error: -/
+#guard_msgs (substring := true) in
+distill theorem no fourth power
+  Let a and b be integers. Then (a+b)(a+b)^2 = (a+b)^4.
+proof
+  Then (a+b)(a+b)^2 = (a+b)^4 by arithmetic.
+
+-- A value is a formula, too.
+distill theorem a value with a space
+  Let x be an integer. Then there is an integer m with m = 2 * x^2.
+proof
+  Let m = 2 x^2. Then m = 2 * x^2.
+
+distill theorem a value that works
+  Let x be an integer. Then there is an integer m with m = 2 * x^2.
+proof
+  Then m = 2 x^2 works.
+
+distill theorem an operand with a space
+  Let a, b, and x be integers with a = b. Then 2 * x^2 * a = 2 * x^2 * b.
+proof
+  Multiplying both sides by 2 x^2 gives 2 * x^2 * a = 2 * x^2 * b.
+
+distill theorem an operand of two factors
+  Let a, b, and x be integers with a = b. Then (x + 1)^3 * a = (x + 1)^3 * b.
+proof
+  Multiplying both sides by (x + 1)(x + 1)^2 gives (x + 1)^3 * a = (x + 1)^3 * b.
+
+distill theorem operands with two exponents
+  Let a, b, x, and y be integers with a = b. Then x^2 * y^2 * a = x^2 * y^2 * b.
+proof
+  Multiplying both sides by x^2 y^2 gives x^2 * y^2 * a = x^2 * y^2 * b.
+
+-- In "x y", a function is not a factor, and "/" does not say how far it goes.
+/-- error: -/
+#guard_msgs (substring := true) in
+distill theorem no product with a function
+  Let f : ℤ → ℤ. Let k be an integer. Then k f = 0.
+proof
+  This is clear.
+
+/-- error: it is not clear how far this goes after '/' -/
+#guard_msgs (substring := true) in
+distill theorem after a fraction
+  Let a, b, and x be rational numbers. Then a / b x^2 = 0.
+proof
+  This is clear.
 
 /-! ## Powers of multiples -/
 

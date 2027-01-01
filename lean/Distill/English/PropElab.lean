@@ -687,7 +687,8 @@ private def factorsOfApp? (stx : Syntax) : TermElabM (Option (Array Term)) := do
   -- Something can be a function without looking like one.
   if isNumber then
     let isFunction ← withoutModifyingState do
-      try discard <| Term.withoutErrToSorry (Term.elabTerm (← `($f $arg)) none); pure true catch _ => pure false
+      -- `n (k + 1)` itself is read as a product.
+      try discard <| Term.withoutErrToSorry (Term.elabTerm (← `(($f : _) $arg)) none); pure true catch _ => pure false
     if isFunction then return none
   return some <| (factors.map (⟨·.raw⟩)).push (← `(($arg)))
 
@@ -782,13 +783,50 @@ private def elabInverseAt (f arg : Term) (type? : Option Expr) : TermElabM Expr 
   let last ← if stx[4].getNumArgs == 2 then `($last ^ $(⟨stx[4][1]⟩)) else pure last
   Term.elabTerm (← product #[← `(($(⟨stx[1]⟩))), last]) type?
 
-/-- `ak^2` is `a * k^2`. -/
+/-- The factors of what stands side by side, if it is a product of numbers and no value of a function: see `sideBySide`. -/
+private def factorsSideBySide? (s : Syntax) : TermElabM (Option (Array Term)) := do
+  let isApplied (f : Term) : TermElabM Bool := withoutModifyingState do
+    let e ← Term.elabTerm f none
+    Term.synthesizeSyntheticMVars (postpone := .yes)
+    let type ← whnf (← instantiateMVars (← inferType e))
+    if type.getAppFn.isMVar then Term.tryPostpone
+    return type.isForall
+  if s.isIdent then return (·.map fun x => (⟨x.raw⟩ : Term)) <$> (← factorsOf? ⟨s⟩)
+  if s.isOfKind `Distill.English.fnAppNoSpace then return ← factorsOfApp? s
+  if s.isOfKind `Distill.English.juxtaposed then
+    let first ← `(($(⟨s[1]⟩)))
+    let #[arg] := s[4].getSepArgs | return none
+    if ← isApplied first then return none
+    return some #[first, ← `(($(⟨arg⟩)))]
+  if s.isOfKind `Distill.English.inverseAt || s.isOfKind `Distill.English.parenInverseAt then
+    let (f, arg) : Term × Term ← if s.isOfKind `Distill.English.inverseAt then pure (⟨s[0]⟩, ⟨s[3]⟩) else pure (← `(($(⟨s[1]⟩))), ⟨s[5]⟩)
+    if ← isApplied f then return none
+    return some #[← `($f⁻¹), ← `(($arg))]
+  if s.isOfKind `Distill.English.valueAt then
+    let some letters := lettersOf (s[0].getId.eraseMacroScopes.toString.dropEnd 1).toString | return none
+    let first := String.join letters.pop.toList
+    if first.isEmpty then return none
+    let last := s.setArg 0 (mkIdentFrom s[0] (.mkSimple s!"{letters.back!}_"))
+    return some #[⟨(mkIdentFrom s[0] (.mkSimple first)).raw⟩, ⟨last⟩]
+  return none
+
+/-- `ak^2` is `a * k^2`, and so is `a k^2`. -/
 @[term_elab Distill.English.paperPower] def elabPaperPower : Term.TermElab := fun stx type? => do
-  let (base, exponent) := ((⟨stx[0]⟩ : Term), (⟨stx[2]⟩ : Term))
-  let factors? ← if base.raw.isIdent then (·.map (·.map fun x => (⟨x.raw⟩ : Term))) <$> factorsOf? ⟨base.raw⟩
-    else factorsOfApp? base
-  let some factors := factors? | Term.elabTerm (← `($base ^ $exponent)) type?
+  let apart ← withProducts stx
+  unless apart.isOfKind stx.getKind do return ← Term.elabTerm apart type?
+  let (base, exponent) := ((⟨apart[0]⟩ : Term), (⟨apart[2]⟩ : Term))
+  let some factors ← factorsSideBySide? base | do
+    -- This is one power, whatever it looks like.
+    let whole (t : Term) : TermElabM Term := if beginsSideBySide isSurelyNumber t then `(($t)) else pure t
+    Term.elabTerm (← `($(← whole base) ^ $(← whole exponent))) type?
   Term.elabTerm (← product (factors.pop.push (← `($(factors.back!) ^ $exponent)))) type?
+
+/-- `2 x` is a product, wherever it is written. In "a b", the reader of a whole formula knows more: see `withProducts`. -/
+@[term_elab Lean.Parser.Term.app] def elabSideBySide : Term.TermElab := fun stx type? => do
+  unless (← getAround).isOnPaper && isSurelyNumber stx[0] do throwUnsupportedSyntax
+  let apart ← withProducts stx
+  if apart.isOfKind stx.getKind then throwUnsupportedSyntax
+  Term.elabTerm apart type?
 
 /-- `n ∣ a` for a natural number `n` and an integer `a`, or the other way round. In `a = n * b`, Lean finds by itself that `n` is an integer, too. -/
 @[term_elab Distill.English.dividesAny] def elabDividesAny : Term.TermElab := fun stx type? => do

@@ -1,3 +1,4 @@
+import Distill.English.Nodes
 import Distill.English.Unread
 import Distill.Core.WholeNumbers
 import Distill.Core.Around
@@ -372,7 +373,7 @@ private abbrev Factor := Array Term
 
 private def Factor.write (f : Factor) : TermElabM Term := do
   let some last := f.back? | throwError "there is nothing to multiply"
-  f.pop.foldrM (init := last) fun base power => `($base ^ $power)
+  return f.pop.foldr (init := last) fun base power => ⟨powerOnPaper (.fromRef base) base (mkAtom "^") power⟩
 
 /-- "2 x^2", "x^2 y^2 n", "2^(n+1) x^n" and "a b", where the letters are numbers: products, and no function `n` of `y`. On paper, an exponent belongs to the base
 right before it. Lean's parser takes what stands side by side first, so it has `(2 x)^2` and `x^(2 y)^(2 n)`. The text is the same, so the factors are in both in the
@@ -392,7 +393,7 @@ where
     (written.extract 1).foldlM (init := first) fun p f => `($p * $f)
   /-- The factors of a power or of numbers side by side, in their order, each with its own exponents -/
   factors? (s : Syntax) : TermElabM (Option (Array Factor)) := do
-    if s.isOfKind `«term_^_» then
+    if s.isOfKind `«term_^_» || s.isOfKind `Distill.English.paperPower then
       let base ← factorsOf s[0]
       let (isNegative, power) := if s[2].isOfKind `«term-_» then (true, s[2][1]) else (false, s[2])
       let power ← factorsOf power
@@ -415,7 +416,12 @@ where
     if s.isNatLit?.isSome then return true
     -- `(n + 1)`
     if s.isOfKind ``Lean.Parser.Term.paren then return ← isNumber s[1]
-    if [`«term_+_», `«term_-_», `«term_*_»].any s.isOfKind then return (← isNumber s[0]) && (← isNumber s[2])
+    if [`«term_+_», `«term_-_», `«term_*_», `«term_/_»].any s.isOfKind then return (← isNumber s[0]) && (← isNumber s[2])
+    if [`«term_^_», `Distill.English.paperPower].any s.isOfKind then return ← isNumber s[0]
+    if [`«term-_», `Distill.English.numeralTimes].any s.isOfKind then return ← isNumber s[1]
+    if s.isOfKind ``Lean.Parser.Term.app then return (← isNumber s[0]) && (← s[1].getArgs.allM (isNumber ·))
+    if s.isOfKind `Distill.English.fnAppNoSpace then return s[2].getSepArgs.size == 1 && (← isNumber s[0]) && (← isNumber s[2][0])
+    if s.isOfKind `Distill.English.juxtaposed then return s[4].getSepArgs.size == 1 && (← isNumber s[1]) && (← isNumber s[4][0])
     unless s.isIdent do return false
     let some d := (← getLCtx).findFromUserName? s.getId | return false
     let type ← whnfR (← instantiateMVars d.type)

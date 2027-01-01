@@ -69,6 +69,10 @@ private def applicationMismatch? (stx f : Syntax) (args : Array Syntax) : TermEl
   let mut type ← whnf (← instantiateMVars (← inferType function))
   let nonsense := m!"so '{shown stx}' does not make sense"
   unless type.isForall do
+    -- "b x" with two numbers is a product, and something else is wrong: see `withProducts`.
+    let isNumber (type : Expr) := [``Nat, ``Int, ``Rat].any type.isConstOf
+    if isNumber type && stx.isOfKind ``Lean.Parser.Term.app then
+      if ← args.allM fun x => do return (← (← meaning? x).mapM fun e => do whnfR (← instantiateMVars (← inferType e))).any isNumber then return none
     let some kind ← kindOf function | return none
     return some m!"'{shown f}' is {kind.source} and not a function, {nonsense}"
   let mut taken := 0

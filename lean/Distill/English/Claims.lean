@@ -233,7 +233,10 @@ private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReas
   if ← followsFromWhole propStx reason then return
   let term ← distillPropToTerm propStx
   let claimType ← instantiateMVars (← Tactic.elabTermEnsuringType term (mkSort Level.zero))
-  if claimType.hasSorry then throwErrorAt propStx "the proof is complete before this sentence"
+  if claimType.hasSorry then
+    -- What cannot be read has a reason of its own.
+    discard <| Term.withoutErrToSorry <| Tactic.elabTermEnsuringType term (mkSort Level.zero)
+    throwErrorAt propStx "the proof is complete before this sentence"
   -- "By induction, n < 2^n for every n" says what the whole proof was about.
   let gt ← getGoalTracking
   for g in gt.rootGoal?.toArray ++ gt.generalGoals do

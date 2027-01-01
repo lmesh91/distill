@@ -358,14 +358,8 @@ is it clear whether that is one name. -/
 private partial def withPowers (stx : Syntax) : Syntax := match stx with
   | .node info kind args =>
     let args := args.map withPowers
-    let isLong (x : Name) : Bool := match x with
-      | .str .anonymous s => (lettersOf s).any (·.size ≥ 2)
-      | _ => false
     match kind, args with
-    | `«term_^_», #[base, sign, exponent] =>
-      if (base.isIdent && isLong base.getId) || base.isOfKind `Distill.English.fnAppNoSpace then
-        .node info `Distill.English.paperPower #[base, sign, exponent]
-      else .node info kind args
+    | `«term_^_», #[base, sign, exponent] => powerOnPaper info base sign exponent
     | _, _ => .node info kind args
   | _ => stx
 
@@ -1157,8 +1151,8 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
             let said := mkNode dcAdjective #[at_ "congruent", at_ "to", mkNode dcSlot items, modulo.stx[0], mkNode dcSlot #[m.stx]]
             -- The sentence begins where its first word is. A step without its beginning would have no place on the page.
             let each := mkNode dpSaysOf #[mkNullNode #[the.stx[0], at_ "all"], noun.stx, mkNode dvAdjectives #[mkNullNode #[at_ "are"], mkNullNode #[said]]]
-            -- "The squares modulo 3 are 0, 1, and 2" is false, and "can only be" would be true.
-            let isExact := !hasWord are.stx ["only"]
+            -- "The squares modulo 3 are 0, 1, and 2" is false. "Can only be" would be true, and so would "0, 1, or 2".
+            let isExact := !hasWord are.stx ["can"] && !hasWord values.stx ["or"]
             found := found.push { values with
               stx := if isExact then mkNode dpTerm #[mkNode `Distill.English.exactListTerm #[the.stx[0], each], noWords] else each
               cost := noun.cost + values.cost }

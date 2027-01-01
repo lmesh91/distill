@@ -197,7 +197,13 @@ private def solutionHere (said : Syntax) (least : Expr) : TacticM (Array FVarId 
       unless ← isNumber d.fvarId do throwErrorAt x "'{x.getId}' is not a number that can be chosen"
       if objects.contains d.fvarId then throwErrorAt x "'{x.getId}' is there twice"
       objects := objects.push d.fvarId
-    unless measured.any objects.contains do throwErrorAt said[1] "this is the same number for all solutions"
+    unless measured.any objects.contains do
+      -- "Let d = b - a", which is about the numbers that were there before
+      for d in decls do
+        let some (_, x, value) := (← instantiateMVars d.type).eq? | continue
+        if x.isFVar && measured.contains x.fvarId! && objects.any value.containsFVar then
+          throwErrorAt said[1] "'{← x.fvarId!.getUserName}' stands for '{← ppExprOneLine value}' of the numbers before this choice. Write that instead"
+      throwErrorAt said[1] "this is the same number for all solutions"
   else
     objects := measured
     for group in ← chosenTogether do
