@@ -234,8 +234,9 @@ private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReas
   let term ← distillPropToTerm propStx
   let claimType ← instantiateMVars (← Tactic.elabTermEnsuringType term (mkSort Level.zero))
   if claimType.hasSorry then
-    -- What cannot be read has a reason of its own.
-    discard <| Term.withoutErrToSorry <| Tactic.elabTermEnsuringType term (mkSort Level.zero)
+    -- "For a solution here, …" is a reason of its own. That `x` is not known any more is because the proof is complete.
+    try discard <| Term.withoutErrToSorry <| Tactic.elabTermEnsuringType term (mkSort Level.zero) catch e =>
+      unless (← e.toMessageData.toString).startsWith "nothing above says what" do throw e
     throwErrorAt propStx "the proof is complete before this sentence"
   -- "By induction, n < 2^n for every n" says what the whole proof was about.
   let gt ← getGoalTracking
