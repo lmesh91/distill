@@ -39,7 +39,6 @@ test('the steps of one level begin in one column for Lean, however their author 
 		'    have hq : Q := q',
 		'    exact ⟨hp, hq⟩'
 	]);
-	assert.deepEqual(file.moved, [0, 0, -2, 2]);
 	// The view and the document keep what the author has.
 	assert.equal(view.lines[2], '      have hq : Q := q');
 	assert.ok(serializeBlocks(doc).endsWith(lines.join('\n')));
@@ -73,14 +72,7 @@ test('the lines that Lean adds around the steps of a claim are in the column of 
 	]);
 });
 
-test('a case of which the author has indented the steps further does not keep the others from being regular', () => {
-	const lines = [
-		'theorem t : P := by',
-		'  Case 1: A.',
-		'        Then P.',
-		'  Case 2: B.',
-		'    Then P.'
-	];
+const CASES = (first: number, second: number) => {
 	const caseOf = (id: string, title: string, at: number, inside: number) => ({
 		...inEnglish(
 			leanStep(
@@ -94,14 +86,49 @@ test('a case of which the author has indented the steps further does not keep th
 		),
 		leanFrame: { opener: [], bullet: true, closer: [] }
 	});
-	const { doc, view } = proofOf(lines, [
-		caseOf('0', 'Case 1: A.', 1, 8),
-		caseOf('1', 'Case 2: B.', 3, 4)
+	const then = (at: number) => `${' '.repeat(at)}Then P.`;
+	const lines = ['theorem t : P := by', '  Case 1: A.', then(first), '  Case 2: B.', then(second)];
+	return proofOf(lines, [
+		caseOf('0', 'Case 1: A.', 1, first),
+		caseOf('1', 'Case 2: B.', 3, second)
 	]);
+};
+
+test('a case has its first step right after the sign, and a place at the sign is not one in the step', () => {
+	const { doc, view } = CASES(8, 4);
 	const file = leanFileOf(doc, view);
 	assert.deepEqual(view.lines.slice(1), ['  ·     exact p', '  · exact p']);
 	assert.deepEqual(file.text.split('\n').slice(1), ['  · exact p', '  · exact p']);
-	assert.deepEqual(file.moved, [0, -4, 0]);
+	const ofFile = (line: number, from: number, to: number) =>
+		rangeInView(file, { start: { line, character: from }, end: { line, character: to } });
+	assert.deepEqual(ofFile(1, 2, 11), {
+		start: { line: 1, character: 2 },
+		end: { line: 1, character: 15 }
+	});
+	assert.deepEqual(placeInFile(file, { line: 1, character: 2 }), { line: 1, character: 2 });
+	assert.deepEqual(placeInFile(file, { line: 1, character: 5 }), { line: 1, character: 3 });
+	assert.deepEqual(placeInFile(file, { line: 1, character: 8 }), { line: 1, character: 4 });
+});
+
+test('steps one column inside of a case: the view has a line more, and every place is found', () => {
+	const { doc, view } = CASES(3, 8);
+	const file = leanFileOf(doc, view);
+	assert.deepEqual(view.lines.slice(1), ['  ·', '   exact p', '  ·     exact p']);
+	assert.deepEqual(file.text.split('\n').slice(1), ['  · exact p', '  · exact p']);
+	const places = [
+		[1, 2, 1, 2],
+		[2, 3, 1, 4],
+		[3, 2, 2, 2],
+		[3, 8, 2, 4]
+	];
+	for (const [line, character, fileLine, fileCharacter] of places) {
+		const [inView, inFile] = [
+			{ line, character },
+			{ line: fileLine, character: fileCharacter }
+		];
+		assert.deepEqual(placeInFile(file, inView), inFile);
+		assert.deepEqual(rangeInView(file, { start: inFile }), { start: inView });
+	}
 });
 
 test('the lines of a string stay as they are, since their spaces belong to it', () => {
