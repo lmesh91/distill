@@ -64,7 +64,11 @@ def main() -> int:
         if run("merge-base", "--is-ancestor", reviewed, "HEAD").returncode != 0:
             print("The reviewed commit is not in this branch any more, after a rebase or an amended commit.")
             return 1
-        git("commit", "--allow-empty", "--file=-", given=f"Review: {sys.argv[3]}\n\nAI-review: {reviewed} no blocker\n")
+        # On one line, since a report that somebody pastes can hold a record of another commit.
+        message = " ".join(sys.argv[3].split())
+        git("commit", "--allow-empty", "--cleanup=verbatim", "--file=-", given=f"Review: {message}\n\nAI-review: {reviewed} no blocker\n")
+        if TRAILER.findall(git("log", "-1", "--format=%B")) != [reviewed]:
+            sys.exit("The commit does not hold the record. A hook or a setting of Git has changed its message.")
         print(git("log", "-1", "--format=%h %s"))
         if run("diff", "--quiet", reviewed, "HEAD", *EVERYTHING_ELSE).returncode != 0:
             print("There are changes after the reviewed commit. Unless they came with a merge of dev, CI will ask for another review.")
