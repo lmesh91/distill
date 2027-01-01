@@ -53,7 +53,55 @@ proof
   If n = 0, then n^2 + n = 0 is even, which is a contradiction. So n ≥ 1. Write n = m + 1. Then n^2 + n = m^2 + m + 2(m + 1).
   Hence m^2 + m is not even. So m is a counterexample with m < n, which contradicts the minimality of n.
 
+-- The author says what comes first in a solution.
+distill theorem in the order of the author
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Let (b, a) be a solution with a + b minimal.
+  Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
+  Hence (y, x) is a solution with x + y < a + b, which contradicts the minimality of a + b.
+
+distill theorem supposing a solution
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there is a solution. Choose a solution with a + b minimal.
+  Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
+  Hence (x, y) is a solution with x + y < a + b, which contradicts the minimality of a + b.
+
 /-! ## Refused -/
+
+/-- error: Distill cannot see that this follows -/
+#guard_msgs (substring := true) in
+distill theorem in the other order
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Let (b, a) be a solution with a + b minimal.
+  Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
+  Hence (x, y) is a solution with x + y < a + b.
+
+-- The theorem is false, and so is the step that looks like all the others.
+/-- error: Distill cannot see that this follows -/
+#guard_msgs (substring := true) in
+distill theorem a false theorem
+  There are no positive integers a and b with a^2 = 4b^2.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^2 = 4b^2. Among all such pairs choose one with a + b minimal.
+  Then a^2 is even, so a is even. Write a = 2x. Then x^2 = b^2.
+  So (x, b) is a solution with x + b < a + b, which contradicts the minimality of a + b.
+
+/-- error: something is missing after '… a + b maximal' -/
+#guard_msgs (substring := true) in
+distill theorem the largest one
+  There are no positive integers a and b with a^2 = 4b^2.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^2 = 4b^2. Among all such pairs choose one with a + b maximal.
+
+/-- error: nothing before this says what a counterexample is -/
+#guard_msgs (substring := true) in
+distill theorem no counterexample
+  Let n be a positive integer. Then n ≥ 1.
+proof
+  Then 5 is a counterexample.
 
 /-- error: nothing before this says what a solution is -/
 #guard_msgs (substring := true) in
