@@ -486,6 +486,15 @@ where
   inside (byTactic : Std.HashMap Expr (Name × MVarId)) (e : Expr) : Expr :=
     mkAppN e.getAppFn (e.getAppArgs.map (mark byTactic))
 
+/-- Whether all that has been done for `g` is to leave it as one of the goals `left`. -/
+private partial def isLeftAs (mctx : MetavarContext) (left : List MVarId) (g : MVarId) : Bool :=
+  left.contains g || match mctx.eAssignment.find? g, mctx.dAssignment.find? g with
+    | some e, _ => match e.consumeMData.getAppFn with
+      | .mvar h => isLeftAs mctx left h
+      | _ => false
+    | none, some d => isLeftAs mctx left d.mvarIdPending
+    | none, none => false
+
 /-- Inspect `mctxAfter` for any assignment to `mvarId` expanded to the `goalsAfter` frontier. -/
 private def inspectStepAssignment (mctxAfter : MetavarContext) (mvarId : MVarId)
     (goalsAfter : List MVarId := []) (tactics : ClosedBy := {}) : Option Expr × Array Name × Bool :=
@@ -704,12 +713,14 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
               let (alternatives, head?) :=
                 if mode == .lean then alternativesIn children else (#[], none)
               let hasAlternatives := !alternatives.isEmpty
-              let goalsAfter := alternatives.toList ++ ti.goalsAfter
+              -- `| zero => ?_` leaves its case for later, and then the hole is the case. If all of them do, they are part of this step.
+              let begun := alternatives.toList.filter (!isLeftAs ti.mctxAfter ti.goalsAfter ·)
+              let goalsAfter := begun ++ ti.goalsAfter
               let raw := match head? with
-                | some head => if hasAlternatives then syntaxSourceStringWithFile fm head else raw
+                | some head => if !begun.isEmpty then syntaxSourceStringWithFile fm head else raw
                 | none => raw
               let span := match head?.bind (syntaxRpcSpan? fm) with
-                | some s => if hasAlternatives then s else span
+                | some s => if !begun.isEmpty then s else span
                 | none => span
               let (assigned?, consts, assignSorry) :=
                 match ti.goalsBefore.head? with

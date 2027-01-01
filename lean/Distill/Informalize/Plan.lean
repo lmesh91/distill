@@ -1023,7 +1023,7 @@ where
             continue
       out := out.push ps
     return out
-  isCase (b : Branch) : Bool := !b.gives.facts.isEmpty && b.induction?.isNone && !b.isOnly
+  isCase (b : Branch) : Bool := (!b.gives.facts.isEmpty || b.induction?.isSome) && !b.isOnly
   /-- What leads from the claim of a part to its goal. -/
   opening (b : Branch) : Array PlannedStep :=
     let step (m : Move Formula Reason) (source : StepSource) : PlannedStep :=
