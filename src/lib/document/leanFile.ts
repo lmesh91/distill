@@ -57,15 +57,19 @@ export function leanFileOf(doc: BlockDocument, view: ProjectedView): LeanFile {
 		}
 	};
 	for (const b of regular.blocks) if (b.kind === 'declaration') align(b.steps);
-	const { lines } = projectView(regular, 'lean');
+	const file = projectView(regular, 'lean');
 	// The first step of a case is on the line of its `·`.
-	const begins = (line: string) => /^[\s·]*/.exec(line)![0].length;
-	const isSameLine = (line: string, i: number) =>
-		line.slice(begins(line)) === view.lines[i].slice(begins(view.lines[i]));
+	const begins = ({ lines, owners }: ProjectedView, i: number) => {
+		const bullet = owners[i].bullet?.length ?? 0;
+		return bullet + leadingWhitespace(lines[i].slice(bullet)).length;
+	};
+	const wordsOf = (v: ProjectedView, i: number) => v.lines[i].slice(begins(v, i));
 	// Whatever the view says stays as it is, if the lines are not the same ones.
-	if (lines.length !== view.lines.length || !lines.every(isSameLine))
-		return { text: view.text, moved: view.lines.map(() => 0) };
-	return { text: lines.join('\n'), moved: lines.map((l, i) => begins(l) - begins(view.lines[i])) };
+	const isSame =
+		file.lines.length === view.lines.length &&
+		file.lines.every((_, i) => wordsOf(file, i) === wordsOf(view, i));
+	if (!isSame) return { text: view.text, moved: view.lines.map(() => 0) };
+	return { text: file.text, moved: file.lines.map((_, i) => begins(file, i) - begins(view, i)) };
 }
 
 interface Place {
