@@ -163,8 +163,8 @@ export type InteractiveStep = {
 	hasExpansion: boolean;
 	/** For a detail: Lean has read its English in the place of the sentence. */
 	isRead?: boolean;
-	/** For a sentence of the author: its explanation says all that the sentence does, so it can take its place. */
-	isCovered?: boolean;
+	/** For a detail: the explanation that it is in says all that the sentence of the author does, so that can take its place. */
+	isCovering?: boolean;
 	admitted?: boolean;
 	verifiedGivenAdmitted?: number[];
 };

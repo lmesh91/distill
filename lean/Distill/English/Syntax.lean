@@ -180,6 +180,11 @@ scoped macro_rules
 /-- `ak^2` and `a(k + 1)^2`, where the exponent belongs to the last factor. The reader of sentences makes these from
 `x ^ n`. -/
 syntax:75 (name := paperPower) term:75 "^" term:75 : distill_on_paper
+/-- So are the powers in what Lean has parsed without the reader: "Multiplying both sides by 2 x^2", "with (a + b)(a + b)^2 minimal". -/
+scoped macro_rules
+  | `($x ^ $n) => do
+    unless beginsSideBySide isSurelyNumber x || beginsSideBySide isSurelyNumber n do Macro.throwUnsupported
+    return mkNode ``paperPower #[x, mkAtom "^", n]
 /-- `A × B`, for sets or for types -/
 syntax:35 (name := paperProduct) term:36 " × " term:35 : distill_on_paper
 
@@ -205,6 +210,16 @@ private partial def formulaUpToFn (words : List String) : ParserFn := fun c s =>
 def operandParser : Parser where
   fn := formulaUpToFn ["to ", "from ", "on ", "gives ", "yields ", "we ", "and "]
   info := { firstTokens := .unknown }
+
+/-- What is as small as possible: `a + b + c` in "with a + b + c minimal" and "such that a + b + c is as small as possible". -/
+def measureParser : Parser where
+  fn := formulaUpToFn ["minimal", "smallest", "least", "as small ", "is "]
+  info := { firstTokens := .unknown }
+
+@[combinator_parenthesizer measureParser]
+def measureParser.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+@[combinator_formatter measureParser]
+def measureParser.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
 
 @[combinator_parenthesizer operandParser]
 def operandParser.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
@@ -329,8 +344,8 @@ scoped syntax (name := ddLetting)
   sepBy1(atomic(ident " = " formulaParser), ", ", (atomic(", " &"and ") <|> ", " <|> " and ")) (", ")? : distill_discourse
 /-- "Modulo 3, 2a^2 = c^2" and "Modulo 3 we get …": equations after it are congruences. -/
 scoped syntax (name := ddModulo)
-  atomic((atomic((&"Working " <|> &"Reducing " <|> &"working " <|> &"reducing " <|> &"Taken " <|> &"Looking " &"at " &"this ") (&"modulo " <|> &"mod ")) <|> &"Modulo " <|> &"modulo " <|> &"Mod ")
-    formulaParser) (", ")? : distill_discourse
+  atomic((atomic((&"Working " <|> (&"Reducing " (&"the " &"equation ")?) <|> &"working " <|> &"reducing " <|> &"Taken " <|> (&"Looking " &"at " &"this ")) (&"modulo " <|> &"mod ")) <|> &"Modulo " <|> &"modulo " <|> &"Mod ")
+    formulaParser) (", ")? (atomic((&"gives " <|> &"yields " <|> &"implies " <|> &"shows ") (&"that ")?))? : distill_discourse
 scoped syntax (name := ddCaseHeader) distill_case_header : distill_discourse
 /-- "Otherwise, …" and "If not, …" after "If P, then …" -/
 scoped syntax (name := ddOtherwise)
@@ -419,9 +434,9 @@ scoped syntax (name := dsbPrefixed)
   distill_discourse+ distill_subclause (distill_link distill_subclause)* : distill_sent_body
 scoped syntax (name := dsbPlain)
   distill_clause (distill_link distill_subclause)* : distill_sent_body
-/-- "If n is even, write n = 2k": suppose `P`, and then do something. "If P, then Q" is a claim. -/
+/-- "If n is even, write n = 2k" and "For n = 1 we may take …": suppose `P`, and then do something. "If P, then Q" is a claim. -/
 scoped syntax (name := dsbIfThen)
-  distill_discourse* (&"If " <|> &"if ") conditionParser ", " (&"then ")? distill_clause (distill_link distill_subclause)* : distill_sent_body
+  distill_discourse* (&"If " <|> &"if " <|> atomic(&"For " lookahead(ident " = "))) conditionParser (", ")? (&"then ")? distill_clause (distill_link distill_subclause)* : distill_sent_body
 scoped syntax (name := dsbError) str : distill_sent_body
 scoped syntax (name := dsSentence) distill_sent_body distillPeriod : distill_sentence
 

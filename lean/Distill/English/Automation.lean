@@ -229,7 +229,7 @@ def recordDetail (kind : StepKind) (facts : Array Formula) (claim : Expr)
 
 /-- Record how `claim` follows from `facts` by the proof `pf`. -/
 def recordDerivation (kind : StepKind) (facts : Array Formula) (claim pf : Expr)
-    (reason : ResolvedReason) (stateBefore : Tactic.SavedState) : TacticM Unit := do
+    (reason : ResolvedReason) (stateBefore : Tactic.SavedState) : TacticM Unit := sayOnDemand do
   let reason? ← inferUsedReason? reason ((facts.map (·.expr)).push claim) claim pf
   let term ← try formatCleanProofTerm pf catch _ => pure "assumption"
   discard <| recordDetail kind facts claim reason? term stateBefore
@@ -585,7 +585,8 @@ private def justifyByMethod (factExprs : Array Expr) (reason : ResolvedReason) (
       return some { pf := ← instantiateMVars (.mvar mvarId), script := #[line] }
   for method in methods do
     if let some search := searchOf? method then
-      if let some run ← withOptions (distill.numberFacts.set · "cited") (search mvarId) then
+      -- "Since b is even, 8 divides a^3 by divisibility of powers" is wrong if a is the even one. So the facts have to be enough without those that no step uses.
+      if let some run ← withOptions (distill.numberFacts.set · "cited") (fromNeededFacts search mvarId) then
         return some { pf := ← instantiateMVars (.mvar mvarId), script, defs, method? := run }
       continue
     if let some run ← runMethod? method (factExprs.filterMap (·.fvarId?)) reason.theorems then
@@ -977,7 +978,7 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
             else if ← saysWhatDivides (← getMainGoal) then
               pure (ofRecentFacts (runBriefRoutine? · 4000) :: recent ++ (runBriefRoutine? · 4000) :: free ++ [runBriefRoutine?])
             else pure (runBriefRoutine? :: recent ++ free)
-          for search in searches do
+          for search in runPowers? :: searches do
             if closed then break
             let run? ← search (← getMainGoal)
             method? := run?
@@ -1101,10 +1102,6 @@ private def Justified.lean (just : Justified) (facts : Array (FVarId × Name × 
 where
   hasName (name line : String) : Bool :=
     (line.split fun c => !isIdRest c).toStringList.contains name
-
-private def leanest (claim : Expr) : Sum String String → TacticM (Sum String String)
-  | .inl term => return .inl term
-  | .inr tactics => .inr <$> leaner claim tactics
 
 /-- What a detail gives as the reason for a proof, and whether it is "the definition of" that. -/
 private def Justified.reason? (just : Justified) (cited : ResolvedReason) (exprs : Array Expr)
@@ -1243,31 +1240,46 @@ where
     before := before ++ step.claims
   return sentences
 
-/-- Show what a proof used that the sentence does not say, as a detail of the step, and point it out if
-the steps of this document should be smaller. -/
-private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (named : FVarIdSet)
-    (claimType : Expr) (stateBefore : Tactic.SavedState) (lean : Sum String String) (said : Array Expr := #[]) :
-    TacticM Unit := do
+/-- What was said for the reader of a step -/
+private inductive SaidOfStep where
+  /-- One sentence, with the reason in it -/
+  | sentence (detail? : Option Phrase) (reason? : Option (String × Bool))
+  /-- One step after another -/
+  | passage
+
+/-- Show what a proof used that the sentence does not say, as a detail of the step. -/
+private def sayUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (claimType : Expr) (stateBefore : Tactic.SavedState)
+    (lean : Sum String String) (said : Array Expr) : TacticM SaidOfStep := do
   let used ← usedFacts just.pf
   let mentioned := used.size
   let facts ← if just.method?.isSome then neededFacts used claimType else pure used
   let reason? ← just.reason? cited ((facts.map (·.expr)).push claimType) claimType
   let derivation ← match just.method?, lean with
-    | some _, .inr tactic => pure (byBlock tactic)
+    | some _, .inr tactic => byBlock <$> leaner claimType tactic
     | none, .inl term => pure term
     | _, _ => try formatCleanProofTerm just.pf catch _ => pure "assumption"
-  let size ← getStepSize
   -- A document with small steps is told what a sentence could say, and that is one sentence.
-  if let (some run, true) := (just.method?, size != .small) then
-    if ← recordNumberSteps .detail run (facts.map (·.expr)) claimType said stateBefore then
-      if size == .large then return
-      if ← pure (run.method.tactics.any (·.isOfKind ``routineTactic)) <&&> isLeap run just.pf named then
-        logWarningAt (← getRef) m!"This leaves to the reader why {← inWords claimType}. Say it in more detail"
-      return
+  if let (some run, true) := (just.method?, (← getStepSize) != .small) then
+    if ← recordNumberSteps .detail run (facts.map (·.expr)) claimType said stateBefore then return .passage
   -- `Render` can say more of a justification, from the proof. What was left out here would come back.
   let kind := if facts.size < mentioned then .detail else kind
-  let detail? ← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)
-  if size == .large || (← getGoalTracking).inDetailValidation then return
+  return .sentence (← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)) reason?
+
+/-- `sayUnsaid`, and point it out if the steps of this document should be smaller. Only then does the check need to know what the sentence could say. -/
+private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (named : FVarIdSet)
+    (claimType : Expr) (stateBefore : Tactic.SavedState) (lean : Sum String String) (said : Array Expr := #[]) :
+    TacticM Unit := do
+  if (← getGoalTracking).inDetailValidation then return
+  let size ← getStepSize
+  if size == .large then
+    -- What is known already has no reason to open.
+    if cited matches .none then if let .fvar h := (← instantiateMVars just.pf).consumeMData then
+      if (← instantiateMVars (← h.getType)) == claimType then return
+    return ← sayOnDemand <| discard <| sayUnsaid kind just cited claimType stateBefore lean said
+  let .sentence detail? reason? ← sayUnsaid kind just cited claimType stateBefore lean said
+    | if let some run := just.method? then if run.method.tactics.any (·.isOfKind ``routineTactic) then if ← isLeap run just.pf named then
+        logWarningAt (← getRef) m!"This leaves to the reader why {← inWords claimType}. Say it in more detail"
+      return
   let ref ← getRef
   if let some run := just.method? then
     if run.method.tactics.any (·.isOfKind ``routineTactic) then
@@ -1346,6 +1358,47 @@ def statedInLibrary? (prop : Expr) : MetaM (Option Expr) := do
   saved.restore
   return none
 
+/-- Whether a cited fact is a right reason, although the proof does not use it. "Since b is even" is one where the proof has used that 4 divides b, and "since n ≥ 2"
+where it has used that n > 2: what is used says the same or more. So that is taken away, and the step has to fail without the cited fact and to work with it. This
+can take as long as the step itself, and is only asked before somebody is told that a reason is wrong. -/
+private partial def isRightReason (claim : Expr) (reason : ResolvedReason) (cited : Expr) (used : Array FVarId) : TacticM Bool := do
+  let start ← saveState
+  let goals ← getGoals
+  let attempt {α} (act : TacticM (Option α)) : TacticM (Option α) := do
+    let found? ← tryCatchRuntimeEx (withTimeLimit 30000 act) fun _ => return none
+    start.restore
+    return found?
+  -- The goal `target` without the facts in `gone`
+  let goalWithout (target : Expr) (gone : Array FVarId) : TacticM MVarId := do
+    (← mkFreshExprSyntheticOpaqueMVar target).mvarId!.tryClearMany gone
+  let factsIn (lctx : LocalContext) : MetaM (Array FVarId) :=
+    lctx.decls.toArray.filterMap id |>.filterMapM fun d => return if !d.isImplementationDetail && (← isProp d.type) then some d.fvarId else none
+  let all ← factsIn (← getLCtx)
+  let saysAsMuch (h : FVarId) : TacticM Bool := do
+    let some d := (← getLCtx).find? h | return false
+    unless ← isProp d.type do return false
+    let g ← goalWithout cited (all.filter (· != h))
+    return (← attempt do setGoals [g]; return (← runRoutine? g).map fun _ => ()).isSome
+  -- The facts that a proof from what is left uses
+  let shownBy (target : Expr) (gone : Array FVarId) : TacticM (Option (Array FVarId)) := do
+    -- Without a name, no tactic could be given it.
+    let g ← goalWithout target gone
+    let g ← if target.isArrow then (·.2) <$> g.intro ((← getLCtx).getUnusedName `cited) else pure g
+    attempt <| g.withContext do
+      let facts ← factsIn (← getLCtx)
+      let just ← justifyGoal (facts.reverse.map mkFVar) reason g
+      return some (exprFVarIds just.pf).toArray
+  let rec go (gone used : Array FVarId) : TacticM Bool := do
+    let more ← used.filterM fun h => return !gone.contains h && (← saysAsMuch h)
+    if more.isEmpty then return false
+    let gone := gone ++ more
+    match ← shownBy claim gone with
+    | some used => go gone used
+    | none => return (← shownBy (← mkArrow cited claim) gone).isSome
+  try go #[] used finally
+    start.restore
+    setGoals goals
+
 /-- Synthesize a proof of `claimType` from `facts` and `reason`, enforcing `must_use` warnings,
 admitted-dependency tracking, validated detail recording, and derived Lean recording. -/
 private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
@@ -1361,7 +1414,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
     let pf := just.pf
     auditReason claimType reason pf
     recordAdmittedDependency pf
-    let recordedLean ← leanest claimType (← just.lean)
+    let recordedLean ← just.lean
     let usesFacts := !(← usedFacts pf).isEmpty
     if usesFacts || (just.method?.isSome && reason.method?.isNone) then
       recordUnsaid .justification just reason {} claimType stateBefore recordedLean
@@ -1417,7 +1470,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
       j != i && f.stx.getPos?.isSome && f.stx.getPos? == g.stx.getPos? && (saysMoreOf p q || saysMoreOf q p) && (usedInner.contains freshIds[j]! || g.pf.isFVar && usedInner.contains g.pf.fvarId!)
     if (List.range facts.size).any isSameReason then continue
     let isTheorem ← if f.fvarIds.isEmpty && !f.pf.isFVar then pure (← statedInLibrary? f.prop).isSome else pure false
-    if !isTheorem then
+    if !isTheorem && !(← isRightReason claimType reason f.prop (usedInner.toArray.filter (!freshIds.contains ·))) then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := f.stx, value := Dynamic.mk CitationWarning.mk })
       let factPp ← inWords f.prop
       let claimPp ← inWords claimType
@@ -1436,7 +1489,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
   for ld in usedDecls (← getLCtx) finalPf do
     if !ld.isImplementationDetail && !citedFvs.contains ld.fvarId then
       if ← isProp ld.type then hasUncitedHyp := true
-  let recordedLean ← leanest claimType (← just.lean cited)
+  let recordedLean ← just.lean cited
   if hasUncitedHyp || (just.method?.isSome && reason.method?.isNone) then
     recordUnsaid .justification just reason citedFvs claimType stateBefore recordedLean (said := facts.map (·.prop))
   return { pf := finalPf, usedFVars := usedFinal, usedDefs := just.defs, recordedLean }
@@ -1460,8 +1513,20 @@ private def proveDirectly (claimType : Expr) (facts : Array ResolvedFact) (reaso
     return proved
 
 @[inherit_doc proveReading]
-def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
+partial def proveClaimWithAudit (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
     TacticM JustificationResult := do
+  -- That nothing smaller is a solution is said to be used where it is used. Everywhere else, a search would only try it for all numbers there are.
+  if let some (h, _) ← withMainContext smallest? then
+    let isCited := facts.any (·.pf.containsFVar h.fvarId) || reason.parts.any fun | .nameOf _ _ facts => facts.contains h.fvarId | _ => false
+    unless isCited do
+      let goals ← getGoals
+      let g ← getMainGoal
+      let here ← g.withContext do mkFreshExprSyntheticOpaqueMVar (← g.getType)
+      let without ← here.mvarId!.tryClear h.fvarId
+      if without != here.mvarId! then
+        setGoals [without]
+        try return ← withMainContext (proveClaimWithAudit claimType facts reason)
+        finally setGoals goals
   let readings := reason.readings
   if let #[reading] := readings then return ← proveDirectly claimType facts reading
   let mut failure? : Option Exception := none

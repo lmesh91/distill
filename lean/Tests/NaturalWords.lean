@@ -229,4 +229,16 @@ proof
   Then s.side = s.side.
 end Own
 
+/-! ## What stands beside a dot, and letters that are words -/
+
+distill theorem a dot beside a prime
+  Let a' and β be integers. Then a' · β = β · a'.
+proof
+  Then a' · β = β · a' by arithmetic.
+
+distill theorem a letter that is no article
+  Let m and n be even integers. Then m + n is even.
+proof
+  Write m = 2a and n = 2b with a, b ∈ ℤ. Then m + n = 2(a + b) is even.
+
 end Distill.Tests.NaturalWords

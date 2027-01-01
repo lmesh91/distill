@@ -1,4 +1,5 @@
 import Distill.Core.Context
+import Distill.Core.DetailsOnDemand
 import Distill.Core.Document
 import Distill.Core.Formula
 import Distill.Core.LeanForms
@@ -70,6 +71,8 @@ structure GoalTrackingState where
   pair? : Option (Syntax × Syntax) := none
   /-- What the last sentence was about, for "it". -/
   subject? : Option Syntax := none
+  /-- What says that some objects were chosen to be as small as possible, and these objects: see `Solutions.lean`. -/
+  smallest : List (FVarId × Array FVarId) := []
   /-- Lean that is recorded in one piece, for a claim with a proof in the same sentence. -/
   captured? : Option (Array String) := none
   /-- What a counterexample has to do. The writer can leave it to the reader if it is routine. -/
@@ -122,6 +125,14 @@ initialize goalTrackingExt : EnvExtension GoalTrackingState ←
 /-- Read the current `GoalTrackingState` from the environment extension. -/
 def getGoalTracking : MetaM GoalTrackingState := do
   return goalTrackingExt.getState (← getEnv)
+
+/-- The fact that the chosen solution is the smallest one, with the objects that it consists of: the last one that was chosen, and is known in this case -/
+def smallest? : MetaM (Option (LocalDecl × Array FVarId)) := do
+  let lctx ← getLCtx
+  return (← getGoalTracking).smallest.findSome? fun (h, objects) => do
+    let d ← lctx.find? h
+    guard (objects.all lctx.contains)
+    return (d, objects)
 
 /-- Replace the current `GoalTrackingState` in the environment extension. -/
 def setGoalTracking (st : GoalTrackingState) : TacticM Unit :=
@@ -206,6 +217,32 @@ def recordValidatedEnglishDetail (kind : StepKind) (engSentence : Phrase)
   recordImplicitDetail .explanationUnavailable
     s!"Explanation unavailable (Lean evidence: {leanTactic})" leanTactic
   return none
+
+/-- Keep what `say` records for the reader as a detail of the current step, and find it when somebody opens the step: see `DetailsOnDemand`. Nothing in the
+proof can depend on it. -/
+def sayOnDemand (say : TacticM Unit) : TacticM Unit := do
+  if (← getGoalTracking).inDetailValidation then return
+  let (tacticCtx, termCtx, metaCtx, coreCtx) := (← readThe Tactic.Context, ← readThe Term.Context, ← readThe Meta.Context, ← readThe Core.Context)
+  let (tactic, term, «meta», core) := (← getThe Tactic.State, ← getThe Term.State, ← getThe Meta.State, ← getThe Core.State)
+  -- The step is over by then. So what is known of it stays, and not its messages, its time, or that it was stopped.
+  let core := { core with messages := {}, infoState := { enabled := true }, snapshotTasks := #[], traceState := {} }
+  let recorded : TacticM FoundDetails := do
+    say
+    let found := (← getInfoTrees).toArray.filterMap fun
+      | .node (.ofCustomInfo { value, .. }) _ => some value
+      | _ => none
+    return { steps := found.filterMap (·.get? InteractiveStep), proofs := found.filterMap (·.get? DetailProof) }
+  let find : IO FoundDetails := do
+    let recorded := withTimeLimit (coreCtx.maxHeartbeats / 1000) recorded (isLater := true)
+    try (·.1) <$> (((recorded tacticCtx).run' tactic |>.run' termCtx term).run' metaCtx «meta» |>.toIO coreCtx core)
+    catch _ =>
+      let what := "Explanation unavailable"
+      let step : InteractiveStep := {
+        id := "", kind := .explanationUnavailable, text := #[.text what], leanSpans := #[], sourceMode := .english, origin := .generated, folded := true
+        englishSource? := some what
+      }
+      return { steps := #[step] }
+  Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk (← DetailsOnDemand.of find) })
 
 /-- A sentence of a passage, with what explains it -/
 structure Explained where

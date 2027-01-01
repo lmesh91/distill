@@ -58,7 +58,7 @@ private def grammarWords : Std.HashSet String := .ofList [
   "and", "or", "nor", "but", "implies", "whenever", "iff", "only", "if", "then", "is", "are", "does",
   "do", "holds", "hold", "both", "satisfies", "satisfy", "fails", "fail", "has", "have", "be",
   "exactly", "precisely", "when", "provided", "together", "such", "that", "which", "for", "there", "satisfying", "exists",
-  "unless", "imply", "must", "cannot", "where", "were", "would"]
+  "unless", "imply", "must", "can", "cannot", "where", "were", "would"]
 
 /-- Words of the sentences that a proposition can be in: "x ∈ A by …", "x ∈ A, so …". -/
 private def sentenceWords : Std.HashSet String := .ofList [
@@ -358,14 +358,8 @@ is it clear whether that is one name. -/
 private partial def withPowers (stx : Syntax) : Syntax := match stx with
   | .node info kind args =>
     let args := args.map withPowers
-    let isLong (x : Name) : Bool := match x with
-      | .str .anonymous s => (lettersOf s).any (·.size ≥ 2)
-      | _ => false
     match kind, args with
-    | `«term_^_», #[base, sign, exponent] =>
-      if (base.isIdent && isLong base.getId) || base.isOfKind `Distill.English.fnAppNoSpace then
-        .node info `Distill.English.paperPower #[base, sign, exponent]
-      else .node info kind args
+    | `«term_^_», #[base, sign, exponent] => powerOnPaper info base sign exponent
     | _, _ => .node info kind args
   | _ => stx
 
@@ -656,6 +650,14 @@ private def relations : List (List String × SyntaxNodeKind) := [
   (["imply", "that"], dpImplies), (["imply"], dpImplies), (["whenever"], dpWhenever),
   (["provided", "that"], dpWhenever), (["provided"], dpWhenever), (["if"], dpWhenever),
   (["when"], dpWhenever), (["unless"], dpUnless)]
+
+/-- "in positive integers", and where it ends -/
+private def inNumbers (p : String.Pos.Raw) : ReadM (Syntax × String.Pos.Raw) := do
+  let kinds := [["in", "positive", "integers"], ["in", "nonnegative", "integers"], ["in", "integers"], ["in", "positive", "natural", "numbers"],
+    ["in", "natural", "numbers"], ["in", "positive", "whole", "numbers"]]
+  match ← oneOf? p kinds with
+  | some r => return (mkAtomFrom r.stx (" ".intercalate ((r.stx.getArgs.toList.drop 1).map (·.getAtomVal))), r.stop)
+  | none => return (mkAtom "", p)
 
 -- What can be read in a slot is anything that can be read, so all of this is one recursion, and Lean compiles it in one piece.
 set_option maxHeartbeats 800000 in
@@ -1136,6 +1138,24 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
             found := found.push { v with
               stx := mkNode dpSays #[mkNullNode subjects, v.stx], cost := noun.cost + v.cost }
     found := found ++ (← previous? p).toArray
+    -- "The squares modulo 3 are 0 and 1" says that each is congruent to one of them.
+    if let some the ← words? p ["the"] then
+      for noun in ← plainObjects the.stop do
+        unless noun.cost < unknownCost && saysMany noun.stx do continue
+        let some modulo ← oneOf? noun.stop [["modulo"], ["mod"]] | continue
+        for m in ← formulas modulo.stop do
+          let some are ← oneOf? m.stop [["are", "only"], ["are"], ["can", "only", "be"]] | continue
+          for values in ← listOf formulas ["and", "or"] are.stop do
+            let at_ (word : String) : Syntax := mkAtomFrom are.stx[0] word
+            let items := values.stx.getArgs.mapIdx fun i s => if i % 2 == 0 then s else if hasWord s ["and"] then mkNullNode #[at_ "or"] else s
+            let said := mkNode dcAdjective #[at_ "congruent", at_ "to", mkNode dcSlot items, modulo.stx[0], mkNode dcSlot #[m.stx]]
+            -- The sentence begins where its first word is. A step without its beginning would have no place on the page.
+            let each := mkNode dpSaysOf #[mkNullNode #[the.stx[0], at_ "all"], noun.stx, mkNode dvAdjectives #[mkNullNode #[at_ "are"], mkNullNode #[said]]]
+            -- "The squares modulo 3 are 0, 1, and 2" is false. "Can only be" would be true, and so would "0, 1, or 2".
+            let isExact := !hasWord are.stx ["can"] && !hasWord values.stx ["or"]
+            found := found.push { values with
+              stx := if isExact then mkNode dpTerm #[mkNode `Distill.English.exactListTerm #[the.stx[0], each], noWords] else each
+              cost := noun.cost + values.cost }
     -- "The sum of two odd integers is even"
     if let some the ← words? p ["the"] then
       for (operation, objects) in ← ofUnnamed the.stop do
@@ -1212,7 +1232,7 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
         unless d.cost < unknownCost && saysMany d.stx do continue
         for v in ← predicate d.stop (isPlural := true) do
           found := found.push { v with
-            stx := mkNode dpSaysOf #[mkNullNode #[mkAtomFrom d.stx "all"], d.stx, v.stx], cost := d.cost + v.cost + 1 }
+            stx := mkNode dpSaysOf #[mkNullNode #[mkAtom "all"], d.stx, v.stx], cost := d.cost + v.cost + 1 }
   if let some opening ← sign? p "(" then
     if let some close := closingOf (← read) p then
       let inner ← withReader ({ · with limit := close }) (proposition opening.stop)
@@ -1222,6 +1242,7 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
             found := found.push { r with
               stx := mkNode dpSame #[opening.stx, r.stx, closing.stx], stop := closing.stop }
   found := found ++ (← ofSides p)
+  found := found ++ (← ofSolution p)
   found := found ++ (← typed p)
   -- "The sum of m and n is 5"
   for object in ← theOperation p do
@@ -1344,8 +1365,52 @@ where
         found := found.push { false_ with stx := mkNode dpNot #[false_.stx, mkNode dpTerm #[word its.stx which, noWords]] }
     for (which, side) in [("left", leftSide), ("right", rightSide)] do
       let some its ← oneOf? p [["the", which, "side"], ["the", s!"{which}-hand", "side"]] | continue
+      -- "The right-hand side is divisible by 8"
+      for v in ← predicate its.stop (isPlural := false) do
+        if v.cost < unknownCost then found := found.push { v with stx := mkNode dpSays #[mkNullNode #[word its.stx side], v.stx], cost := v.cost + 1 }
       let some is ← oneOf? its.stop [["is", "equal", "to"], ["equals"], ["is"]] | continue
       for f in ← formulas is.stop do found := found.push { f with stx := equation its.stx (word its.stx side) f.stx }
+    return found
+  /-- "(x, y, z) is a solution in positive integers with x + y + z < a + b + c", "n - 1 is a smaller counterexample". See `Solutions.lean`. If the author has a
+  meaning for these words, that is the one. -/
+  ofSolution (p : String.Pos.Raw) : ReadM (Array Reading) := do
+    let nodes := (← read).concepts.nodes
+    let mut found := #[]
+    let numbers : Array Reading ← do
+      let some opening ← sign? p "(" | formulas p
+      let mut items := #[]
+      let mut start := opening.stop
+      repeat
+        -- A formula ends before a comma, and Lean would read all of them as one object.
+        let some item := (← formulas start).foldl (init := none) fun (best? : Option Reading) r => if best?.any (·.stop ≤ r.stop) then best? else some r | break
+        items := items.push item.stx
+        start := item.stop
+        let some comma ← sign? start "," | break
+        start := comma.stop
+      match ← sign? start ")" with
+      | some closing => if items.size > 1 then pure #[{ closing with stx := mkNullNode items }] else formulas p
+      | none => formulas p
+    for xs in numbers do
+      let values := if xs.stx.isOfKind nullKind then xs.stx else mkNullNode #[xs.stx]
+      let some is ← oneOf? xs.stop [["is"], ["would", "be"], ["are"]] | continue
+      let adverb? ← oneOf? is.stop [["also"], ["again"], ["then"], ["still"], ["itself"]]
+      let some article ← oneOf? (adverb?.elim is.stop (·.stop)) [["a"], ["an"], ["another"]] | continue
+      let smaller? ← oneOf? article.stop [["strictly", "smaller"], ["even", "smaller"], ["smaller"]]
+      let such? ← words? (smaller?.elim article.stop (·.stop)) ["such"]
+      let nouns := [["solution"], ["counterexample"]] ++ if such?.isSome then [["triple"], ["pair"], ["quadruple"]] else []
+      let some noun ← oneOf? ((such? <|> smaller?).elim article.stop (·.stop)) nouns | continue
+      if nodes.contains (nextWord WordClass.noun.key noun.stx[0].getAtomVal) then continue
+      let (numbers, stop) ← inNumbers noun.stop
+      let solution := mkNode dpTerm #[mkNode `Distill.English.solutionTerm #[values, noun.stx[0], numbers], noWords]
+      let claim := match smaller? with
+        | some smaller => mkNode dpAnd #[solution, noWords, mkNode dpTerm #[mkNode `Distill.English.smallerTerm #[smaller.stx, values], noWords]]
+        | none => solution
+      found := found.push { stx := claim, stop, cost := xs.cost }
+      let some with_ ← words? stop ["with"] | continue
+      if let some sum ← oneOf? with_.stop [["a", "smaller", "sum"], ["a", "strictly", "smaller", "sum"], ["smaller", "sum"]] then
+        found := found.push { sum with cost := xs.cost, stx := mkList dpAnd #[claim, with_.stx, mkNode dpTerm #[mkNode `Distill.English.smallerTerm #[sum.stx, values], noWords]] }
+      for q in ← simple with_.stop do
+        found := found.push { q with cost := xs.cost + q.cost, stx := mkList dpAnd #[claim, with_.stx, q.stx] }
     return found
   /-- "f : A → B is injective", and "f : A → B and g : B → C are injective" -/
   typed (p : String.Pos.Raw) : ReadM (Array Reading) := do
@@ -1530,13 +1595,16 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
       let comma? ← sign? a.stop ","
       let start := comma?.elim a.stop (·.stop)
       let then? ← words? start ["then"]
-      if then?.isNone && (needsThen || comma?.isNone) then return #[]
+      -- "If a were not divisible by 3 we would have c^2 = 2"
+      let we? ← oneOf? start [["we", "would", "have"], ["we", "would", "get"], ["we", "have"], ["we", "get"]]
+      if then?.isNone && (needsThen || (comma?.isNone && we?.isNone)) then return #[]
       -- "If P, then: Q"
       let then? ← then?.mapM fun t => do
         let some colon ← pause? t.stop | return t
         return if (← sign? t.stop ":").isSome then { colon with stx := joined #[t.stx, colon.stx] } else t
       let have? ← oneOf? (then?.elim start (·.stop))
-        [["we", "have", "that"], ["we", "have"], ["we", "get", "that"], ["we", "get"], ["it", "follows", "that"]]
+        [["we", "have", "that"], ["we", "have"], ["we", "get", "that"], ["we", "get"], ["it", "follows", "that"], ["we", "would", "have", "that"],
+          ["we", "would", "have"], ["we", "would", "get", "that"], ["we", "would", "get"]]
       let separator := joined (comma?.toArray.map (·.stx) ++ then?.toArray.map (·.stx) ++ have?.toArray.map (·.stx))
       -- "If n is even, so is n^2" and "if m and n are even, then so is m + n" say the same of something else.
       if let some so ← oneOf? (then?.elim start (·.stop)) [["so", "is"], ["so", "are"]] then
@@ -1619,6 +1687,20 @@ private partial def prefixed (p : String.Pos.Raw) : ReadM (Array Reading) := do
     let some start ← oneOf? p [["there", "exists"], ["there", "exist"], ["there", "is"], ["there", "are"]]
       | return #[]
     let mut found := #[]
+    -- "There is no solution in positive integers"
+    if let some count ← oneOf? start.stop [["no"], ["a"]] then
+      if let some noun ← oneOf? count.stop [["solution"], ["solutions"]] then
+        unless (← read).concepts.nodes.contains (nextWord WordClass.noun.key noun.stx[0].getAtomVal) do
+          let (numbers, stop) ← inNumbers noun.stop
+          let some_ := mkNode dpTerm #[mkNode `Distill.English.someSolutionTerm #[noun.stx[0], numbers], noWords]
+          let said := joined #[start.stx, count.stx]
+          let claim : Syntax := if hasWord count.stx ["no"] then mkNode dpNot #[said, some_] else mkNode dpSame #[said, some_, noWords]
+          found := found.push { stx := claim, stop }
+          -- "There is no solution when n ≥ 2", "There is no solution for n ≥ 2"
+          if let some word ← oneOf? stop [["when"], ["whenever"], ["if"], ["for"]] then
+            for q in ← simple word.stop do
+              if hasWord word.stx ["for"] && !(q.stx.isOfKind dpTerm && isRelation q.stx[0]) then continue
+              found := found.push { q with stx := mkNode dpWhenever #[claim, word.stx, q.stx] }
     let counts := [["a", "unique"], ["exactly", "one"], ["one", "and", "only", "one"], ["unique"],
       ["at", "least", "one"], ["an"], ["a"], ["some"], ["no"]]
     let count? ← oneOf? start.stop counts
@@ -1900,15 +1982,30 @@ private def best (rs : Array Reading) : Array Reading :=
   distinct.insertionSort (·.cost < ·.cost)
 
 
+/-- `*` for each dot that stands between two things, as in "a · b" and "3·2^n". The one of `(· + 1)` stays. The text stays as long as it was. -/
+private def timesForDots (sentence : String) : String := Id.run do
+  let chars := sentence.toList.toArray
+  -- `a'`, `α` and `a⁻¹` end in something that is no letter or digit of a keyboard.
+  let isThing (c : Char) := c.isAlphanum || isIdRest c || "([{)]}|√¹²³".contains c || c.val > 0x2000 && c != '·'
+  let mut out := ""
+  for c in chars, i in [0:chars.size] do
+    if c != '·' then out := out.push c; continue
+    let before := (chars.extract 0 i).toList.reverse.find? (!·.isWhitespace)
+    let after := (chars.extract (i + 1) chars.size).toList.find? (!·.isWhitespace)
+    let isBetween := before.any (fun c => isThing c && !"([{".contains c) && after.any fun c => isThing c && !")]}".contains c
+    -- The sign has two bytes.
+    out := out ++ if isBetween then "* " else "·"
+  return out
+
 /-- Read a sentence as if it had `*` for the dot in "a · b". Only sentences are read so: in Lean, `(f · x)` is a function. The text stays
 as long as it was, so every place in it is the one in the file. -/
 private def withPaperDots (read : ParserFn) : ParserFn := fun c s =>
   let stop := sentenceEnd c.inputString s.pos c.endPos
   let sentence := s.pos.extract c.inputString stop
   -- What is in quotes is meant as it is.
-  if (sentence.splitOn " · ").length < 2 || sentence.contains '"' then read c s else
+  if !sentence.contains '·' || sentence.contains '"' then read c s else
     adaptUncacheableContextFn (fun core =>
-      let input := (0 : String.Pos.Raw).extract core.inputString s.pos ++ sentence.replace " · " " *  " ++
+      let input := (0 : String.Pos.Raw).extract core.inputString s.pos ++ timesForDots sentence ++
         stop.extract core.inputString core.inputString.rawEndPos
       if h : core.endPos ≤ input.rawEndPos then { core with inputString := input, endPos_valid := h } else core) read c s
 
@@ -1965,8 +2062,8 @@ def conditionParser : Parser where
   info := { firstTokens := .unknown }
 where
   goesOn (rest : String) : Bool := Id.run do
-    let some rest := rest.dropPrefix? ", " | return false
-    let rest := rest.toString
+    -- "For n = 1 we may take …"
+    let some rest := (rest.dropPrefix? ", ").map (·.toString) <|> (if rest.trimAsciiStart.startsWith "we may " || rest.trimAsciiStart.startsWith "we can " then some rest.trimAsciiStart.toString else none) | return false
     let rest := (rest.dropPrefix? "then ").elim rest (·.toString)
     let words := rest.splitOn " "
     let doing := ["write", "let", "take", "choose", "pick", "set", "put", "define", "fix", "consider", "suppose", "assume"]

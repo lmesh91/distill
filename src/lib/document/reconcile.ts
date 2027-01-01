@@ -63,6 +63,10 @@ const joinTexts = (steps: InteractiveStep[]): TextPart[] =>
 const hasAdmittedStep = (step: InteractiveStep): boolean =>
 	Boolean(step.admitted || step.kind === 'gap' || step.children?.some(hasAdmittedStep));
 
+const isSamePlace = (a: SentencePlace, b: SentencePlace): boolean =>
+	(['from', 'to'] as const).every(
+		(end) => a[end].line === b[end].line && a[end].character === b[end].character
+	);
 const isAuthoredVisible = (s: InteractiveStep) => s.origin !== 'generated' && !s.folded;
 
 function maxStepSpanEnd(steps: InteractiveStep[], init: number): number {
@@ -196,7 +200,7 @@ export function detailNode(c: InteractiveStep, fid: string): StepNode | null {
 		Boolean(c.hasExpansion || kids.length > 0),
 		textOf(c)
 	);
-	return { ...node, isRead: c.isRead };
+	return { ...node, isRead: c.isRead, isCovering: c.isCovering };
 }
 
 const allSteps = (steps: InteractiveStep[]): InteractiveStep[] =>
@@ -258,7 +262,6 @@ function sentencesOf(
 			{
 				leanStepId: step.id,
 				canExpand: step.hasExpansion && !step.children?.length,
-				canReplace: Boolean(step.isCovered),
 				from: { line: span.startLine - first, character: span.startChar },
 				to: isWhole
 					? { line: span.endLine - first, character: span.endChar }
@@ -721,12 +724,25 @@ export function reconcileInspection(
 										displayIndent
 									)
 								: [];
-						const prevGen = prev?.children.filter((c) => c.origin === 'generated') ?? [];
 						const sent = buildGeneratedChildren(said, stepId, allSteps(iDecl.steps));
 						const fresh = sent.filter((d) => !isLead(d, g.items));
 						const isUnchanged = prev?.rawLines.join('\n') === rawLines.join('\n');
-						// Details that were loaded when the reader asked for them are not in this answer.
-						const genChildren = fresh.length === 0 && isUnchanged ? prevGen : fresh;
+						const sentences = sentencesOf(g.items, hybridLines, firstLine, ownEndExcl);
+						const canExpand = ({ step }: (typeof saidHere)[number]) =>
+							step.hasExpansion && !step.children?.length;
+						// Details that were loaded when the reader asked for them are not in this answer. Everything else is, and nothing of it is kept.
+						const loaded = prev?.children.filter((c) => c.loaded) ?? [];
+						const kept = loaded.flatMap((d): StepNode[] => {
+							const old = prev!.sentences?.find((s) => s.leanStepId === d.explains);
+							// The numbers of Lean change with every edit, and the place of a sentence has been kept since.
+							const now =
+								old && !old.isChanged ? sentences?.find((s) => isSamePlace(s, old)) : undefined;
+							const isThere = sentences ? now?.canExpand : isUnchanged && saidHere.some(canExpand);
+							return isThere
+								? [{ ...d, explains: now?.leanStepId ?? primary.id, loaded: 'before' }]
+								: [];
+						});
+						const genChildren = [...fresh, ...kept];
 
 						const endLine = Math.max(g.startLine, subtreeEndExcl - 1);
 						const admitted = hasAdmittedStep(primary) || g.items.some(hasAdmittedStep);
@@ -747,7 +763,7 @@ export function reconcileInspection(
 							children: [...authoredChildren, ...genChildren],
 							richText: joinTexts(saidHere.map((s) => s.step)),
 							leanStepId: primary.id,
-							sentences: sentencesOf(g.items, hybridLines, firstLine, ownEndExcl),
+							sentences,
 							// What is inside a step can be on the page already.
 							hasExpansion:
 								fresh.length === sent.length &&

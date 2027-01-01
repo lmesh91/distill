@@ -61,6 +61,8 @@ syntax (name := Slot.notes) distill_paren* : distill_slot
 syntax (name := Slot.object) ident : distill_slot
 /-- The names of some objects: "x, y, and z". -/
 syntax (name := Slot.objects) distill_var_list : distill_slot
+/-- The same without "and": "a, b, c" -/
+syntax (name := Slot.numbers) atomic(sepBy1(ident, ", ") lookahead(&"by ")) : distill_slot
 /-- Some terms: "x and y" or "(x, y)". -/
 syntax (name := Slot.terms)
   (atomic("(" sepBy1(term, ", ") ")") <|> sepBy1(formulaParser, " and ")) : distill_slot
@@ -108,6 +110,19 @@ syntax (name := Slot.closes) &"is "
 syntax (name := Slot.number) num : distill_slot
 /-- A word that leads to a conclusion: "gives", "so", "which means that". -/
 syntax (name := Slot.link) distill_link_word : distill_slot
+
+/-- What is chosen to be as small as possible -/
+syntax (name := Slot.measure) atomic(measureParser) : distill_slot
+/-- Words that say that something is as small as possible -/
+syntax (name := Slot.minimal) (&"minimal" <|> &"smallest" <|> &"least" <|> atomic(&"as " &"small " &"as " &"possible")) : distill_slot
+/-- What some numbers are together: "such a solution", "all such triples" -/
+syntax (name := Slot.solution) (&"solution" <|> &"solutions" <|> &"counterexample" <|> &"counterexamples" <|> &"triple" <|> &"triples" <|> &"pair" <|> &"pairs"
+  <|> &"quadruple" <|> &"quadruples") : distill_slot
+/-- The numbers themselves: "(a, b, c)" -/
+syntax (name := Slot.tuple) "(" sepBy1(ident, ", ") ")" : distill_slot
+/-- That something was chosen to be as small as possible: "the minimality of a + b + c", "the choice of a, b, and c" -/
+syntax (name := Slot.minimality) ((atomic((&"the " <|> &"our " <|> &"its ")? &"minimality") (&"of " formulaParser)?)
+  <|> (atomic((&"the " <|> &"our ") (&"minimal ")? &"choice ") &"of " distill_var_list)) : distill_slot
 
 /-! ## The `wording` command -/
 
@@ -223,6 +238,21 @@ private def valuesOf (list : Syntax) : Option (Array Syntax × Array Syntax) :=
     some (values.map fun _ => mkIdent .anonymous, values)
   else some ((list[0].getSepArgs).map (·[0]), (list[0].getSepArgs).map (·[2]))
 
+/-- What comes after "of" in such words -/
+private partial def afterOf? (said : Syntax) : Option Syntax := do
+  let args := said.getArgs
+  if let some i := args.findIdx? (·.isToken "of ") then return ← args[i + 1]?
+  args.findSome? fun arg => if arg.isOfKind nullKind || arg.isOfKind groupKind then afterOf? arg else none
+
+/-- The fact that something is as small as possible -/
+private def minimalityOf (said : Syntax) : Syntax :=
+  let about : Array Syntax := match afterOf? said with
+    | some t =>
+      let names := extractVarList t
+      if !names.isEmpty then names.map (·.raw) else if t.isOfKind ``Lean.Parser.Term.tuple then #[t[1][0]] ++ t[1][2].getSepArgs else #[t]
+    | none => #[]
+  mkNode dpProp #[mkNode dpTerm #[mkNode ``minimalityTerm #[mkAtomFrom said "minimality", mkNullNode about], mkNullNode]]
+
 /-- Read a clause as the move that it makes. -/
 def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidReason) := do
   let move ← moveOfKind? env clause.getKind
@@ -293,6 +323,8 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
         | some phrase => mkNode dpProp #[mkNode dpFor #[mainReading claim,
             mkNullNode #[mkAtomFrom phrase "for", mkAtomFrom phrase "some"], mkNullNode #[mainPhrase phrase[0]]]]
         | none => claim
+      -- "Write b = 2 * y, where y is a positive integer"
+      if !facts.isEmpty then return .obtain #[] (#[claim] ++ facts) sources reason
       -- "Write n = 2 * k" names what is new in it.
       let some (facts, names) := factsAboutSome? claim | return .obtain #[] #[claim] sources reason
       return .obtain (names.map (mkIdent ·)) facts sources reason
@@ -315,13 +347,23 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
     return .define objects values
   | ``Move.sameCase => return .sameCase (← slot `claim)
   | ``Move.suppose => return .suppose (← slot `claim)
-  | ``Move.contradiction => return .contradiction facts reason
+  | ``Move.contradiction =>
+    if let some said := slots.find? `minimality then return .contradiction #[minimalityOf said] reason
+    return .contradiction facts reason
   | ``Move.contrapose => return .contrapose (slot `goal)
   | ``Move.induct => return .induct (slot `about) (slots.contains `strong)
   | ``Move.inductionCase =>
     return .inductionCase (slots.contains `inductive) (slots.contains `closes)
   | ``Move.supposeFor => return .supposeFor (← slot `object)
-  | ``Move.wlog => return .wlog (← slot `claim)
+  | ``Move.wlog =>
+    -- "Choose one with a + b + c minimal", "Let n be the smallest counterexample"
+    if (slots.find? `minimal).isSome then
+      let measure ← slot `measure <|> slot `object
+      let word := ((slots.find? `solution).bind (·.find? (·.isAtom))).getD (mkAtomFrom measure "")
+      let numbers := (slots.find? `tuple).elim #[] (·[1].getSepArgs)
+      let chosen := mkNode ``smallestTerm #[word, measure, mkNullNode numbers]
+      return .wlog (mkNode dpProp #[mkNode dpTerm #[chosen, mkNullNode]])
+    return .wlog (← slot `claim)
   | ``Move.done => return .done
   | ``Move.omit => return .omit
   | _ => none

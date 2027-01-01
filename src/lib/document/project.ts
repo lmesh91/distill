@@ -346,7 +346,12 @@ export function withDetails(
 	const next = cloneBlockDocument(doc);
 	for (const b of next.blocks) {
 		const step = b.kind === 'declaration' ? findStepNode(b.steps, stepId) : undefined;
-		if (step) step.children.push(...details.map((d) => ({ ...d, explains })));
+		if (!step) continue;
+		const others = step.children.filter((c) => !c.loaded || c.explains !== explains);
+		step.children = [
+			...others,
+			...details.map((d): StepNode => ({ ...d, explains, loaded: 'now' }))
+		];
 	}
 	return next;
 }

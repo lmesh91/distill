@@ -342,25 +342,30 @@
 	/** The details that Lean was asked for, by the version of the text. */
 	const asked: Record<string, true> = {};
 
-	/** The reader opens or closes something. The text stays the same. What Lean has not sent is asked for when it is open. */
+	/** The reader opens or closes something. The text stays the same. */
 	function handleFold(fold: Fold) {
 		const present = editor.history.present;
 		const folds = withFold(present.folds, trees, fold);
 		dispatch({ type: 'docMutatedLocally', nextDoc: { ...present, folds } });
-		if (!leanEditor) return;
-		const isStillThis = sameText();
-		for (const { declName, stepId, leanId } of toLoad(trees)) {
-			const key = `${editor.editSeq}:${leanId}`;
+	}
+
+	/** What is open and was not in Lean's answer about this text is asked for. */
+	$effect(() => {
+		if (!leanEditor || !isAnswered) return;
+		const missing = toLoad(trees);
+		const isStillThis = untrack(sameText);
+		for (const { declName, stepId, leanId } of missing) {
+			const key = `${untrack(() => editor.editSeq)}:${leanId}`;
 			if (asked[key]) continue;
 			asked[key] = true;
 			void leanEditor.expandStep(declName, leanId).then((steps) => {
 				const details = steps.flatMap((s, i) => detailNode(s, `${leanId}_${i}`) ?? []);
-				if (!isStillThis() || details.length === 0) return;
+				if (!isStillThis()) return;
 				const nextDoc = withDetails(editor.history.present, stepId, leanId, details);
 				dispatch({ type: 'docMutatedLocally', nextDoc });
 			});
 		}
-	}
+	});
 
 	async function handleResolveAtom(atom: AtomInfo): Promise<AtomInfo | null> {
 		if (!leanEditor || !atom.leanName) return null;
@@ -788,6 +793,10 @@
 		});
 	});
 
+	/** Lean has looked at the text as it is now. */
+	const isAnswered = $derived(
+		editor.inspectedVersion >= editor.docVersion && !editor.inspection?.isDraft
+	);
 	const trees = $derived(proofTrees(hybrid, englishProj, mappedEnglishDiagnostics));
 
 	const leanViewCheck = createLeanViewCheck({
@@ -842,7 +851,7 @@
 			/** Whether what the page shows is about the text as it is now. Lean can still be confirming it. */
 			isRead: () => editor.inspectedVersion >= editor.docVersion,
 			/** Whether Lean has said everything about the text as it is now. */
-			isCurrent: () => editor.inspectedVersion >= editor.docVersion && !editor.inspection?.isDraft,
+			isCurrent: () => isAnswered,
 			getEnglishText: () => englishProj.text,
 			getLeanText: () => leanProj.text,
 			getStatus: () => leanStatus,

@@ -22,8 +22,9 @@ inductive PlannedAction where
   | branch (goal? : Option Formula)
   /-- The proof was made from the one of another theorem, by exchanging words such as "≤" and "≥". -/
   | sameAs (theoremName : Name)
-  /-- A step without an explanation. -/
-  | opaque (isTerm : Bool) (goal? : Option Formula)
+  /-- A step that Distill has no words for. What it is made of can still be said: the facts that it uses and the theorems in it, as in "Since P and Q, R by T".
+  These are empty if that would say nothing, or leave out what the proof rests on. -/
+  | opaque (isTerm : Bool) (goal? : Option Formula) (facts : Array Formula := #[]) (reason : Reason := {})
 
 /-- The Lean source of a step. A step that Distill worked out itself has none, so it is described
 here and written when it is rendered. -/
@@ -56,7 +57,7 @@ structure PlannedStep where
   theorems : Array Name := #[]
   /-- The same for the sentences of an explanation, by what they say, and the theorems in their proofs -/
   why : Array (String × Array PlannedStep × Array Name) := #[]
-  /-- What explains the sentence says all that the sentence says. See `InteractiveStep.isCovered`. -/
+  /-- What explains the sentence says all that the sentence says. See `InteractiveStep.isCovering`. -/
   isCovered : Bool := false
   /-- What automation did inside the step, for a reader who opens it. -/
   trace : Array (Move Formula Reason) := #[]

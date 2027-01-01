@@ -678,6 +678,8 @@ test('opening a file does not hide what the author has changed in it, and does n
 	const { app, page, close } = await start(t, 'mine');
 	const drafts = async () => {
 		await page.getByRole('button', { name: 'File ▾' }).click();
+		// The menu is only there once its list is.
+		await page.getByRole('button', { name: 'Save as…' }).waitFor();
 		const names = await page.locator('.draft').allInnerTexts();
 		await page.keyboard.press('Escape');
 		return names.filter((name) => name.includes('mine.lean')).length;

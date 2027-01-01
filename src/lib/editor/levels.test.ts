@@ -206,7 +206,6 @@ test('An explanation that is written into the proof takes the place of its sente
 			{ startLine: line, startChar: from, endLine: line, endChar: from + english.length }
 		],
 		kind: 'have' as const,
-		isCovered: true,
 		sourceMode: 'english' as const
 	});
 	const reasons = ['So R.', 'Because of R, Q.'].map((s, i) =>
