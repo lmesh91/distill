@@ -52,11 +52,10 @@ private def endOf? (steps : Array (GoalStep γ)) (goal : γ) (others : List γ) 
     let goesOn := closed.any left.contains
     -- The first step of a part can also finish what the part before it has left.
     if !goesOn then if i == start then continue else return none
+    -- The next part has begun, and what was left of this one was routine.
+    if i > start && left.all closed.contains && ((s.isHeading && s.made.isEmpty) || closed.any others.contains) then return some (i, true)
     left := left.filter (!closed.contains ·) ++ s.made.filter (!others.contains ·)
-    if left.isEmpty then
-      -- The next part has begun, and what was left was routine.
-      if i > start && (s.isHeading || closed.any others.contains) then return some (i, true)
-      return some (i + 1, true)
+    if left.isEmpty then return some (i + 1, true)
   return some (stop, false)
 
 /-- The parts among the steps from `start` up to `stop`. -/
@@ -96,32 +95,28 @@ where
 end
 
 /-- What a part shows, once it is shown and before that. -/
-private def sayPart (ctx : ContextInfo) (made : ExtractedStep) (goal : MVarId) (hasHeading : Bool) : IO (Option (RichText × RichText)) := do
+private def sayPart (ctx : ContextInfo) (made : ExtractedStep) (goal : MVarId) (hasHeading isConverse : Bool) : IO (Option (RichText × RichText)) := do
   let some after := made.mctxAfter.findDecl? goal | return none
   let before := (made.goalsBefore.head?.bind made.mctxBefore.findDecl?).elim {} (·.lctx)
-  try ({ ctx with mctx := made.mctxAfter } : ContextInfo).runMetaM after.lctx do
+  try ({ ctx with mctx := made.mctxAfter } : ContextInfo).runMetaM after.lctx <| withOptions (distill.describesObjects.set · true) do
     let mut claim ← instantiateMVars after.type
     -- What the step supposes in this part and not elsewhere is a condition of what the part shows.
     unless hasHeading do
       claim ← instantiateMVars (← mkForallFVars ((newlyIntroducedDeclsPlan before after.lctx).map (mkFVar ·.fvarId)) claim)
     if claim.hasExprMVar then return none
     let said ← Formula.of claim
-    let shown ← Move.say (.claim #[said] #[] {} .plain (closes := hasHeading))
+    let shown ← Move.say (.claim #[said] #[] {} (if hasHeading then .plain else if isConverse then .conversely else .stated) (closes := hasHeading))
     let announced ← Move.say (.prove said {})
     return some (shown.text, announced.text)
   catch _ => return none
 
-/-- What the goal has been split into, if it says so itself: "We show both directions." A case says what it is about, and needs nothing above it. -/
-private def sayLead (ctx : ContextInfo) (made : ExtractedStep) : IO RichText := do
-  let some goal := made.goalsBefore.head?.bind made.mctxBefore.findDecl? | return #[]
-  try ({ ctx with mctx := made.mctxBefore } : ContextInfo).runMetaM goal.lctx do
-    let into? : Option Parts := match (← instantiateMVars goal.type).consumeMData.getAppFn.constName? with
-      | some ``Iff => some .directions
-      | some ``And => some .parts
-      | _ => none
-    let some into := into? | return #[]
-    return (← Move.say (.split #[] into {})).text
-  catch _ => return #[]
+/-- What the goal has been split into, if it says so itself. -/
+private def splitInto (made : ExtractedStep) : Option Parts := do
+  let goal ← made.mctxBefore.findDecl? (← made.goalsBefore.head?)
+  match (instantiateMVarsCore made.mctxBefore goal.type).1.consumeMData.getAppFn.constName? with
+  | some ``Iff => some .directions
+  | some ``And => some .parts
+  | _ => none
 
 mutual
 
@@ -130,8 +125,11 @@ private partial def sayFound (declName : Name) (ctx : ContextInfo) (steps : Arra
     (isFirst : Bool) : IO (Option ProofPart) := do
   let some (_, made) := steps[part.madeBy]? | return none
   let hasHeading := steps[part.first]?.any (·.2.isCaseHeading)
-  let some (shown, announced) ← sayPart ctx made part.goal hasHeading | return none
-  let lead ← if isFirst && part.first == part.madeBy then sayLead ctx made else pure #[]
+  let some (shown, announced) ← sayPart ctx made part.goal hasHeading (!isFirst && splitInto made matches some .directions) | return none
+  -- "We show both directions." A case says what it is about, and needs nothing above it.
+  let lead ← match splitInto made with
+    | some into => if isFirst && part.first == part.madeBy then (·.text) <$> ctx.runMetaM {} (Move.say (.split #[] into {})) else pure #[]
+    | none => pure #[]
   let ids := (steps.extract part.first part.last).map fun (p, _) => makeDocumentId (toString declName) [p.idx]
   return some { steps := ids, hasHeading, lead, shown, announced, isFinished := part.isFinished, children := ← sayAll declName ctx steps part.children }
 

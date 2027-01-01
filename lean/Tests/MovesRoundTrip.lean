@@ -87,8 +87,8 @@ private def samples : MetaM (Array (Move Formula Reason)) := do
   withLocalDeclD `P prop fun P => withLocalDeclD `Q prop fun Q => withLocalDeclD `R prop fun R =>
   withLocalDeclD `A (mkApp (mkConst ``Set [.zero]) (mkConst ``Nat)) fun A =>
   withLocalDeclD `x (mkConst ``Nat) fun x => do
-    let [P, Q, R, PorQ, x, xInA] ←
-        [P, Q, R, mkOr P Q, x, ← mkAppM ``Membership.mem #[A, x]].mapM (Formula.of ·)
+    let [P, Q, R, PorQ, PimpQ, x, xInA] ←
+        [P, Q, R, mkOr P Q, ← mkArrow P Q, x, ← mkAppM ``Membership.mem #[A, x]].mapM (Formula.of ·)
       | throwError "unreachable"
     let subset : Reason := { definition? := findByDecl? (← getEnv) ``Set.Subset }
     let ext : Reason := { theorems := #[{ declName := ``Set.ext, name := .named "extensionality" }] }
@@ -124,7 +124,8 @@ private def samples : MetaM (Array (Move Formula Reason)) := do
           moves := moves.push (.claim #[xInA] facts reason .plain closes)
       moves := moves.push (.claim #[xInA] facts {} .similarly false)
     return moves ++ #[.claim #[P] #[] {} .known true, .claim #[P] #[Q] {} .known true,
-      .claim #[P] #[] {} .inParticular true, .claim #[R] #[] byName .plain true]
+      .claim #[P] #[] {} .inParticular true,
+      .claim #[PimpQ] #[] {} .stated false, .claim #[PimpQ] #[] {} .conversely false, .claim #[R] #[] byName .plain true]
 
 run_cmd liftTermElabM do
   let moves ← samples
