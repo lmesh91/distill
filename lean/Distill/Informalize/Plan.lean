@@ -169,15 +169,25 @@ private def justify (declName : Name) (step : ExtractedStep) : IO (Option (Move 
     if facts.isEmpty && reason.isNone then return none
     return some <| .claim #[← Formula.of claim] (← facts.mapM (Formula.of ·)) reason .plain (closes := false)
 
-/-- "Since P, we have that P" has no words, and "Since P, Q" may be what the author has written. Then a step that says it has details could open to nothing. So these are found at once. -/
+/-- "Since P, we have that P" has no words, and "Since P, Q" may be what the author has written. Then a step that says it has details could open to nothing. So these are
+found at once, unless they say more than the sentence: as far as its proof can be read, or else by what the check knows of them already. -/
 private def withDetailsIfUnsaid (declName : Name) (step : ExtractedStep) : IO ExtractedStep := do
   let some find := step.detailsOnDemand? | return step
-  let hasMore? ← try (← justify declName step).mapM fun move => step.ctx.runMetaM {} (move.saysMoreThan step.rawSource) catch _ => pure none
-  -- Also where nobody can tell, such as after the end of a proof.
-  if hasMore? != some true then
-    let { steps, proofs } ← find
-    return { step with generatedChildren := steps, generatedProofs := proofs, detailsOnDemand? := none }
-  return step
+  let inProof : IO (Option Bool) := do
+    (← justify declName step).mapM fun move => step.ctx.runMetaM {} (move.saysMoreThan step.rawSource)
+  let inCheck : IO Bool := do
+    let lctx? := (step.goalsBefore.head?.bind step.mctxBefore.findDecl?).map (·.lctx)
+    step.detailsAbout.anyM fun
+      -- After the end of a proof there is no place that this is about.
+      | some (claim, facts) => lctx?.elim (pure false) fun lctx => ({ step.ctx with mctx := step.mctxAfter }).runMetaM lctx do
+          Move.saysMoreThan (.claim #[← Formula.of claim] (← facts.mapM (Formula.of ·)) {} .plain (closes := false)) step.rawSource
+      | none => pure true
+  let isMore ← match ← try inProof catch _ => pure none with
+    | some isMore => pure isMore
+    | none => try inCheck catch _ => pure false
+  if isMore then return step
+  let { steps, proofs } ← find
+  return { step with generatedChildren := steps, generatedProofs := proofs, detailsOnDemand? := none }
 
 /-- Without the `id` around a fact, which only tells Lean how to read its type. Around a proof it is a step: "by the definition". -/
 private partial def withoutHints (proof : Expr) : Expr :=

@@ -110,6 +110,9 @@ private def withPlaces (stx : Syntax) (trees : PersistentArray InfoTree) : MetaM
 /-- `simp only [a, b]` for `simp only [a]` and then `simp only [b]` at the same places -/
 private def withOneSimp (text : String) : String := Id.run do
   let mut out : Array String := #[]
+  -- `(simp only [a]` begins like ` simp only [b]` below it: see `asOneTactic`.
+  let isOpen := text.startsWith "("
+  let text := if isOpen then " " ++ (text.drop 1).toString else text
   for line in text.splitOn "\n" do
     let parts (l : String) : Option (String × String × String) := do
       let [head, rest] := l.splitOn "simp only [" | none
@@ -121,7 +124,8 @@ private def withOneSimp (text : String) : String := Id.run do
         out := out.pop.push s!"{a}simp only [{x}, {y}]{p}"
         continue
     out := out.push line
-  return "\n".intercalate out.toList
+  let text := "\n".intercalate out.toList
+  return if isOpen then "(" ++ (text.drop 1).toString else text
 
 /-- Shorter texts that may do the same as `text`, the best first. `stx` is `text` as Lean has read it, and `trees` is what `noticingUnused` gave for it. -/
 def shorterThan (text : String) (stx : Syntax) (trees : PersistentArray InfoTree) : MetaM (List String) := do

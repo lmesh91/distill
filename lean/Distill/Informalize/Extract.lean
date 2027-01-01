@@ -58,6 +58,8 @@ structure ExtractedStep where
   generatedChildren : Array InteractiveStep := #[]
   /-- There are some, and nobody has asked for them: see `DetailsOnDemand`. Then `generatedChildren` is empty. -/
   detailsOnDemand? : Option (IO FoundDetails) := none
+  /-- What is known of each of them: see `DetailsOnDemand.about?`. -/
+  detailsAbout : Array (Option (Expr × Array Expr)) := #[]
   /-- The proofs of those of them that Lean has read as sentences. -/
   generatedProofs : Array DetailProof := #[]
   /-- What the sentence claims, if it does nothing else -/
@@ -292,10 +294,10 @@ private def collectCustomInfo
     (α : Type) [TypeName α] (trees : PersistentArray InfoTree) : Array α :=
   collectOwnCustomInfo α (FileMap.ofString "") {} trees
 
-/-- The details recorded on this step itself, each once, and whether some of them are only found now. -/
+/-- The details recorded on this step itself, each once, and whether some of them are only found now, with what is known of each of these. -/
 private def collectDetails
     (fm : FileMap) (stopSpans : Std.HashSet (Nat × Nat × Nat × Nat))
-    (trees : PersistentArray InfoTree) : Bool × IO FoundDetails :=
+    (trees : PersistentArray InfoTree) : Option (Array (Option (Expr × Array Expr))) × IO FoundDetails :=
   let read? (value : Dynamic) : Option (FoundDetails ⊕ DetailsOnDemand) :=
     ((fun step => .inl { steps := #[step] }) <$> value.get? InteractiveStep) <|> ((fun proof => .inl { proofs := #[proof] }) <$> value.get? DetailProof) <|>
       (.inr <$> value.get? DetailsOnDemand)
@@ -311,7 +313,8 @@ private def collectDetails
     return { steps, proofs := found.flatMap (·.proofs) }
   -- What the page shows without being asked, such as what several cases rest on, has to be known at once, and then everything is.
   let isShown := recorded.any fun | .inl known => !known.steps.isEmpty | .inr _ => false
-  (!isShown && recorded.any (·.isRight), find)
+  let later := recorded.filterMap fun | .inr later => some later.about? | .inl _ => none
+  (if isShown || later.isEmpty then none else some later, find)
 
 /-- Collect recorded Lean tactics for this step, assembling a compound `·` or `have ... := by`
 block from its children's per-step tactics when a `RecordedSectionWrapper` is present. Also returns
@@ -786,11 +789,11 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
                   -- Nothing is left out in silence.
                   let some shown := shown? | pure (#[s!"{unsaidStep}{" ".intercalate ((raw.split Char.isWhitespace).toStringList.filter (!·.isEmpty))}"], none)
                   pure (if shown.text == text then recTactics else #[shown.text], shown.keepingAll?.map (shown.usedUp, ·))
-              let (isOnDemand, find) := collectDetails fm childSpans children
+              let (later?, find) := collectDetails fm childSpans children
               -- A detail that says the sentence again explains nothing.
               let isNews (detail : InteractiveStep) := onlyWords (detail.englishSource?.getD "") != onlyWords raw
               let find := (fun found => { found with steps := found.steps.filter isNews }) <$> find
-              let isLater := isOnDemand && mode == .english && !details.areOf span (!nestedChildren.isEmpty)
+              let isLater := later?.isSome && mode == .english && !details.areOf span (!nestedChildren.isEmpty)
               let { steps := generatedChildren, proofs := generatedProofs } ← if isLater then pure {} else find
               let cur ← outRef.get
               outRef.set (cur.push {
@@ -814,6 +817,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
                 nested := if isCombined then #[] else inside
                 generatedChildren
                 detailsOnDemand? := if isLater then some find else none
+                detailsAbout := if isLater then later?.getD #[] else #[]
                 generatedProofs
                 onlyClaims? := (collectOwnCustomInfo OnlyClaims fm childSpans children).back?.map (·.claims)
                 recordedLeanTactics := recTactics

@@ -229,7 +229,7 @@ def recordDetail (kind : StepKind) (facts : Array Formula) (claim : Expr)
 
 /-- Record how `claim` follows from `facts` by the proof `pf`. -/
 def recordDerivation (kind : StepKind) (facts : Array Formula) (claim pf : Expr)
-    (reason : ResolvedReason) (stateBefore : Tactic.SavedState) : TacticM Unit := sayOnDemand do
+    (reason : ResolvedReason) (stateBefore : Tactic.SavedState) : TacticM Unit := sayOnDemand (about? := some (claim, facts.map (·.expr))) do
   let reason? ← inferUsedReason? reason ((facts.map (·.expr)).push claim) claim pf
   let term ← try formatCleanProofTerm pf catch _ => pure "assumption"
   discard <| recordDetail kind facts claim reason? term stateBefore
@@ -1275,7 +1275,7 @@ private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedR
     -- What is known already has no reason to open.
     if cited matches .none then if let .fvar h := (← instantiateMVars just.pf).consumeMData then
       if (← instantiateMVars (← h.getType)) == claimType then return
-    return ← sayOnDemand <| discard <| sayUnsaid kind just cited claimType stateBefore lean said
+    return ← sayOnDemand (about? := some (claimType, (← usedFacts just.pf).map (·.expr))) <| discard <| sayUnsaid kind just cited claimType stateBefore lean said
   let .sentence detail? reason? ← sayUnsaid kind just cited claimType stateBefore lean said
     | if let some run := just.method? then if run.method.tactics.any (·.isOfKind ``routineTactic) then if ← isLeap run just.pf named then
         logWarningAt (← getRef) m!"This leaves to the reader why {← inWords claimType}. Say it in more detail"

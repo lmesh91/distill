@@ -58,12 +58,15 @@ proof
   We have that a is not odd, so a is even."]
   let sets := ((← IO.FS.readFile "Tests/SetsOfThings.lean").splitOn "\ndistill theorem ").tail.map fun text =>
     "distill theorem " ++ "\n".intercalate ((text.splitOn "\n").takeWhile fun line => line.startsWith " " || line == "proof" || line == (text.splitOn "\n").head!)
+  let afterTheEnd := ["r7", "a wrong claim", "an or after the end", "names and ifs after the end"]
+  let sets := sets.filter fun text => afterTheEnd.any fun name => text.startsWith s!"distill theorem {name}\n"
+  unless sets.length == afterTheEnd.length do throwError "{sets.length} of the proofs about sets are found"
   for text in more ++ sets do
     let (more, here) ← compared ((text.splitOn "\n").head!) above.state (text ++ "\n")
     (count, wrong) := (count + more, wrong ++ here)
   unless wrong.isEmpty do throwError "{count} steps with details, and {wrong.size} are wrong:\n{"\n".intercalate wrong.toList}"
   logInfo m!"{count} steps have details that come when they are opened"
-  if count < 40 then throwError "only {count} steps have details that come later: this says too little"
+  if count < 150 then throwError "only {count} steps have details that come later: this says too little"
 
 /-! ## A wrong detail, and one that is looked at twice -/
 

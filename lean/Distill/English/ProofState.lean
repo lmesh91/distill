@@ -229,7 +229,7 @@ def recordValidatedEnglishDetail (kind : StepKind) (engSentence : Phrase)
 
 /-- Keep what `say` records for the reader as a detail of the current step, and find it when somebody opens the step: see `DetailsOnDemand`. Nothing in the
 proof can depend on it. -/
-def sayOnDemand (say : TacticM Unit) : TacticM Unit := do
+def sayOnDemand (say : TacticM Unit) (about? : Option (Expr × Array Expr) := none) : TacticM Unit := do
   if (← getGoalTracking).inDetailValidation then return
   let (tacticCtx, termCtx, metaCtx, coreCtx) := (← readThe Tactic.Context, ← readThe Term.Context, ← readThe Meta.Context, ← readThe Core.Context)
   let (tactic, term, «meta», core) := (← getThe Tactic.State, ← getThe Term.State, ← getThe Meta.State, ← getThe Core.State)
@@ -251,7 +251,7 @@ def sayOnDemand (say : TacticM Unit) : TacticM Unit := do
         englishSource? := some what
       }
       return { steps := #[step] }
-  Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk (← DetailsOnDemand.of find) })
+  Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk (← DetailsOnDemand.of find (← about?.mapM fun (claim, facts) => return (← instantiateMVars claim, ← facts.mapM instantiateMVars))) })
 
 /-- A sentence of a passage, with what explains it -/
 structure Explained where

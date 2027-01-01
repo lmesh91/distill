@@ -32,16 +32,19 @@ structure DetailsOnDemand where
   private mk ::
   /-- The first who asks waits for it, and everybody after that has it at once. -/
   find : IO FoundDetails
+  /-- What the check knows of them without looking: this claim, and the facts that it follows from. If that is all that the sentence says, they are not worth a mark. -/
+  about? : Option (Expr × Array Expr) := none
   deriving TypeName
 
 /-- What `find` finds, for as long as Lean keeps the step. -/
-def DetailsOnDemand.of (find : IO FoundDetails) : BaseIO DetailsOnDemand := do
+def DetailsOnDemand.of (find : IO FoundDetails) (about? : Option (Expr × Array Expr) := none) : BaseIO DetailsOnDemand := do
   let found ← Std.Mutex.new (none : Option FoundDetails)
-  return ⟨found.atomically do
+  let once : IO FoundDetails := found.atomically do
     if let some found ← get then return found
     let found ← find
     set (some found)
-    return found⟩
+    return found
+  return { find := once, about? }
 
 /-- Whose details a translation has -/
 inductive Details where
