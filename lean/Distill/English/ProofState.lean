@@ -181,6 +181,36 @@ def recordValidatedEnglishDetail (kind : StepKind) (engSentence : Phrase)
     s!"Explanation unavailable (Lean evidence: {leanTactic})" leanTactic
   return none
 
+/-- Record these sentences as details of the current step, if Lean accepts them one after another from `start` on. Otherwise nothing is recorded: what is left
+of a passage would have a gap. Returns whether they were recorded. -/
+def recordPassage (kind : StepKind) (sentences : Array Phrase) (start : Tactic.SavedState) : TacticM Bool := do
+  if (← getGoalTracking).inDetailValidation then return false
+  let env ← getEnv
+  let saved ← saveState
+  let savedMsgs ← Core.getMessageLog
+  let savedInfo ← getInfoState
+  let read : TacticM (Option (Array String)) := do
+    restoreState start
+    -- What is to be shown is not for these sentences to show.
+    let goal ← withMainContext (mkFreshExprSyntheticOpaqueMVar (mkConst ``False))
+    setGoals [goal.mvarId!]
+    let mut lean := #[]
+    for sentence in sentences do
+      let .ok stx := Parser.runParserCategory env `distill_sentence sentence.source | return none
+      modifyGoalTracking fun gt => { gt with inDetailValidation := true, captured? := some #[] }
+      Core.setMessageLog {}
+      evalTactic (Syntax.node .none ``dtSentence #[stx])
+      if (← Core.getMessageLog).toList.any fun m => m.severity == .error || m.severity == .warning then return none
+      lean := lean.push ("\n".intercalate ((← getGoalTracking).captured?.getD #[]).toList)
+    return lean
+  let lean? ← try Elab.withEnableInfoTree false read catch _ => pure none
+  restoreState saved
+  setInfoState savedInfo
+  Core.setMessageLog savedMsgs
+  let some lean := lean? | return false
+  for sentence in sentences, text in lean do recordImplicitDetail kind sentence text
+  return true
+
 /-- Mark the current step as depending on an admitted hypothesis if `pf` references any admitted fvar. -/
 def recordAdmittedDependency (pf : Expr) : TacticM Unit := do
   let admMap := (← getGoalTracking).admittedFVars

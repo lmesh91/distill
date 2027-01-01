@@ -206,6 +206,7 @@ private def sayInOtherWords (P : Expr) : TacticM Bool := withMainContext do
   try
     let found ← proveClaimWithAudit P #[] .none
     applyOrAssertClaim P found
+    pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk (CaseInOtherWords.mk (← instantiateMVars P)) })
     return true
   catch _ =>
     saved.restore

@@ -1,3 +1,4 @@
+import Distill.Core.Arithmetic
 import Distill.Core.TimeLimit
 import Distill.Core.Connectives
 import Distill.Core.Phrase
@@ -940,7 +941,7 @@ private def withoutNames (g : MVarId) : TacticM (MVarId × Script) := do
   return (g, script)
 
 /-- The goal and the facts with `2 ∣ n` for "n is even", and `m ∣ t` for "t = m * k for some k", if anything says so. -/
-private def asDivisibility (g : MVarId) : TacticM (MVarId × Script) := do
+def asDivisibility (g : MVarId) : TacticM (MVarId × Script) := do
   let given ← g.withContext do return (← factsOf).map (·.1)
   let start ← saveState
   let whole := g

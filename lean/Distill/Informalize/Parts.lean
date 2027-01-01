@@ -1,4 +1,5 @@
 import Distill.Informalize.PlannedStep
+import Distill.Core.Arithmetic
 
 /-!
 # The parts of a proof
@@ -94,21 +95,109 @@ where
 
 end
 
-/-- What a part shows, once it is shown and before that. -/
-private def sayPart (ctx : ContextInfo) (made : ExtractedStep) (goal : MVarId) (hasHeading isConverse : Bool) : IO (Option (RichText × RichText)) := do
+/-- What is supposed on the way from `start` to `goal`, two goals of `mctx`. In `byCases (fun h => ?a) (fun h => ?b)`, the fact `h` is supposed, and in
+`(fun h => ?a) proof` it is derived: a sentence such as "If n ≥ 3, then 8 divides a^n" says both at once. Nothing, if there is no such way. -/
+private partial def supposedBetween? (mctx : MetavarContext) (start goal : MVarId) : Option (Array FVarId) :=
+  (ofGoal start [] |>.run {}).1
+where
+  /-- `binders` are the `fun`s around a term, the innermost first, and whether what they name is supposed. -/
+  ofGoal (g : MVarId) (args : List (Expr × List Bool)) : StateM (Std.HashSet MVarId) (Option (Array FVarId)) := do
+    if g == goal then return some #[]
+    if (← get).contains g then return none
+    modify (·.insert g)
+    if let some later := mctx.getDelayedMVarAssignmentCore? g then
+      let some found ← ofGoal later.mvarIdPending [] | return none
+      let named := later.fvars.toList.zip args |>.filterMap fun (x, a, binders) => match a with
+        | .bvar i => if binders[i]?.getD false then some x.fvarId! else none
+        | _ => none
+      return some (named.toArray ++ found)
+    let some value := mctx.eAssignment.find? g | return none
+    ofTerm value [] args
+  ofTerm (e : Expr) (binders : List Bool) (args : List (Expr × List Bool)) : StateM (Std.HashSet MVarId) (Option (Array FVarId)) := do
+    if !e.hasExprMVar && args.isEmpty then return none
+    match e with
+    | .mdata _ e | .proj _ _ e => ofTerm e binders args
+    | .app f a => ofTerm f binders ((a, binders) :: args)
+    | .letE _ _ _ b _ => ofTerm b (false :: binders) args
+    | .lam _ _ b _ => match args with
+      | [] => ofTerm b (true :: binders) []
+      | _ :: args => ofTerm b (false :: binders) args
+    | .mvar g =>
+      if let some found ← ofGoal g args then return some found
+      ofArgs args
+    | _ => ofArgs args
+  ofArgs (args : List (Expr × List Bool)) : StateM (Std.HashSet MVarId) (Option (Array FVarId)) := do
+    for (a, binders) in args do
+      if let some found ← ofTerm a binders [] then return some found
+    return none
+
+/-- What `goal` supposes that the goal before did not: what its author has supposed, and not what follows from that. -/
+private def supposed (made : ExtractedStep) (goal : MVarId) : Array LocalDecl := Id.run do
+  let some after := made.mctxAfter.findDecl? goal | return #[]
+  let before := (made.goalsBefore.head?.bind made.mctxBefore.findDecl?).elim {} (·.lctx)
+  let new := newlyIntroducedDeclsPlan before after.lctx
+  let some given := made.goalsBefore.head?.bind (supposedBetween? made.mctxAfter · goal) | return new
+  let mut kept := #[]
+  let mut needed : FVarIdSet := (collectFVars {} (instantiateMVarsCore made.mctxAfter after.type).1).fvarSet
+  for d in new.reverse do
+    unless given.contains d.fvarId || needed.contains d.fvarId do continue
+    kept := kept.push d
+    needed := (collectFVars {} (instantiateMVarsCore made.mctxAfter d.type).1).fvarSet.foldl (·.insert ·) needed
+  return kept.reverse
+
+/-- Whether `said` is enough for `facts`: then what is shown from them is shown from it. -/
+private def isEnoughFor (said : Expr) (facts : Array LocalDecl) : MetaM Bool := do
+  let given ← (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => pure !d.isImplementationDetail <&&> isProp d.type
+  facts.allM fun fact => do isClearFrom ((← given.mapM (instantiateMVars ·.type)).push said) (← instantiateMVars fact.type)
+
+/-- What a part shows, once it is shown and before that. `saidAs?` is what its first sentence supposes, in the words of the author. -/
+private def sayPart (ctx : ContextInfo) (made : ExtractedStep) (goal : MVarId) (hasHeading isConverse : Bool) (saidAs? : Option Expr) :
+    IO (Option (RichText × RichText)) := do
   let some after := made.mctxAfter.findDecl? goal | return none
   let before := (made.goalsBefore.head?.bind made.mctxBefore.findDecl?).elim {} (·.lctx)
   try ({ ctx with mctx := made.mctxAfter } : ContextInfo).runMetaM after.lctx <| withOptions (distill.describesObjects.set · true) do
     let mut claim ← instantiateMVars after.type
     -- What the step supposes in this part and not elsewhere is a condition of what the part shows.
     unless hasHeading do
-      claim ← instantiateMVars (← mkForallFVars ((newlyIntroducedDeclsPlan before after.lctx).map (mkFVar ·.fvarId)) claim)
+      let facts := supposed made goal
+      let ofAuthor? ← saidAs?.filterM fun said => pure (!said.hasExprMVar && (collectFVars {} said).fvarIds.all before.contains) <&&>
+        facts.allM (isProp ·.type) <&&> withLCtx before (← getLocalInstances) (isEnoughFor said facts)
+      claim ← match ofAuthor? with
+        | some said => mkArrow said claim
+        | none => instantiateMVars (← mkForallFVars (facts.map (mkFVar ·.fvarId)) claim)
     if claim.hasExprMVar then return none
     let said ← Formula.of claim
     let shown ← Move.say (.claim #[said] #[] {} (if ← pure hasHeading <&&> (return !(← said.isFalse)) then .plain else if isConverse then .conversely else .stated) (closes := hasHeading))
     let announced ← Move.say (.prove said {})
     return some (shown.text, announced.text)
   catch _ => return none
+
+/-- Whether `step` says "if P, then …", where `P` is what the case `goal` supposes. The step after it, `made`, has begun the case for what follows from that. -/
+private def saysConditionOf (step made : ExtractedStep) (goal : MVarId) : Bool := Id.run do
+  let context (mctx : MetavarContext) (g? : Option MVarId) := (g?.bind mctx.findDecl?).elim {} (·.lctx)
+  let new := newlyIntroducedDeclsPlan (context step.mctxBefore step.goalsBefore.head?) (context step.mctxAfter step.goalsAfter.head?)
+  let #[fact] := supposed made goal | return false
+  let condition := (instantiateMVarsCore made.mctxAfter fact.type).1
+  return new.any fun d => match (instantiateMVarsCore step.mctxAfter d.type).1.consumeMData with
+    | .forallE _ p q _ => !q.hasLooseBVars && p.consumeMData == condition.consumeMData
+    | _ => false
+
+/-- The part that begins with `part.madeBy`, with the sentence before that if the case is supposed there. -/
+private def FoundPart.withCondition (steps : Array ExtractedStep) (stop : Nat) (part : FoundPart MVarId) : FoundPart MVarId := Id.run do
+  unless part.first == part.madeBy && part.first > stop do return part
+  let (some step, some made) := (steps[part.first - 1]?, steps[part.madeBy]?) | return part
+  return if !made.isCaseHeading && saysConditionOf step made part.goal then { part with first := part.first - 1 } else part
+
+/-- Every case begins where it is supposed. `stop` is the first step that can belong to one of `parts`. -/
+private partial def withConditions (steps : Array ExtractedStep) (stop : Nat) (parts : Array (FoundPart MVarId)) : Array (FoundPart MVarId) := Id.run do
+  let mut out := #[]
+  let mut stop := stop
+  for part in parts do
+    let part := part.withCondition steps stop
+    -- The first sentence of a part is what the part itself is about.
+    out := out.push { part with children := withConditions steps (part.first + 1) part.children }
+    stop := part.last
+  return out
 
 /-- What the goal has been split into, if it says so itself. -/
 private def splitInto (made : ExtractedStep) : Option Parts := do
@@ -125,10 +214,11 @@ private partial def sayFound (declName : Name) (ctx : ContextInfo) (steps : Arra
     (isFirst : Bool) : IO (Option ProofPart) := do
   let some (_, made) := steps[part.madeBy]? | return none
   let hasHeading := steps[part.first]?.any (·.2.isCaseHeading)
-  let some (shown, announced) ← sayPart ctx made part.goal hasHeading (!isFirst && splitInto made matches some .directions) | return none
+  let isConverse := !isFirst && splitInto made matches some .directions
+  let some (shown, announced) ← sayPart ctx made part.goal hasHeading isConverse (steps[part.first]?.bind (·.2.caseSaidAs?)) | return none
   -- "We show both directions." A case says what it is about, and needs nothing above it.
   let lead ← match splitInto made with
-    | some into => if isFirst && part.first == part.madeBy then (·.text) <$> ctx.runMetaM {} (Move.say (.split #[] into {})) else pure #[]
+    | some into => if isFirst && part.first ≤ part.madeBy then (·.text) <$> ctx.runMetaM {} (Move.say (.split #[] into {})) else pure #[]
     | none => pure #[]
   let ids := (steps.extract part.first part.last).map fun (p, _) => makeDocumentId (toString declName) [p.idx]
   return some { steps := ids, hasHeading, lead, shown, announced, isFinished := part.isFinished, children := ← sayAll declName ctx steps part.children }
@@ -144,8 +234,21 @@ private partial def sayAll (declName : Name) (ctx : ContextInfo) (steps : Array 
 
 end
 
-/-- The parts of a proof whose steps are `planned`, with their steps by id. -/
-def partsOfProof (declName : Name) (ctx : ContextInfo) (planned : Array PlannedStep) : IO (Array ProofPart) := do
+/-- The cases with steps indented under them, by the id of the heading. It says what the case is about, and here is what the steps show. -/
+private partial def casesWithin (declName : Name) (planned : Array PlannedStep) (path : List Nat := []) : IO (Array ProofPart) := do
+  let mut out := #[]
+  for step in planned do
+    let path := path ++ [step.idx]
+    let isCase := step.action matches .move (.case ..) || step.primaryStep?.any (·.isCaseHeading)
+    if let (true, some first) := (isCase, step.children[0]?.bind (·.primaryStep?)) then if let some goal := first.goalsBefore.head? then
+      let made := { first with mctxAfter := first.mctxBefore }
+      if let some (shown, announced) ← sayPart first.ctx made goal true false none then
+        out := out.push { steps := #[makeDocumentId (toString declName) path], hasHeading := true, shown, announced, isFinished := !step.isAdmitted }
+    out := out ++ (← casesWithin declName step.children path)
+  return out
+
+/-- The directions and cases among `planned` that are not indented -/
+private def partsInLine (declName : Name) (ctx : ContextInfo) (planned : Array PlannedStep) : IO (Array ProofPart) := do
   -- Without the goals of every step, nothing says where a part ends.
   let some steps := planned.mapM (·.primaryStep?) | return #[]
   -- What a proof in Lean shows is on the page by lines, and its cases are indented already.
@@ -162,6 +265,10 @@ def partsOfProof (declName : Name) (ctx : ContextInfo) (planned : Array PlannedS
   let parts := match parts.back? with
     | some part => if isAfterwards part then parts.pop.push { part with last := steps.size } else parts
     | none => parts
-  sayAll declName ctx (planned.zip steps) parts
+  sayAll declName ctx (planned.zip steps) (withConditions steps 0 parts)
+
+/-- The parts of a proof whose steps are `planned`, with their steps by id. One with a single step is a case whose steps are indented under it. -/
+def partsOfProof (declName : Name) (ctx : ContextInfo) (planned : Array PlannedStep) : IO (Array ProofPart) :=
+  return (← partsInLine declName ctx planned) ++ (← casesWithin declName planned)
 
 end Distill.Informalize

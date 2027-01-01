@@ -394,6 +394,11 @@ structure AdmittedDependency where
 structure CaseHeading where
   deriving Inhabited, Repr, BEq, TypeName
 
+/-- `CustomInfo` marker of a case that its author supposes in other words than the split has left: "n = 2", where `n` is at least 2 and not at least 3. -/
+structure CaseInOtherWords where
+  said : Expr
+  deriving Inhabited, TypeName
+
 /-- `CustomInfo` marker recording an unused-citation warning inside an English proof step. -/
 structure CitationWarning where
   deriving Inhabited, Repr, BEq, TypeName

@@ -64,6 +64,8 @@ structure ExtractedStep where
   admittedDeps : Array Nat := #[]
   /-- The sentence says which case comes next. -/
   isCaseHeading : Bool := false
+  /-- What the sentence supposes of the case that is left, if the split says it in another way. -/
+  caseSaidAs? : Option Expr := none
   hasTermInfo : Bool := false
   hasNestedTactic : Bool := false
   /-- `cases … with`: `goalsAfter` are the goals of the alternatives, which are the next steps. -/
@@ -804,6 +806,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
                 leanFrame?
                 admittedDeps := collectAdmittedDeps children
                 isCaseHeading := !(collectOwnCustomInfo CaseHeading fm childSpans children).isEmpty
+                caseSaidAs? := (collectOwnCustomInfo CaseInOtherWords fm childSpans children)[0]?.map (·.said)
                 hasTermInfo := hasTerm
                 hasNestedTactic := hasNestedTac
               })

@@ -3,6 +3,7 @@ import Distill.English.FalseFor
 import Distill.English.Laws
 import Distill.English.Logic
 import Distill.English.ProofState
+import Distill.English.NumberSteps
 import Distill.English.Routine
 
 /-!
@@ -1208,6 +1209,27 @@ private partial def isSaidAgain (pf : Expr) : Bool :=
   | .proj ``And _ p, #[] => isSaidAgain p
   | _, _ => false
 
+/-- Say how a fact about divisibility follows, step by step. Returns whether there was something to say. -/
+private def recordNumberSteps (kind : StepKind) (run : MethodRun) (facts : Array Expr) (claim : Expr) (start : Tactic.SavedState) : TacticM Bool := do
+  if (← getGoalTracking).inDetailValidation then return false
+  let saved ← saveState
+  let steps ← numberSteps facts claim
+  -- One step of plain arithmetic is what the sentence itself says.
+  if steps.size < (if run.isAboutNumbers then 1 else 2) then return false
+  let mut before : Array Expr := #[]
+  let mut last : Array Expr := #[]
+  let mut sentences := #[]
+  for step in steps do
+    let isNext := step.facts.any last.contains && step.facts.all before.contains
+    let facts ← if isNext then pure #[] else step.facts.mapM (Formula.of ·)
+    let claims ← step.claims.mapM (Formula.of ·)
+    let move : Move Formula Reason := .claim claims facts {} (if isNext then .next else .plain) (closes := !step.facts.isEmpty)
+    sentences := sentences.push (Phrase.oneLine (← move.say))
+    last := step.claims
+    before := before ++ step.claims
+  restoreState saved
+  recordPassage kind sentences start
+
 /-- Show what a proof used that the sentence does not say, as a detail of the step, and point it out if
 the steps of this document should be smaller. -/
 private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (named : FVarIdSet)
@@ -1219,8 +1241,15 @@ private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedR
     | some _, .inr tactic => pure (byBlock tactic)
     | none, .inl term => pure term
     | _, _ => try formatCleanProofTerm just.pf catch _ => pure "assumption"
-  let detail? ← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)
   let size ← getStepSize
+  -- A document with small steps is told what a sentence could say, and that is one sentence.
+  if let (some run, true) := (just.method?, size != .small) then
+    if ← recordNumberSteps kind run (facts.map (·.expr)) claimType stateBefore then
+      if size == .large then return
+      if ← pure (run.method.tactics.any (·.isOfKind ``routineTactic)) <&&> isLeap run just.pf named then
+        logWarningAt (← getRef) m!"This leaves to the reader why {← inWords claimType}. Say it in more detail"
+      return
+  let detail? ← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)
   if size == .large || (← getGoalTracking).inDetailValidation then return
   let ref ← getRef
   if let some run := just.method? then
