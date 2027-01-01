@@ -40,6 +40,12 @@ inductive Manner where
   | known
   /-- It is a part of a fact that we already have. -/
   | inParticular
+  /-- It is only stated, as in the outline of a proof: "If P, then Q." -/
+  | stated
+  /-- It is stated after its converse. -/
+  | conversely
+  /-- It follows from what was just said: "So P." -/
+  | next
   deriving Inhabited, BEq
 
 /-- What a goal is split into. -/
@@ -397,11 +403,16 @@ where go : Move Formula Reason → MetaM Phrase
     let facts := if claims.size == 1 && facts.size > 1 &&
       facts.all (claims[0]!.conjuncts.contains ·.expr) && claims[0]!.conjuncts.all fun p => facts.any (·.expr == p) then #[] else facts
     if let #[said] := claims then if ← said.isFalse then
+      if manner == .stated then return "This leads to a contradiction."
       let slots := [("facts", ← sayFacts facts), ("by", r.after)]
       if (followsWord? facts).isSome then
         return (Core.say "Since {facts}, we have a contradiction{by}." slots).shownAs (Core.say "This is a contradiction{by}." slots)
       return Core.say (if facts.isEmpty then "This is a contradiction{by}."
         else "Since {facts}, we have a contradiction{by}.") slots
+    if manner == .next && facts.isEmpty then return Core.say "So {claims}{by}." [("claims", ← sayClaims claims), ("by", r.after)]
+    if manner matches .stated | .conversely then
+      let said := (← sayClaims claims) ++ r.after ++ "."
+      return if manner == .conversely then "Conversely, " ++ said else said
     let factsFirst := facts.isEmpty || r.statements.isEmpty
     let slots := [("claims", ← sayClaims claims),
       ("facts", ← sayFacts facts (before := if factsFirst then [] else r.statements)),

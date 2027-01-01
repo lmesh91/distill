@@ -3,6 +3,7 @@ import Distill.English.FalseFor
 import Distill.English.Laws
 import Distill.English.Logic
 import Distill.English.ProofState
+import Distill.English.NumberSteps
 import Distill.English.Routine
 
 /-!
@@ -1210,19 +1211,62 @@ private partial def isSaidAgain (pf : Expr) : Bool :=
   | .proj ``And _ p, #[] => isSaidAgain p
   | _, _ => false
 
+/-- Say how a fact about divisibility follows, step by step. Returns whether there was something to say. -/
+private partial def recordNumberSteps (kind : StepKind) (run : MethodRun) (facts : Array Expr) (claim : Expr) (said : Array Expr)
+    (start : Tactic.SavedState) : TacticM Bool := do
+  if (← getGoalTracking).inDetailValidation then return false
+  let saved ← saveState
+  let steps ← numberSteps facts claim
+  -- What the sentence says itself is no news.
+  let steps := steps.filter fun step => !step.claims.all said.contains
+  -- One step of plain arithmetic is what the sentence itself says.
+  let isArithmetic := run.method.tactics.any (·.isOfKind ``routineTactic)
+  if steps.size < (if isArithmetic && !steps.any (·.claims.size > 1) then 2 else 1) then return false
+  let sentences ← sentencesFor (nested steps)
+  restoreState saved
+  recordPassage kind sentences start
+where
+  sentencesFor (steps : Array NumberStep) : TacticM (Array Explained) := do
+  let mut before : Array Expr := #[]
+  let mut last : Array Expr := #[]
+  let mut sentences := #[]
+  for step in steps do
+    let isNext := step.facts.any last.contains && step.facts.all before.contains
+    let facts ← if isNext then pure #[] else step.facts.mapM (Formula.of ·)
+    let claims ← step.claims.mapM (Formula.of ·)
+    let isConditional := step.facts.isEmpty && step.reason.isEmpty && step.claims.all (·.isArrow)
+    let method? := (allMethods (← getEnv)).find? (·.names.contains step.reason) |>.map ({ · with names := #[step.reason] })
+    let move : Move Formula Reason := .claim claims facts { method? } (if isNext then .next else if isConditional then .stated else .plain) (closes := !step.facts.isEmpty)
+    let sentence := Phrase.oneLine (← withOptions (distill.saysDivides.set · true) move.say)
+    sentences := sentences.push { sentence, why := ← sentencesFor step.why }
+    last := step.claims
+    before := before ++ step.claims
+  return sentences
+
 /-- Show what a proof used that the sentence does not say, as a detail of the step, and point it out if
 the steps of this document should be smaller. -/
 private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (named : FVarIdSet)
     (claimType : Expr) (stateBefore : Tactic.SavedState) (lean : Sum String String) (said : Array Expr := #[]) :
     TacticM Unit := do
-  let facts ← usedFacts just.pf
+  let used ← usedFacts just.pf
+  let mentioned := used.size
+  let facts ← if just.method?.isSome then neededFacts used claimType else pure used
   let reason? ← just.reason? cited ((facts.map (·.expr)).push claimType) claimType
   let derivation ← match just.method?, lean with
     | some _, .inr tactic => pure (byBlock tactic)
     | none, .inl term => pure term
     | _, _ => try formatCleanProofTerm just.pf catch _ => pure "assumption"
-  let detail? ← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)
   let size ← getStepSize
+  -- A document with small steps is told what a sentence could say, and that is one sentence.
+  if let (some run, true) := (just.method?, size != .small) then
+    if ← recordNumberSteps .detail run (facts.map (·.expr)) claimType said stateBefore then
+      if size == .large then return
+      if ← pure (run.method.tactics.any (·.isOfKind ``routineTactic)) <&&> isLeap run just.pf named then
+        logWarningAt (← getRef) m!"This leaves to the reader why {← inWords claimType}. Say it in more detail"
+      return
+  -- `Render` can say more of a justification, from the proof. What was left out here would come back.
+  let kind := if facts.size < mentioned then .detail else kind
+  let detail? ← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)
   if size == .large || (← getGoalTracking).inDetailValidation then return
   let ref ← getRef
   if let some run := just.method? then

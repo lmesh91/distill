@@ -10,6 +10,7 @@ import Distill.Informalize.TraceOmega
 import Distill.Informalize.Definitions
 import Distill.Informalize.Textbook
 import Distill.Informalize.Members
+import Distill.Informalize.Parts
 import Distill.English.ReadAgain
 
 /-!
@@ -103,7 +104,7 @@ private partial def collectEngSteps
     return self ++ kids
   | .intro | .split | .unfold | .close | .gap | .opaque | .remark | .step
   | .apply | .justification | .projection | .inferredFact | .unpack | .lemma
-  | .substep | .explanationUnavailable | .detail =>
+  | .substep | .explanationUnavailable | .detail | .cases =>
     if isInlinedHaveStep ps st then
       return self
     let pairs := ps.children.toList.zip st.children.toList
@@ -372,6 +373,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false) (isOnlyCheck
       (hasGaps := d.hasOpenGoals || d.hasCitationWarning)
       (hasDisallowedAxiom := !d.disallowedAxioms.isEmpty)
       (disallowedAxioms := d.disallowedAxioms)
+    let parts ← partsOfProof d.declName d.ctx planned
     let proof ← collectEngStepPairs "  " (planned.toList.zip steps.toList)
     let fullEnglish? := if isAnother then none else some (s!"{engHeader}\nproof\n" ++ "\n".intercalate proof)
     return {
@@ -397,6 +399,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false) (isOnlyCheck
       attachedNotations := attached
       verification
       steps
+      parts
     }
 
 end Distill.Informalize

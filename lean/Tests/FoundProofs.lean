@@ -29,8 +29,8 @@ proof
   Then b, a, and c form a primitive Pythagorean triple because a, b, and c form a primitive Pythagorean triple.
 "
 
-private def translated (text : String) : CommandElabM DocumentInspection := do
-  let state := { Command.mkState (← getEnv) {} (Elab.async.set {} false) with infoState := { enabled := true } }
+private def translatedIn (isAsync : Bool) (text : String) : CommandElabM DocumentInspection := do
+  let state := { Command.mkState (← getEnv) {} (Elab.async.set {} isAsync) with infoState := { enabled := true } }
   let input := Parser.mkInputContext text "found"
   let checked ← IO.processCommandsIncrementally input {} state none
   let commands := CheckedCommand.allFrom input.fileMap checked.initialSnap
@@ -40,6 +40,14 @@ private def translated (text : String) : CommandElabM DocumentInspection := do
   for d in document.inspection.declarations do
     unless d.verification.status matches .verified do throwError "{d.declName} is not proved in\n{text}"
   return document.inspection
+
+/-- In the editor, Lean checks proofs beside each other, and nothing may add what belongs to another one. Its explanations have to be those of the command line. -/
+private def translated (text : String) : CommandElabM DocumentInspection := do
+  let (here, inEditor) := (← translatedIn false text, ← translatedIn true text)
+  for (a, b) in here.declarations.zip inEditor.declarations do
+    let (a, b) := ((toJson a.steps).compress, (toJson b.steps).compress)
+    unless a == b do throwError "the editor has\n{b}\nand the command line\n{a}"
+  return here
 
 private def stepsOf (text name : String) : CommandElabM (Array InteractiveStep) := do
   let some d := (← translated text).declarations.find? (·.declName == name) | throwError "no {name} in\n{text}"
