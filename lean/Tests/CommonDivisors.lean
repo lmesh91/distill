@@ -230,4 +230,16 @@ distill theorem a power of the other
 proof
   Since b is even, 8 divides a^3. So a^3 + 8 is divisible by 8.
 
+-- The theorem says it in one piece, and Lean knows it in two.
+#guard_msgs in
+distill theorem both at once
+  Let a, b, c, and n be integers. Suppose n > 1 and a is even and b is even and a^n + b^n = c^n. Then c^n + 4 is divisible by 4.
+proof
+  Since a and b are even, 4 divides c^n. So c^n + 4 is divisible by 4.
+#guard_msgs in
+distill theorem both at the end
+  Let a, b, c, and n be integers. Suppose n > 1 and a and b are even and a^n + b^n = c^n. Then c^n + 4 is divisible by 4.
+proof
+  Then 4 divides c^n, since a and b are even. So c^n + 4 is divisible by 4.
+
 end Distill.Tests.CommonDivisors

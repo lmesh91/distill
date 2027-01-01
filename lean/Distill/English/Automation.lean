@@ -1364,7 +1364,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
       let g := facts[j]!
       let (p, q) := (f.prop.consumeMData, g.prop.consumeMData)
       let saysMoreOf (eq other : Expr) := eq.isAppOfArity ``Eq 3 && (other.find? (· == eq.getArg! 1)).isSome
-      j != i && f.stx.getPos? == g.stx.getPos? && (saysMoreOf p q || saysMoreOf q p) && (usedInner.contains freshIds[j]! || g.pf.isFVar && usedInner.contains g.pf.fvarId!)
+      j != i && f.stx.getPos?.isSome && f.stx.getPos? == g.stx.getPos? && (saysMoreOf p q || saysMoreOf q p) && (usedInner.contains freshIds[j]! || g.pf.isFVar && usedInner.contains g.pf.fvarId!)
     if (List.range facts.size).any isSameReason then continue
     let isTheorem ← if f.fvarIds.isEmpty && !f.pf.isFVar then pure (← statedInLibrary? f.prop).isSome else pure false
     if !isTheorem then
