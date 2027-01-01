@@ -760,6 +760,9 @@ def run_arrow_keys(page):
         at, steps = page.evaluate(CARET), 0
         while True:
             page.keyboard.press(key)
+            # The page scrolls with the next frames, and a letter seldom leads to another row.
+            if by == "row":
+                page.evaluate("() => new Promise((done) => { let n = 8; const next = () => (n-- ? requestAnimationFrame(next) : done()); next(); })")
             now = page.evaluate(CARET)
             if now["head"] == at["head"]:
                 return at, steps

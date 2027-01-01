@@ -1,4 +1,3 @@
-import { cursorLineDown, cursorLineUp } from '@codemirror/commands';
 import { EditorSelection, type Extension } from '@codemirror/state';
 import { keymap, type EditorView } from '@codemirror/view';
 
@@ -27,21 +26,49 @@ export function rowMeant(
 
 /** The arrow keys up and down, for rows that begin with a formula. CodeMirror takes the place before one for the end of the row above, and draws the cursor there. */
 export function cursorRow(): Extension {
+	/**
+	 * What is between two rows, such as an open explanation, gets its real height when it is drawn, and that can be after the editor has scrolled. So this looks
+	 * again after each time that it had to scroll.
+	 */
+	const keepInSight = (view: EditorView, tries = 5) =>
+		requestAnimationFrame(() =>
+			view.requestMeasure({
+				key: keepInSight,
+				read: ({ state, scrollDOM }) => {
+					const { head, assoc } = state.selection.main;
+					const at = view.coordsAtPos(head, assoc || 1);
+					const box = scrollDOM.getBoundingClientRect();
+					if (!at) return 0;
+					return at.bottom > box.bottom
+						? at.bottom - box.bottom + 5
+						: Math.min(at.top - box.top, 0);
+				},
+				write: (missing, { scrollDOM }) => {
+					if (!missing) return;
+					scrollDOM.scrollTop += missing;
+					if (tries > 0) keepInSight(view, tries - 1);
+				}
+			})
+		);
 	const move = (isDown: boolean) => (view: EditorView) => {
-		const before = view.state.selection.main;
+		const { main: before, ranges } = view.state.selection;
+		keepInSight(view);
+		if (ranges.length > 1 || !before.empty) return false;
+		const moved = view.moveVertically(before, isDown);
 		const from = view.coordsAtPos(before.head, before.assoc < 0 ? -1 : 1)?.top;
-		if (!(isDown ? cursorLineDown : cursorLineUp)(view)) return false;
-		const { main, ranges } = view.state.selection;
-		const [end, start] = [view.coordsAtPos(main.head, -1), view.coordsAtPos(main.head, 1)];
-		if (from === undefined || ranges.length > 1 || !main.empty || !end || !start) return true;
+		const [end, start] = [view.coordsAtPos(moved.head, -1), view.coordsAtPos(moved.head, 1)];
+		if (moved.head === before.head || from === undefined || !end || !start) return false;
 		const meant = rowMeant(from, isDown, end, start);
 		const assoc = meant === 'end' ? -1 : 1;
-		if (meant && main.assoc !== assoc)
-			view.dispatch({
-				selection: EditorSelection.create([
-					EditorSelection.cursor(main.head, assoc, main.bidiLevel ?? undefined, main.goalColumn)
-				])
-			});
+		if (!meant || moved.assoc === assoc) return false;
+		const { head, bidiLevel, goalColumn } = moved;
+		view.dispatch({
+			selection: EditorSelection.create([
+				EditorSelection.cursor(head, assoc, bidiLevel ?? undefined, goalColumn)
+			]),
+			scrollIntoView: true,
+			userEvent: 'select'
+		});
 		return true;
 	};
 	return keymap.of([
