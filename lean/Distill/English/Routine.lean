@@ -945,7 +945,7 @@ def asDivisibility (g : MVarId) : TacticM (MVarId × Script) := do
   let given ← g.withContext do return (← factsOf).map (·.1)
   let start ← saveState
   let whole := g
-  let (g, unfolded) ← dsimpGoalWithRegistryTracked g
+  let (_, unfolded) ← dsimpGoalWithRegistryTracked g
   let unfold : Script := if unfolded.isEmpty then #[] else #[.tactic s!"simp only [{", ".intercalate (unfolded.toList.map toString)}] at *" given]
   -- What is written has to lead to the same goals: `3 ∣ a` stays, and is not opened to `∃ k, a = 3 * k`.
   let g ← if unfold.isEmpty then do start.restore; pure whole else do

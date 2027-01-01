@@ -15,7 +15,8 @@ open Lean Meta
 def isClearFrom (facts : Array Expr) (claim : Expr) : MetaM Bool := withoutModifyingState do
   try
     withTimeLimit 4000 do
-      let g ← mkFreshExprMVar (facts.foldr (fun fact goal => mkForall `h .default fact goal) claim)
+      let goal : Expr := facts.foldr (fun fact goal => mkForall `h .default fact goal) claim
+      let g ← mkFreshExprMVar goal
       let before ← getLCtx
       let (_, g) ← g.mvarId!.introNP facts.size
       let some g ← g.falseOrByContra | return true
@@ -26,7 +27,7 @@ def isClearFrom (facts : Array Expr) (claim : Expr) : MetaM Bool := withoutModif
   catch _ => return false
 
 /-- A smallest choice among `facts` from which `claim` still follows. What is earlier is left out first. Nothing, if it does not follow at all. -/
-def neededFor? (facts : Array α) (said : α → Expr) (claim : Expr) : MetaM (Option (Array α)) := do
+def neededFor? [Inhabited α] (facts : Array α) (said : α → Expr) (claim : Expr) : MetaM (Option (Array α)) := do
   let follows (facts : Array α) := isClearFrom (facts.map said) claim
   unless ← follows facts do return none
   let mut left : Array α := #[]

@@ -164,7 +164,7 @@ private def equation? (k : Known) : Option Sum := do
 
 /-- `m ∣ c * x`, from an equation with `x` in it: "2a^n = 4c^n - 3b^n. So 4 divides 2a^n and 2 divides a^n." Returns whether it was said. -/
 private def byEquation (goal : Known) (needed : Array Known) (remainders : Array Known) : SearchM Bool := do
-  let some m := (divisorsIn #[goal.plain])[0]? | return false
+  let some (m : Nat) := (divisorsIn #[goal.plain])[0]? | return false
   unless goal.plain.isAppOfArity ``Dvd.dvd 4 do return false
   let #[(c₀, x)] := (sumOf goal.plain.appArg!).terms | return false
   for e in needed do
@@ -173,7 +173,7 @@ private def byEquation (goal : Known) (needed : Array Known) (remainders : Array
     let others := needed.filter (·.said != e.said)
     if !remainders.isEmpty then
       -- What `m` divides makes no difference: "3 divides 2a^2 - 4c^2".
-      let rest := sum.terms.filter fun (c, _) => c % m != 0
+      let rest := sum.terms.filter fun (c, _) => c % (m : Int) != 0
       if rest.size == sum.terms.size || rest.isEmpty then return false
       let rest : Sum := { terms := rest, rest := sum.rest }
       let divides ← mkDvd m (← (if (rest.terms[0]?.any (·.1 < 0)) then rest.scale (-1) else rest).write)
@@ -182,7 +182,7 @@ private def byEquation (goal : Known) (needed : Array Known) (remainders : Array
       claim #[goal.said] (others.map (·.said) |>.push divides)
       return true
     let sum := if c < 0 then sum.scale (-1) else sum
-    let c := Int.natAbs c
+    let c : Nat := c.natAbs
     let rest := { sum with terms := sum.terms.filter (·.2 != x) }.scale (-1)
     if rest.terms.isEmpty then return false
     let left ← Sum.write { terms := #[((c : Int), x)] }
@@ -242,10 +242,11 @@ private def coprime? (fact : Expr) : Option (Array Expr) := do
   guard (one.nat? == some 1)
   numbers d
 where
-  numbers (d : Expr) : Option (Array Expr) := do
+  numbers (d : Expr) (depth : Nat := 3) : Option (Array Expr) := do
+    let depth + 1 := depth | none
     let d := if d.isAppOfArity ``Nat.cast 3 || d.isAppOfArity ``IntCast.intCast 3 then d.appArg! else d
     guard (d.isAppOfArity ``Nat.gcd 2 || d.isAppOfArity ``Int.gcd 2)
-    return ((numbers (d.getArg! 0)).getD #[d.getArg! 0]).push (d.getArg! 1)
+    return ((numbers (d.getArg! 0) depth).getD #[d.getArg! 0]).push (d.getArg! 1)
 
 /-- Show `goal` from what is known, with every step on the way. -/
 private partial def show_ (goal : Known) (fuel : Nat := 6) : SearchM Bool := do

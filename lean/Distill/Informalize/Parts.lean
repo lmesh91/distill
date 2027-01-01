@@ -160,8 +160,9 @@ private def sayPart (ctx : ContextInfo) (made : ExtractedStep) (goal : MVarId) (
     -- What the step supposes in this part and not elsewhere is a condition of what the part shows.
     unless hasHeading do
       let facts := supposed made goal
+      let instances ← getLocalInstances
       let ofAuthor? ← saidAs?.filterM fun said => pure (!said.hasExprMVar && (collectFVars {} said).fvarIds.all before.contains) <&&>
-        facts.allM (isProp ·.type) <&&> withLCtx before (← getLocalInstances) (isEnoughFor said facts)
+        facts.allM (isProp ·.type) <&&> withLCtx before instances (isEnoughFor said facts)
       claim ← match ofAuthor? with
         | some said => mkArrow said claim
         | none => instantiateMVars (← mkForallFVars (facts.map (mkFVar ·.fvarId)) claim)
