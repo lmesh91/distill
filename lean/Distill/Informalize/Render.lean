@@ -439,9 +439,6 @@ private def sayWhatItUses? (goal? : Option Formula) (facts : Array Formula) (rea
   let some goal := goal? | return none
   if facts.isEmpty && reason.isNone then return none
   if branches.isEmpty then return some (← (Move.claim #[goal] facts reason .plain (closes := true)).say)
-  if let #[one] := branches then if !one.gives.facts.isEmpty && one.gives.objects.isEmpty && one.goal.same goal then
-    -- The goal stays, and there is something new to know.
-    return some (← (Move.claim one.gives.facts facts reason .plain (closes := false)).say)
   if branches.any fun b => !b.gives.facts.isEmpty || !b.gives.objects.isEmpty then return none
   -- An object that is still to be given is nothing to show.
   unless ← branches.allM fun b => return !b.goal.expr.hasExprMVar && (← b.goal.printing (isProp b.goal.expr)) do return none

@@ -84,6 +84,9 @@ run_cmd do
   says "theorem t (a b c d : Nat) (h : (a, b) = (c, d)) : a = c := by
   injection h with h1 h2" [
     "Since (a, b) = (c, d), a = c."]
+  says "theorem t (a b : Nat) (xs ys : List Nat) (h : a :: xs = b :: ys) : ys = xs := by
+  injection h with h1 h2
+  exact h2.symm" ["Because a :: xs = b :: ys, we have that a = b and xs = ys.", "Since xs = ys, ys = xs."]
   says "theorem t (w : Widget Nat) (h : w = ⟨fun _ => 1, fun _ => True⟩) (k : ∀ x, w.size x = 1 → w.mark x) : w.mark 3 := by
   have := congrArg Widget.size h
   simp only at this

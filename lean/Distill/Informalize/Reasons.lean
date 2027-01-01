@@ -474,7 +474,10 @@ A proof that uses the theorem itself is an induction that nobody has recognized:
 def usesOf (declName : Name) (lctx : LocalContext) (claim proof : Expr) (left : Array Expr := #[]) : MetaM (Array Formula × Reason) := do
   if proof.getUsedConstants.contains declName || hasSorry proof then return (#[], {})
   let (facts, reason) ← analyzeProofTerm declName lctx claim proof
-  let facts ← facts.filterM fun fact => return fact != claim && !(← left.anyM fun goal => withReducible (isDefEq fact goal))
+  -- What is left can also be there as "if a = b and xs = ys, then P", before these are introduced. That is the rest of the proof, unless somebody has supposed it.
+  let isSupposed (fact : Expr) := lctx.any fun d => d.type == fact
+  let isRest (fact : Expr) := !left.isEmpty && fact.isForall && fact.getForallBody == claim && !isSupposed fact
+  let facts ← facts.filterM fun fact => return fact != claim && !isRest fact && !(← left.anyM fun goal => withReducible (isDefEq fact goal))
   return (← facts.mapM (Formula.of ·), { reason with definition? := none })
 where
   hasSorry (e : Expr) := e.hasSorry || e.getUsedConstants.contains ``sorryAx

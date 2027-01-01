@@ -653,6 +653,10 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
         ciAfter.runMetaM lctxBefore do
           usesOf declName lctxBefore (← instantiateMVars before.type) (← instantiateMVars proof) (← step.newGoals.toArray.mapM (·.getType))
       catch _ => pure (#[], {})
+    if let #[one] := branches then if !one.gives.facts.isEmpty && one.gives.objects.isEmpty && target?.any (·.same one.goal) then
+      -- The goal stays, and there is something new to know.
+      if facts.isEmpty && reason.isNone then branches := #[{ goal := one.goal }]
+      else return #[mkStep (.move (.claim one.gives.facts facts reason .plain (closes := false)))]
     return #[mkStep (.opaque false target? facts reason) (branches := branches)]
   -- An instance such as `Decidable p` is not proved, although there can be proofs in it.
   if step.goalsBefore == [termGoal] then
