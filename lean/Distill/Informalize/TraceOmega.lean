@@ -100,15 +100,21 @@ private def Bounds.statements (b : Bounds) : MetaM (Array Expr) := do
   return out
 
 /-- Say how the bounds that `proof` shows come about. Returns what a later step can cite for them:
-the facts that they restate, or the bounds themselves. -/
-private partial def explain (proof : Expr) : TraceM (Array Expr) := do
+the facts that they restate, or the bounds themselves. A proof by `omega` uses a bound again and again, and it is explained once: `known` are those that were. -/
+private partial def explain (known : IO.Ref (Std.HashMap Expr (Array Expr))) (proof : Expr) : TraceM (Array Expr) := do
+  if let some facts := (← known.get)[proof]? then return facts
+  let facts ← look
+  known.modify (·.insert proof facts)
+  return facts
+where look : TraceM (Array Expr) := do
   let parts ← proof.getAppArgs.filterM fun arg => return (← isProof arg) && (← boundsOf? arg).isSome
-  if let #[part] := parts then return ← explain part
+  if let #[part] := parts then return ← explain known part
   if parts.isEmpty then
-    let facts ← (← supportOf proof).filterM fun e => pure e.isFVar <&&> isProof e
+    -- All of them stand in it somewhere. To ask which of its parts says what, as of a proof that is read, takes far longer than `omega` did.
+    let facts ← (collectFVars {} (← instantiateMVars proof)).fvarIds.map Expr.fvar |>.filterM fun e => isProof e
     if !facts.isEmpty then return ← facts.mapM fun h => do withoutNot (← inferType h)
     return ← (← bounds proof).statements
-  let facts ← parts.flatMapM explain
+  let facts ← parts.flatMapM (explain known)
   let facts := facts.toList.eraseDups.toArray
   let claims ← (← bounds proof).statements
   let news := claims.filter (!facts.contains ·)
@@ -128,7 +134,7 @@ def traceOmega : TraceFn := fun { proof, .. } => do
     let some impossible := args.back? | return false
     -- The last bounds say something like 5 ≤ 2. What they come from says more.
     let before := (← get).size
-    let facts ← explain impossible
+    let facts ← explain (← IO.mkRef {}) impossible
     let last? := (← get)[before:].toArray.back?
     let facts ← match last? with
       | some (.claim _ facts ..) => do modify (·.pop); pure facts
