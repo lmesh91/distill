@@ -66,6 +66,12 @@ says "$bot" User "$here" completed false | codex 3 "a person with that name"
 says somebody Bot "$here" completed false | codex 3 "another bot"
 says "$bot" Bot "$here" completed false "a quote: " | codex 3 "a state that Codex quotes"
 echo '[[]]' | codex 3 "no comment"
+says "$bot" Bot "$here" completed false | sed 's/code_review/security_review/' | codex 3 "a review of security alone"
+echo '{"message":"Server Error"}' | codex 3 "an error of GitHub"
+echo | codex 3 "no answer"
+echo '[[{"user":null,"body":"x"}]]' | codex 3 "a comment of nobody"
+{ says "$bot" Bot "$here" completed false; says "$bot" Bot "$here" completed true; } | jq -s add | codex 1 "two comments, one with a finding"
+says "$bot" Bot "$here" completed false | sed 's/"}} -->/"},\\"security_review\\":{\\"commit_sha\\":\\"'"$here"'\\",\\"has_unresolved_findings\\":true,\\"status\\":\\"completed\\"}} -->/' | codex 1 "an open finding of a review of security"
 echo later >> b; commit later; says "$bot" Bot "$here" completed false | codex 3 "a change after the review"; git reset -q --hard "$here"
 echo dirty >> b
 if python3 "$review" record HEAD "nothing" > /dev/null; then echo "FAILED: recorded with changes that are not committed"; exit 1; fi

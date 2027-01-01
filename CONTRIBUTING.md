@@ -28,7 +28,7 @@ A new word or wording also works the other way round, from Lean to English, or a
 ### Branches
 
 - Begin at `dev`, and open the pull request to `dev`. One issue, one branch, one pull request. The branch is deleted when it is merged.
-- `dev` needs green CI and a review by an AI agent that did not write the change, and no approval by a person. [How the review works](AGENTS.md#review-before-a-merge).
+- `dev` needs green CI and reviews by an AI agent that did not write the change and by Codex, and no approval by a person. [How the review works](AGENTS.md#review-before-a-merge).
 - `main` gets what is on `dev`, and a person approves that. Use "Create a merge commit" there, so that both branches keep one history.
 - An issue has a label for its area, and `known limit` or `roadmap`. What comes first has `next`.
 

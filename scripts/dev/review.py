@@ -8,7 +8,7 @@
 Both reviews name the commit that the reviewer had, which is not always the last one. After it, nothing may have changed but docs/REVIEWS.md and what came with a
 merge of `dev` that Git can do by itself. A conflict that somebody has resolved needs another review, and so does a
 rebase, since the reviewed commit is gone then. So merge `dev` into a branch, and do not rebase it.
-The record is a statement of the author, as a signature is. It shows a review that was forgotten, not one that was made up. What Codex says is from Codex."""
+The record is a statement of the author, as a signature is. It shows a review that was forgotten, not one that was made up."""
 
 import json
 import re
@@ -59,26 +59,32 @@ def is_what_was_reviewed(reviewed: str, start: str) -> bool:
 
 
 def codex_reviews(comments: list) -> list[dict]:
-    """What Codex says of its finished reviews: for each the commit, and whether something that it found is still open"""
+    """What Codex says of its reviews of code and of security, which are both in one comment"""
     reviews = []
     for comment in comments:
-        state = STATE.match(comment["body"] or "") if (comment["user"]["login"], comment["user"]["type"]) == CODEX else None
-        review = json.loads(state[1])["code_review"] if state else {}
-        if review.get("status") == "completed" and re.fullmatch("[0-9a-f]{40}", review["commit_sha"]):
-            reviews.append(review)
+        user = comment.get("user") or {}
+        state = STATE.match(comment.get("body") or "") if (user.get("login"), user.get("type")) == CODEX else None
+        said = json.loads(state[1]) if state else {}
+        reviews += [{"kind": kind, **review} for kind, review in said.items() if isinstance(review, dict) and re.fullmatch("[0-9a-f]{40}", str(review.get("commit_sha")))]
     return reviews
 
 
 def codex(start: str) -> int:
-    # `gh api --paginate --slurp` gives a list of pages.
-    reviews = codex_reviews([comment for page in json.load(sys.stdin) for comment in page])
+    try:
+        # `gh api --paginate --slurp` gives a list of pages.
+        reviews = codex_reviews([comment for page in json.load(sys.stdin) for comment in page])
+    except (ValueError, TypeError, AttributeError) as e:
+        print(f"The comments cannot be read: {e}")
+        return 3
+    # Anything but a clear no is a yes, once a review is done. Nothing is left open in an earlier version either.
+    found = [review for review in reviews if review.get("status") == "completed" and review.get("has_unresolved_findings") is not False]
+    for review in found:
+        print(f"Something that Codex found in {review['commit_sha'][:7]} is still open. Fix it, or answer in its thread and resolve that, and comment `@codex review`.")
     about_this = [review for review in reviews if is_what_was_reviewed(review["commit_sha"], start)]
-    if not about_this:
+    if not any(review["kind"] == "code_review" and review.get("status") == "completed" for review in about_this):
         print("Codex has not reviewed this change yet. If it does not start by itself, comment `@codex review` on the pull request.")
         return 3
-    # Anything but a clear no is a yes.
-    if any(review.get("has_unresolved_findings") is not False for review in about_this):
-        print("Something that Codex found is still open. Fix it, or answer in its thread and resolve that. Then run this check again.")
+    if any(review in found for review in about_this):
         return 1
     print("Codex has reviewed this change, and nothing that it found is open.")
     return 0

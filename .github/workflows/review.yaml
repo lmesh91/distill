@@ -5,7 +5,7 @@ name: Review
 # request of the same branch, to `main`, cannot make the one for `dev` green. `edited` is for a pull request that gets another target.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
 
 # A new commit makes waiting for the review of the last one pointless.
 concurrency:
@@ -58,7 +58,8 @@ jobs:
           git fetch -q https://github.com/lmesh91/distill refs/heads/dev
           for _ in $(seq 50); do
             code=0
-            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments?per_page=100" > /tmp/comments.json
+            # GitHub does not always answer. Then this asks again, as if there was no review yet.
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments?per_page=100" > /tmp/comments.json || echo '[]' > /tmp/comments.json
             python3 scripts/dev/review.py codex FETCH_HEAD < /tmp/comments.json || code=$?
             [[ $code = 3 ]] || exit $code
             sleep 30
