@@ -10,6 +10,6 @@ bun.lockb
 
 # Written by programs
 docs/mathlib/
-docs/scaling/coverage.md
+scripts/survey/coverage.md
 lake-manifest.json
 /tests/lib/framingGroundTruth.json
