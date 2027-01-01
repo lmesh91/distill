@@ -5,7 +5,7 @@
 { # Read as a whole, since the file can be edited while it runs.
 if [[ -z "$IN_RUN" ]]; then IN_RUN=1 exec "$(dirname "$0")/run.sh" light "$0" "$@"; fi
 suites=(Counterexamples Mutations Pictures SameTheorem SameMeaning AuthorsMeaning Accounting Definitions LeanDetails "$@")
-fetch_target
+(fetch_target) || true # Offline, or in a fork without dev, the tests of the app just run.
 if ! git -C "$ROOT" diff --quiet "origin/$TARGET" -- src; then
 	# Some of these look at the source of the app, such as the one that keeps the parsing of Lean in one place.
 	(cd "$ROOT" && node --test $(find src/lib tests/lib -name '*.test.ts' ! -path 'src/lib/server/*') > "$DEV/light-app.log" 2>&1) ||

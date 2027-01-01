@@ -1,3 +1,4 @@
+import Distill.Core.TimeLimit
 import Lean.Elab.Command
 import Distill.Core.Interface
 import Distill.Core.SameTheorem
@@ -73,7 +74,7 @@ private def commandIn? (source : String) : MetaM (Option Syntax) := do
 
 /-- `false` if it takes too long to find out. -/
 private def withoutLongSearch (act : MetaM Bool) : MetaM Bool := do
-  tryCatchRuntimeEx (withCurrHeartbeats <| withTheReader Core.Context ({ · with maxHeartbeats := 20000 * 1000 }) act)
+  tryCatchRuntimeEx (withTimeLimit 20000 act)
     fun _ => return false
 
 /-- Read `binders` as a command does, which lets Lean add what they leave out, and then what comes after them. -/

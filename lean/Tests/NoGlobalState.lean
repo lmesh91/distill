@@ -100,6 +100,18 @@ private partial def isMutableRefReturnType (e : Expr) : Bool :=
   IO.println s!"[PASS] NoGlobalState static check: scanned {scanned} Distill.* constants, 0 global mutable refs (allowlist size = {allowedMutableRefs.size})"
 
 -- ============================================================================
+-- 1b. One function sets how long a search may take. Whoever sets a limit by hand forgets that Lean checks lemmas on the same thread in some files,
+--     and then a sentence is refused there that is accepted elsewhere.
+-- ============================================================================
+#eval show CommandElabM Unit from do
+  let mut byHand : Array Name := #[]
+  for (name, ci) in (← getEnv).constants.map₁.toList do
+    if (privateToUserName name).getRoot == `Distill then
+      if let some v := ci.value? (allowOpaque := true) then
+        if v.getUsedConstants.contains ``Lean.Core.Context.mk then byHand := byHand.push (privateToUserName name)
+  unless byHand == #[``Distill.withTimeLimit] do throwError "Use `withTimeLimit` instead of setting a limit by hand in {byHand}"
+
+-- ============================================================================
 -- 2. BEHAVIORAL CHECK: elaboration invariance across 4 contexts
 --    (a) alone
 --    (b) twice in a row in one file

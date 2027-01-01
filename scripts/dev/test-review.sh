@@ -38,10 +38,42 @@ git checkout -q dev; sed -i 's/^20$/20 and more/' a; commit conflict; dev; git c
 git merge -q dev -m merge > /dev/null 2>&1 || { git checkout -q --ours a; commit resolved; }; no "a conflict that somebody has resolved"
 record; yes "the resolved conflict after another review"
 git reset -q --hard "$good"
-for name in --all --output=x "a b" nowhere; do
+for name in --all --output=x "a b" nowhere HEAD~1..HEAD; do
 	if python3 "$review" check "$name" > /dev/null 2>&1 || python3 "$review" record "$name" "nothing" > /dev/null 2>&1; then echo "FAILED: $name is no commit"; exit 1; fi
 done
 [[ ! -e x ]]; yes "the change after that"
+# A report that holds a record of something nobody has reviewed, and a hook that takes the record away
+echo unseen >> b; commit unseen; python3 "$review" record HEAD~1 "$(printf 'a pasted report\n\nAI-review: %s no blocker\n' "$(git rev-parse HEAD)")" > /dev/null; no "a record inside of a message"; git reset -q --hard "$good"
+hooks=$(git rev-parse --git-path hooks); mkdir -p "$hooks"; printf '#!/bin/sh\nsed -i /^AI-review/d "$1"\n' > "$hooks/commit-msg"; chmod +x "$hooks/commit-msg"
+if python3 "$review" record HEAD "nothing" > /dev/null 2>&1; then echo "FAILED: a record that is not there counts as made"; exit 1; fi
+rm "$hooks/commit-msg"; git reset -q --hard "$good"
+# What Codex says: says LOGIN TYPE COMMIT STATUS OPEN [TEXT BEFORE IT]
+says() {
+	printf '[[{"user":{"login":"somebody","type":"User"},"body":null}],[{"user":{"login":"%s","type":"%s"},"body":"%s<!-- codex-pull-request-review-summary -->\\n<!-- codex-review-state:v1 {\\"code_review\\":{\\"commit_sha\\":\\"%s\\",\\"has_unresolved_findings\\":%s,\\"status\\":\\"%s\\"}} -->\\nmore"}]]' "$1" "$2" "${6:-}" "$3" "$5" "$4"
+}
+codex() { # codex EXPECTED WHAT, with the comments on standard input
+	code=0; python3 "$review" codex origin/dev > /dev/null || code=$?
+	[[ $code = "$1" ]] || { echo "FAILED: $2 gives $code and not $1"; exit 1; }
+}
+bot="chatgpt-codex-connector[bot]"; here=$(git rev-parse HEAD)
+says "$bot" Bot "$here" completed false | codex 0 "a review of this change"
+says "$bot" Bot "$here" completed true | codex 1 "a finding that is open"
+says "$bot" Bot "$here" completed null | codex 1 "nothing said about findings"
+says "$bot" Bot "$here" running false | codex 3 "a review that is running"
+says "$bot" Bot "$(git rev-parse origin/dev)" completed false | codex 3 "a review of something else"
+says "$bot" Bot "--all" completed false | codex 3 "a name that is no hash"
+says "$bot" User "$here" completed false | codex 3 "a person with that name"
+says somebody Bot "$here" completed false | codex 3 "another bot"
+says "$bot" Bot "$here" completed false "a quote: " | codex 3 "a state that Codex quotes"
+{ says "$bot" Bot "$here" completed false; says "$bot" Bot "$(git rev-parse origin/dev)" completed true; } | jq -s add | codex 1 "an open finding in an earlier version"
+echo '[[]]' | codex 3 "no comment"
+says "$bot" Bot "$here" completed false | sed 's/code_review/security_review/' | codex 3 "a review of security alone"
+echo '{"message":"Server Error"}' | codex 3 "an error of GitHub"
+echo | codex 3 "no answer"
+echo '[[{"user":null,"body":"x"}]]' | codex 3 "a comment of nobody"
+{ says "$bot" Bot "$here" completed false; says "$bot" Bot "$here" completed true; } | jq -s add | codex 1 "two comments, one with a finding"
+says "$bot" Bot "$here" completed false | sed 's/"}} -->/"},\\"security_review\\":{\\"commit_sha\\":\\"'"$here"'\\",\\"has_unresolved_findings\\":true,\\"status\\":\\"completed\\"}} -->/' | codex 1 "an open finding of a review of security"
+echo later >> b; commit later; says "$bot" Bot "$here" completed false | codex 3 "a change after the review"; git reset -q --hard "$here"
 echo dirty >> b
 if python3 "$review" record HEAD "nothing" > /dev/null; then echo "FAILED: recorded with changes that are not committed"; exit 1; fi
 echo "review.py notices every change after a review."
