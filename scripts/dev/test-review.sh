@@ -38,10 +38,15 @@ git checkout -q dev; sed -i 's/^20$/20 and more/' a; commit conflict; dev; git c
 git merge -q dev -m merge > /dev/null 2>&1 || { git checkout -q --ours a; commit resolved; }; no "a conflict that somebody has resolved"
 record; yes "the resolved conflict after another review"
 git reset -q --hard "$good"
-for name in --all --output=x "a b" nowhere; do
+for name in --all --output=x "a b" nowhere HEAD~1..HEAD; do
 	if python3 "$review" check "$name" > /dev/null 2>&1 || python3 "$review" record "$name" "nothing" > /dev/null 2>&1; then echo "FAILED: $name is no commit"; exit 1; fi
 done
 [[ ! -e x ]]; yes "the change after that"
+# A report that holds a record of something nobody has reviewed, and a hook that takes the record away
+echo unseen >> b; commit unseen; python3 "$review" record HEAD~1 "$(printf 'a pasted report\n\nAI-review: %s no blocker\n' "$(git rev-parse HEAD)")" > /dev/null; no "a record inside of a message"; git reset -q --hard "$good"
+hooks=$(git rev-parse --git-path hooks); mkdir -p "$hooks"; printf '#!/bin/sh\nsed -i /^AI-review/d "$1"\n' > "$hooks/commit-msg"; chmod +x "$hooks/commit-msg"
+if python3 "$review" record HEAD "nothing" > /dev/null 2>&1; then echo "FAILED: a record that is not there counts as made"; exit 1; fi
+rm "$hooks/commit-msg"; git reset -q --hard "$good"
 echo dirty >> b
 if python3 "$review" record HEAD "nothing" > /dev/null; then echo "FAILED: recorded with changes that are not committed"; exit 1; fi
 echo "review.py notices every change after a review."

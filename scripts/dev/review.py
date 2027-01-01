@@ -18,23 +18,23 @@ EVERYTHING_ELSE = ["--", ":(top)", f":(top,exclude,literal){LEDGER}"]
 TRAILER = re.compile(r"^AI-review: ([0-9a-f]{40}) no blocker$", re.MULTILINE)
 
 
-def run(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], capture_output=True, text=True)
+def run(*args: str, given: str = "") -> subprocess.CompletedProcess:
+    """Runs Git. What somebody typed is `given` on standard input and never an argument, since Git takes a name such as `--all` for an option."""
+    return subprocess.run(["git", *args], input=given, capture_output=True, text=True)
 
 
-def git(*args: str) -> str:
-    done = run(*args)
+def git(*args: str, given: str = "") -> str:
+    done = run(*args, given=given)
     if done.returncode != 0:
         sys.exit(f"git {' '.join(args[:3])}: {done.stderr.strip()}")
     return done.stdout.strip()
 
 
 def commit(name: str) -> str:
-    """The hash of a commit that somebody has named. Only hashes go on to other commands, since Git takes a name such as `--all` for an option."""
-    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./~^@{}-]*", name):
-        sys.exit(f"{name!r} is not the name of a commit.")
-    found = run("rev-parse", "--verify", "--quiet", "--end-of-options", f"{name}^{{commit}}")
-    return found.stdout.strip() or sys.exit(f"There is no commit {name!r} here.")
+    """The hash of a commit that somebody has named"""
+    found = run("cat-file", "--batch-check=%(objecttype) %(objectname)", given=f"{name}^{{commit}}").stdout
+    hash = re.fullmatch(r"commit ([0-9a-f]{40})\n", found)
+    return hash[1] if hash else sys.exit(f"There is no commit {name!r} here.")
 
 
 def conflicts(output: str) -> set[str]:
@@ -64,7 +64,11 @@ def main() -> int:
         if run("merge-base", "--is-ancestor", reviewed, "HEAD").returncode != 0:
             print("The reviewed commit is not in this branch any more, after a rebase or an amended commit.")
             return 1
-        git("commit", "--allow-empty", f"--message=Review: {sys.argv[3]}\n\nAI-review: {reviewed} no blocker")
+        # On one line, since a report that somebody pastes can hold a record of another commit.
+        message = " ".join(sys.argv[3].split())
+        git("commit", "--allow-empty", "--cleanup=verbatim", "--file=-", given=f"Review: {message}\n\nAI-review: {reviewed} no blocker\n")
+        if TRAILER.findall(git("log", "-1", "--format=%B")) != [reviewed]:
+            sys.exit("The commit does not hold the record. A hook or a setting of Git has changed its message.")
         print(git("log", "-1", "--format=%h %s"))
         if run("diff", "--quiet", reviewed, "HEAD", *EVERYTHING_ELSE).returncode != 0:
             print("There are changes after the reviewed commit. Unless they came with a merge of dev, CI will ask for another review.")
