@@ -6,9 +6,6 @@ name: Review
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, ready_for_review]
-  # What Codex finds comes as a review. Then a check that was green for the same commit is made again.
-  pull_request_review:
-    types: [submitted, edited, dismissed]
 
 # A new commit makes waiting for the review of the last one pointless.
 concurrency:
@@ -20,7 +17,7 @@ permissions:
 
 jobs:
   ai-review:
-    name: ${{ github.event.pull_request.base.ref == 'dev' && 'AI review' || 'AI review (only for dev)' }}
+    name: ${{ github.base_ref == 'dev' && 'AI review' || 'AI review (only for dev)' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -32,13 +29,13 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
 
       - name: Is what is new since `dev` the change that was reviewed?
-        if: github.event.pull_request.base.ref == 'dev'
+        if: github.base_ref == 'dev'
         run: |
           git fetch -q https://github.com/lmesh91/distill refs/heads/dev
           python3 scripts/dev/review.py check FETCH_HEAD
 
   codex-review:
-    name: ${{ github.event.pull_request.base.ref == 'dev' && 'Codex review' || 'Codex review (only for dev)' }}
+    name: ${{ github.base_ref == 'dev' && 'Codex review' || 'Codex review (only for dev)' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -53,7 +50,7 @@ jobs:
 
       # Codex reviews when a pull request is opened, or when somebody asks. It tells GitHub in a comment, which starts no check, so this waits for it.
       - name: Has Codex reviewed this change, with nothing left open?
-        if: github.event.pull_request.base.ref == 'dev'
+        if: github.base_ref == 'dev'
         env:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.pull_request.number }}

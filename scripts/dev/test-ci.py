@@ -13,12 +13,13 @@ assert needs and set(needs[1].split(", ")) == set(jobs) - {"ci-passed"}, f"ci-pa
 assert "\n    name: CI passed\n" in workflows["ci"], "the rules of dev ask for this name"
 assert re.search(r"^  ci-passed:\n(    .*\n)*?    if: always\(\)$", workflows["ci"], re.MULTILINE), "a job that was skipped counts as passed"
 # The result stays with the commit. So only a run that has looked at the review may have the name that dev asks for.
-assert "\n    name: ${{ github.event.pull_request.base.ref == 'dev' && 'AI review' || 'AI review (only for dev)' }}\n" in workflows["review"], "a run for main could count for dev"
-assert "\n    name: ${{ github.event.pull_request.base.ref == 'dev' && 'Codex review' || 'Codex review (only for dev)' }}\n" in workflows["review"], "a run for main could count for dev"
-assert workflows["review"].count("        if: github.event.pull_request.base.ref == 'dev'\n") == 2, "the name and the look go together"
+assert "\n    name: ${{ github.base_ref == 'dev' && 'AI review' || 'AI review (only for dev)' }}\n" in workflows["review"], "a run for main could count for dev"
+assert "\n    name: ${{ github.base_ref == 'dev' && 'Codex review' || 'Codex review (only for dev)' }}\n" in workflows["review"], "a run for main could count for dev"
+assert workflows["review"].count("        if: github.base_ref == 'dev'\n") == 2, "the name and the look go together"
 assert "python3 scripts/dev/review.py check FETCH_HEAD\n" in workflows["review"] and "python3 scripts/dev/review.py codex FETCH_HEAD <" in workflows["review"], "the looks"
 assert re.search(r"^    types: \[.*\bedited\b.*\]$", workflows["review"], re.MULTILINE), "a pull request that gets the target dev has to be looked at"
-assert re.search(r"^  pull_request_review:\n    types: \[submitted\b", workflows["review"], re.MULTILINE), "a finding has to make a green check red"
+# GitHub keeps one result for each event, and a merge needs both to be green.
+assert len(re.findall(r"^  (\w+):$", workflows["review"].split("\non:\n")[1].split("\npermissions:")[0].split("\nconcurrency:")[0], re.MULTILINE)) == 1, "a second event leaves an old result beside the new one"
 # No other job, in any workflow, may have a name that dev asks for, and none may pass although it has failed.
 every = {path.name: path.read_text() for path in sorted((ROOT / ".github/workflows").glob("*.y*ml"))}
 for required in ("AI review", "CI passed", "Codex review"):
@@ -30,5 +31,5 @@ assert "[[ \"$result\" = success ]] || exit 1; done\n" in workflows["ci"], "ci-p
 contexts = json.loads((ROOT / ".github/branch-rules/dev.json").read_text())["required_status_checks"]["contexts"]
 assert sorted(contexts) == ["AI review", "CI passed", "Codex review"], "dev needs all three"
 rules = json.loads((ROOT / ".github/branch-rules/dev.json").read_text())
-assert rules["required_conversation_resolution"] is True, "a finding in a thread that is open blocks a merge, also one on the website"
+assert rules["required_conversation_resolution"] is True, "what Codex finds after the check was green blocks a merge as an open thread"
 print("CI waits for every job.")
