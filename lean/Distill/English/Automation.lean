@@ -1394,7 +1394,13 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
       -- Facts that were only introduced for this proof are not in context here.
       let some d := (← getLCtx).find? fv | return false
       return ((← Formula.of d.type).conjuncts).contains (← instantiateMVars f.prop)
-    let isUsed := usedInner.contains fid || usedOrig || usedInConjunction
+    -- "Since a and b are even" can be known one by one as well, and then the proof uses those. "Since a and d are even" is wrong if only a matters.
+    let parts := (← Formula.of f.prop).conjuncts
+    let usedInParts ← if parts.size < 2 then pure false else do
+      let known ← usedInner.toArray.filterMapM fun fv => do return (← (← getLCtx).find? fv |>.mapM fun d => instantiateMVars d.type)
+      let parts ← parts.mapM instantiateMVars
+      pure <| parts.all known.contains
+    let isUsed := usedInner.contains fid || usedOrig || usedInConjunction || usedInParts
     -- What a library says is no claim of the writer, and Lean may know it in another way.
     if isUsed then continue
     -- "Since 3b^n = 4c^n - 2a^n is even" is one reason, and the step can use either part of it.
@@ -1402,7 +1408,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
       let g := facts[j]!
       let (p, q) := (f.prop.consumeMData, g.prop.consumeMData)
       let saysMoreOf (eq other : Expr) := eq.isAppOfArity ``Eq 3 && (other.find? (· == eq.getArg! 1)).isSome
-      j != i && f.stx.getPos? == g.stx.getPos? && (saysMoreOf p q || saysMoreOf q p) && (usedInner.contains freshIds[j]! || g.pf.isFVar && usedInner.contains g.pf.fvarId!)
+      j != i && f.stx.getPos?.isSome && f.stx.getPos? == g.stx.getPos? && (saysMoreOf p q || saysMoreOf q p) && (usedInner.contains freshIds[j]! || g.pf.isFVar && usedInner.contains g.pf.fvarId!)
     if (List.range facts.size).any isSameReason then continue
     let isTheorem ← if f.fvarIds.isEmpty && !f.pf.isFVar then pure (← statedInLibrary? f.prop).isSome else pure false
     if !isTheorem then
