@@ -375,7 +375,7 @@ private def chooseSmallest (ref said : Syntax) (steps : Array Syntax) : TacticM 
       let idle := gone ++ (if isNat then #[] else ((lctx.findFromUserName? nonneg).map (·.fvarId)).toArray)
       let (new, g) ← (← rest.mvarId!.tryClearMany (objects ++ facts ++ idle)).introN (names.size + hs.size + 1) (names ++ hs |>.push h).toList
       replaceMainGoal [g]
-      modifyGoalTracking fun gt => { gt with smallest := (new.back?.map fun h => (h, new.extract 0 names.size)).toList ++ gt.smallest }
+      modifyGoalTracking fun gt => { gt with smallest := (new.back?.map fun h => (h, new.extract 0 names.size)).toList ++ gt.smallest, refuting := if target.consumeMData.isConstOf ``False then gt.refuting ++ new.back?.toArray else gt.refuting }
       recordImplicitDetail .detail (say "A solution consists of {numbers} here." [("numbers", mathPhrase (", ".intercalate (names.toList.map toString)))]) "-- what is chosen"
       let enough ← mkFreshHypName "other"
       needed.record s!"have {enough} : {← ppExprOneLine needed.statement}" evidence

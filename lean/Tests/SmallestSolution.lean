@@ -566,6 +566,13 @@ distill theorem after a contradiction
 proof
   Suppose there are integers a and b with a ≥ 1 and b ≥ 1 and a + b = 1. Then a + b ≥ 2. Hence there is no solution in integers. This is a contradiction.
 
+/-- error: a solution is no counterexample here -/
+#guard_msgs (substring := true) in
+distill theorem a solution and no counterexample
+  Let a and b be positive integers with a + b = 7. Then 0 < 1.
+proof
+  Choose a solution (a, b) with a minimal. Hence (1, 6) is a counterexample.
+
 /-! ## Numbers side by side -/
 
 -- As on paper, 2 x^2 is two times a square, and not the square of 2x.
@@ -608,6 +615,7 @@ run_cmd do
       -- What is beside a power is no part of its exponent.
       (naturals, "2^k(n+1)", "2^k * (n+1)"), (naturals, "2^k(n+1)^2", "2^k * (n+1)^2"), (naturals, "x^(k+1)(n+1)", "x^(k+1) * (n+1)"),
       ("Let f : ℕ → ℕ. Let k be a natural number.", "2^f(k)", "2^(f k)"),
+      ("Let f : ℕ → ℕ. Let k and n be natural numbers.", "2^kf(n)", "2^(k * f n)"), ("Let f : ℕ → ℕ. Let k and n be natural numbers.", "2^kf(n)^2", "2^(k * f n ^ 2)"),
       (sequence, "2^s_n(m+1)", "2^(s n) * (m+1)"), (sequence, "2^s_n(m+1)^2", "2^(s n) * (m+1)^2"), (sequence, "2^ks_n(m+1)", "2^(k * s n) * (m+1)"),
       (sequence, "s_n(m+1)^2", "s n * (m+1)^2"), (sequence, "2^s_n m", "2^(s n) * m"), (sequence, "s(n)^2", "(s n)^2"), (sequence, "2^s(n)", "2^(s n)"),
       (indexed, "2^a_1a_2(x+1)", "2^(a_1 * a_2) * (x+1)"), (indexed, "2^ka_1(x+1)^2", "2^(k * a_1) * (x+1)^2"), (indexed, "2^a_1(x+1)", "2^a_1 * (x+1)"),

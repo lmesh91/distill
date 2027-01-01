@@ -807,6 +807,8 @@ private def factorsSideBySide? (s : Syntax) : TermElabM (Option (Array Term)) :=
   let isPower (s : Syntax) := s.isOfKind ``paperPower || s.isOfKind `«term_^_»
   let (side, more?) : Syntax × Option Term := if isPower exponent then (exponent.raw[0], some ⟨exponent.raw[2]⟩) else (exponent, none)
   if side.isOfKind ``fnAppNoSpace || side.isOfKind ``juxtaposed then if let some factors ← factorsSideBySide? side then
+   -- In `2^kf(n)`, it is the argument of `f`.
+   if factors.back!.raw.isOfKind ``Lean.Parser.Term.paren then
     let last : Term ← match more? with
       | some power => `($(factors.back!) ^ $power)
       | none => pure factors.back!
