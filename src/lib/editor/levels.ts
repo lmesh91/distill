@@ -175,9 +175,12 @@ export class ClosedWidget extends TreeWidget {
 /** The passage of Distill after a sentence */
 export class PassageWidget extends TreeWidget {
 	readonly passage: Said[];
-	constructor(passage: Said[], fold: OnFold) {
-		super(passage, fold);
+	/** Puts the passage in the place of its sentence. */
+	readonly write?: (view: EditorView) => void;
+	constructor(passage: Said[], fold: OnFold, write?: PassageWidget['write']) {
+		super([passage, Boolean(write)], fold);
 		this.passage = passage;
+		this.write = write;
 	}
 	private draw(passage: Said[]): HTMLElement {
 		const element = document.createElement('span');
@@ -200,8 +203,18 @@ export class PassageWidget extends TreeWidget {
 		}
 		return element;
 	}
-	toDOM(): HTMLElement {
-		return this.draw(this.passage);
+	toDOM(view: EditorView): HTMLElement {
+		const element = this.draw(this.passage);
+		const { write } = this;
+		if (write) {
+			const name = 'Write this explanation into the proof';
+			element.append(
+				button('cm-distill-all-btn cm-distill-write', name, 'Write this into the proof', () =>
+					write(view)
+				)
+			);
+		}
+		return element;
 	}
 }
 
@@ -264,7 +277,12 @@ const isThere = (doc: Text, { line, character }: Part['from']) =>
 
 const isClosed = ({ entered }: TreeState, part: Part) => part.isClosed && !entered.has(part.id);
 
-function decorate(state: TreeState, { doc }: EditorState, fold: OnFold): DecorationSet {
+function decorate(
+	state: TreeState,
+	{ doc }: EditorState,
+	fold: OnFold,
+	writeIn: (view: EditorView, id: string) => void
+): DecorationSet {
 	const out: Range<Decoration>[] = [];
 	const add = (pos: number, widget: WidgetType, side: number) =>
 		out.push(Decoration.widget({ widget, side }).range(pos));
@@ -305,7 +323,8 @@ function decorate(state: TreeState, { doc }: EditorState, fold: OnFold): Decorat
 			marked.add(at);
 			if (!e.isOpen) continue;
 			const end = posOf(doc, e.to);
-			const widget = new PassageWidget(e.passage, fold);
+			const write = e.written === undefined ? undefined : (view: EditorView) => writeIn(view, e.id);
+			const widget = new PassageWidget(e.passage, fold, write);
 			// The space after the sentence would be at the start of the next row.
 			const space = doc.sliceString(end, doc.lineAt(end).to).search(/\S|$/);
 			if (space > 0) out.push(Decoration.replace({ widget }).range(end, end + space));
@@ -370,6 +389,21 @@ function newLineAfter(value: TreeState, tr: Transaction): number | undefined {
 
 /** The marks of the proofs, and `fold` is called with what the reader does. */
 export function levels(fold: OnFold): { field: StateField<TreeState>; extension: Extension } {
+	/** An edit as if the author had typed it, so that one undo takes it back. */
+	const writeIn = (view: EditorView, id: string) => {
+		const { doc } = view.state;
+		for (const tree of view.state.field(field).trees) {
+			const e = tree.explanations.find((one) => one.id === id);
+			if (e?.written === undefined || !isShown(doc, tree)) continue;
+			const [from, to] = [posOf(doc, e.from), posOf(doc, e.to)];
+			view.dispatch({
+				changes: { from, to, insert: e.written },
+				selection: { anchor: from + e.written.length },
+				userEvent: 'input'
+			});
+			view.focus();
+		}
+	};
 	const field = StateField.define<TreeState>({
 		create: () => ({ trees: [], entered: new Set(), decorations: Decoration.none }),
 		update(value, tr) {
@@ -388,7 +422,7 @@ export function levels(fold: OnFold): { field: StateField<TreeState>; extension:
 			}
 			if (next === value && !tr.docChanged) return value;
 			if (!tr.docChanged || next.trees !== value.trees)
-				return { ...next, decorations: decorate(next, tr.state, fold) };
+				return { ...next, decorations: decorate(next, tr.state, fold, writeIn) };
 			// The tree of the new text comes next. Until then, only what the edit goes into changes.
 			const decorations = value.decorations.map(tr.changes).update({
 				filter: (_from, _to, { spec }) =>

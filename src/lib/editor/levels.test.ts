@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EditorState, type TransactionSpec } from '@codemirror/state';
+import type { EditorView } from '@codemirror/view';
+import type { InteractiveStep } from '../lean/client.ts';
 import { projectView, type BlockDocument } from '../document/hybridDocument.ts';
 import { proofTrees, withFold, type Fold } from '../document/levels.ts';
-import { detailOf, leanStep, proofDocument } from '../document/proofFixture.ts';
+import { checked, detailOf, leanStep, lineSpan, proofDocument } from '../document/proofFixture.ts';
 import {
 	ClosedWidget,
 	levels,
@@ -182,4 +184,70 @@ test('What is about another text than the one in the editor is not drawn', () =>
 	page.apply({ changes: { from: 0, to: page.text().length, insert: page.proj.text } });
 	page.apply({ effects: setTrees.of(tree) });
 	assert.equal(page.drawn(MarkWidget).length, 5);
+});
+
+test('An explanation that is written into the proof takes the place of its sentence, as an edit of the author', () => {
+	const line = 3;
+	const step = (id: string, english: string, from: number, ...children: InteractiveStep[]) => ({
+		...leanStep(id, english, [line, line], ...children),
+		leanSpans: [
+			{ startLine: line, startChar: from, endLine: line, endChar: from + english.length }
+		],
+		sourceMode: 'english' as const
+	});
+	const reasons = ['So R.', 'Because of R, Q.'].map((s, i) =>
+		detailOf(leanStep(`d${i}`, s, [line, line]))
+	);
+	const doc = proofDocument(
+		[
+			'import Distill',
+			'open Distill Distill.English',
+			'distill theorem t',
+			'  Then P. Then Q. So P and Q.'
+		],
+		[step('0', 'Then P.', 2), step('1', 'Then Q.', 10, ...reasons), step('2', 'So P and Q.', 18)],
+		checked,
+		undefined,
+		{
+			span: lineSpan(2, 3),
+			headerSpan: lineSpan(2),
+			bodySpan: lineSpan(3),
+			headerOrigin: 'english',
+			englishHeader: null
+		}
+	);
+	const proj = projectView(doc, 'english');
+	const { field, extension } = levels(() => {});
+	let state = EditorState.create({ doc: proj.text, extensions: [extension] });
+	const view = {
+		get state() {
+			return state;
+		},
+		dispatch: (spec: TransactionSpec) => {
+			assert.equal(spec.userEvent, 'input');
+			state = state.update(spec).state;
+		},
+		focus: () => {}
+	} as unknown as EditorView;
+	const [tree] = proofTrees(doc, proj);
+	const [{ id }] = tree.explanations;
+	const opened = {
+		...doc,
+		folds: withFold(undefined, [tree], { kind: 'explanation', id, isOpen: true })
+	};
+	view.dispatch({ effects: setTrees.of(proofTrees(opened, proj)), userEvent: 'input' });
+	const widgets: PassageWidget[] = [];
+	state.field(field).decorations.between(0, state.doc.length, (_f, _t, { spec }) => {
+		if (spec.widget instanceof PassageWidget) widgets.push(spec.widget);
+	});
+	assert.equal(widgets.length, 1);
+	widgets[0].write!(view);
+	assert.ok(
+		state.doc.toString().endsWith('\n  Then P. So R.\n  Because of R, Q. So P and Q.'),
+		state.doc.toString()
+	);
+	// The places of the tree are about the text before, so a second click does nothing.
+	const after = state.doc.toString();
+	widgets[0].write!(view);
+	assert.equal(state.doc.toString(), after);
 });

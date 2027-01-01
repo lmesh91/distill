@@ -370,6 +370,17 @@ def run_tests():
             assert passage.count(), "a click into the explanation closes it"
             print("[PASS] 6. An explanation opens below its sentence, cannot be edited, and is not in the text")
 
+            # ── 6b. Writing an explanation into the proof (Document view) ──
+            before_promote = after_open[0]
+            page.locator(".english-editor .cm-distill-write").first.click()
+            time.sleep(0.35)
+            after_promote = page.evaluate("() => window.__distill.getHybridSource()")
+            assert after_promote != before_promote, "the explanation was not written into the source"
+            assert UNTOUCHED_PROSE in after_promote, "Prose mutated when writing an explanation!"
+            assert UNTOUCHED_DECL_2 in after_promote, "Decl 2 mutated when writing an explanation!"
+            assert_undo_redo_exact(page, before_promote, after_promote, "Write an explanation (Document)")
+            print("[PASS] 6b. An explanation is written into the proof: untouched blocks byte-identical + exact undo/redo")
+
             # ── Helper for multi-line realistic typing ──
             def type_multiline_realistic(lines_to_type):
                 for idx, ln_txt in enumerate(lines_to_type):

@@ -201,6 +201,17 @@ def run_tests():
             assert page.evaluate("() => window.__distill.getHybridSource()") == source, "Test (e) FAILED: the source has changed"
             print("[PASS] (e) Explanations are closed by default, open and close together, and leave the source alone")
 
+            # ── Test (e2): An explanation takes the place of its sentence when the author asks for it ─
+            marks.first.click()
+            said = [s.strip() for s in passages.first.inner_text().split("\n")[:1]]
+            page.locator(".english-editor .cm-distill-write").first.click()
+            time.sleep(0.4)
+            promoted = page.evaluate("() => window.__distill.getHybridSource()")
+            assert promoted != source and "definition of subset" in promoted.lower(), (
+                f"Test (e2) FAILED: {said} did not take the place of its sentence in hybrid:\n{promoted}"
+            )
+            print("[PASS] (e2) An explanation is written into the proof as sentences of the author")
+
             # ── Test (f): Font isolation (Distill Mono in Lean editor, reading font in Document) ─
             lean_font = page.evaluate("""() => {
                 const el = document.querySelector('.lean-pane .cm-content');

@@ -429,6 +429,12 @@
 	cursor: default;
 }
 
+/* In a passage, on a row of its own */
+.english-editor .cm-editor .cm-distill-write {
+	display: block;
+	margin-top: 0.3em;
+}
+
 .english-editor .cm-editor .cm-distill-title-below {
 	flex-basis: 100%;
 	padding: 4px 0 0 calc(8.6px + 1em);

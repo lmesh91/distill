@@ -441,6 +441,25 @@ test('Explanations that Lean has not sent are asked for when they are open, and 
 	);
 });
 
+test('An explanation can be written into the proof if all of it is in words and nothing below the sentence needs it', () => {
+	const written = (change?: (steps: InteractiveStep[]) => InteractiveStep[]) =>
+		treeOf(directions([['Then P.', 'So Q.']], [], checked, undefined, change)).explanations.map(
+			(e) => e.written
+		);
+	assert.deepEqual(written(), ['Reason of Then P.', 'Reason of So Q.']);
+	const so = (s: InteractiveStep) => detailOf(leanStep(`${s.id}.1`, 'So that is it.', [3, 3]));
+	const two = (s: InteractiveStep[]) => s.map((x) => ({ ...x, children: [...x.children, so(x)] }));
+	assert.equal(written(two)[0], 'Reason of Then P.\n  So that is it.');
+	const inLean = (s: InteractiveStep[]) =>
+		s.map((x) => ({
+			...x,
+			children: x.children.map((c) => ({ ...c, kind: 'explanation_unavailable' as const }))
+		}));
+	assert.deepEqual(written(inLean), [undefined, undefined]);
+	// What Distill says of a step in Lean is a translation, and the step stays Lean.
+	assert.ok(treeOf(proofDocument(LINES, steps())).explanations.every((e) => !e.written));
+});
+
 test('"We show both directions" is said of the whole proof, and not again below a sentence', () => {
 	const splits = (s: InteractiveStep[]) =>
 		s.map((x) =>

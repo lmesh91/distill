@@ -76,6 +76,8 @@ export interface Explanation {
 	/** Where it ends. The passage comes after that, and never into a sentence. */
 	to: Place;
 	passage: Said[];
+	/** The passage as the author could have written it in the place of the sentence, if it can be. */
+	written?: string;
 	isMissing: boolean;
 	isOpen: boolean;
 	stepId: string;
@@ -284,6 +286,10 @@ const keyOf = (around: string, text: string, taken: Set<string>): string => {
 	return key;
 };
 
+/** Whether there are no words for what Lean did. */
+const isOnlyLean = ({ kind, englishLines, leanLines }: StepNode): boolean =>
+	kind === 'explanation_unavailable' || (englishLines?.[0] ?? '') === (leanLines?.join('\n') ?? '');
+
 function passageOf(
 	details: StepNode[],
 	around: string,
@@ -295,7 +301,7 @@ function passageOf(
 		const words = detail.englishLines?.[0] ?? '';
 		const id = keyOf(around, words, taken);
 		const lean = detail.leanLines?.join('\n') ?? '';
-		const isLean = detail.kind === 'explanation_unavailable' || words === lean;
+		const isLean = isOnlyLean(detail);
 		// Comments only tell Distill what it did.
 		const isCode = lean.split('\n').some((l) => l.trim() && !l.trim().startsWith('--'));
 		// "We show that P." in a passage that is open at first leaves as much open as in the proof.
@@ -313,6 +319,14 @@ function passageOf(
 			isOpen: opened[id] ?? announces
 		};
 	});
+}
+
+/** The sentences of a passage for the text of the author, each on a line of its own. Lean that has no words is not one of them. */
+function writtenOf(details: StepNode[], indent: string): string | undefined {
+	const lines = details.map((d) =>
+		isOnlyLean(d) ? undefined : d.englishLines?.map((l) => l.trim()).join(' ')
+	);
+	return lines.length > 0 && lines.every(Boolean) ? lines.join(`\n${indent}`) : undefined;
 }
 
 /** What the sentences leave to the reader. A step that Distill translates from Lean has one for each of its lines. */
@@ -333,7 +347,8 @@ function explanationsOf(
 			to: Place,
 			own: StepNode[],
 			isMissing: boolean,
-			leanId?: string
+			leanId?: string,
+			canWrite = false
 		): Explanation[] => {
 			if (own.length === 0 && !isMissing) return [];
 			const words = proj.lines[from.line].slice(
@@ -347,6 +362,7 @@ function explanationsOf(
 					from,
 					to,
 					passage: passageOf(own, id, folds.opened),
+					written: canWrite ? writtenOf(own, leadingWhitespace(proj.lines[from.line])) : undefined,
 					isMissing: isMissing && own.length === 0,
 					isOpen: folds.opened[id] ?? own.some((d) => d.announces),
 					stepId: step.id,
@@ -363,7 +379,10 @@ function explanationsOf(
 				const isOwn = (d: StepNode) =>
 					d.explains === s.leanStepId ||
 					(i === 0 && !step.sentences!.some((other) => other.leanStepId === d.explains));
-				return explain(at.from, at.to, details.filter(isOwn), Boolean(s.canExpand), s.leanStepId);
+				// What is indented under a sentence is the proof of what it says, and needs it.
+				const canWrite = !isBefore(at.to, at.end);
+				const own = details.filter(isOwn);
+				return explain(at.from, at.to, own, Boolean(s.canExpand), s.leanStepId, canWrite);
 			});
 		const isOne = step.language === 'english';
 		return (isOne ? shown.slice(0, 1) : shown).flatMap((line, i) => {
