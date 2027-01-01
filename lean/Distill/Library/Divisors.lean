@@ -104,6 +104,12 @@ open Lean PrettyPrinter Delaborator in
 proof_method (cite_only) (explains := dvd_of_dvd_pow pow_dvd_pow not_dvd_both not_dvd_all dvd_or_dvd_of_dvd_mul
   dvd_of_dvd_pow_nat pow_dvd_pow_nat not_dvd_both_nat not_dvd_all_nat dvd_or_dvd_of_dvd_mul_nat) "divisibility of powers", "divisibility", "Euclid's lemma" := distill_divisibility
 
+distill obvious Distill.exists_eq_mul
+distill fact Distill.dvd_of_dvd_pow Distill.dvd_of_dvd_pow_nat "a prime that divides a power divides its base"
+distill fact Distill.pow_dvd_pow Distill.pow_dvd_pow_nat "if $p$ divides $b$ and $k ≤ n$, then $p^k$ divides $b^n$"
+distill fact Distill.not_dvd_both Distill.not_dvd_all Distill.not_dvd_both_nat Distill.not_dvd_all_nat "no number greater than 1 divides all of several coprime numbers"
+distill fact Distill.dvd_or_dvd_of_dvd_mul Distill.dvd_or_dvd_of_dvd_mul_nat "a prime that divides a product divides one of its factors"
+
 /-- Everything is looked at for each remainder that the numbers can have. -/
 proof_method (cite_only) "looking at all remainders", "looking at remainders", "remainders", "modular arithmetic" := distill_remainders
 

@@ -12,12 +12,20 @@ import {
 	projectView,
 	reconcileInspection,
 	serializeBlocks,
-	toggleStepExpanded,
 	type BlockDocument
 } from './hybridDocument.ts';
 import { buildPreviewMeta } from '../editor/livePreview.ts';
 import { walkAuthoredSteps } from './types.ts';
-import { checked, detailOf, leanStep, lineSpan, proofDocument } from './proofFixture.ts';
+import {
+	checked,
+	detailOf,
+	leanStep,
+	lineSpan,
+	proofDocument,
+	shownProof,
+	toggled,
+	treeOf
+} from './proofFixture.ts';
 
 test('English projection preserves induction and cases child steps', () => {
 	const raw = [
@@ -576,8 +584,7 @@ test('S3 F6: serializeBlocks injects open Distill.English even when commented ou
 						nestingDepth: 0,
 						englishLines: ['  Therefore, True.'],
 						leanLines: ['  exact trivial'],
-						children: [],
-						expanded: false
+						children: []
 					}
 				]
 			}
@@ -621,7 +628,6 @@ test('S3 F7: cloneBlockDocument deep-copies verifiedGivenAdmitted array', () => 
 						englishLines: null,
 						leanLines: null,
 						children: [],
-						expanded: false,
 						verifiedGivenAdmitted: [1]
 					}
 				]
@@ -773,11 +779,16 @@ test('identical lines in two branches keep separate state when editing or foldin
 	assert.notEqual(b0Close.id, b1Close.id);
 
 	// Fold/expand only branch 0's `Let x ∈ A.` and re-reconcile
-	doc = toggleStepExpanded(doc, b0Intro.id);
+	const openIn = (d: typeof doc) =>
+		treeOf(d)
+			.explanations.filter((e) => e.isOpen)
+			.map((e) => e.stepId);
+	const lineOf = (id: string) =>
+		treeOf(doc).explanations.find((e) => e.stepId === id)!.from.line - treeOf(doc).line - 1;
+	doc = toggled(doc, lineOf(b0Intro.id));
 	const doc2 = reconcileInspection(doc, insp, []);
 	const decl2 = getDeclBlocks(doc2)[0];
-	assert.equal(getStepAtPath(decl2.steps, [1, 0])!.expanded, true);
-	assert.equal(getStepAtPath(decl2.steps, [2, 0])!.expanded, false);
+	assert.deepEqual(openIn(doc2), [b0Intro.id]);
 	assert.equal(getStepAtPath(decl2.steps, [1, 0])!.id, b0Intro.id);
 	assert.equal(getStepAtPath(decl2.steps, [2, 0])!.id, b1Intro.id);
 
@@ -901,10 +912,11 @@ test('folding, deleting, and editing a child at depth >= 2 in both views', () =>
 	assert.equal(leaf.nestingDepth, 2);
 
 	// 1. Fold/expand depth-2 child
-	doc = toggleStepExpanded(doc, leaf.id);
-	const engExpanded = projectView(doc, 'english');
-	assert.ok(engExpanded.lines.some((l) => l.includes('By left projection.')));
-	doc = toggleStepExpanded(doc, leaf.id);
+	const leafAt =
+		treeOf(doc).explanations.find((e) => e.stepId === leaf.id)!.from.line - treeOf(doc).line - 1;
+	doc = toggled(doc, leafAt);
+	assert.ok(shownProof(doc).some((l) => l.includes('By left projection.')));
+	doc = toggled(doc, leafAt);
 
 	// 2. Edit depth-2 child in English view
 	const engProj = projectView(doc, 'english');
@@ -1340,8 +1352,8 @@ test('Steps on one line of Lean are said in order, each inside its own part', ()
 		'    Suppose that Q.'
 	];
 	assert.deepEqual(proofOf(doc), said);
-	const open = toggleStepExpanded(doc, getDeclBlocks(doc)[0].steps[0].id, 3);
-	assert.deepEqual(proofOf(open), said.toSpliced(4, 0, '      Because f.'));
+	const open = toggled(doc, 3);
+	assert.deepEqual(shownProof(open), said.toSpliced(4, 0, '      Because f.'));
 	// The line of Lean becomes these sentences, without the detail.
 	for (const [i, line] of said.entries())
 		assert.deepEqual(typeOver(open, line, `${line} Yes.`).slice(-6), said.with(i, `${line} Yes.`));
@@ -1355,19 +1367,18 @@ test('Details stand below their own sentence, and each sentence folds alone', ()
 			leanStep('1', 'Then P.', [1, 1], detailOf(leanStep('1.0', 'Because f.', [1, 1])))
 		]
 	);
-	const { id } = getDeclBlocks(doc)[0].steps[0];
-	assert.deepEqual(proofOf(doc), ['  Let a.', '  Let b.', '  Then P.']);
-	const first = toggleStepExpanded(doc, id, 0);
-	assert.deepEqual(proofOf(first), ['  Let a.', '    By definition.', '  Let b.', '  Then P.']);
-	const both = toggleStepExpanded(first, id, 2);
-	assert.deepEqual(proofOf(both), [
+	assert.deepEqual(shownProof(doc), ['  Let a.', '  Let b.', '  Then P.']);
+	const first = toggled(doc, 0);
+	assert.deepEqual(shownProof(first), ['  Let a.', '    By definition.', '  Let b.', '  Then P.']);
+	const both = toggled(first, 2);
+	assert.deepEqual(shownProof(both), [
 		'  Let a.',
 		'    By definition.',
 		'  Let b.',
 		'  Then P.',
 		'    Because f.'
 	]);
-	assert.deepEqual(proofOf(toggleStepExpanded(both, id, 0)).slice(1), [
+	assert.deepEqual(shownProof(toggled(both, 0)).slice(1), [
 		'  Let b.',
 		'  Then P.',
 		'    Because f.'
@@ -1379,13 +1390,13 @@ test('A step that only announces something shows its reasons until the reader fo
 	const reason = detailOf(leanStep('0.0', 'Because f.', [1, 1]));
 	const goal = { ...leanStep('0', 'We show that P.', [1, 1], reason), kind: 'goal' as const };
 	const doc = checkedProof(lines, [goal]);
-	assert.deepEqual(proofOf(doc), ['  We show that P.', '    Because f.']);
-	const folded = toggleStepExpanded(doc, getDeclBlocks(doc)[0].steps[0].id);
-	assert.deepEqual(proofOf(folded), ['  We show that P.']);
-	const again = proofDocument(lines, [goal], checked, folded);
-	assert.deepEqual(proofOf(again), ['  We show that P.']);
+	assert.deepEqual(shownProof(doc), ['  We show that P.', '    Because f.']);
+	const closed = toggled(doc, 0);
+	assert.deepEqual(shownProof(closed), ['  We show that P.']);
+	const again = proofDocument(lines, [goal], checked, closed);
+	assert.deepEqual(shownProof(again), ['  We show that P.']);
 	// A complete sentence keeps its reasons to itself.
-	assert.deepEqual(proofOf(checkedProof(lines, [leanStep('0', 'Then P.', [1, 1], reason)])), [
+	assert.deepEqual(shownProof(checkedProof(lines, [leanStep('0', 'Then P.', [1, 1], reason)])), [
 		'  Then P.'
 	]);
 });
@@ -1750,15 +1761,14 @@ test('details that a reader asks for come one level at a time', () => {
 			]
 		}) as any;
 	const first = (kind: string) =>
-		getDeclBlocks(reconcileInspection(createUnstructuredDocument(src), inspect(kind), []))[0]
-			.steps[0];
+		treeOf(reconcileInspection(createUnstructuredDocument(src), inspect(kind), [])).explanations[0];
 	const step = first('close');
-	assert.equal(step.expanded, false);
-	assert.equal(step.children[0].expanded, false);
+	assert.equal(step.isOpen, false);
+	assert.equal(step.passage[0].isOpen, false);
 	// A step that only announces what is shown is open from the start, with all that it leaves open.
 	const announced = first('goal');
-	assert.equal(announced.expanded, true);
-	assert.equal(announced.children[0].expanded, true);
+	assert.equal(announced.isOpen, true);
+	assert.equal(announced.passage[0].isOpen, true);
 });
 
 test('Steps of one level begin in one column in Code view, however their author has indented them', () => {

@@ -1,3 +1,4 @@
+import Distill.Core.Arithmetic
 import Distill.Core.TimeLimit
 import Distill.Core.Connectives
 import Distill.Core.Phrase
@@ -940,11 +941,11 @@ private def withoutNames (g : MVarId) : TacticM (MVarId × Script) := do
   return (g, script)
 
 /-- The goal and the facts with `2 ∣ n` for "n is even", and `m ∣ t` for "t = m * k for some k", if anything says so. -/
-private def asDivisibility (g : MVarId) : TacticM (MVarId × Script) := do
+def asDivisibility (g : MVarId) : TacticM (MVarId × Script) := do
   let given ← g.withContext do return (← factsOf).map (·.1)
   let start ← saveState
   let whole := g
-  let (g, unfolded) ← dsimpGoalWithRegistryTracked g
+  let (_, unfolded) ← dsimpGoalWithRegistryTracked g
   let unfold : Script := if unfolded.isEmpty then #[] else #[.tactic s!"simp only [{", ".intercalate (unfolded.toList.map toString)}] at *" given]
   -- What is written has to lead to the same goals: `3 ∣ a` stays, and is not opened to `∃ k, a = 3 * k`.
   let g ← if unfold.isEmpty then do start.restore; pure whole else do

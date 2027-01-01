@@ -31,7 +31,8 @@
 	import '$lib/styles/comments.css';
 	import type { Verdict } from '$lib/document/status';
 	import { indentAfter, keywordFor, settledIndent } from '$lib/editor/englishIndent';
-	import { outline, setOutlines, shownAgain, type ProofOutline } from '$lib/editor/outline';
+	import { levels, setTrees, shownAgain } from '$lib/editor/levels';
+	import type { Fold, ProofTree } from '$lib/document/levels';
 	import { insertMenu } from '$lib/editor/insertMenu';
 	import { atomHover } from '$lib/editor/atomHover';
 
@@ -42,11 +43,12 @@
 		previewMeta = { lineSteps: new Map() },
 		highlightedLines = [],
 		diagnostics = [],
-		outlines = [],
+		trees = [],
 		placeholderText = 'Write a theorem and proof in English (e.g. "distill theorem ...")…',
 		suggestionsFor,
 		onuseredit,
 		onlocked,
+		onfold,
 		oncursor,
 		onhoverline,
 		onscrollline,
@@ -60,14 +62,16 @@
 		previewMeta?: LivePreviewMeta;
 		highlightedLines?: number[];
 		diagnostics?: Diagnostic[];
-		/** The parts of each proof that can be folded. */
-		outlines?: ProofOutline[];
+		/** The levels of detail of each proof. */
+		trees?: ProofTree[];
 		placeholderText?: string;
 		/** What the author can write instead, with places in this view. */
 		suggestionsFor?: (diagnostic: Diagnostic) => Promise<Suggestion[]>;
 		onuseredit?: (nextCode: string, change: ViewChange) => void;
 		/** The author tried to change a statement that can only be changed in Lean. */
 		onlocked?: () => void;
+		/** The reader opens or closes something. */
+		onfold?: (fold: Fold) => void;
 		oncursor?: (pos: { line: number; character: number }) => void;
 		onhoverline?: (line: number | null) => void;
 		onscrollline?: (line: number) => void;
@@ -343,7 +347,10 @@
 				drawSelection(),
 				symbolOnTab,
 				insertMenu,
-				outline,
+				levels((fold) => {
+					isFolding = fold.kind !== 'enter';
+					onfold?.(fold);
+				}).extension,
 				settling,
 				sharedHistoryKeymap,
 				keymap.of(defaultKeymap),
@@ -496,9 +503,18 @@
 		view.dispatch({ effects: setPreviewMetaEffect.of(previewMeta) });
 	});
 
+	/** The reader has opened or closed something, and looks at that and not at the cursor. */
+	let isFolding = false;
 	$effect(() => {
-		const next = outlines;
-		view?.dispatch({ effects: setOutlines.of(next) });
+		const next = trees;
+		if (!view) return;
+		// What Lean adds above the line that somebody types in would move it away from under their eyes.
+		const at = () => view!.coordsAtPos(view!.state.selection.main.head)?.top;
+		const before = view.hasFocus && !isFolding ? at() : undefined;
+		isFolding = false;
+		view.dispatch({ effects: setTrees.of(next) });
+		const after = before === undefined ? undefined : at();
+		if (after !== undefined) view.scrollDOM.scrollTop += after - before!;
 	});
 
 	$effect(() => {

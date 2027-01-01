@@ -291,6 +291,7 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
       try
         let rf ← (← chooseFacts factStxs).mapM resolveCitedFact
         let ct ← elabDistillProp propStx
+        noteClaim ct
         let curMsgs := (← getThe Core.State).messages
         if curMsgs.toList.length > savedMsgs.toList.length &&
            curMsgs.hasErrors && factStxs.isEmpty then
