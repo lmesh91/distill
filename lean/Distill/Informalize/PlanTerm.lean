@@ -152,7 +152,10 @@ partial def planPart (env : Environment) (declName : Name) (span : RpcSpan) (cla
   let inside ← planExprProof env declName span claim proof
   let said ← Formula.of claim
   if !inside.any fun p => p.block?.isSome || !(p.action matches .opaque .. | .move (.introduce _)) then
-    return mkLeanStep idx (.opaque true said) span term (origin := .generated)
+    let action := match inside with
+      | #[{ action := .opaque _ _ facts reason, .. }] => .opaque true said facts reason
+      | _ => .opaque true said
+    return mkLeanStep idx action span term (origin := .generated)
   return mkLeanStep idx (.move (.prove said {})) span term inside (origin := .generated)
     (concludes? := some claim) (isAdmitted := inside.any (·.isAdmitted))
 
@@ -262,7 +265,8 @@ partial def planUnmarked (env : Environment) (declName : Name) (span : RpcSpan)
   if isOpaqueProof env proofTerm then
     if let some steps ← planOuter env declName span goalType proofTerm startIdx admittedFVars then
       return steps.map fun s => { s with admittedDeps := leafDeps }
-    return #[mkLeanStep startIdx (.opaque true goal) span term (admittedDeps := leafDeps)]
+    let (facts, reason) ← usesOf declName (← getLCtx) goalType proofTerm
+    return #[mkLeanStep startIdx (.opaque true goal facts reason) span term (admittedDeps := leafDeps)]
   let (cited, reason) ← analyzeProofTerm declName (← getLCtx) goalType proofTerm
   let isAssump := proofTerm.consumeMData.isFVar
   let action ← concludeWith goal cited reason isAssump (isProjectionProof proofTerm)

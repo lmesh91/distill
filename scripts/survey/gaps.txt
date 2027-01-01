@@ -196,7 +196,6 @@ declaration toBoolUsing
 direct: As n is even, we can write n = 2 * k, where k is an integer.
 direct: Every even integer has an even square.
 direct: Hence a < c by transitivity.
-direct: Let k be an integer such that n = 2 * k.
 direct: The sum of any two odd integers is even.
 direct: a * a is odd, and the same holds for b.
 direct: a ∤ b.
@@ -262,7 +261,6 @@ numbers: document with (a b : ℕ) (h : a ∣ b) (k : b ∣ a) : a = b
 numbers: document with (a b c d n : ℤ) (h : a ≡ b (mod n)) (k : c ≡ d (mod n)) : a + c ≡ b + d (mod n)
 numbers: document with (n : ℤ) (h : a ≡ b (mod n)) (k : b ≡ c (mod n)) : a ≡ c (mod n)
 numbers: document with (p : ℕ) (h : Prime p) (k : Even (p : ℤ)) : p = 2
-numbers: gcd(p, q) = 1.
 numbers: proof of (a b : ℕ) (h : a ∣ b) (k : b ∣ a) : a = b
 numbers: proof of (n : ℤ) (h : a ≡ b (mod n)) (k : b ≡ c (mod n)) : a ≡ c (mod n)
 numbers: statement of (a b : ℕ) (h : a ∣ b) (k : b ∣ a) : a = b
@@ -281,23 +279,15 @@ sets: We have shown both inclusions, so A = B.
 sets: We prove that each set is contained in the other.
 sets: We use a double containment argument.
 sets: document with (A : Set α) : (∅ : Set α) ⊆ A
-sets: document with (A B : Set α) (h : A ⊆ B) : A ∩ B = A
 sets: document with (A B C : Set α) (h : A ⊆ B) : A \ C ⊆ B \ C
 sets: proof of (A : Set α) : (∅ : Set α) ⊆ A
-sets: proof of (A B : Set α) (h : A ⊆ B) : A ∩ B = A
 sets: statement of (A : Set α) : (∅ : Set α) ⊆ A
 sets: statement of (A B C : Set α) (h : A ⊆ B) : A \ C ⊆ B \ C
 theorem Array.all_flatten'
 theorem Array.anyM_loop_cons
 theorem Array.anyM_loop_iff_exists
-theorem Array.anyM_toList
 theorem Array.any_flatten'
-theorem Array.back_append_left
-theorem Array.contains_eq_mem
-theorem Array.elem_eq_mem
 theorem Array.eq_iff_flatten_eq
-theorem Array.eq_push_of_size_ne_zero
-theorem Array.eq_push_pop_back!_of_size_ne_zero
 theorem Array.flatten_reverse
 theorem Array.foldlM_start_stop
 theorem Array.foldl_flatten
@@ -309,14 +299,9 @@ theorem Array.foldr_flatten'
 theorem Array.foldr_induction
 theorem Array.getD_getElem?_setIfInBounds
 theorem Array.getElem?_push
-theorem Array.getElem?_set_ne
-theorem Array.getElem_extract_loop_ge
 theorem Array.getElem_extract_loop_lt
 theorem Array.getElem_ofFn
-theorem Array.getElem_set
-theorem Array.isEmpty_replicate
 theorem Array.mapM_eq_foldlM
-theorem Array.map_inj
 theorem Array.replace_singleton
 theorem Array.replicate_beq_replicate
 theorem Array.reverse_flatten
@@ -326,17 +311,8 @@ theorem Array.toList_filter'
 theorem Array.toList_filterMap'
 theorem Array.toList_flatten
 theorem Array.toList_reverse
-theorem Classical.byContradiction
-theorem Classical.propComplete
-theorem Decidable.not_imp_symm
-theorem Decidable.of_not_imp
-theorem HEq.symm
 theorem Int.lt_iff_le_and_ne
-theorem Int.mul_eq_zero
 theorem Int.natAbs_add_le
-theorem Int.natAbs_eq_natAbs_iff
-theorem Int.subNatNat_add_add
-theorem Int.subNatNat_eq_coe
 theorem List.Pairwise.imp
 theorem List.Pairwise.sublist
 theorem List.Sublist.eq_of_length
@@ -344,24 +320,15 @@ theorem List.Sublist.length_le
 theorem List.Sublist.reverse
 theorem List.Sublist.subset
 theorem List.cons_sublist_iff
-theorem List.flatten_sublist_iff
-theorem List.infix_cons_iff
 theorem List.infix_of_mem_flatten
 theorem List.isSublist_iff_sublist
-theorem List.nodup_iff_eq_of_getElem_eq
-theorem List.pairwise_append_comm
-theorem List.pairwise_filterMap
 theorem List.pairwise_iff_getElem
 theorem List.prefix_of_prefix_length_le
 theorem List.sublist_append_iff
 theorem List.sublist_cons_iff
 theorem List.sublist_filterMap_iff
-theorem List.sublist_flatten_iff
 theorem List.sublist_replicate_iff
-theorem List.suffix_cons_iff
 theorem Nat.beq_refl
-theorem Nat.eq_zero_of_add_eq_zero
-theorem Nat.gcd.induction
 theorem Nat.gcd_right_eq_iff
 theorem Nat.le.dest
 theorem Nat.le_of_sub_eq_zero
@@ -375,12 +342,7 @@ theorem Nat.sub_succ_lt_self
 theorem Nat.succ.inj
 theorem Nat.succ.injEq
 theorem Nat.zero_lt_of_lt
-theorem Nat.zero_lt_sub_of_lt
-theorem Nat.zero_ne_one
-theorem Nat.zero_pow_of_pos
 theorem Option.SomeLtNone.wellFounded_lt
-theorem Option.isNone_pfilter_iff
-theorem Option.join_pfilter
 theorem Option.left_le_of_merge_le
 theorem Option.left_lt_of_merge_lt
 theorem Option.merge_le
@@ -391,10 +353,8 @@ theorem Option.right_lt_of_merge_lt
 theorem Std.IsLinearOrder.of_refl_of_antisymm_of_lawfulOrderMax
 theorem Std.IsLinearOrder.of_refl_of_antisymm_of_lawfulOrderMin
 theorem _example
-theorem decide_eq_decide
 theorem negSucc_mul_negSucc'
 theorem negSucc_mul_ofNat'
 theorem ofNat_mul_negSucc'
 theorem rel.refl
 theorem rel_of_eq
-theorem type_eq_of_heq
