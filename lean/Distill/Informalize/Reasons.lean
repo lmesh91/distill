@@ -431,31 +431,27 @@ private def methodUnderBinders? (env : Environment) : Expr → Option Method
   | proof => methodOfProof? env proof
 
 /-- Whether `fact` says that there is something which another of these facts is about: beside "n^2 = 4k", nobody has to be reminded that "there is an integer y with
-n^2 = 4y". Arithmetic looks at both, and so its proof has both. All that the existence says has to be known of the object, and one part of it has to be cited. -/
+n^2 = 4y". Arithmetic looks at both, and so its proof has both. All that the existence says of the object has to be cited. -/
 private def isNamedIn (fact : Expr) (cited : Array Expr) : MetaM Bool := do
   unless fact.consumeMData.isAppOfArity ``Exists 2 do return false
-  let known ← (← getLCtx).foldlM (init := #[]) fun known d => return if d.isImplementationDetail then known else known.push d.type
   withoutModifyingState do
     let mut body := fact.consumeMData
     repeat
       let (``Exists, #[T, p]) := body.getAppFnArgs | break
       body := (mkApp p (← mkFreshExprMVar T)).headBeta.consumeMData
     let mut parts := [body]
-    let mut isCited := false
     for _ in [0:20] do
-      let part :: rest := parts | return isCited
+      let part :: rest := parts | return true
       if let some (p, q) := part.and? then parts := p :: q :: rest
       else
-        let same (e : Expr) : MetaM Bool := withReducible (isDefEq part e)
-        if ← cited.anyM fun e => pure (e != fact) <&&> same e then isCited := true
-        else unless ← known.anyM same do return false
+        unless ← cited.anyM fun e => pure (e != fact) <&&> withReducible (isDefEq part e) do return false
         parts := rest
     return false
 
 /-- Read from a proof of `claim` which facts it uses and the reason to give: the method that made it,
 the theorems in it, or else the definition that it unfolds. -/
 def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : Expr)
-    (method? : Option Method := none) (inRewriting := false) : MetaM (Array Expr × Reason) := do
+    (method? : Option Method := none) (inRewriting := false) (withOpen := true) : MetaM (Array Expr × Reason) := do
   let val ← instantiateMVars val
   let val := (extractHaveProof? val).getD val
   let method? := method? <|> methodUnderBinders? (← getEnv) val
@@ -472,7 +468,7 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
       -- "Let R be a ring" is no fact that somebody has to be reminded of.
       if !d.isImplementationDetail && (← isProp d.type) && (← conceptOf? d.type [.ofType]).isNone then facts := facts.push d
     else if used.isMVar then
-      if ← isProof used then claims := claims.push (← inferType used)
+      if withOpen && (← isProof used) then claims := claims.push (← inferType used)
     else if method?.isSome then continue
     else if isRewriting && used.getAppFn.constName?.any rewritingLemmas.contains then continue
     else if let some citation ← cite? declName used claim then
@@ -492,16 +488,20 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
     return definition?.isNone && !(← readsTheSame (← inferType val) claim)
   return (cited, { theorems, definition?, method? })
 
-/-- The facts and the theorems in a proof that there are no words for, without what it leaves open (`left`). They say what the step rests on, whatever it is about.
-A proof that uses the theorem itself is an induction that nobody has recognized: without that, this would be circular, and so nothing is said. -/
-def usesOf (declName : Name) (lctx : LocalContext) (claim proof : Expr) (left : Array Expr := #[]) : MetaM (Array Formula × Reason) := do
+/-- The facts and the theorems in a proof that there are no words for. They say what the step rests on, whatever it is about. What is still open in it is the rest of the
+proof, and no fact. Nothing is said if that would leave out what the proof rests on: a theorem of the author's that nobody can cite, such as a private one, or the theorem
+itself, since without the induction that this stands for it would be circular. -/
+def usesOf (declName : Name) (lctx : LocalContext) (claim proof : Expr) : MetaM (Array Formula × Reason) := do
   if proof.getUsedConstants.contains declName || hasSorry proof then return (#[], {})
-  let (facts, reason) ← analyzeProofTerm declName lctx claim proof
-  -- What is left can also be there as "if a = b and xs = ys, then P", before these are introduced. That is the rest of the proof, unless somebody has supposed it.
-  let isSupposed (fact : Expr) := lctx.any fun d => d.type == fact
-  let isRest (fact : Expr) := !left.isEmpty && fact.isForall && fact.getForallBody == claim && !isSupposed fact
-  let facts ← facts.filterM fun fact => return fact != claim && !isRest fact && !(← left.anyM fun goal => withReducible (isDefEq fact goal))
-  return (← facts.mapM (Formula.of ·), { reason with definition? := none })
+  let (facts, reason) ← analyzeProofTerm declName lctx claim proof (withOpen := false)
+  let env ← getEnv
+  let isUncited (used : Expr) : MetaM Bool := do
+    let some c := used.getAppFn.constName? | return false
+    if isOfLibrary env c || reason.theorems.any (·.declName == c) then return false
+    if env.find? c matches some (.ctorInfo _) | some (.recInfo _) | some (.inductInfo _) then return false
+    isProof used
+  if ← (← supportOf proof).anyM isUncited then return (#[], {})
+  return (← (facts.filter (· != claim)).mapM (Formula.of ·), { reason with definition? := none })
 where
   hasSorry (e : Expr) := e.hasSorry || e.getUsedConstants.contains ``sorryAx
 

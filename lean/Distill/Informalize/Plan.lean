@@ -662,8 +662,12 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     let (facts, reason) ← try
         let (some proof, some before) := (step.assignedExpr?, goalBefore?) | pure (#[], {})
         ciAfter.runMetaM lctxBefore do
-          usesOf declName lctxBefore (← instantiateMVars before.type) (← instantiateMVars proof) (← step.newGoals.toArray.mapM (·.getType))
+          usesOf declName lctxBefore (← instantiateMVars before.type) (← instantiateMVars proof)
       catch _ => pure (#[], {})
+    -- Who reads "it suffices to show that P m" has to know where `m` comes from, and nothing here would say it.
+    let hasNews := step.goalsAfter.any fun g => (goalFormula? step.mctxAfter g).any fun goal =>
+      !step.goalsBefore.contains g && !target?.any (·.same goal) && !(newlyIntroducedDeclsPlan lctxBefore goal.lctx).isEmpty
+    let (facts, reason) := if hasNews then (#[], {}) else (facts, reason)
     if let #[one] := branches then if !one.gives.facts.isEmpty && one.gives.objects.isEmpty && target?.any (·.same one.goal) then
       -- The goal stays, and there is something new to know.
       if facts.isEmpty && reason.isNone then branches := #[{ goal := one.goal }]
