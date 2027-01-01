@@ -705,9 +705,9 @@ private def tryParseEnglishSentences (c : ParserContext) (s : ParserState)
         let read (category : Name) : Option Syntax :=
           let s1 := runWithin c s (categoryParser category 0).fn cur dotPos h
           if !s1.hasError && reachedEndOfSlice input s1.pos dotPos && s1.stxStack.size == 1 then some s1.stxStack.back else none
-        -- It means the same as behind the heading, on its line.
+        -- The heading is done with its own line, so this is the first claim under it. One word, such as "Trivial", is no claim.
         let bare? := do
-          guard (isUnderHeading && out.isEmpty)
+          guard (isUnderHeading && out.isEmpty && (String.Pos.Raw.extract input cur dotPos).any Char.isWhitespace && String.Pos.Raw.get input cur != '∎')
           let claim ← read `distill_under_heading
           return .node .none ``dsbPrefixed (#[mkNullNode] ++ claim.getArgs)
         let body ← read `distill_sent_body <|> bare?
@@ -826,7 +826,7 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
         let endsTerm := stop < unitEnd && closesMore input stop unitEnd
         if endsTerm || (inlineMode && tacs.isEmpty) then return (tacs ++ leanTacs, stop)
     -- 4. Try Distill's English sentence parser on the bounded slice `[cur, unitEnd]`
-    let sentences? := tryParseEnglishSentences c s cur unitEnd (isUnderHeading && tacs.isEmpty)
+    let sentences? := tryParseEnglishSentences c s cur unitEnd (isUnderHeading && tacs.all (·.isOfKind ``dtRemark))
     -- A line that ends with ":" opens a section with the steps that are indented under it.
     let lineEnd := (scanLine input cur unitEnd 0 false).1
     let line := stripTrailingLineComment (String.Pos.Raw.extract input cur lineEnd)

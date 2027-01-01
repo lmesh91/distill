@@ -4,8 +4,8 @@ import Tests.CodeViewLib
 /-!
 # The first sentence under a heading
 
-Behind "Base case:", a sentence can begin with a formula, and on the line below it, it says the same. Everywhere else a formula at the start of a sentence is refused,
-with a sentence that says it.
+Behind "Base case:", a sentence can begin with a formula, and so can the first one below it. Everywhere else a formula at the start of a sentence is refused, with a
+sentence that says it. What belongs to the heading itself, such as the n = 0 in "Base case: n = 0", still has to stand on its line.
 -/
 
 open Distill Distill.English
@@ -34,6 +34,21 @@ distill theorem below an announcement
 proof
   We show that a + 1 = 3:
     a + 1 = 2 + 1. So a + 1 = 3.
+
+distill theorem below a remark
+  Let a be an integer. Suppose a = 2. Then a + 1 = 3.
+proof
+  We show that a + 1 = 3:
+    Note: this is easy.
+    a + 1 = 2 + 1. So a + 1 = 3.
+
+/-- error: 'Trivial' cannot be read here -/
+#guard_msgs (substring := true) in
+distill theorem one word
+  Let a be an integer. Suppose a = 2. Then a + 1 = 3.
+proof
+  We show that a + 1 = 3:
+    Trivial.
 
 /-- error: This sentence cannot be read. Did you mean this? -/
 #guard_msgs (substring := true) in
