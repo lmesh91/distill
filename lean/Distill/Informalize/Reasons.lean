@@ -430,6 +430,28 @@ private def methodUnderBinders? (env : Environment) : Expr → Option Method
   | .lam _ _ body _ => methodUnderBinders? env body
   | proof => methodOfProof? env proof
 
+/-- Whether `fact` says that there is something which another of these facts is about: beside "n^2 = 4k", nobody has to be reminded that "there is an integer y with
+n^2 = 4y". Arithmetic looks at both, and so its proof has both. All that the existence says has to be known of the object, and one part of it has to be cited. -/
+private def isNamedIn (fact : Expr) (cited : Array Expr) : MetaM Bool := do
+  unless fact.consumeMData.isAppOfArity ``Exists 2 do return false
+  let known ← (← getLCtx).foldlM (init := #[]) fun known d => return if d.isImplementationDetail then known else known.push d.type
+  withoutModifyingState do
+    let mut body := fact.consumeMData
+    repeat
+      let (``Exists, #[T, p]) := body.getAppFnArgs | break
+      body := (mkApp p (← mkFreshExprMVar T)).headBeta.consumeMData
+    let mut parts := [body]
+    let mut isCited := false
+    for _ in [0:20] do
+      let part :: rest := parts | return isCited
+      if let some (p, q) := part.and? then parts := p :: q :: rest
+      else
+        let same (e : Expr) : MetaM Bool := withReducible (isDefEq part e)
+        if ← cited.anyM fun e => pure (e != fact) <&&> same e then isCited := true
+        else unless ← known.anyM same do return false
+        parts := rest
+    return false
+
 /-- Read from a proof of `claim` which facts it uses and the reason to give: the method that made it,
 the theorems in it, or else the definition that it unfolds. -/
 def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : Expr)
@@ -460,6 +482,7 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
   let cited ← types.foldlM (init := #[]) fun out type => do
     let type ← instantiateMVars type
     return if out.contains type then out else out.push type
+  let cited ← cited.filterM fun fact => return !(← isNamedIn fact cited)
   let definition? ← if !theorems.isEmpty then pure none else
     if method?.any (!·.unfolds) || (isRewriting && !cited.isEmpty) then pure none else
     unfoldedConcept? val claim (support.filterMap (·.getAppFn.constName?)) cited

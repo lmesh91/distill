@@ -96,6 +96,13 @@ run_cmd do
     "Because w.size = fun x => 1, we have that w.size = fun x => 1.",
     "Since for every x, if w.size x = 1 then w.mark x, it suffices to show that w.size 3 = 1.",
     "Since w.size = fun x => 1, w.size 3 = 1."]
+  -- Arithmetic looks at every fact. That there is such a number says nothing beside the number itself.
+  says "theorem t (m n : Int) (hm : ∃ a, m = 3 * a) (hn : ∃ b, n = 3 * b) : ∃ c, m + n = 3 * c := by
+  obtain ⟨a, ha⟩ := id hm
+  obtain ⟨b, hb⟩ := id hn
+  exact ⟨a + b, by omega⟩" ["Since there exists an integer y such that m = 3 * y, we can choose a such that m = 3 * a.",
+    "Since there exists an integer y such that n = 3 * y, we can choose b such that n = 3 * b.", "Take c = a + b.",
+    "Since m = 3 * a and n = 3 * b, m + n = 3 * (a + b) by arithmetic."]
   -- This uses the theorem itself, and without the induction that it stands for, it would be circular.
   says "theorem t (n : Nat) : 0 + n = n := by
   cases n with
