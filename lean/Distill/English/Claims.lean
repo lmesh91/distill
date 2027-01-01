@@ -198,6 +198,8 @@ private def followsFromWhole (propStx : Syntax) (reason : ResolvedReason) : Tact
       let here ← mkFreshExprSyntheticOpaqueMVar claim
       let (_, g) ← (← here.mvarId!.assert (← mkFreshHypName "shown") (← instantiateMVars (← root.getType)) (.mvar root)).intro1P
       let (_, g) ← g.intros
+      -- "There is no solution": suppose that there is one.
+      let g ← if (← instantiateMVars (← g.getType)).consumeMData.isAppOf ``Not then pure (← g.intro1).2 else pure g
       let g ← g.withContext do forward g (← instantiateMVars (← root.getType)) (.mvar root)
       modifyGoalTracking fun gt => { gt with suppressTacticRecording := true }
       setGoals [g]
@@ -208,8 +210,7 @@ private def followsFromWhole (propStx : Syntax) (reason : ResolvedReason) : Tact
     Core.setMessageLog messages
     discard <| root.withContext do Tactic.elabTermEnsuringType (← distillPropToTerm propStx) (mkSort .zero)
     return true
-  catch e =>
-    dbg_trace "FOLLOWS {← e.toMessageData.toString}"
+  catch _ =>
     undo saved
     return false
 where

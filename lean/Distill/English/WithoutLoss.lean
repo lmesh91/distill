@@ -1,4 +1,4 @@
-import Distill.English.Introductions
+import Distill.English.ForGranted
 import Distill.English.Obligations
 import Distill.English.Solutions
 
@@ -276,9 +276,29 @@ private def supposeFalse : TacticM Unit := do
   replaceMainGoal [← supposeContrary g contrary]
   recordImplicitDetail .detail "Here we suppose, for contradiction, that there is a counterexample." "-- by contradiction"
 
+/-- Give names to all numbers of the solution that there is, if the sentence mentions one of them. -/
+private def nameSolution (said : Syntax) : TacticM Unit := do
+  for _ in [0:6] do
+    let lctx ← withMainContext getLCtx
+    let mut names : Array Name := #[]
+    for s in said.topDown do if s.isIdent then names := names.push s.getId.eraseMacroScopes.getRoot
+    let isNew := names.any (!lctx.usesUserName ·)
+    let known := names
+    let hidden ← withMainContext do
+      let decls := lctx.decls.toArray.filterMap id |>.filter (!·.isImplementationDetail)
+      let mut hidden := #[]
+      for d in decls, i in [0:decls.size] do
+        let (``Exists, #[_, .lam x _ _ _]) := (← instantiateMVars d.type).consumeMData.getAppFnArgs | continue
+        let some before := if i == 0 then none else decls[i - 1]? | continue
+        if known.contains before.userName && d.type.containsFVar before.fvarId && !lctx.usesUserName x.eraseMacroScopes then hidden := hidden.push x.eraseMacroScopes
+      return hidden
+    unless isNew || !hidden.isEmpty do return
+    unless ← takeForGranted (if isNew then said else mkNullNode (hidden.map fun x => (mkIdent x).raw)) do return
+
 /-- "Among all such triples choose one with a + b + c minimal." -/
 private def chooseSmallest (ref said : Syntax) (steps : Array Syntax) : TacticM Unit := do
   if hasWord said[0] ["counterexample", "counterexamples"] then supposeFalse
+  nameSolution said
   let least ← withMainContext do instantiateMVars (← Term.withoutErrToSorry <| Term.withSynthesize <| Tactic.elabTerm said[1] none)
   let type ← withMainContext do whnfR (← inferType least)
   let isNat := type.isConstOf ``Nat

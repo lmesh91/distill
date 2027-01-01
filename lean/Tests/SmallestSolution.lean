@@ -46,7 +46,7 @@ proof
   So (x, y) is a solution with y < b, contradicting the minimality of b.
 
 distill theorem smallest counterexample
-  Let n be a natural number. Then n^2 + n is even.
+  Let n be an integer with n ≥ 0. Then n^2 + n is even.
 proof
   Take a counterexample with n smallest.
   If n = 0, then n^2 + n = 0 is even, which is a contradiction. So n ≥ 1. Write n = m + 1. Then n^2 + n = m^2 + m + 2(m + 1).

@@ -111,7 +111,7 @@ private def supposeAsIn (d : LocalDecl) (body : Syntax) : TacticM Bool := do
   return false
 
 /-- Choose what a sentence mentions, or go to the case that it is about. Returns whether there was any. -/
-private def takeForGranted (body : Syntax) : TacticM Bool := do
+def takeForGranted (body : Syntax) : TacticM Bool := do
   if (← getGoals).isEmpty then return false
   let names ← unknownWords body
   if ← introduceNamed names then return true
