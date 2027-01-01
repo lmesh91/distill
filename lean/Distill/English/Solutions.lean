@@ -58,21 +58,36 @@ private partial def withExistence (e : Expr) (objects : Array Expr) (k : Array E
     return ← withLocalDeclD x T fun v => do withExistence (mkApp p v).headBeta (objects.push v) k
   k objects e
 
+/-- What the theorem says, and the goals that were about all objects, as far as what is known here can say it -/
+private def statements : MetaM (Array Expr) := do
+  let gt ← getGoalTracking
+  let mctx ← getMCtx
+  let lctx ← getLCtx
+  let mut said : Array Expr := #[]
+  for g in gt.rootGoal?.toArray ++ gt.generalGoals do
+    let some d := mctx.findDecl? g | continue
+    let type ← instantiateMVars d.type
+    if (collectFVars {} type).fvarIds.all lctx.contains then said := said.push type
+  return said
+
+/-- These names in the order in which "there are positive integers a, b and c with …" has them, if something here says that: then `(x, y, z)` has `x` in the
+place of `a`, whatever has been done with `a`, `b` and `c` since. -/
+def inOrderOfStatement? (names : Array Name) : MetaM (Option (Array Name)) := do
+  let facts ← (← getLCtx).decls.toArray.filterMap id |>.filterM fun d => return !d.isImplementationDetail && (← isProp d.type)
+  for type in (← statements) ++ (← facts.mapM fun d => instantiateMVars d.type) do
+    for e in ← existencesIn type do
+      let found ← withExistence e #[] fun xs _ => xs.mapM fun x => x.fvarId!.getUserName
+      if found.size == names.size && names.all found.contains then return some found
+  return none
+
 /-- What a solution is here. -/
 def solutions : TermElabM Solutions := do
   if let some (h, _) ← smallest? then
     let found? ← withSmallest h.type fun objects facts _ _ => do
       Solutions.ofNumbers? objects (mkAndN (← facts.mapM (inferType ·)).toList)
     if let some found := found? then return found
-  let gt ← getGoalTracking
-  let mctx ← getMCtx
-  let mut said : Array Expr := #[]
-  for g in gt.rootGoal?.toArray ++ gt.generalGoals do
-    if let some d := mctx.findDecl? g then said := said.push (← instantiateMVars d.type)
-  let lctx ← getLCtx
   let mut found : Array Solutions := #[]
-  for type in said do
-    unless (collectFVars {} type).fvarIds.all lctx.contains do continue
+  for type in ← statements do
     for e in ← existencesIn type do
       let some s ← withExistence e #[] Solutions.ofNumbers? | continue
       unless ← found.anyM fun s' => withReducible (isDefEq s.property s'.property) do found := found.push s
@@ -117,6 +132,9 @@ private def readNumbers (place : Syntax) (numbers : Array Syntax) (s : Solutions
   return found
 
 @[term_elab solutionTerm] def elabSolution : Term.TermElab := fun stx _ => withRef stx[1] do
+  -- A counterexample is the opposite of what the statement says exists.
+  if hasWord stx[1] ["counterexample"] then if (← smallest?).isNone then
+    throwError "nothing before this says what a counterexample is. Say what holds for it"
   let s ← solutions
   let numbers ← readNumbers stx[1] stx[0].getArgs s
   inNumbers stx[2] (s.property.beta numbers) numbers

@@ -221,9 +221,13 @@ private def solutionHere (said : Syntax) (least : Expr) : TacticM (Array FVarId 
     let names ← objects.mapM (·.getUserName)
     throwErrorAt said "it is not clear which {n} numbers these are: this is about {" and ".intercalate (names.toList.map toString)}. Say it, as in \
       \"Choose a solution (x, y) with x + y minimal.\""
-  -- In the order in which they were introduced
   let first? := decls.findIdx? fun d => objects.contains d.fvarId
-  objects := decls.filterMap fun d => if objects.contains d.fvarId then some d.fvarId else none
+  -- "(x, y, z) is a solution" has to know which of them is which. If the author has not said "a solution (a, b, c)", this is as in the statement, or in the order in which
+  -- they were introduced.
+  if named.isEmpty then
+    objects := decls.filterMap fun d => if objects.contains d.fvarId then some d.fvarId else none
+    if let some names ← inOrderOfStatement? (← objects.mapM (·.getUserName)) then
+      objects := (← names.filterMapM fun x => objects.findM? fun y => return (← y.getUserName) == x)
   -- What has got a name because of these numbers, such as `y` in "b = 2y", is another one for each solution.
   let mut later : Array FVarId := #[]
   for d in decls.extract ((first?.getD 0) + 1) decls.size do
