@@ -648,9 +648,9 @@ theorem mixed_second {α : Type} {A B : Set α} (h : A ⊆ B) : A ⊆ B := by
 
             # 11a-i: Document view cross-decl cut
             show_view(page, "Document")
-            last_mixed_el = page.locator(".english-editor .cm-line", has_text="definition of intersection").first
-            last_mixed_el.click()
-            page.keyboard.press("Home")
+            english = page.evaluate("() => window.__distill.getEnglishText()").split("\n")
+            select_line(page, ".english-editor", next(i for i, l in enumerate(english) if "definition of intersection" in l))
+            page.keyboard.press("ArrowLeft")
             for _ in range(3):
                 page.keyboard.press("Shift+ArrowDown")
             press_to_change(page, "Control+x")

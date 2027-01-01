@@ -64,7 +64,7 @@ const contrastOf = (el) => {
   const [a, b] = [brightness(over(toRgb(getComputedStyle(el).color), below)), brightness(below)];
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 };
-const readPieces = (root) => {
+const readPieces = (root, isWhole = false) => {
   const pieces = [];
   const walk = (node) => {
     if (node.nodeType === Node.TEXT_NODE) {
@@ -88,7 +88,7 @@ const readPieces = (root) => {
     }
     if (node.matches('[class*=badge], .cm-distill-all')) return;
     // The sentence above the first line of a structure is a line of its own, and so is an explanation.
-    if (node !== root && node.matches('.cm-distill-said-intro, .cm-distill-title-below, .cm-distill-passage')) return;
+    if (!isWhole && node !== root && node.matches('.cm-distill-said-intro, .cm-distill-title-below, .cm-distill-passage')) return;
     node.childNodes.forEach(walk);
   };
   walk(root);
@@ -165,7 +165,8 @@ READ_PAGE = "() => {" + READ_PIECES + r"""
     let source = '';
     if (el.matches('.cm-line')) { try { source = view.state.doc.lineAt(view.posAtDOM(el)).text; } catch {} }
     lines.push({
-      pieces, source, kind: el.className, isSaid: el.matches('.cm-distill-said') || el.querySelector('.cm-distill-said:not(.cm-distill-said-intro)') !== null || el.matches('.cm-distill-passage'),
+      // A paragraph has the explanations between its sentences.
+      pieces, flow: el.matches('.cm-line') ? readPieces(el, true) : [], source, kind: el.className, isSaid: el.matches('.cm-distill-said') || el.querySelector('.cm-distill-said:not(.cm-distill-said-intro)') !== null || el.matches('.cm-distill-passage'),
       title: el.querySelector('strong')?.textContent ?? '',
       badge: Math.min(99, ...[...el.querySelectorAll('[class*=badge]')].map(contrastOf)), ...startsOf(el),
       underlined: underlinedSpaces(el), marks: marksOf(el), passages: el.querySelectorAll('.cm-distill-passage').length,
@@ -379,11 +380,10 @@ def out_of_order(lines: list[dict], expected: list[str]) -> list[str]:
     def key(text: str) -> str:
         return re.sub(r"[§\s.:]+", " ", text).strip().lower()
 
-    seen = ["".join(p["words"] if "words" in p else "§" for p in l["pieces"]) for l in lines]
-    seen = [key(s) for s in seen]
+    page = " | ".join(key("".join(p["words"] if "words" in p else "§" for p in l["flow"])) for l in lines)
     expected = [key(s) for s in expected]
-    both = [s for s in expected if s and seen.count(s) == 1 and expected.count(s) == 1]
-    places = [seen.index(s) for s in both]
+    both = [s for s in expected if s and page.count(s) == 1 and sum(other.count(s) for other in expected) == 1]
+    places = [page.index(s) for s in both]
     return [both[i + 1] for i in range(len(places) - 1) if places[i + 1] < places[i]]
 
 
