@@ -112,6 +112,31 @@ proof
   Suppose n = 1. Then n + 1 = 2.
 "   []
 
+private def powers := "Let a, b, c, and n be integers with n ≥ 2. Suppose that 2 * a ^ n + 3 * b ^ n = 4 * c ^ n. Suppose that a and b are even and c is odd. Then n = 2."
+
+-- Cases that no heading begins: the part says what the author supposed there, and nothing that follows from it, and begins with that sentence.
+run_meta do
+  check s!"distill theorem without headings
+  {powers}
+proof
+  If n ≥ 3, then 8 divides a ^ n and 8 divides b ^ n. Hence c ^ n is even, and so c is even. This is a contradiction.
+  If n = 2, then n < 3. So n = 2.
+"   [
+    "If n ≥ 3, then n = 2. | We show that if n ≥ 3, then n = 2. | 3",
+    "If n < 3, then n = 2. | We show that if n < 3, then n = 2. | 2"]
+
+-- What an indented case shows
+run_meta do
+  check s!"distill theorem indented
+  {powers}
+proof
+  Case 1: n ≥ 3.
+    Then 8 divides a ^ n and 8 divides b ^ n. Hence c ^ n is even, and so c is even. This is a contradiction.
+  Case 2: n = 2.
+    Then n < 3.
+"   [
+    "Case 1: n ≥ 3. Therefore, n = 2. | We show that n = 2. | 1"]
+
 /-! ## What is said of several objects at once -/
 
 private def saidOf (e : Expr) : MetaM String :=

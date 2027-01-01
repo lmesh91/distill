@@ -27,13 +27,12 @@ def isClearFrom (facts : Array Expr) (claim : Expr) : MetaM Bool := withoutModif
   catch _ => return false
 
 /-- A smallest choice among `facts` from which `claim` still follows. What is earlier is left out first. Nothing, if it does not follow at all. -/
-def neededFor? [Inhabited α] (facts : Array α) (said : α → Expr) (claim : Expr) : MetaM (Option (Array α)) := do
+def neededFor? (facts : Array α) (said : α → Expr) (claim : Expr) : MetaM (Option (Array α)) := do
   let follows (facts : Array α) := isClearFrom (facts.map said) claim
   unless ← follows facts do return none
   let mut left : Array α := #[]
-  for i in [0:facts.size] do
-    let fewer := left ++ facts.extract (i + 1)
-    unless ← follows fewer do left := left.push facts[i]!
+  for fact in facts, i in [1:facts.size + 1] do
+    unless ← follows (left ++ facts.extract i) do left := left.push fact
   return left
 
 end Distill.Core

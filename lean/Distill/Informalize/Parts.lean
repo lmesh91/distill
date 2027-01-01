@@ -95,40 +95,66 @@ where
 
 end
 
+/-- What a term is applied to, for `supposedBetween?` -/
+private inductive Argument where
+  /-- A term, with what the binders around it are -/
+  | term (e : Expr) (binders : List Bool)
+  /-- What a fact has been taken apart into: it is supposed if the fact is. -/
+  | part (isSupposed : Bool)
+
 /-- What is supposed on the way from `start` to `goal`, two goals of `mctx`. In `byCases (fun h => ?a) (fun h => ?b)`, the fact `h` is supposed, and in
 `(fun h => ?a) proof` it is derived: a sentence such as "If n ≥ 3, then 8 divides a^n" says both at once. Nothing, if there is no such way. -/
 private partial def supposedBetween? (mctx : MetavarContext) (start goal : MVarId) : Option (Array FVarId) :=
   (ofGoal start [] |>.run {}).1
 where
   /-- `binders` are the `fun`s around a term, the innermost first, and whether what they name is supposed. -/
-  ofGoal (g : MVarId) (args : List (Expr × List Bool)) : StateM (Std.HashSet MVarId) (Option (Array FVarId)) := do
+  isSupposed (e : Expr) (binders : List Bool) : Bool := match e with
+    | .bvar i => binders[i]?.getD false
+    | _ => false
+  ofGoal (g : MVarId) (args : List Argument) : StateM (Std.HashSet MVarId) (Option (Array FVarId)) := do
     if g == goal then return some #[]
     if (← get).contains g then return none
     modify (·.insert g)
     if let some later := mctx.getDelayedMVarAssignmentCore? g then
       let some found ← ofGoal later.mvarIdPending [] | return none
-      let named := later.fvars.toList.zip args |>.filterMap fun (x, a, binders) => match a with
-        | .bvar i => if binders[i]?.getD false then some x.fvarId! else none
-        | _ => none
+      let named := later.fvars.toList.zip args |>.filterMap fun (x, a) => match a with
+        | .term e binders => if isSupposed e binders then some x.fvarId! else none
+        | .part _ => none
       return some (named.toArray ++ found)
     let some value := mctx.eAssignment.find? g | return none
     ofTerm value [] args
-  ofTerm (e : Expr) (binders : List Bool) (args : List (Expr × List Bool)) : StateM (Std.HashSet MVarId) (Option (Array FVarId)) := do
+  ofTerm (e : Expr) (binders : List Bool) (args : List Argument) : StateM (Std.HashSet MVarId) (Option (Array FVarId)) := do
     if !e.hasExprMVar && args.isEmpty then return none
     match e with
     | .mdata _ e | .proj _ _ e => ofTerm e binders args
-    | .app f a => ofTerm f binders ((a, binders) :: args)
+    | .app f a => ofTerm f binders (.term a binders :: args)
     | .letE _ _ _ b _ => ofTerm b (false :: binders) args
     | .lam _ _ b _ => match args with
       | [] => ofTerm b (true :: binders) []
-      | _ :: args => ofTerm b (false :: binders) args
+      | .term .. :: args => ofTerm b (false :: binders) args
+      | .part isSupposed :: args => ofTerm b (isSupposed :: binders) args
     | .mvar g =>
       if let some found ← ofGoal g args then return some found
       ofArgs args
+    | .const c _ =>
+      -- `And.casesOn fact fun h1 h2 => …`. A fact "P or Q" is not taken apart like this: each of its cases supposes something.
+      if [``And, ``Exists, ``Subtype].contains c.getPrefix then
+        -- The parameters and the motive come first.
+        let (major, minor) := if c matches .str _ "rec" then (4, 3) else (3, 4)
+        if let (some (Argument.term fact binders), some (Argument.term use around)) := (args[major]?, args[minor]?) then
+          let isGiven := isSupposed fact binders
+          if let some found ← ofTerm use around ([.part isGiven, .part isGiven] ++ args.drop 5) then return some found
+      -- `have ⟨h1, h2⟩ := fact` is a match with one way through it: a motive, the fact and a function of its parts, and nothing else.
+      if (c matches .str ..) && c.getString!.startsWith "match_" then
+        if let .term use around :: .term fact binders :: .term motive _ :: _ := args.reverse then
+          if use.isLambda && !fact.isLambda && motive.isLambda then
+            let isGiven := isSupposed fact binders
+            if let some found ← ofTerm use around (List.replicate use.getNumHeadLambdas (.part isGiven)) then return some found
+      ofArgs args
     | _ => ofArgs args
-  ofArgs (args : List (Expr × List Bool)) : StateM (Std.HashSet MVarId) (Option (Array FVarId)) := do
-    for (a, binders) in args do
-      if let some found ← ofTerm a binders [] then return some found
+  ofArgs (args : List Argument) : StateM (Std.HashSet MVarId) (Option (Array FVarId)) := do
+    for a in args do if let .term e binders := a then
+      if let some found ← ofTerm e binders [] then return some found
     return none
 
 /-- What `goal` supposes that the goal before did not: what its author has supposed, and not what follows from that. -/

@@ -1210,10 +1210,13 @@ private partial def isSaidAgain (pf : Expr) : Bool :=
   | _, _ => false
 
 /-- Say how a fact about divisibility follows, step by step. Returns whether there was something to say. -/
-private def recordNumberSteps (kind : StepKind) (run : MethodRun) (facts : Array Expr) (claim : Expr) (start : Tactic.SavedState) : TacticM Bool := do
+private def recordNumberSteps (kind : StepKind) (run : MethodRun) (facts : Array Expr) (claim : Expr) (said : Array Expr)
+    (start : Tactic.SavedState) : TacticM Bool := do
   if (← getGoalTracking).inDetailValidation then return false
   let saved ← saveState
   let steps ← numberSteps facts claim
+  -- What the sentence says itself is no news.
+  let steps := steps.filter fun step => !step.claims.all said.contains
   -- One step of plain arithmetic is what the sentence itself says.
   let isArithmetic := run.method.tactics.any (·.isOfKind ``routineTactic)
   if steps.size < (if isArithmetic && !steps.any (·.claims.size > 1) then 2 else 1) then return false
@@ -1237,13 +1240,9 @@ the steps of this document should be smaller. -/
 private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (named : FVarIdSet)
     (claimType : Expr) (stateBefore : Tactic.SavedState) (lean : Sum String String) (said : Array Expr := #[]) :
     TacticM Unit := do
-  let mut used ← usedFacts just.pf
+  let used ← usedFacts just.pf
   let mentioned := used.size
-  -- A search can use "n ≥ 2" beside "n = 3". Nobody has to be told.
-  if just.method?.isSome then for fact in used do
-    let others := used.filter (!·.same fact)
-    if !others.isEmpty && others.size < used.size then if ← isClearFrom (others.map (·.expr)) fact.expr then used := others
-  let facts := used
+  let facts ← if just.method?.isSome then neededFacts used claimType else pure used
   let reason? ← just.reason? cited ((facts.map (·.expr)).push claimType) claimType
   let derivation ← match just.method?, lean with
     | some _, .inr tactic => pure (byBlock tactic)
@@ -1252,7 +1251,7 @@ private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedR
   let size ← getStepSize
   -- A document with small steps is told what a sentence could say, and that is one sentence.
   if let (some run, true) := (just.method?, size != .small) then
-    if ← recordNumberSteps .detail run (facts.map (·.expr)) claimType stateBefore then
+    if ← recordNumberSteps .detail run (facts.map (·.expr)) claimType said stateBefore then
       if size == .large then return
       if ← pure (run.method.tactics.any (·.isOfKind ``routineTactic)) <&&> isLeap run just.pf named then
         logWarningAt (← getRef) m!"This leaves to the reader why {← inWords claimType}. Say it in more detail"

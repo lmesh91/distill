@@ -1,4 +1,5 @@
 import Distill.Core.Arithmetic
+import Distill.Core.Formula
 import Distill.English.Routine
 
 /-!
@@ -168,6 +169,12 @@ private def equation? (k : Known) : Option Sum := do
   guard (T.isConstOf ``Int)
   return (sumOf a).add ((sumOf b).scale (-1))
 
+/-- What is known and says the same as `goal` -/
+private def found? (goal : Known) : SearchM (Option Known) := do
+  (← get).known.findM? fun k => do
+    if k.plain == goal.plain then return true
+    (withReducible (withoutModifyingState (isDefEq k.plain goal.plain)) : MetaM Bool)
+
 /-- `m ∣ c * x`, from an equation with `x` in it: "2a^n = 4c^n - 3b^n. So 4 divides 2a^n and 2 divides a^n." Returns whether it was said. -/
 private def byEquation (goal : Known) (needed : Array Known) (remainders : Array Known) : SearchM Bool := do
   let some (m : Nat) := (divisorsIn #[goal.plain])[0]? | return false
@@ -202,7 +209,10 @@ private def byEquation (goal : Known) (needed : Array Known) (remainders : Array
       return true
     let factor := if Nat.gcd c m == 1 then m else m * c
     let first ← mkDvd factor left
-    if ← isClearFrom ((others.map (·.plain)).push moved) first <&&> isClearFrom #[first] goal.plain then claim #[first, goal.said] facts
+    if ← isClearFrom ((others.map (·.plain)).push moved) first <&&> isClearFrom #[first] goal.plain then
+      match ← found? { said := first, plain := first } with
+      | some known => claim #[goal.said] #[known.said]
+      | none => claim #[first, goal.said] facts
     else claim #[goal.said] facts
     return true
   return false
@@ -254,12 +264,6 @@ where
     let d := if d.isAppOfArity ``Nat.cast 3 || d.isAppOfArity ``IntCast.intCast 3 then d.appArg! else d
     guard (d.isAppOfArity ``Nat.gcd 2 || d.isAppOfArity ``Int.gcd 2)
     return ((numbers (d.getArg! 0) depth).getD #[d.getArg! 0]).push (d.getArg! 1)
-
-/-- What is known and says the same as `goal` -/
-private def found? (goal : Known) : SearchM (Option Known) := do
-  (← get).known.findM? fun k => do
-    if k.plain == goal.plain then return true
-    (withReducible (withoutModifyingState (isDefEq k.plain goal.plain)) : MetaM Bool)
 
 /-- Show `goal` from what is known, with every step on the way. -/
 private partial def show_ (goal : Known) (fuel : Nat := 6) : SearchM Bool := do
@@ -338,12 +342,32 @@ private partial def conjuncts (fact : Expr) : Array Expr := match fact.consumeMD
   | some (p, q) => conjuncts p ++ conjuncts q
   | none => #[fact.consumeMData]
 
+/-- Those of `facts` that `goal` needs. A search can use "n ≥ 2" beside "n = 3", or take a fact apart that has nothing to do with it, and nobody has to be told. -/
+def neededFacts (facts : Array Formula) (goal : Expr) : TacticM (Array Formula) := do
+  let before ← saveState
+  try
+    let known : Array (Formula × Expr) ← facts.mapM fun fact => return (fact, ← plain fact.expr)
+    if let some needed ← neededFor? known (·.2) (← plain goal) then return needed.map (·.1)
+    -- It is more than arithmetic, and then only what the others say as well is left out.
+    let mut left := known
+    for fact in known do
+      let others := left.filter (·.1.expr != fact.1.expr)
+      if !others.isEmpty && others.size < left.size then if ← isClearFrom (others.map (·.2)) fact.2 then left := others
+    return left.map (·.1)
+  finally before.restore
+
 /-- The steps by which `goal` follows from `facts`, if they are about what divides what, or if they calculate with numbers. -/
 def numberSteps (facts : Array Expr) (goal : Expr) : TacticM (Array NumberStep) := do
   let before ← saveState
   try
+    let known := facts.flatMap conjuncts
     let act : TacticM (Array NumberStep) := do
-      let (isShown, found) ← (show_ (← asKnown goal)).run { known := ← (facts.flatMap conjuncts).mapM (asKnown ·) }
+      -- "If n ≥ 3, then 8 divides a^n": the steps are about the case, and a passage cannot suppose something only for itself. So it names what they need.
+      if let .forallE _ p q _ := goal.consumeMData then if !q.hasLooseBVars then if ← isProp p then
+        let (isShown, { steps, .. }) ← (show_ (← asKnown q)).run { known := ← (known.push p).mapM (asKnown ·) }
+        let needed := known.filter fun fact => steps.any (·.facts.contains fact)
+        return if isShown && !steps.isEmpty then #[{ claims := #[goal], facts := needed, reason := "divisibility of powers" }] else #[]
+      let (isShown, found) ← (show_ (← asKnown goal)).run { known := ← known.mapM (asKnown ·) }
       return if isShown then found.steps else #[]
     let limited (act : TacticM (Array NumberStep)) := tryCatchRuntimeEx (withTimeLimit 30000 act) fun _ => return #[]
     let values ← limited (byValues facts goal)
