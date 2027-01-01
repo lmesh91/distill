@@ -347,7 +347,10 @@
 				drawSelection(),
 				symbolOnTab,
 				insertMenu,
-				levels((fold) => onfold?.(fold)).extension,
+				levels((fold) => {
+					isFolding = fold.kind !== 'enter';
+					onfold?.(fold);
+				}).extension,
 				settling,
 				sharedHistoryKeymap,
 				keymap.of(defaultKeymap),
@@ -500,9 +503,18 @@
 		view.dispatch({ effects: setPreviewMetaEffect.of(previewMeta) });
 	});
 
+	/** The reader has opened or closed something, and looks at that and not at the cursor. */
+	let isFolding = false;
 	$effect(() => {
 		const next = trees;
-		view?.dispatch({ effects: setTrees.of(next) });
+		if (!view) return;
+		// What Lean adds above the line that somebody types in would move it away from under their eyes.
+		const at = () => view!.coordsAtPos(view!.state.selection.main.head)?.top;
+		const before = view.hasFocus && !isFolding ? at() : undefined;
+		isFolding = false;
+		view.dispatch({ effects: setTrees.of(next) });
+		const after = before === undefined ? undefined : at();
+		if (after !== undefined) view.scrollDOM.scrollTop += after - before!;
 	});
 
 	$effect(() => {

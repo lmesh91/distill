@@ -16,9 +16,10 @@ A proof on the page is the text that its author wrote, in paragraphs, with small
 | Proof                 | All of its main parts                                                                      | "We show both directions.", and the parts, closed | The parts as they were                              |
 | Part                  | What the author wrote for a direction, a case, or a claim with its proof indented under it | The author's heading, if any, and a grey sentence | The author's text                                   |
 | Explanation           | What **one whole sentence** leaves to the reader                                           | Only the +                                        | An indented grey passage after the sentence         |
+| Sentence between two  | What the cases below it rest on: "Either n = 2 or n ≥ 3."                                  | The sentence, in grey                             | Why that is so, and below that the Lean             |
 | Sentence in a passage | A detail that Lean recorded or that was made from the proof that it found                  | The sentence                                      | More sentences below it, and at the bottom the Lean |
 
-- **At first, everything that the author wrote is there and nothing more.** The one exception is a Lean step that only announces something ("We show that P."): its passage is open, since the proof would seem to stop there.
+- **At first, everything that the author wrote is there and nothing more.** There are two exceptions. What cases rest on is above them, if the author has not said it. And a Lean step that only announces something ("We show that P.") has its passage open, since the proof would seem to stop there.
 - **Every word that is not in the source is grey.** This is not found out by comparing text. What the author wrote is the text of the editor. What Distill writes is a widget between it, and there is no third kind.
 - A level that says nothing new is not there. A sentence without details has no +, a heading without steps below it is no part, and "We show both directions." is said of the proof and not again below its first sentence.
 
@@ -35,10 +36,12 @@ The sentences come from `Move.say`, like every other sentence of Distill. A clai
 - **Closing hides, and never claims.** Each part has two sentences: what it has shown, and what it is there to show. The first is only used if Lean has verified the declaration. Otherwise it is "We show that …", which is true in any case.
 - **Nothing wrong is hidden.** A closed part has the worst status of what is in it, as a label next to its sentence: a mistake, something not shown, something without an explanation.
 - **The text never changes.** Closed text is still in the editor, so undo and edits work as before. If the cursor or an edit goes into a closed part, it opens.
-- **Generated text cannot be edited.** It is no longer in lines of the editor, so an edit cannot end up in it. "Write this into the proof" puts an open explanation in the place of its sentence. That is an edit as if the author had typed it, and Lean reads it like any other.
-- **One mark in one place.** The first sentence of a part has the mark of the part. What that sentence leaves to the reader comes with the next one. That there are no other cases is said of the sentence before the first case, and if there is none, at the end of the first explanation in the last case (`withOneMark`).
+- **Generated text cannot be edited.** It is no longer in lines of the editor, so an edit cannot end up in it. "Add to proof" puts an open explanation in the place of its sentence. That is an edit as if the author had typed it, and Lean reads it like any other.
+- **One mark in one place.** The first sentence of a part has the mark of the part. What that sentence leaves to the reader comes with the next one (`withOneMark`).
+- **What cases rest on is a sentence of its own.** In Lean, a proof by cases takes apart "P₁ or P₂ or …". An author can say that ("Either n = 2 or n ≥ 3.") or go straight to "Case 1: n = 2." Then Distill proves the last case from the ones before (`sayInOtherWords`), and that belongs to no sentence of the author: it is about all of the cases. So `recordAllCases` says the "or" itself, and the page shows it in grey above the first case (`Between`), with the reason below it and "Add to proof". Lean reads it without what the cases have ruled out, as it would in this place. It is not there if the last case is the negation of the first, where it would say nothing.
 - **Identity.** A part is named after the step that it begins with, and an explanation after its step and its words. Steps keep their ids across edits. The numbers of Lean are never kept. A sentence that is changed has a new explanation, which is closed.
 - **On demand.** An explanation that Lean has not sent is asked for with `expandStep` when it is opened (`toLoad`). The tree is the same before and after.
+- **Typing moves nothing.** An edit takes away what was known of the sentence that it goes into, and of no other one on its line (`stillSaying` in `project.ts`): else all marks of a paragraph would go with each letter and come back with Lean's answer. And if an answer adds something above the cursor, the editor scrolls by as much. The cases "small parts" and "arrow keys" of `test-typing-browser.py` write a proof and go through it as a person does.
 - **Paragraphs.** Lines of one indentation run on. An empty line, a part, and what comes after a part begin a new paragraph. A line that the author has just begun stays a line until the cursor leaves it. The source keeps its lines.
 
 ## What an explanation says
@@ -54,6 +57,8 @@ Then aⁿ is even.
 2. **A step is a claim with its facts.** `NumberStep` has formulas and no text. Every fact is tried without the others (`neededFor?`), so a sentence names only what it needs, and "4 divides bⁿ" is not "8 divides bⁿ" if 4 is enough. A step that is more than arithmetic names its reason, such as Euclid's lemma.
 3. **`Move.say` writes the sentence.** "Since P, Q." names facts from further above. "So Q." follows from what the passage has just said.
 4. **Lean reads every sentence** (`recordPassage`), one after another, as if the author had written them in this place. If one is not accepted, the whole passage is dropped, and there is the one sentence that there was before. So a plan that is wrong can cost an explanation, and never makes a wrong one.
+
+5. **A sentence of an explanation can have one, too.** A step has `why`, which are more steps, and so on. `recordPassage` reads each of these passages in the place of its sentence, and the sentence itself without them, since "Add to proof" takes one level. A truth about all numbers ("a² ≡ 0 or a² ≡ 1 (mod 3)") says nothing about the proof, so it is below the one step that uses it (`nested`), and what each remainder gives is below that. At the bottom is the Lean.
 
 Another method gets such explanations with a function from a claim and its facts to steps. Nothing after that depends on numbers.
 

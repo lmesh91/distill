@@ -409,15 +409,13 @@ private def enrichGeneratedChildren (parentId : String) (span : RpcSpan)
           | none => return enrichOne g i (← renderEnglishStepRichText g.text st.usedConstants)
       catch _ => pure fallback
     | none => pure fallback
-  let mut roots : Array InteractiveStep := #[]
-  for step in built do
-    if step.nestingDepth > 0 && !roots.isEmpty then
-      let p := roots.back!
-      let updated := { p with children := p.children.push step, hasExpansion := true }
-      roots := roots.set! (roots.size - 1) updated
-    else
-      roots := roots.push step
-  return roots
+  return built.foldl (fun roots step => within step.nestingDepth step roots) #[]
+where
+  /-- What explains a detail comes after it, and is deeper by 1. -/
+  within (depth : Nat) (step : InteractiveStep) (roots : Array InteractiveStep) : Array InteractiveStep :=
+    match depth, roots.back? with
+    | depth + 1, some last => roots.pop.push { last with children := within depth step last.children, hasExpansion := true }
+    | _, _ => roots.push step
 
 /-- The source of a step, which Distill writes itself if it has none. -/
 def StepSource.print : StepSource → MetaM String

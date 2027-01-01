@@ -177,9 +177,12 @@ export class PassageWidget extends TreeWidget {
 	readonly passage: Said[];
 	/** Puts the passage in the place of its sentence. */
 	readonly write?: (view: EditorView) => void;
-	constructor(passage: Said[], fold: OnFold, write?: PassageWidget['write']) {
-		super([passage, Boolean(write)], fold);
+	/** It is about no sentence, and stands for itself: how far the line below it is indented. */
+	readonly indent?: number;
+	constructor(passage: Said[], fold: OnFold, write?: PassageWidget['write'], indent?: number) {
+		super([passage, Boolean(write), indent], fold);
 		this.passage = passage;
+		this.indent = indent;
 		this.write = write;
 	}
 	private draw(passage: Said[]): HTMLElement {
@@ -205,14 +208,21 @@ export class PassageWidget extends TreeWidget {
 	}
 	toDOM(view: EditorView): HTMLElement {
 		const element = this.draw(this.passage);
+		const isBetween = this.indent !== undefined;
+		if (isBetween) {
+			element.classList.add('cm-distill-between', 'cm-distill-step-english');
+			element.style.setProperty('--indent', String(this.indent));
+		}
 		const { write } = this;
 		if (write) {
-			const name = 'Write this explanation into the proof';
-			element.append(
-				button('cm-distill-all-btn cm-distill-write', name, 'Write this into the proof', () =>
-					write(view)
-				)
+			const name = `Add this ${isBetween ? 'sentence' : 'explanation'} to the proof`;
+			const add = button('cm-distill-all-btn cm-distill-write', name, 'Add to proof', () =>
+				write(view)
 			);
+			// After the words that it adds, and not after the reason for them
+			const words = isBetween && element.querySelector(':scope > .cm-distill-generated');
+			if (words) words.after(add);
+			else element.append(add);
 		}
 		return element;
 	}
@@ -242,7 +252,8 @@ export class ProofWidget extends TreeWidget {
 		};
 		add('As written', 'Show the proof as it was written', 'written').disabled = tree.isAsWritten;
 		if (tree.parts.length > 0) add('Close all', 'Close all parts of the proof', 'closed');
-		if (tree.explanations.length > 0) add('Open all', 'Open all explanations', 'open');
+		if (tree.explanations.length + tree.between.length > 0)
+			add('Open all', 'Open all explanations', 'open');
 		element.append(all);
 		return element;
 	}
@@ -287,9 +298,9 @@ function decorate(
 	const add = (pos: number, widget: WidgetType, side: number) =>
 		out.push(Decoration.widget({ widget, side }).range(pos));
 	for (const tree of state.trees) {
-		const { declId, line, parts, explanations, runOn } = tree;
+		const { declId, line, parts, explanations, between, runOn } = tree;
 		if (!isShown(doc, tree)) continue;
-		if (parts.length + explanations.length > 0) {
+		if (parts.length + explanations.length + between.length > 0) {
 			const heading = doc.line(line + 1);
 			if (mainParts(tree).length > 0) {
 				const isOpen = !isProofClosed(tree);
@@ -325,6 +336,16 @@ function decorate(
 			const space = doc.sliceString(end, doc.lineAt(end).to).search(/\S|$/);
 			if (space > 0) out.push(Decoration.replace({ widget }).range(end, end + space));
 			else add(end, widget, 1);
+		}
+		for (const b of between) {
+			const at = posOf(doc, b.at);
+			if (isHidden(at)) continue;
+			const write = b.written === undefined ? undefined : (view: EditorView) => writeIn(view, b.id);
+			const widget = new PassageWidget([b.said], fold, write, b.at.character);
+			const { from } = doc.lineAt(at);
+			// Above a line it is one of its own. Cases can also begin within one.
+			if (doc.sliceString(from, at).trim()) add(at, widget, -1);
+			else out.push(Decoration.widget({ widget, side: -1, block: true }).range(from));
 		}
 		// A mark is never alone at the end of a row. It has a side after the cursor, which puts it into the decoration around the first word.
 		for (const at of marked) {
@@ -389,12 +410,20 @@ export function levels(fold: OnFold): { field: StateField<TreeState>; extension:
 	const writeIn = (view: EditorView, id: string) => {
 		const { doc } = view.state;
 		for (const tree of view.state.field(field).trees) {
+			if (!isShown(doc, tree)) continue;
 			const e = tree.explanations.find((one) => one.id === id);
-			if (e?.written === undefined || !isShown(doc, tree)) continue;
-			const [from, to] = [posOf(doc, e.from), posOf(doc, e.to)];
+			const b = tree.between.find((one) => one.id === id);
+			const written = e?.written ?? b?.written;
+			const place = e ?? (b && { from: b.at, to: b.at });
+			if (written === undefined || !place) continue;
+			const [from, to] = [posOf(doc, place.from), posOf(doc, place.to)];
+			const line = doc.lineAt(from);
+			// What begins a line is under what comes before it, and anything else goes on in its line.
+			const before = doc.sliceString(line.from, from);
+			const after = e ? '' : before.trim() ? ' ' : `\n${before}`;
 			view.dispatch({
-				changes: { from, to, insert: e.written },
-				selection: { anchor: from + e.written.length },
+				changes: { from, to, insert: written + after },
+				selection: { anchor: from + written.length },
 				userEvent: 'input'
 			});
 			view.focus();

@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Diagnostic, InteractiveStep, ProofPart, TextPart } from '../lean/client.ts';
-import { isProofClosed, proofTrees, toLoad, type Part, type ProofTree } from './levels.ts';
+import {
+	isProofClosed,
+	proofTrees,
+	toLoad,
+	type Part,
+	type ProofTree,
+	type Said
+} from './levels.ts';
 import {
 	checked,
 	detailOf,
@@ -217,6 +224,7 @@ function page(doc: BlockDocument): string[] {
 	}
 	return out;
 }
+const wordsOf = ({ text }: Said) => text.map((t) => (t.kind === 'atom' ? '' : t.text)).join('');
 const ids = (tree: ProofTree) => tree.parts.map((p) => p.id);
 const all = (doc: BlockDocument, to: 'written' | 'open' | 'closed') =>
 	folded(doc, { kind: 'all', declId: 'decl:t', to });
@@ -302,46 +310,69 @@ test('Every sentence has one mark at its start, and its passage comes after all 
 	assert.deepEqual(treeOf(directions(PROOF, PARTS, checked, undefined, bare)).explanations, []);
 });
 
-test('A place in the text has one mark at most: what begins a part is explained with the next sentence, and the cases before the first of them', () => {
+test('A place in the text has one mark at most: what begins a part is explained with the next sentence', () => {
 	const reasons = (doc: BlockDocument) =>
 		treeOf(doc).explanations.map((e) => {
 			const { lines } = projectView(doc, 'english');
 			const words = lines[e.from.line].slice(e.from.character, e.to.character);
-			const said = e.passage.map((s) =>
-				s.text.map((t) => (t.kind === 'atom' ? '' : t.text)).join('')
-			);
-			return [words, ...said.map((w) => w.replace('Reason of ', ''))];
+			return [words, ...e.passage.map((s) => wordsOf(s).replace('Reason of ', ''))];
 		});
-	// Nothing but other parts is before the cases, so what they leave to the reader is at the end of the last one.
 	assert.deepEqual(reasons(directions()), [
 		['Then P.', 'Then P.', 'Suppose Q.'],
-		['Then Q.', 'Then Q.', 'Conversely, suppose P.'],
-		['Then R.', 'Then R.', 'Case 1: A.', 'Case 2: B.'],
+		['Then Q.', 'Then Q.', 'Conversely, suppose P.', 'Case 1: A.'],
+		['Then R.', 'Then R.', 'Case 2: B.'],
 		['So Q.', 'So Q.']
-	]);
-	const proof = [['Suppose P.'], ['Case 1: A.', 'Then Q.'], ['Case 2: B.', 'So Q.'], ['Then R.']];
-	const cases = (a: string, b: string) => [
-		part([`${a}.0`, `${a}.1`], 'Q', { hasHeading: true }),
-		part([`${b}.0`, `${b}.1`], 'Q', { hasHeading: true })
-	];
-	assert.deepEqual(reasons(directions(proof, cases('s1', 's2'))), [
-		['Suppose P.', 'Suppose P.', 'Case 1: A.', 'Case 2: B.'],
-		['Then Q.', 'Then Q.'],
-		['So Q.', 'So Q.'],
-		['Then R.', 'Then R.']
-	]);
-	// Each split has its own sentence before it.
-	const twice = [...proof, ['Case 1: C.', 'So S.'], ['Case 2: D.', 'So S.']];
-	assert.deepEqual(reasons(directions(twice, [...cases('s1', 's2'), ...cases('s4', 's5')]))[3], [
-		'Then R.',
-		'Then R.',
-		'Case 1: C.',
-		'Case 2: D.'
 	]);
 	// A part of one sentence has nothing to close, and two that begin together are closed by one mark.
 	assert.deepEqual(reasons(directions([['So Q.']], [part(['s0.0'], 'Q')])), [['So Q.', 'So Q.']]);
 	const nested = [part(['s0.0', 's0.1'], 'Q', { children: [part(['s0.0', 's0.1'], 'Q')] })];
 	assert.equal(treeOf(directions([['Then P.', 'So Q.']], nested)).parts.length, 1);
+});
+
+test('What the cases rest on is a sentence of its own before the first of them, and why it is so is below it', () => {
+	const proof = [['Suppose P.'], ['Case 1: A.', 'Then Q.'], ['Case 2: B.', 'So Q.'], ['Then R.']];
+	const twice = [...proof, ['Case 1: C.', 'So S.'], ['Case 2: D.', 'So S.']];
+	const cases = (...of: string[]) =>
+		of.map((s) => part([`${s}.0`, `${s}.1`], 'Q', { hasHeading: true }));
+	/** Lean says it with the last case. */
+	const saying = (said: Record<string, string>) => (steps: InteractiveStep[]) =>
+		steps.map((s): InteractiveStep => {
+			const words = said[s.englishSource!];
+			if (!words) return s;
+			const all = detailOf({ ...leanStep(`c${s.id}`, words, [5, 5]), kind: 'cases' });
+			return { ...s, children: [...s.children, { ...all, leanSource: 'omega' }] };
+		});
+	const both = { 'Case 2: B.': 'Either A or B.', 'Case 2: D.': 'Either C or D.' };
+	const doc = directions(twice, cases('s1', 's2', 's4', 's5'), checked, undefined, saying(both));
+	const { between, explanations } = treeOf(doc);
+	const { lines } = projectView(doc, 'english');
+	assert.deepEqual(
+		between.map((b) => [wordsOf(b.said), b.written, lines[b.at.line].slice(b.at.character)]),
+		[
+			['Either A or B.', 'Either A or B.', 'Case 1: A. Then Q.'],
+			['Either C or D.', 'Either C or D.', 'Case 1: C. So S.']
+		]
+	);
+	assert.deepEqual(between[0].said.below.map(wordsOf), ['Reason of Case 2: B.']);
+	// Nothing of it is in the explanation of another sentence.
+	const elsewhere = explanations.flatMap((e) => e.passage.map(wordsOf));
+	assert.ok(!elsewhere.some((w) => w.includes('Either') || w.includes('Case 2')));
+	// It opens with everything else, and is there when all is closed.
+	assert.ok(treeOf(all(doc, 'open')).between.every((b) => b.said.isOpen));
+	assert.ok(treeOf(all(doc, 'closed')).between.every((b) => !b.said.isOpen));
+	assert.ok(treeOf(doc).isAsWritten && !treeOf(all(doc, 'open')).isAsWritten);
+	// While the last case has nothing below it, it is no part yet.
+	const begun = directions(
+		[['Case 1: A.', 'Then Q.'], ['Case 2: B.']],
+		cases('s0'),
+		checked,
+		undefined,
+		saying(both)
+	);
+	assert.deepEqual(
+		treeOf(begun).between.map((b) => b.at.line),
+		[treeOf(begun).line + 1]
+	);
 });
 
 test('All explanations open at once, but Lean only for one sentence', () => {
@@ -526,4 +557,41 @@ test('"We show both directions" is said of the whole proof, and not again below 
 	const count = (ls: string[]) => ls.filter((l) => l.includes('both directions')).length;
 	assert.equal(count(lines(PARTS)), 0);
 	assert.equal(count(lines([])), 1);
+});
+
+/* ── While somebody types ── */
+
+test('An edit leaves what is known of the other sentences on its line until Lean answers', () => {
+	const doc = directions();
+	const { lines } = projectView(doc, 'english');
+	const n = lines.findIndex((l) => l.includes('Case 2'));
+	const typed = (from: string, to: string) => {
+		const after = lines.map((l, i) => (i === n ? l.replace(from, to) : l));
+		const op = mapViewChangeToOp(doc, 'english', projectView(doc, 'english'), {
+			fromLine: n,
+			toLineExclusive: n + 1,
+			replacementLines: [after[n]],
+			fullText: after.join('\n')
+		});
+		assert.ok(op);
+		const next = applyBlockOp(doc, op);
+		assert.equal(projectView(next, 'english').lines[n], after[n]);
+		return treeOf(next);
+	};
+	const words = (tree: ProofTree, doc: string) =>
+		tree.explanations
+			.filter((e) => e.from.line === n)
+			.map((e) => doc.slice(e.from.character, e.to.character));
+	const before = treeOf(doc);
+	// At the end of the line: nothing else changes, and the names stay, so what is open stays open.
+	const atEnd = typed('So Q.', 'So Q. Th');
+	assert.deepEqual(words(atEnd, lines[n] + ' Th'), ['Then R.', 'So Q.']);
+	assert.deepEqual(
+		atEnd.explanations.map((e) => e.id),
+		before.explanations.map((e) => e.id)
+	);
+	assert.deepEqual(ids(atEnd), ids(before));
+	// Within a sentence: nobody knows what the new one leaves to the reader, and the next one has moved.
+	const inside = typed('Then R.', 'Then not R.');
+	assert.deepEqual(words(inside, lines[n].replace('Then R.', 'Then not R.')), ['So Q.']);
 });

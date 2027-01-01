@@ -23,7 +23,20 @@ structure NumberStep where
   facts : Array Expr
   /-- What a library calls the reason, if it is more than arithmetic. -/
   reason : String := ""
+  /-- Why that is so, for a reader who asks once more. -/
+  why : Array NumberStep := #[]
   deriving Inhabited
+
+/-- A truth about all numbers, such as "a^2 ≡ 0 (mod 3) or a^2 ≡ 1 (mod 3)", is a detail of the one step that uses it. Without it, the steps are still about what
+the proof knows. A step that stands on nothing else keeps it. -/
+def nested (steps : Array NumberStep) : Array NumberStep := Id.run do
+  let isGeneral (s : NumberStep) := s.facts.isEmpty && !s.reason.isEmpty
+  let usesOf (s : NumberStep) := steps.filter fun t => s.claims.any t.facts.contains
+  let hasOthers (t : NumberStep) := t.facts.any fun f => !steps.any fun s => isGeneral s && s.claims.contains f
+  let isDetail (s : NumberStep) := isGeneral s && (usesOf s).size == 1 && (usesOf s).all hasOthers
+  return steps.filter (!isDetail ·) |>.map fun t =>
+    let details := steps.filter fun s => isDetail s && s.claims.any t.facts.contains
+    { t with facts := t.facts.filter fun f => !details.any (·.claims.contains f), why := details ++ t.why }
 
 /-- Something known, as it was said, and as `omega` can read it: `2 ∣ b` for "b is even" -/
 private structure Known where
@@ -38,6 +51,8 @@ private structure PowerFact where
   fact : Known
   /-- `k`, if this says that `p ^ k` divides the power for a prime `p` that divides the base. Otherwise it says which remainders the power can have. -/
   divisor? : Option (Nat × Nat)
+  /-- What each remainder of the base says about the power -/
+  cases : Array Expr := #[]
   deriving Inhabited
 
 private structure Search where
@@ -118,7 +133,9 @@ private def powerFacts (known : Array Known) (es : Array Expr) : TacticM (Array 
       if last.length == m then continue
       let options ← last.mapM fun r => pure (mkApp3 (mkConst congruent.name) (toExpr (m : Int)) power (toExpr (Int.ofNat r)))
       let some said := options.foldl (fun (rest? : Option Expr) e => some (rest?.elim e (mkOr e ·))) none | continue
-      ofRemainders := ofRemainders.push { base, exponent, fact := ← asKnown said, divisor? := none }
+      let congruentTo (x : Expr) (r : Nat) := mkApp3 (mkConst congruent.name) (toExpr (m : Int)) x (toExpr (Int.ofNat r))
+      let cases ← if m > 5 then pure #[] else (Array.range m).mapM fun r => mkArrow (congruentTo base r) (congruentTo power (r ^ n % m))
+      ofRemainders := ofRemainders.push { base, exponent, fact := ← asKnown said, divisor? := none, cases }
   return ofRemainders ++ ofDivisors
 
 /-- A sum as its terms with their factors: `2 * x - 3 * y + 1` -/
@@ -160,9 +177,9 @@ private def Sum.write (s : Sum) : MetaM Expr := do
   for x in taken do out ← mkAppM ``HSub.hSub #[out, x]
   return out
 
-private def claim (claims facts : Array Expr) (reason := "") : SearchM Unit := do
+private def claim (claims facts : Array Expr) (reason := "") (why : Array NumberStep := #[]) : SearchM Unit := do
   let new ← claims.mapM (asKnown ·)
-  modify fun s => { steps := s.steps.push { claims, facts, reason }, known := s.known ++ new }
+  modify fun s => { steps := s.steps.push { claims, facts, reason, why }, known := s.known ++ new }
 
 private def equation? (k : Known) : Option Sum := do
   let (T, a, b) ← k.plain.eq?
@@ -237,11 +254,14 @@ private def byArithmetic (goal : Known) : SearchM Bool := do
   let mut steps : Array NumberStep := #[]
   for (_, power?) in needed, fact in facts do
     let some power := power? | continue
-    let some (p, k) := power.divisor? | steps := steps.push { claims := #[fact.said], facts := #[], reason := "looking at all remainders" }; continue
+    let some (p, k) := power.divisor? | 
+      let why := power.cases.map fun c => { claims := #[c], facts := #[] }
+      steps := steps.push { claims := #[fact.said], facts := #[], reason := "looking at all remainders", why }
+      continue
     let ofBase := (← neededFor? known (·.plain) (← mkDvd p power.base)).getD #[]
     let ofExponent := (← neededFor? known (·.plain) (← mkAppM ``LE.le #[mkNatLit (min most k), power.exponent])).getD #[]
     steps := addTo steps #[fact.said] ((ofBase ++ ofExponent).map (·.said))
-  for step in steps do claim step.claims step.facts step.reason
+  for step in steps do claim step.claims step.facts step.reason step.why
   let remainders := (needed.filter fun (_, power?) => power?.any (·.divisor?.isNone)).map (·.1)
   if ← byEquation goal facts remainders then return true
   claim #[goal.said] (facts.map (·.said))

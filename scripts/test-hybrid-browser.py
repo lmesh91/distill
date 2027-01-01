@@ -202,11 +202,13 @@ def run_tests():
             passages = page.locator(".english-editor .cm-distill-passage")
             assert marks.first.inner_text() == "+" and passages.count() == 0, "Test (e) FAILED: an explanation is open by default"
             source = page.evaluate("() => window.__distill.getHybridSource()")
+            page.locator(".cm-line:has(.cm-distill-all)").first.hover()
             page.locator(".cm-distill-all-btn", has_text="Open all").first.click()
             time.sleep(0.4)
             assert marks.first.inner_text() == "−", "Test (e) FAILED: an explanation did not open"
             said = " ".join(passages.all_inner_texts()).lower()
             assert "definition of subset" in said, f"Test (e) FAILED: the explanations do not say why: {said}"
+            page.locator(".cm-line:has(.cm-distill-all)").first.hover()
             page.locator(".cm-distill-all-btn", has_text="As written").first.click()
             time.sleep(0.4)
             assert passages.count() == 0, "Test (e) FAILED: the way back leaves explanations open"
@@ -224,7 +226,9 @@ def run_tests():
             time.sleep(0.3)
             assert page.locator(".english-editor .cm-distill-write").count() == 0, "Test (e2) FAILED: a sentence that chooses something can be replaced"
             marks.last.click()
-            page.locator(".english-editor .cm-distill-write").first.click()
+            passage = page.locator(".english-editor .cm-distill-passage:has(> .cm-distill-write)").first
+            passage.hover()
+            passage.locator(".cm-distill-write").click()
             time.sleep(0.4)
             promoted = page.evaluate("() => window.__distill.getHybridSource()")
             assert "So x ∈ C." in source and "So x ∈ C." not in promoted and "Since" in promoted, (

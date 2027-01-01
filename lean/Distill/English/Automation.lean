@@ -1212,7 +1212,7 @@ private partial def isSaidAgain (pf : Expr) : Bool :=
   | _, _ => false
 
 /-- Say how a fact about divisibility follows, step by step. Returns whether there was something to say. -/
-private def recordNumberSteps (kind : StepKind) (run : MethodRun) (facts : Array Expr) (claim : Expr) (said : Array Expr)
+private partial def recordNumberSteps (kind : StepKind) (run : MethodRun) (facts : Array Expr) (claim : Expr) (said : Array Expr)
     (start : Tactic.SavedState) : TacticM Bool := do
   if (← getGoalTracking).inDetailValidation then return false
   let saved ← saveState
@@ -1222,6 +1222,11 @@ private def recordNumberSteps (kind : StepKind) (run : MethodRun) (facts : Array
   -- One step of plain arithmetic is what the sentence itself says.
   let isArithmetic := run.method.tactics.any (·.isOfKind ``routineTactic)
   if steps.size < (if isArithmetic && !steps.any (·.claims.size > 1) then 2 else 1) then return false
+  let sentences ← sentencesFor (nested steps)
+  restoreState saved
+  recordPassage kind sentences start
+where
+  sentencesFor (steps : Array NumberStep) : TacticM (Array Explained) := do
   let mut before : Array Expr := #[]
   let mut last : Array Expr := #[]
   let mut sentences := #[]
@@ -1229,13 +1234,14 @@ private def recordNumberSteps (kind : StepKind) (run : MethodRun) (facts : Array
     let isNext := step.facts.any last.contains && step.facts.all before.contains
     let facts ← if isNext then pure #[] else step.facts.mapM (Formula.of ·)
     let claims ← step.claims.mapM (Formula.of ·)
+    let isConditional := step.facts.isEmpty && step.reason.isEmpty && step.claims.all (·.isArrow)
     let method? := (allMethods (← getEnv)).find? (·.names.contains step.reason) |>.map ({ · with names := #[step.reason] })
-    let move : Move Formula Reason := .claim claims facts { method? } (if isNext then .next else .plain) (closes := !step.facts.isEmpty)
-    sentences := sentences.push (Phrase.oneLine (← withOptions (distill.saysDivides.set · true) move.say))
+    let move : Move Formula Reason := .claim claims facts { method? } (if isNext then .next else if isConditional then .stated else .plain) (closes := !step.facts.isEmpty)
+    let sentence := Phrase.oneLine (← withOptions (distill.saysDivides.set · true) move.say)
+    sentences := sentences.push { sentence, why := ← sentencesFor step.why }
     last := step.claims
     before := before ++ step.claims
-  restoreState saved
-  recordPassage kind sentences start
+  return sentences
 
 /-- Show what a proof used that the sentence does not say, as a detail of the step, and point it out if
 the steps of this document should be smaller. -/

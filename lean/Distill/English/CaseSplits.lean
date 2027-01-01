@@ -191,7 +191,9 @@ private def beginCase (ref : Syntax) : TacticM Unit := do
   if let here :: around :: _ := level then
     if here == 0 && number > 1 && around + 1 == number then
       throwErrorAt ref "this is written as a part of Case {around}. Move it out to where \"Case {around}\" begins (Shift+Tab)"
-  modifyGoalTracking fun gt => { gt with caseNumbers := number :: gt.caseNumbers.drop 1 }
+  modifyGoalTracking fun gt => { gt with
+    caseNumbers := number :: gt.caseNumbers.drop 1
+    ruledOut := if number == 1 then gt.ruledOut.filter (·.2.2 < level.length) else gt.ruledOut }
 
 /-- "P and Q" as one sentence. -/
 private def allOf (facts : Array Syntax) : Syntax :=
@@ -200,11 +202,35 @@ private def allOf (facts : Array Syntax) : Syntax :=
       let fact := if isGrammarNode fact then fact else mkNode dpTerm #[fact, mkNullNode]
       if items.isEmpty then #[fact] else items ++ #[mkNullNode, fact])]
 
+/-- In the cases after this one, `fact` rules out what this one supposes. -/
+private def ruleOut (fact : FVarId) (supposed : Expr) : TacticM Unit :=
+  modifyGoalTracking fun gt => { gt with ruledOut := gt.ruledOut.push (fact, supposed, gt.caseNumbers.length) }
+
+/-- Record "Either n = 2 or n ≥ 3." for the last case, where `P` is supposed. This is what a proof by cases rests on, so it is a sentence of its own, and Lean
+reads it without what the cases before have ruled out. -/
+private def recordAllCases (P : Expr) : TacticM Unit := withMainContext do
+  let gt ← getGoalTracking
+  let known ← getLCtx
+  let before := gt.ruledOut.filter fun (fact, _, level) => known.contains fact && level == gt.caseNumbers.length
+  if before.isEmpty then return
+  let cases ← (before.map (·.2.1) |>.push P).mapM fun c => do (← Formula.of c).asClaim
+  let listed := match cases.toList.reverse with
+    | [last, first] => joinSentences [first, last] " or "
+    | last :: others => joinSentences [joinSentences others.reverse ", ", last] ", or "
+    | [] => {}
+  let saved ← saveState
+  let start ← try
+      setGoals [← (← getMainGoal).tryClearMany (before.map (·.1))]
+      saveState
+    finally saved.restore (restoreInfo := true)
+  discard <| recordPassage .cases #[{ sentence := say "Either {cases}." [("cases", listed)] }] start
+
 /-- Conclude `P` from what is known in this case: after "Case 1: n is even", the other one can be "n is odd". -/
 private def sayInOtherWords (P : Expr) : TacticM Bool := withMainContext do
   let saved ← saveState
   try
     let found ← proveClaimWithAudit P #[] .none
+    recordAllCases P
     applyOrAssertClaim P found
     pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk (CaseInOtherWords.mk (← instantiateMVars P)) })
     return true
@@ -275,13 +301,14 @@ private def elabCaseHolds (headerRef propStx : Syntax) (childTacs : Array Syntax
     let mNeg ← g0.withContext (mkFreshExprSyntheticOpaqueMVar negTy)
     let pf ← g0.withContext (mkAppM ``Classical.byCases #[mPos, mNeg])
     g0.assign pf
-    let (_, gPos) ← mPos.mvarId!.intro1P
-    let (_, gNeg) ← mNeg.mvarId!.intro1P
-    let (focused, sibling) := if negFirst then (gNeg, gPos) else (gPos, gNeg)
+    let (hPos, gPos) ← mPos.mvarId!.intro1P
+    let (hNeg, gNeg) ← mNeg.mvarId!.intro1P
+    let (focused, sibling, other) := if negFirst then (gNeg, gPos, hPos) else (gPos, gNeg, hNeg)
     modifyGoalTracking fun st =>
       { st with caseBranchGoals := st.caseBranchGoals.insert sibling }
     runCaseBranch headerRef focused childTacs
     setGoals (sibling :: rest)
+    ruleOut other pTy
     let dir := if negFirst then "neg" else "pos"
     withRef headerRef (recordSectionWrapper (.custom `by_cases_branch #[toString hName, pStr, dir]))
 
@@ -357,15 +384,16 @@ private def elabCaseWithParts (headerRef : Syntax) (facts : Array Syntax) (objec
     let h ← g.withContext (mkPropHypName Q)
     let said ← g.withContext (ppExprOneLine Q)
     let goals := (← getGoals).tail
-    let (yes, no) ← g.withContext do
+    let ((hYes, yes), (hNo, no)) ← g.withContext do
       let goal ← g.getType
       let yes ← mkFreshExprSyntheticOpaqueMVar (mkForall h .default Q goal)
       let no ← mkFreshExprSyntheticOpaqueMVar (mkForall h .default (mkNot Q) goal)
       g.assign (← mkAppM ``Classical.byCases #[yes, no])
-      return ((← yes.mvarId!.intro1P).2, (← no.mvarId!.intro1P).2)
+      return (← yes.mvarId!.intro1P, ← no.mvarId!.intro1P)
     setGoals (yes :: no :: goals)
     modifyGoalTracking fun gt => { gt with caseBranchGoals := (gt.caseBranchGoals.insert yes).insert no }
     recordLeanTactic s!"by_cases {h} : {said}"
+    ruleOut (if isNegative then hYes else hNo) P
     if isNegative then goToGoal 1
   remember (← getRef)
 where

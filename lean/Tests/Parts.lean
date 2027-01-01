@@ -34,6 +34,9 @@ private def shapes (steps : Array (GoalStep Nat)) : Array String := (findParts s
   #["1: 0-2", "2: 2-6 #[3: 2-4, 4: 4-6]"]
 -- "Case 2" also closes what "Case 1" has left. It is in the second case.
 #guard shapes #[step [0] [1, 2] true true, step [1, 2] [3, 2], step [3, 2] [4] false true, step [4] []] == #["1: 0-2", "2: 2-4"]
+-- "Case 2" of three splits what is left, and the third case is next to it.
+#guard shapes #[step [0] [1, 2] true true, step [1, 2] [2], step [2] [3, 4] true true, step [3, 4] [4], step [4] [4] false true, step [4] []] ==
+  #["1: 0-2", "3: 2-4", "4: 4-6"]
 -- A remark changes no goal, and belongs to the part that it is in.
 #guard shapes #[step [0] [1, 2] true, step [1, 2] [1, 2], step [1, 2] [2], step [2] [2], step [2] []] == #["1: 0-3", "2: 3-5"]
 -- A part that is not finished says so.
@@ -136,6 +139,54 @@ proof
     Then n < 3.
 "   [
     "Case 1: n ≥ 3. Therefore, n = 2. | We show that n = 2. | 1"]
+
+-- The cases of a split are next to each other, however many there are. "We show all parts" is not what two cases do.
+run_meta do
+  check "distill theorem three cases
+  Let n be an integer. Then 3 divides n^3 - n.
+proof
+  Case 1: n ≡ 0 (mod 3). Then 3 divides n^3 - n.
+  Case 2: n ≡ 1 (mod 3). Then 3 divides n^3 - n.
+  Case 3: n ≡ 2 (mod 3). Then 3 divides n^3 - n.
+distill theorem two claims
+  Let n be an integer. Then n + 0 = n and n * 1 = n.
+proof
+  Case 1: n is even. Then n + 0 = n. Then n * 1 = n.
+  Case 2: n is odd. Then n + 0 = n. Then n * 1 = n.
+"   [
+    "Case 1: n ≡ 0 (mod 3). Therefore, 3 ∣ n ^ 3 - n. | We show that 3 ∣ n ^ 3 - n. | 2",
+    "Case 2: n ≡ 1 (mod 3). Therefore, 3 ∣ n ^ 3 - n. | We show that 3 ∣ n ^ 3 - n. | 2",
+    "Case 3: n ≡ 2 (mod 3). Therefore, 3 ∣ n ^ 3 - n. | We show that 3 ∣ n ^ 3 - n. | 2",
+    "Case 1: n is even. Therefore, n + 0 = n and n * 1 = n. | We show that n + 0 = n and n * 1 = n. | 3",
+    "Case 2: n is odd. Therefore, n + 0 = n and n * 1 = n. | We show that n + 0 = n and n * 1 = n. | 3"]
+
+/-! ## What the cases rest on -/
+
+/-- "Either …", which is recorded with the last case, and whether Lean has read it -/
+private def casesIn (source : String) : MetaM (List String) := do
+  let state := { Command.mkState (← getEnv) {} (Elab.async.set {} false) with infoState := { enabled := true } }
+  let s ← IO.processCommands (Parser.mkInputContext ("open Distill Distill.English\n" ++ source) "cases") {} state
+  let doc ← inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
+  return doc.declarations.toList.flatMap fun d => (allSteps d.steps).toList.filter (·.kind == .cases) |>.map fun c =>
+    (c.englishSource?.getD "") ++ if c.isRead then "" else " (not read)"
+
+private def checkCases (proof : String) (wanted : List String) (statement := "Let m and n be integers with n ≥ 2. Then n = n.") : MetaM Unit := do
+  let found ← casesIn s!"distill theorem t\n  {statement}\nproof\n{proof}"
+  unless found == wanted do throwError "{found}\nis not\n{wanted}"
+
+run_meta do
+  checkCases "  Case 1: n = 2. Then n = n.\n  Case 2: n ≥ 3. Then n = n." ["Either n = 2 or n ≥ 3."]
+  checkCases "  Case 1: n = 2. Then n = n.\n  Case 2: n = 3. Then n = n.\n  Case 3: n ≥ 4. Then n = n." ["Either n = 2, n = 3, or n ≥ 4."]
+  -- With the steps indented under them, and the first one a negation
+  checkCases "  Case 1: n ≠ 2.\n    Then n = n.\n  Case 2: n < 3.\n    Then n = n." ["Either n ≠ 2 or n < 3."]
+  -- Cases in a case: each split has its own.
+  checkCases "  Case 1: m is even.\n    Then n = n.\n  Case 2: m is odd.\n    Case 1: n = 2.\n      Then n = n.\n    Case 2: n ≥ 3.\n      Then n = n."
+    ["Either n = 2 or n ≥ 3.", "Either m is even or m is odd."]
+  -- The author has said it, or it says nothing.
+  checkCases "  Either n = 2 or n ≥ 3.\n  Case 1: n = 2. Then n = n.\n  Case 2: n ≥ 3. Then n = n." []
+  checkCases "  Case 1: n = 2. Then n = n.\n  Case 2: n ≠ 2. Then n = n." []
+  -- There is another case, so nothing says that there is none.
+  checkCases "  Case 1: n = 2. Then n = n.\n  Case 2: n ≥ 4. Then n = n." []
 
 /-! ## What is said of several objects at once -/
 

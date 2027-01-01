@@ -384,13 +384,41 @@ proof
             wait_settled(page)
             before_promote = page.evaluate("() => window.__distill.getHybridSource()")
             page.locator('.english-editor .cm-distill-mark[aria-label="Open the explanation"]').last.click()
-            page.locator(".english-editor .cm-distill-write").first.click()
+            passage = page.locator(".english-editor .cm-distill-passage:not(.cm-distill-between)").first
+            passage.hover()
+            passage.locator(".cm-distill-write").click()
             time.sleep(0.35)
             after_promote = page.evaluate("() => window.__distill.getHybridSource()")
             assert after_promote != before_promote, "the explanation was not written into the source"
             assert UNTOUCHED_PROSE in after_promote, "Prose mutated when writing an explanation!"
             assert UNTOUCHED_DECL_2 in after_promote, "Decl 2 mutated when writing an explanation!"
             assert_undo_redo_exact(page, before_promote, after_promote, "Write an explanation (Document)")
+            page.evaluate("(s) => window.__distill.loadSource(s)", before_all)
+            wait_settled(page)
+            # What two cases rest on is above the first of them until the author says it.
+            page.evaluate("(s) => window.__distill.loadSource(s)", before_all.rstrip("\n") + """
+
+distill theorem two cases
+  Let n be an integer with n ≥ 2. Then n ^ 2 ≥ 4.
+proof
+  Case 1: n = 2. Then n ^ 2 ≥ 4.
+  Case 2: n ≥ 3. Then n ^ 2 ≥ 4.
+""")
+            wait_settled(page)
+            before_cases = page.evaluate("() => window.__distill.getHybridSource()")
+            between = page.locator(".english-editor .cm-distill-between").last
+            between.scroll_into_view_if_needed()
+            between.hover()
+            between.locator(".cm-distill-write").click()
+            time.sleep(0.35)
+            after_cases = page.evaluate("() => window.__distill.getHybridSource()")
+            first = "  Case 1: n = 2. Then n ^ 2 ≥ 4."
+            assert after_cases == before_cases.replace(first, "  Either n = 2 or n ≥ 3.\n" + first), after_cases
+            assert_undo_redo_exact(page, before_cases, after_cases, "Add what the cases rest on (Document)")
+            press_to_change(page, "Control+y")
+            wait_settled(page)
+            said = page.locator(".english-editor .cm-distill-between").all_inner_texts()
+            assert not any("3" in s for s in said), f"it is said twice: {said}"
             page.evaluate("(s) => window.__distill.loadSource(s)", before_all)
             wait_settled(page)
             print("[PASS] 6b. An explanation is written into the proof: untouched blocks byte-identical + exact undo/redo")

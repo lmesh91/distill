@@ -104,7 +104,7 @@ private partial def collectEngSteps
     return self ++ kids
   | .intro | .split | .unfold | .close | .gap | .opaque | .remark | .step
   | .apply | .justification | .projection | .inferredFact | .unpack | .lemma
-  | .substep | .explanationUnavailable | .detail =>
+  | .substep | .explanationUnavailable | .detail | .cases =>
     if isInlinedHaveStep ps st then
       return self
     let pairs := ps.children.toList.zip st.children.toList

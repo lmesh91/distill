@@ -80,6 +80,8 @@ structure GoalTrackingState where
   has shown, and does not show the next one. After a contradiction, it can be what remains. -/
   awaitedCases : Std.HashSet MVarId := {}
   afterContradiction? : Option MVarId := none
+  /-- What a split has ruled out in the later cases: the fact that says so, what the case before them supposes, and how many numbered cases are around it. -/
+  ruledOut : Array (FVarId × Expr × Nat) := #[]
   /-- "Suppose that n is even", where nothing says so: the other case has to come later. If it does not, the sentence only looked at a special case, and
   this is what it is told. -/
   supposedCases : Array (MVarId × Syntax × MessageData) := #[]
@@ -181,15 +183,22 @@ def recordValidatedEnglishDetail (kind : StepKind) (engSentence : Phrase)
     s!"Explanation unavailable (Lean evidence: {leanTactic})" leanTactic
   return none
 
+/-- A sentence of a passage, with what explains it -/
+structure Explained where
+  sentence : Phrase
+  why : Array Explained := #[]
+  deriving Inhabited
+
 /-- Record these sentences as details of the current step, if Lean accepts them one after another from `start` on. Otherwise nothing is recorded: what is left
-of a passage would have a gap. Returns whether they were recorded. -/
-def recordPassage (kind : StepKind) (sentences : Array Phrase) (start : Tactic.SavedState) : TacticM Bool := do
+of a passage would have a gap. Returns whether they were recorded. Each sentence is read without what is below it, since an author can take it without that. And
+what is below it is a passage in the same place, which is left out by itself if Lean does not accept it. -/
+partial def recordPassage (kind : StepKind) (sentences : Array Explained) (start : Tactic.SavedState) (depth : Nat := 0) : TacticM Bool := do
   if (← getGoalTracking).inDetailValidation then return false
   let env ← getEnv
   let saved ← saveState
   let savedMsgs ← Core.getMessageLog
   let savedInfo ← getInfoState
-  let read : TacticM (Option (Array String)) := do
+  let read : TacticM (Option (Array (String × Tactic.SavedState))) := do
     restoreState start
     -- What is to be shown is not for these sentences to show.
     let goal ← withMainContext (mkFreshExprSyntheticOpaqueMVar (mkConst ``False))
@@ -197,19 +206,27 @@ def recordPassage (kind : StepKind) (sentences : Array Phrase) (start : Tactic.S
     modifyGoalTracking fun gt => { gt with goalOfClaim? := none }
     let mut lean := #[]
     for sentence in sentences do
-      let .ok stx := Parser.runParserCategory env `distill_sentence sentence.source | return none
+      let .ok stx := Parser.runParserCategory env `distill_sentence sentence.sentence.source | return none
+      let place ← saveState
       modifyGoalTracking fun gt => { gt with inDetailValidation := true, captured? := some #[] }
       Core.setMessageLog {}
       evalTactic (Syntax.node .none ``dtSentence #[stx])
       if (← Core.getMessageLog).toList.any fun m => m.severity == .error || m.severity == .warning then return none
-      lean := lean.push ("\n".intercalate ((← getGoalTracking).captured?.getD #[]).toList)
+      lean := lean.push ("\n".intercalate ((← getGoalTracking).captured?.getD #[]).toList, place)
     return lean
   let lean? ← try Elab.withEnableInfoTree false read catch _ => pure none
   restoreState saved
   setInfoState savedInfo
   Core.setMessageLog savedMsgs
   let some lean := lean? | return false
-  for sentence in sentences, text in lean do recordImplicitDetail kind sentence text (isRead := true)
+  for { sentence, why } in sentences, (text, place) in lean do
+    recordImplicitDetail kind sentence text depth (isRead := true)
+    if !why.isEmpty then
+      place.restore
+      modifyGoalTracking fun gt => { gt with inDetailValidation := false }
+      let here ← saveState
+      restoreState saved
+      discard <| recordPassage kind why here (depth + 1)
   return true
 
 /-- Mark the current step as depending on an admitted hypothesis if `pf` references any admitted fvar. -/

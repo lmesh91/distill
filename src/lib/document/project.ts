@@ -721,7 +721,9 @@ function applyOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 			if (bi < 0) return doc;
 			const decl = cloneBlock(blocks[bi]) as DeclBlock;
 			const list = resolveStepList(decl, op.parentPath);
-			if (list) spliceSteps(list, op.startIdx, op.deleteCount, op.steps);
+			const before = list?.slice(op.startIdx, op.startIdx + op.deleteCount) ?? [];
+			const steps = op.steps.map((s, i) => stillSaying(s, before[i]));
+			if (list) spliceSteps(list, op.startIdx, op.deleteCount, steps);
 			// English is a proof with steps, so `:=` has to say so.
 			const isInWords = op.steps.some((st) => st.language === 'english' && !isBlankStep(st));
 			if (decl.isTermProof && decl.headerLanguage === 'lean' && isInWords) {
@@ -752,6 +754,40 @@ function applyOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 			return { ...doc, blocks };
 		}
 	}
+}
+
+/**
+ * A step after an edit, with what Lean has said of the sentences that the edit has not touched. Until Lean answers, that is the best that is known of them,
+ * and without it, every letter would take all marks and explanations away from the paragraph around it. It keeps its name, and so do they.
+ */
+function stillSaying(step: StepNode, before: StepNode | undefined): StepNode {
+	const isNew = step.sentences || step.children.some((c) => c.origin === 'generated');
+	if (!before?.sentences || isNew || step.language !== 'english' || before === step) return step;
+	const [old, text] = [before.rawLines.join('\n'), step.rawLines.join('\n')];
+	const most = Math.min(old.length, text.length);
+	let start = 0;
+	while (start < most && old[start] === text[start]) start++;
+	let end = 0;
+	while (end < most - start && old.at(-1 - end) === text.at(-1 - end)) end++;
+	const placeIn = (all: string, at: number) => {
+		const above = all.slice(0, at).split('\n');
+		return { line: above.length - 1, character: above.at(-1)!.length };
+	};
+	const offset = ({ line, character }: { line: number; character: number }) =>
+		before.rawLines.slice(0, line).reduce((sum, l) => sum + l.length + 1, character);
+	const sentences = before.sentences.flatMap((s) => {
+		const [from, to] = [offset(s.from), offset(s.to)];
+		// A sentence without its period is still being written.
+		const isBefore = to < start || (to === start && old[to - 1] === '.');
+		const by = isBefore ? 0 : text.length - old.length;
+		if (!isBefore && from < old.length - end) return [];
+		return [{ ...s, from: placeIn(text, from + by), to: placeIn(text, to + by) }];
+	});
+	const isKnown = (id?: string) => sentences.some((s) => s.leanStepId === id);
+	const details = before.children.filter((c) => c.origin === 'generated' && isKnown(c.explains));
+	return sentences.length === 0
+		? step
+		: { ...step, id: before.id, sentences, children: [...step.children, ...details] };
 }
 
 /** The lines for Lean that go above the header when it is in English. */

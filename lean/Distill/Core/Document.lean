@@ -438,6 +438,8 @@ inductive StepKind where
   | substep
   | explanationUnavailable
   | detail
+  /-- "Either n = 2 or n ≥ 3": what the cases rest on. It is about all of them. -/
+  | cases
   deriving Repr, BEq
 
 instance : Inhabited StepKind := ⟨.step⟩
@@ -464,6 +466,7 @@ def StepKind.toWire : StepKind → String
   | .substep => "substep"
   | .explanationUnavailable => "explanation_unavailable"
   | .detail => "detail"
+  | .cases => "cases"
 
 /-- Parse a `StepKind` from its JSON wire string. -/
 def StepKind.fromWire? : String → Option StepKind
@@ -487,6 +490,7 @@ def StepKind.fromWire? : String → Option StepKind
   | "substep" => some .substep
   | "explanation_unavailable" => some .explanationUnavailable
   | "detail" => some .detail
+  | "cases" => some .cases
   | _ => none
 
 /-- True when a child step kind is concrete enough to inline under a parent `have` summary. -/
@@ -494,7 +498,7 @@ def StepKind.isInlinableChild : StepKind → Bool
   | .opaque | .gap | .step => false
   | .intro | .«have» | .goal | .split | .branch | .unfold | .close | .remark
   | .apply | .justification | .projection | .inferredFact | .unpack | .lemma
-  | .substep | .explanationUnavailable | .detail => true
+  | .substep | .explanationUnavailable | .detail | .cases => true
 
 instance : ToString StepKind := ⟨StepKind.toWire⟩
 instance : ToJson StepKind := ⟨fun k => toJson k.toWire⟩

@@ -370,6 +370,18 @@
 	white-space: normal;
 }
 
+/* A sentence of Distill's own among those of the author has their margin. */
+.english-editor .cm-editor .cm-distill-between {
+	margin: 0;
+	padding-left: 0;
+	border-left: none;
+}
+
+.english-editor .cm-editor .cm-content > .cm-distill-between {
+	/* A proof itself is indented by 2. */
+	padding: 0 2px 0.45em calc(6px + (var(--indent) - 2) * 8.4px);
+}
+
 .english-editor .cm-editor .cm-distill-lean-below {
 	display: block;
 	margin: 4px 0 6px;
@@ -396,11 +408,29 @@
 	display: none;
 }
 
+/* These are only there for who points at them, or comes to them with the keyboard. On a phone, a tap on the line is that. */
 .english-editor .cm-editor .cm-distill-all {
+	position: absolute;
+	z-index: 1;
 	display: inline-flex;
 	gap: 14px;
 	margin-left: 14px;
 	white-space: nowrap;
+}
+
+.english-editor .cm-editor .cm-distill-all,
+.english-editor .cm-editor .cm-distill-write {
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 0.12s;
+}
+
+.english-editor .cm-editor .cm-line:hover .cm-distill-all,
+.english-editor .cm-editor .cm-distill-all:focus-within,
+.english-editor .cm-editor .cm-distill-passage:hover > .cm-distill-write,
+.english-editor .cm-editor .cm-distill-write:focus-visible {
+	opacity: 1;
+	pointer-events: auto;
 }
 
 .english-editor .cm-editor .cm-distill-all-btn {
@@ -429,10 +459,16 @@
 	cursor: default;
 }
 
-/* In a passage, on a row of its own */
+/* After the last word of a passage. Where that leaves no room, it needs a row, but only while it is there. */
 .english-editor .cm-editor .cm-distill-write {
-	display: block;
-	margin-top: 0.3em;
+	position: absolute;
+	margin-left: 0.4em;
+	white-space: nowrap;
+}
+
+.english-editor .cm-editor .cm-distill-passage:hover > .cm-distill-write,
+.english-editor .cm-editor .cm-distill-write:focus-visible {
+	position: relative;
 }
 
 .english-editor .cm-editor .cm-distill-title-below {

@@ -391,6 +391,8 @@ def press(page, name: str) -> None:
     """Open or close all of every proof, or show them as they were written."""
     for button in page.locator(".cm-distill-all-btn", has_text=name).all():
         if button.is_enabled():
+            # It is only there while something points at its line.
+            button.locator("xpath=ancestor::*[contains(@class, 'cm-line')]").hover()
             button.click()
             time.sleep(0.04)
 

@@ -84,6 +84,16 @@ export interface Explanation {
 	missing: { stepId: string; leanId: string }[];
 }
 
+/** A sentence of Distill's own between two of the author, which stands for itself: "Either n = 2 or n ≥ 3." What is below it is why that is so. */
+export interface Between {
+	id: string;
+	/** What it comes before. */
+	at: Place;
+	said: Said;
+	/** It as the author could have written it there, if it can be. */
+	written?: string;
+}
+
 export interface ProofTree {
 	declId: string;
 	declName: string;
@@ -93,6 +103,8 @@ export interface ProofTree {
 	text: string;
 	parts: Part[];
 	explanations: Explanation[];
+	/** What the cases rest on, before the first of them, where the author has not said it */
+	between: Between[];
 	/** What the parts show together, while all of them are closed: "We show both directions." */
 	lead: TextPart[];
 	/** The lines that go on in the paragraph of the line above them. */
@@ -234,6 +246,8 @@ interface Sentence {
 	from: Place;
 	to: Place;
 	explanation?: Explanation;
+	/** That there are no other cases than those up to this one, which is not about this one alone */
+	allCases?: Omit<Between, 'at'>;
 }
 
 /** The steps that have others indented under them. Their authors have said what they show. */
@@ -370,6 +384,23 @@ function explained(
 			canWrite = false
 		): Sentence => {
 			const stepId = step.id;
+			const indent = leadingWhitespace(proj.lines[from.line]);
+			const all = own.find((d) => d.kind === 'cases');
+			if (all) {
+				const [said] = passageOf([all], step.id, folds.opened);
+				// What the case leaves to the reader is why it is the last one.
+				const why = passageOf(
+					own.filter((d) => d !== all),
+					said.id,
+					folds.opened
+				);
+				const allCases = {
+					id: said.id,
+					said: why.length > 0 ? { ...said, below: why, lean: undefined } : said,
+					written: writtenOf([all], indent)
+				};
+				return { stepId, from, to, allCases };
+			}
 			if (own.length === 0 && !isMissing) return { stepId, from, to };
 			const words = proj.lines[from.line].slice(
 				from.character,
@@ -381,7 +412,7 @@ function explained(
 				from,
 				to,
 				passage: passageOf(own, id, folds.opened),
-				written: canWrite ? writtenOf(own, leadingWhitespace(proj.lines[from.line])) : undefined,
+				written: canWrite ? writtenOf(own, indent) : undefined,
 				isOpen: folds.opened[id] ?? own.some((d) => d.announces),
 				stepId,
 				missing: own.length === 0 && leanId ? [{ stepId, leanId }] : []
@@ -413,15 +444,15 @@ function explained(
 }
 
 /**
- * Gives every place in the text one mark at most. The first sentence of a part has that of the part, so what it leaves to the reader comes with another one:
- * that there are no other cases is said of the sentence before the first of them, or at the end of the last. What begins another part is explained with the
- * next sentence. Where there is none, the part is a single sentence, which need not be closed. Of two parts that begin together, the outer one has the mark.
+ * Gives every place in the text one mark at most. The first sentence of a part has that of the part, so what it leaves to the reader comes with the next one.
+ * Where there is none, the part is a single sentence, which need not be closed. Of two parts that begin together, the outer one has the mark. That there are
+ * no other cases is about all of them, so it is a sentence before the first.
  */
 function withOneMark(
 	all: Found[],
 	sentences: Sentence[],
 	opened: Folds['opened']
-): { found: Found[]; explanations: Explanation[] } {
+): { found: Found[]; explanations: Explanation[]; between: Between[] } {
 	const key = ({ line, character }: Place) => `${line}:${character}`;
 	const at = new Map(all.toReversed().map((p) => [key(p.from), p]));
 	const found = all.filter((p) => at.get(key(p.from)) === p);
@@ -452,23 +483,26 @@ function withOneMark(
 		);
 		return groups.find((g) => g.includes(part))!;
 	};
+	const between = sentences.flatMap((s): Between[] => {
+		if (!s.allCases) return [];
+		// A case with nothing below it yet is no part, and comes after one.
+		const part =
+			at.get(key(s.from)) ??
+			found.findLast((p) => p.isCase && isBefore(p.from, s.from) && !isIn(p, s.from));
+		return part?.isCase ? [{ ...s.allCases, at: casesWith(part)[0].from }] : [];
+	});
 	for (const s of sentences) {
 		const part = at.get(key(s.from));
 		if (!part || !s.explanation) continue;
-		const cases = part.isCase ? casesWith(part) : [part];
-		const before = part.isCase
-			? free.findLast((f) => isBefore(f.from, cases[0].from) && partOf(f) === around(part))
-			: undefined;
-		const last = cases.at(-1)!;
-		const next = free.find((f) => isIn(last, f.from)) ?? free.find((f) => isIn(part, f.from));
-		const target = before ?? next;
-		if (target) added.set(target, [...(added.get(target) ?? []), s.explanation]);
+		const next = free.find((f) => isIn(part, f.from));
+		if (next) added.set(next, [...(added.get(next) ?? []), s.explanation]);
 		else {
 			kept.delete(part);
 			free.push(s);
 		}
 	}
 	return {
+		between,
 		found: found.filter((p) => kept.has(p)),
 		explanations: sentences.flatMap((s): Explanation[] => {
 			if (!free.includes(s)) return [];
@@ -538,7 +572,7 @@ export function proofTrees(
 				? -1
 				: 1
 		);
-		const { found, explanations } = withOneMark(
+		const { found, explanations, between } = withOneMark(
 			all,
 			explained(proof, proj, sentences, folds),
 			folds.opened
@@ -566,11 +600,13 @@ export function proofTrees(
 				text: proj.lines.slice(line, steps.at(-1)!.to + 1).join('\n'),
 				parts,
 				explanations,
+				between,
 				lead: decl.parts?.[0]?.lead ?? [],
 				runOn: runOnLines(proof, proj, parts),
 				isAsWritten:
 					!parts.some((p) => p.isClosed) &&
-					!explanations.some((e) => folds.opened[e.id] !== undefined)
+					!explanations.some((e) => folds.opened[e.id] !== undefined) &&
+					!allSaid(between.map((b) => b.said)).some((s) => folds.opened[s.id] !== undefined)
 			}
 		];
 	});
@@ -608,7 +644,10 @@ export function withFold(before: Folds | undefined, trees: ProofTree[], fold: Fo
 		return { opened, closed: fold.isOpen ? open(main) : close(main) };
 	}
 	const parts = tree.parts.map((p) => p.id);
-	const said = tree.explanations.flatMap((e) => allSaid(e.passage));
+	const said = allSaid([
+		...tree.explanations.flatMap((e) => e.passage),
+		...tree.between.map((b) => b.said)
+	]);
 	const own = [...tree.explanations, ...said].map((e) => e.id);
 	// What Lean did is there for one sentence at a time. All of it at once would bury the proof.
 	const inWords = own.filter((id) => !said.some((s) => s.id === id && s.lean !== undefined));

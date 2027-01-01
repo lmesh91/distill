@@ -88,7 +88,10 @@ where
       let (last, isFinished) ← endOf? steps goal others i stop
       let first := if isFirst then at_ else i
       guard (last > first && (isFinished || others.isEmpty))
-      parts := parts.push { goal, first, last, madeBy := at_, isFinished, children := findParts steps i last }
+      let children := findParts steps i last
+      -- "Case 2" of three splits what the first case has left, and the third is next to it and not inside of it.
+      let isNextCase := steps[at_]?.any (·.isHeading) && steps[i]?.any (·.isHeading) && children[0]?.any (·.first == i)
+      parts := if isNextCase then parts ++ children else parts.push { goal, first, last, madeBy := at_, isFinished, children }
       left := others
       i := last
     return parts
@@ -245,7 +248,7 @@ private partial def sayFound (declName : Name) (ctx : ContextInfo) (steps : Arra
   let some (shown, announced) ← sayPart ctx made part.goal hasHeading isConverse (steps[part.first]?.bind (·.2.caseSaidAs?)) | return none
   -- "We show both directions." A case says what it is about, and needs nothing above it.
   let lead ← match splitInto made with
-    | some into => if isFirst && part.first ≤ part.madeBy then (·.text) <$> ctx.runMetaM {} (Move.say (.split #[] into {})) else pure #[]
+    | some into => if isFirst && !hasHeading && part.first ≤ part.madeBy then (·.text) <$> ctx.runMetaM {} (Move.say (.split #[] into {})) else pure #[]
     | none => pure #[]
   let ids := (steps.extract part.first part.last).map fun (p, _) => makeDocumentId (toString declName) [p.idx]
   return some { steps := ids, hasHeading, lead, shown, announced, isFinished := part.isFinished, children := ← sayAll declName ctx steps part.children }

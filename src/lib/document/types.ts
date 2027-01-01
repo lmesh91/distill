@@ -36,7 +36,8 @@ export const STEP_KINDS = [
 	'lemma',
 	'substep',
 	'explanation_unavailable',
-	'detail'
+	'detail',
+	'cases'
 ] as const;
 export type StepKind = (typeof STEP_KINDS)[number];
 
