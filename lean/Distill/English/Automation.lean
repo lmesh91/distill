@@ -943,17 +943,16 @@ private def justifyGoalCore (factExprs : Array Expr) (reason : ResolvedReason)
         -- With powers in it, what divides what is found at once or not at all.
         if !closed && distill.uncitedMethods.get (← getOptions) then
           let mut free := if isAboutPowers && mode == .free then numberFacts else if shows == .inOtherWords then [runMultiples?] else []
-          -- "This is a contradiction" is about what was just said, if that is enough.
-          let recentFirst (search : MVarId → TacticM (Option MethodRun)) (g : MVarId) : TacticM (Option MethodRun) := do
-            unless (← g.withContext do whnfR (← g.getType)).isConstOf ``False do return ← search g
+          -- A step is about what was just said, if that is enough. Only then is it worth looking through everything that is known.
+          let ofRecentFacts (search : MVarId → TacticM (Option MethodRun)) (g : MVarId) : TacticM (Option MethodRun) := do
             let before ← saveState
             let recent ← withoutOldFacts g
-            if recent == g then return ← search g
+            if recent == g then return none
             setGoals [recent]
             if let some run ← search recent then return some run
             restoreState before
-            search g
-          free := free.map recentFirst
+            return none
+          free := free.map ofRecentFacts ++ free
           -- Two facts that contradict each other are found by logic and arithmetic, unless they are about a common divisor.
           let isPlainContradiction ← (← getMainGoal).withContext do
             return (← whnfR (← getMainTarget)).isConstOf ``False && !(← (← getLCtx).anyM fun d => return ((← instantiateMVars d.type).find? fun e => e.isAppOfArity ``Int.gcd 2 || e.isAppOfArity ``Nat.gcd 2 || e.isAppOfArity ``Nat.Coprime 2).isSome)

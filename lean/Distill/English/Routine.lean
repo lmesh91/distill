@@ -1203,10 +1203,11 @@ private partial def numberFacts? (g : MVarId) (way : NumberMethod) : TacticM (Op
     if goal.isAppOfArity ``And 2 then
       let some [a, b] ← run? g "refine ⟨?_, ?_⟩" | return none
       let first? ← numberFacts? a way
-      let some first ← first?.elim (routine? a) (pure ∘ some) | return none
       let second? ← numberFacts? b way
-      let some second ← second?.elim (routine? b) (pure ∘ some) | return none
+      -- One part can be a routine step, but not both: then this is no step about numbers.
       if first?.isNone && second?.isNone then return none
+      let some first ← first?.elim (routine? a) (pure ∘ some) | return none
+      let some second ← second?.elim (routine? b) (pure ∘ some) | return none
       return some #[.tactic "refine ⟨?_, ?_⟩", .goals #[first, second]]
     if let some found ← divisibility? g way then return some found
     restoreState start
