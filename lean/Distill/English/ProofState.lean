@@ -194,6 +194,7 @@ def recordPassage (kind : StepKind) (sentences : Array Phrase) (start : Tactic.S
     -- What is to be shown is not for these sentences to show.
     let goal ← withMainContext (mkFreshExprSyntheticOpaqueMVar (mkConst ``False))
     setGoals [goal.mvarId!]
+    modifyGoalTracking fun gt => { gt with goalOfClaim? := none }
     let mut lean := #[]
     for sentence in sentences do
       let .ok stx := Parser.runParserCategory env `distill_sentence sentence.source | return none

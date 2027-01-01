@@ -19,6 +19,8 @@ structure NumberStep where
   claims : Array Expr
   /-- What they follow from. Some of it can be what the steps before have claimed. -/
   facts : Array Expr
+  /-- What a library calls the reason, if it is more than arithmetic. -/
+  reason : String := ""
   deriving Inhabited
 
 /-- Something known, as it was said, and as `omega` can read it: `2 ∣ b` for "b is even" -/
@@ -90,7 +92,7 @@ private def numeralLike (x : Expr) (n : Nat) : MetaM Expr := do
 private def mkDvd (m : Nat) (x : Expr) : MetaM Expr := do mkAppM ``Dvd.dvd #[← numeralLike x m, x]
 
 /-- What is known about the powers in `es`, by what is known about their bases -/
-private def powerFacts (known : Array Known) (es : Array Expr) : MetaM (Array PowerFact) := do
+private def powerFacts (known : Array Known) (es : Array Expr) : TacticM (Array PowerFact) := do
   let facts := known.map (·.plain)
   let divisors := divisorsIn es
   let primes := (Array.range 50).filter fun p => isPrime p && (divisors.any (· % p == 0) || (divisors.isEmpty && p < 4))
@@ -105,13 +107,16 @@ private def powerFacts (known : Array Known) (es : Array Expr) : MetaM (Array Po
         let said ← mkDvd (p ^ k) power
         ofDivisors := ofDivisors.push { base, exponent, fact := { said, plain := said }, divisor? := some (p, k) }
         break
+    -- "a^2 ≡ 0 (mod 3) or a^2 ≡ 1 (mod 3)", if the library has such words
+    let some congruent := (← getEnv).find? `Distill.Congruent | continue
+    unless (← inferType power).isConstOf ``Int do continue
     if let some n := exponent.nat? then if n > 1 && n < 10 then for m in divisors.filter (· < 10) do
       let some last := ((List.range m).map fun r => r ^ n % m).eraseDups.mergeSort.reverse |> some | continue
       -- If every remainder is possible, this says nothing.
       if last.length == m then continue
-      let options ← last.mapM fun r => do mkEq (← mkAppM ``HMod.hMod #[power, ← numeralLike power m]) (← numeralLike power r)
+      let options ← last.mapM fun r => pure (mkApp3 (mkConst congruent.name) (toExpr (m : Int)) power (toExpr (Int.ofNat r)))
       let some said := options.foldl (fun (rest? : Option Expr) e => some (rest?.elim e (mkOr e ·))) none | continue
-      ofRemainders := ofRemainders.push { base, exponent, fact := { said, plain := said }, divisor? := none }
+      ofRemainders := ofRemainders.push { base, exponent, fact := ← asKnown said, divisor? := none }
   return ofRemainders ++ ofDivisors
 
 /-- A sum as its terms with their factors: `2 * x - 3 * y + 1` -/
@@ -153,9 +158,9 @@ private def Sum.write (s : Sum) : MetaM Expr := do
   for x in taken do out ← mkAppM ``HSub.hSub #[out, x]
   return out
 
-private def claim (claims facts : Array Expr) : SearchM Unit := do
+private def claim (claims facts : Array Expr) (reason := "") : SearchM Unit := do
   let new ← claims.mapM (asKnown ·)
-  modify fun s => { steps := s.steps.push { claims, facts }, known := s.known ++ new }
+  modify fun s => { steps := s.steps.push { claims, facts, reason }, known := s.known ++ new }
 
 private def equation? (k : Known) : Option Sum := do
   let (T, a, b) ← k.plain.eq?
@@ -208,23 +213,24 @@ private def byArithmetic (goal : Known) : SearchM Bool := do
   let all : Array (Known × Option PowerFact) := powers.map (fun p => (p.fact, some p)) ++ known.map ((·, none))
   let some needed ← neededFor? all (·.1.plain) goal.plain | return false
   -- "4 divides b^n" is said, and not "8 divides b^n", if it is enough.
-  let mut facts := needed.map (·.1)
+  let atMost (most : Nat) : TacticM (Array Known) := needed.mapM fun (fact, power?) => do
+    let some (power, p, k) := do let power ← power?; let (p, k) ← power.divisor?; some (power, p, k) | return fact
+    let said ← mkDvd (p ^ min most k) (← mkAppM ``HPow.hPow #[power.base, power.exponent])
+    return { said, plain := said }
+  let mut (facts, most) := (needed.map (·.1), 3)
+  for k in [1, 2] do
+    let weaker ← atMost k
+    if ← isClearFrom (weaker.map (·.plain)) goal.plain then
+      (facts, most) := (weaker, k)
+      break
   let mut steps : Array NumberStep := #[]
-  for (fact, power?) in needed, i in [0:needed.size] do
+  for (_, power?) in needed, fact in facts do
     let some power := power? | continue
-    let some (p, k) := power.divisor? | steps := addTo steps #[fact.said] #[]; continue
-    let said ← mkAppM ``HPow.hPow #[power.base, power.exponent]
-    let mut (best, least) := (fact.said, k)
-    for j in (List.range k).drop 1 do
-      let weaker ← mkDvd (p ^ j) said
-      if ← isClearFrom ((facts.set! i { said := weaker, plain := weaker }).map (·.plain)) goal.plain then
-        (best, least) := (weaker, j)
-        break
-    facts := facts.set! i { said := best, plain := best }
+    let some (p, k) := power.divisor? | steps := steps.push { claims := #[fact.said], facts := #[], reason := "looking at all remainders" }; continue
     let ofBase := (← neededFor? known (·.plain) (← mkDvd p power.base)).getD #[]
-    let ofExponent := (← neededFor? known (·.plain) (← mkAppM ``LE.le #[mkNatLit least, power.exponent])).getD #[]
-    steps := addTo steps #[best] ((ofBase ++ ofExponent).map (·.said))
-  for step in steps do claim step.claims step.facts
+    let ofExponent := (← neededFor? known (·.plain) (← mkAppM ``LE.le #[mkNatLit (min most k), power.exponent])).getD #[]
+    steps := addTo steps #[fact.said] ((ofBase ++ ofExponent).map (·.said))
+  for step in steps do claim step.claims step.facts step.reason
   let remainders := (needed.filter fun (_, power?) => power?.any (·.divisor?.isNone)).map (·.1)
   if ← byEquation goal facts remainders then return true
   claim #[goal.said] (facts.map (·.said))
@@ -232,7 +238,7 @@ private def byArithmetic (goal : Known) : SearchM Bool := do
 where
   /-- "8 divides a^n and b^n" is one step. -/
   addTo (steps : Array NumberStep) (claims facts : Array Expr) : Array NumberStep := match steps.back? with
-    | some last => if last.facts.isEmpty == facts.isEmpty then
+    | some last => if !last.facts.isEmpty then
         steps.pop.push { claims := last.claims ++ claims, facts := last.facts ++ facts.filter (!last.facts.contains ·) } else steps.push { claims, facts }
     | none => #[{ claims, facts }]
 
@@ -248,10 +254,16 @@ where
     guard (d.isAppOfArity ``Nat.gcd 2 || d.isAppOfArity ``Int.gcd 2)
     return ((numbers (d.getArg! 0) depth).getD #[d.getArg! 0]).push (d.getArg! 1)
 
+/-- What is known and says the same as `goal` -/
+private def found? (goal : Known) : SearchM (Option Known) := do
+  (← get).known.findM? fun k => do
+    if k.plain == goal.plain then return true
+    (withReducible (withoutModifyingState (isDefEq k.plain goal.plain)) : MetaM Bool)
+
 /-- Show `goal` from what is known, with every step on the way. -/
 private partial def show_ (goal : Known) (fuel : Nat := 6) : SearchM Bool := do
   if fuel == 0 then return false
-  if (← get).known.any (·.plain == goal.plain) then return true
+  if (← found? goal).isSome then return true
   if let some (p, q) := goal.plain.and? then
     let (p', q') := goal.said.and?.getD (p, q)
     return (← show_ { said := p', plain := p } fuel) && (← show_ { said := q', plain := q } fuel)
@@ -263,6 +275,7 @@ private partial def show_ (goal : Known) (fuel : Nat := 6) : SearchM Bool := do
       for p in (if divisors.isEmpty then [2, 3] else (List.range 50).filter fun p => isPrime p && divisors.any (· % p == 0)) do
         let parts ← numbers.mapM fun x => mkDvd p x
         if ← parts.allM fun part => show_ { said := part, plain := part } (fuel - 1) then
+          let parts ← parts.mapM fun part => return ((← found? { said := part, plain := part }).map (·.said)).getD part
           claim #[goal.said] (parts.push fact.said)
           return true
         set before
@@ -275,7 +288,7 @@ private partial def show_ (goal : Known) (fuel : Nat := 6) : SearchM Bool := do
       unless base == x do continue
       let power ← mkDvd p (← mkAppM ``HPow.hPow #[base, exponent])
       if ← show_ { said := power, plain := power } (fuel - 1) then
-        claim #[goal.said] #[power]
+        claim #[goal.said] #[((← found? { said := power, plain := power }).map (·.said)).getD power] "Euclid's lemma"
         return true
       set before
   return false

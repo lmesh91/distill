@@ -342,6 +342,12 @@ register_option distill.describesObjects : Bool := {
   descr := "say what holds of all objects with their kind, as in \"there exist positive integers a and b\""
 }
 
+/-- For explanations, which are read as text. The author's `2 ∣ a` is a formula, and stays one. -/
+register_option distill.saysDivides : Bool := {
+  defValue := false
+  descr := "say that 2 divides a in words, and not as a formula"
+}
+
 /-- What the words so far are about, which decides how much "and" can add to them. -/
 private inductive Scope where
   | nothing
@@ -396,7 +402,7 @@ partial def sayProp (e : Expr) (objectsLast : Bool := false) : MetaM Phrase := d
   -- "Not P x for every x" would be about every x that it is not so.
   -- "There exists y such that P x y for every x" could mean a different y for each x.
   if objectsLast && (e.consumeMData.isAppOfArity ``Not 1 || e.consumeMData.isAppOfArity ``Exists 2) then return ← sayProp e
-  cachedPhrase s!"say {objectsLast} {distill.describesObjects.get (← getOptions)}" e do
+  cachedPhrase s!"say {objectsLast} {distill.describesObjects.get (← getOptions)} {distill.saysDivides.get (← getOptions)}" e do
   let hasObjects := (e.find? fun e => e.isForall || e.isAppOf ``Exists).isSome
   -- The types of objects are said if they do not follow from the rest.
   let needsTypes ← if !hasObjects then pure false else if ← isOfSeveralKinds e then pure true else if ← typesFollow e then pure false else
@@ -456,6 +462,9 @@ where
     -- "x is rational" for `¬ Irrational x`
     if isNegated then if let some said ← sayConcept? e (isNegated := false) then return said
     if let some said ← sayConcept? body isNegated then return said
+    if distill.saysDivides.get (← getOptions) && body.isAppOfArity ``Dvd.dvd 4 then
+      let slots := [("m", ← formulaPhrase (body.getArg! 2)), ("x", ← formulaPhrase body.appArg!)]
+      return say (if isNegated then "{m} does not divide {x}" else "{m} divides {x}") slots
     -- "P is false", but `a ≠ b` and `x ∉ A`.
     if isNegated then
       let body ← instantiateMVars body

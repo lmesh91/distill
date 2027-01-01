@@ -1215,7 +1215,8 @@ private def recordNumberSteps (kind : StepKind) (run : MethodRun) (facts : Array
   let saved ← saveState
   let steps ← numberSteps facts claim
   -- One step of plain arithmetic is what the sentence itself says.
-  if steps.size < (if run.isAboutNumbers then 1 else 2) then return false
+  let isArithmetic := run.method.tactics.any (·.isOfKind ``routineTactic)
+  if steps.size < (if isArithmetic then 2 else 1) then return false
   let mut before : Array Expr := #[]
   let mut last : Array Expr := #[]
   let mut sentences := #[]
@@ -1223,8 +1224,9 @@ private def recordNumberSteps (kind : StepKind) (run : MethodRun) (facts : Array
     let isNext := step.facts.any last.contains && step.facts.all before.contains
     let facts ← if isNext then pure #[] else step.facts.mapM (Formula.of ·)
     let claims ← step.claims.mapM (Formula.of ·)
-    let move : Move Formula Reason := .claim claims facts {} (if isNext then .next else .plain) (closes := !step.facts.isEmpty)
-    sentences := sentences.push (Phrase.oneLine (← move.say))
+    let method? := (allMethods (← getEnv)).find? (·.names.contains step.reason) |>.map ({ · with names := #[step.reason] })
+    let move : Move Formula Reason := .claim claims facts { method? } (if isNext then .next else .plain) (closes := !step.facts.isEmpty)
+    sentences := sentences.push (Phrase.oneLine (← withOptions (distill.saysDivides.set · true) move.say))
     last := step.claims
     before := before ++ step.claims
   restoreState saved
@@ -1235,7 +1237,12 @@ the steps of this document should be smaller. -/
 private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (named : FVarIdSet)
     (claimType : Expr) (stateBefore : Tactic.SavedState) (lean : Sum String String) (said : Array Expr := #[]) :
     TacticM Unit := do
-  let facts ← usedFacts just.pf
+  let mut used ← usedFacts just.pf
+  -- A search can use "n ≥ 2" beside "n = 3". Nobody has to be told.
+  if just.method?.isSome then for fact in used do
+    let others := used.filter (!·.same fact)
+    if !others.isEmpty && others.size < used.size then if ← isClearFrom (others.map (·.expr)) fact.expr then used := others
+  let facts := used
   let reason? ← just.reason? cited ((facts.map (·.expr)).push claimType) claimType
   let derivation ← match just.method?, lean with
     | some _, .inr tactic => pure (byBlock tactic)
