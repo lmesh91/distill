@@ -251,6 +251,97 @@ proof
   Conversely, suppose that there are positive integers a and b with a + b = n. Then n ≥ 2.
   Hence there is no solution in positive integers for n ≤ 2.
 
+/-! ## What a reader would be told that is not true -/
+
+-- The statement is about positive integers, and (1, 0) is a solution in integers.
+/-- error: -/
+#guard_msgs (substring := true) in
+distill theorem no solution in other numbers
+  There are no positive integers a and b with a + b = 1.
+proof
+  Suppose there are positive integers a and b with a + b = 1. Then a + b ≥ 2. This is a contradiction.
+  Hence there is no solution in integers.
+
+/-- error: a solution here consists of positive integers, and nothing is known of other numbers -/
+#guard_msgs (substring := true) in
+distill theorem no solution in nonnegative integers
+  There are no positive integers a and b with a + b = 1.
+proof
+  We show that there is no solution in nonnegative integers.
+
+distill theorem no solution in these numbers
+  There are no positive integers a and b with a + b = 1.
+proof
+  Suppose there are positive integers a and b with a + b = 1. Then a + b ≥ 2. This is a contradiction.
+  Hence there is no solution in positive integers.
+
+-- No square is 2 modulo 3.
+/-- error: this says that each of the values occurs, and Distill finds none for which 'x ≡ 2 (mod 3)' -/
+#guard_msgs (substring := true, whitespace := lax) in
+distill theorem a value that does not occur
+  Let a be an integer. Then a + 0 = a.
+proof
+  The squares modulo 3 are 0, 1, and 2. Then a + 0 = a.
+
+distill theorem values that occur
+  Let a be an integer. Then a + 0 = a.
+proof
+  The squares modulo 8 are 0, 1, and 4. The squares modulo 3 can only be 0, 1, or 2. Then a + 0 = a.
+
+-- `b - a` is 0 for every `b ≤ a`, so nearly everything would be a smallest solution.
+/-- error: 'b - a' is 0 here if 'a' is greater than 'b', since no natural number is negative -/
+#guard_msgs (substring := true) in
+distill theorem a difference of natural numbers
+  There are no natural numbers a and b with a^2 = 2b^2 + 3.
+proof
+  Suppose, for contradiction, that there are natural numbers a and b with a^2 = 2b^2 + 3. Choose a solution (a, b) with b - a minimal.
+
+/-! ## A smaller solution is a contradiction, whether or not somebody says with what -/
+
+distill theorem a plain contradiction
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Choose a solution (a, b) with a + b minimal.
+  Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
+  Then (x, y) is a smaller solution. This is a contradiction.
+
+distill theorem a third of each
+  There are no positive integers a, b, and c with 2a^2 + 3b^2 = 4c^2.
+proof
+  Suppose, for contradiction, that there are positive integers a, b, c with 2a^2 + 3b^2 = 4c^2. Among all such triples choose one with a + b + c minimal.
+  Reducing modulo 3 gives 2a^2 ≡ c^2 (mod 3). The squares modulo 3 are 0 and 1, so if a were not divisible by 3 we would have c^2 ≡ 2 (mod 3), which is impossible.
+  Hence 3 divides a, and therefore 3 divides c^2, so 3 divides c. Now 3b^2 = 4c^2 - 2a^2 is divisible by 9, so 3 divides b^2 and hence 3 divides b.
+  Then (a/3, b/3, c/3) is a smaller solution, a contradiction.
+
+-- (a, b) is a solution, and not a smaller one.
+/-- warning: This step needs two facts that contradict each other -/
+#guard_msgs (substring := true) in
+distill theorem no contradiction
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Choose a solution (a, b) with a + b minimal.
+  Then (a, b) is a solution. This is a contradiction.
+
+-- After a choice inside of a step, the first one is still there.
+distill theorem one choice inside of another
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Choose a solution (a, b) with a + b minimal.
+  We first show that there are no positive integers u and v with u + v = 1.
+    Suppose, for contradiction, that there are positive integers u and v with u + v = 1. Among all such pairs choose one with u + v minimal. Then u + v ≥ 2. This is a contradiction.
+  Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
+  So (x, y) is a solution with x + y < a + b, which contradicts the minimality of a + b.
+
+/-! ## Numbers side by side -/
+
+-- As on paper, 2 x^2 is two times a square, and not the square of 2x.
+/-- error: Distill cannot see that this follows -/
+#guard_msgs (substring := true) in
+distill theorem twice a square
+  Let x be an integer. Then 2 x^2 is divisible by 4.
+proof
+  Then 2 x^2 is divisible by 4.
+
 /-! ## Powers of multiples -/
 
 distill theorem divided by a power

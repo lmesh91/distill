@@ -61,7 +61,7 @@ structure GoalTrackingState where
   /-- What the last sentence was about, for "it". -/
   subject? : Option Syntax := none
   /-- What says that some objects were chosen to be as small as possible, and these objects: see `Solutions.lean`. -/
-  smallest? : Option (FVarId × Array FVarId) := none
+  smallest : List (FVarId × Array FVarId) := []
   /-- Lean that is recorded in one piece, for a claim with a proof in the same sentence. -/
   captured? : Option (Array String) := none
   /-- What a counterexample has to do. The writer can leave it to the reader if it is routine. -/
@@ -109,12 +109,13 @@ initialize goalTrackingExt : EnvExtension GoalTrackingState ←
 def getGoalTracking : MetaM GoalTrackingState := do
   return goalTrackingExt.getState (← getEnv)
 
-/-- The fact that the chosen solution is the smallest one, with the objects that it consists of -/
+/-- The fact that the chosen solution is the smallest one, with the objects that it consists of: the last one that was chosen, and is known in this case -/
 def smallest? : MetaM (Option (LocalDecl × Array FVarId)) := do
-  let some (h, objects) := (← getGoalTracking).smallest? | return none
   let lctx ← getLCtx
-  let some d := lctx.find? h | return none
-  return if objects.all lctx.contains then some (d, objects) else none
+  return (← getGoalTracking).smallest.findSome? fun (h, objects) => do
+    let d ← lctx.find? h
+    guard (objects.all lctx.contains)
+    return (d, objects)
 
 /-- Replace the current `GoalTrackingState` in the environment extension. -/
 def setGoalTracking (st : GoalTrackingState) : TacticM Unit :=

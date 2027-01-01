@@ -58,7 +58,7 @@ private def grammarWords : Std.HashSet String := .ofList [
   "and", "or", "nor", "but", "implies", "whenever", "iff", "only", "if", "then", "is", "are", "does",
   "do", "holds", "hold", "both", "satisfies", "satisfy", "fails", "fail", "has", "have", "be",
   "exactly", "precisely", "when", "provided", "together", "such", "that", "which", "for", "there", "satisfying", "exists",
-  "unless", "imply", "must", "cannot", "where", "were", "would"]
+  "unless", "imply", "must", "can", "cannot", "where", "were", "would"]
 
 /-- Words of the sentences that a proposition can be in: "x ∈ A by …", "x ∈ A, so …". -/
 private def sentenceWords : Std.HashSet String := .ofList [
@@ -1155,9 +1155,12 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
             let at_ (word : String) : Syntax := mkAtomFrom are.stx[0] word
             let items := values.stx.getArgs.mapIdx fun i s => if i % 2 == 0 then s else if hasWord s ["and"] then mkNullNode #[at_ "or"] else s
             let said := mkNode dcAdjective #[at_ "congruent", at_ "to", mkNode dcSlot items, modulo.stx[0], mkNode dcSlot #[m.stx]]
+            -- The sentence begins where its first word is. A step without its beginning would have no place on the page.
+            let each := mkNode dpSaysOf #[mkNullNode #[the.stx[0], at_ "all"], noun.stx, mkNode dvAdjectives #[mkNullNode #[at_ "are"], mkNullNode #[said]]]
+            -- "The squares modulo 3 are 0, 1, and 2" is false, and "can only be" would be true.
+            let isExact := !hasWord are.stx ["only"]
             found := found.push { values with
-              -- The sentence begins where its first word is. A step without its beginning would have no place on the page.
-              stx := mkNode dpSaysOf #[mkNullNode #[the.stx[0], at_ "all"], noun.stx, mkNode dvAdjectives #[mkNullNode #[at_ "are"], mkNullNode #[said]]]
+              stx := if isExact then mkNode dpTerm #[mkNode `Distill.English.exactListTerm #[the.stx[0], each], noWords] else each
               cost := noun.cost + values.cost }
     -- "The sum of two odd integers is even"
     if let some the ← words? p ["the"] then

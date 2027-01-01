@@ -395,7 +395,8 @@ def powersOfMultiples (goal : Expr) : MetaM (List String) := do
   let mut powers : Array (Expr × Expr) := #[]
   for e in equations.flatMap subterms do
     let (``HPow.hPow, #[T, _, _, _, b, n]) := e.getAppFnArgs | continue
-    if e.hasLooseBVars || !T.isConstOf ``Int || !n.hasFVar || powers.contains (b, n) then continue
+    -- Of `b ^ 2`, other methods know enough, and not of `(b / 3) ^ 2`.
+    if e.hasLooseBVars || !T.isConstOf ``Int || !(n.hasFVar || b.isAppOf ``HDiv.hDiv) || powers.contains (b, n) then continue
     powers := powers.push (b, n)
   if powers.size > 12 then return []
   let mut lines : Array String := #[]
