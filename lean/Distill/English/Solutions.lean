@@ -81,12 +81,37 @@ def inOrderOfStatement? (names : Array Name) : MetaM (Option (Array Name)) := do
       if found.size == names.size && names.all found.contains then return some found
   return none
 
-/-- What a solution is here. -/
-def solutions : TermElabM Solutions := do
+/-- The parts of `P ∧ Q` -/
+private partial def partsOf (e : Expr) : Array Expr := match e.consumeMData.and? with
+  | some (p, q) => partsOf p ++ partsOf q
+  | none => #[e]
+
+/-- Whether `s` says all that `t` does of the same numbers, in whatever order they have them: "Let (b, a) be a solution" has chosen another order than the statement,
+and more can be known of the smallest one. -/
+private def Solutions.isAlso (s t : Solutions) : MetaM Bool := do
+  if s.count != t.count then return false
+  lambdaBoundedTelescope s.property s.count fun xs P => do
+    let P := partsOf P
+    (if xs.size ≤ 4 then orders xs.toList else [xs.toList]).anyM fun ys => withoutModifyingState do
+      let Q := partsOf (t.property.beta ys.toArray)
+      try return (← Q.allM fun q => P.anyM fun p => withReducibleAndInstances (isDefEq p q)) catch _ => return false
+where
+  orders : List Expr → List (List Expr)
+    | [] => [[]]
+    | x :: xs => (orders xs).flatMap fun p => (List.range (p.length + 1)).map fun i => p.take i ++ [x] ++ p.drop i
+
+/-- What a solution is here. If the sentence says of how many numbers, only that many can be meant. -/
+def solutions (count? : Option Nat := none) : TermElabM Solutions := do
   if let some (h, _) ← smallest? then
     let found? ← withSmallest h.type fun objects facts _ _ => do
       Solutions.ofNumbers? objects (mkAndN (← facts.mapM (inferType ·)).toList)
-    if let some found := found? then return found
+    if let some found := found? then
+      -- After that, somebody can have begun to show something about other numbers.
+      if let some last := (← statements).back? then for e in (← existencesIn last) do
+        let some other ← withExistence e #[] Solutions.ofNumbers? | continue
+        if count?.any (· != other.count) then continue
+        unless ← found.isAlso other do throwError "it is not clear which solutions these are: the ones of which the smallest was chosen, or the ones that this is about now. Say what holds for these numbers"
+      return found
   let mut found : Array Solutions := #[]
   for type in ← statements do
     for e in ← existencesIn type do
@@ -97,13 +122,24 @@ def solutions : TermElabM Solutions := do
   | #[] => throwError "nothing before this says what a solution is. Say what holds for these numbers"
   | _ => throwError "it is not clear which solutions these are. Say what holds for these numbers"
 
-/-- The parts of `P ∧ Q` -/
-private partial def partsOf (e : Expr) : Array Expr := match e.consumeMData.and? with
-  | some (p, q) => partsOf p ++ partsOf q
-  | none => #[e]
+/-- "No solution in integers" says of which numbers nobody solves it. If a solution has to be odd, or at least 1, as well, that is not all integers. An equation
+says what a solution is, and not what it is looked for among, and so does the only condition on a single number. -/
+private def checkNumbers (place : Syntax) (s : Solutions) : TermElabM Unit := do
+  let numbers := place.getAtomVal
+  if numbers.isEmpty then return
+  lambdaBoundedTelescope s.property s.count fun xs P => do
+    let known := partsOf P
+    let isBound (e : Expr) : MetaM Bool := xs.anyM fun x => do
+      let zero ← mkNumeral (← whnfR (← inferType x)) 0
+      withReducibleAndInstances do return (← isDefEq e (← mkAppM ``LT.lt #[zero, x])) || (← isDefEq e (← mkAppM ``LE.le #[zero, x]))
+    let conditions ← known.filterM fun e => return !(← isBound e)
+    if xs.size == 1 && conditions.size == 1 then return
+    for e in conditions do
+      if (xs.filter fun x => e.containsFVar x.fvarId!).size == 1 && !e.isAppOfArity ``Eq 3 then
+        throwErrorAt place m!"for a solution here, '{← ppExprOneLine e}' has to hold as well, and nothing is known of other {numbers}"
 
 /-- `P`, and that these are numbers of the kind that is said, if `P` does not say it. That can only ask for more: where the statement is about positive integers,
-"there is no solution in integers" claims more than anybody has shown, and `P` would hide that. -/
+"there is no solution in integers" claims more than anybody has shown, and `P` would hide that. What else says so: `checkNumbers`. -/
 private def inNumbers (place : Syntax) (P : Expr) (objects : Array Expr) : TermElabM Expr := do
   let numbers := place.getAtomVal
   if numbers.isEmpty then return P
@@ -142,12 +178,14 @@ private def readNumbers (place : Syntax) (numbers : Array Syntax) (s : Solutions
   -- A counterexample is the opposite of what the statement says exists.
   if hasWord stx[1] ["counterexample"] then if (← smallest?).isNone then
     throwError "nothing before this says what a counterexample is. Say what holds for it"
-  let s ← solutions
+  let s ← solutions stx[0].getNumArgs
+  checkNumbers stx[2] s
   let numbers ← readNumbers stx[1] stx[0].getArgs s
   inNumbers stx[2] (s.property.beta numbers) numbers
 
 @[term_elab someSolutionTerm] def elabSomeSolution : Term.TermElab := fun stx _ => withRef stx[0] do
   let s ← solutions
+  checkNumbers stx[1] s
   lambdaTelescope s.property fun xs P => do
     let xs := xs.extract 0 s.count
     let P ← inNumbers stx[1] P xs
@@ -155,7 +193,7 @@ private def readNumbers (place : Syntax) (numbers : Array Syntax) (s : Solutions
 
 @[term_elab smallerTerm] def elabSmaller : Term.TermElab := fun stx _ => withRef stx[0] do
   let some (h, objects) ← smallest? | throwError "nothing before this says which one it is smaller than"
-  let numbers ← readNumbers stx[0] stx[1].getArgs (← solutions)
+  let numbers ← readNumbers stx[0] stx[1].getArgs (← solutions stx[1].getNumArgs)
   if hasWord stx[0] ["sum"] then
     if numbers.size < 2 then throwError "there is only one number here, and no sum"
     let sum (xs : Array Expr) : MetaM Expr := (xs.extract 1 xs.size).foldlM (init := xs[0]!) fun a b => mkAppM ``HAdd.hAdd #[a, b]

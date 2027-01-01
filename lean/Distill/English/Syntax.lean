@@ -180,6 +180,11 @@ scoped macro_rules
 /-- `ak^2` and `a(k + 1)^2`, where the exponent belongs to the last factor. The reader of sentences makes these from
 `x ^ n`. -/
 syntax:75 (name := paperPower) term:75 "^" term:75 : distill_on_paper
+/-- So are the powers in what Lean has parsed without the reader: "Multiplying both sides by 2 x^2", "with (a + b)(a + b)^2 minimal". -/
+scoped macro_rules
+  | `($x ^ $n) => do
+    unless beginsSideBySide isSurelyNumber x || beginsSideBySide isSurelyNumber n do Macro.throwUnsupported
+    return mkNode ``paperPower #[x, mkAtom "^", n]
 /-- `A × B`, for sets or for types -/
 syntax:35 (name := paperProduct) term:36 " × " term:35 : distill_on_paper
 
