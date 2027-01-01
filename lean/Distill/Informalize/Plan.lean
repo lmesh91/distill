@@ -1,4 +1,5 @@
 import Lean
+import Distill.Core.Attempts
 import Distill.Core.Registry
 import Distill.Core.Document
 import Distill.Informalize.Origins
@@ -224,12 +225,7 @@ private def marksHold (proof : Expr) : MetaM Bool := do
   discard <| Meta.transform proof (pre := fun e => do
     if !(← holds.get) then return .done e
     unless tacticOfProof? e == some ``Lean.Parser.Tactic.omega do return .continue
-    let shown ← try
-        let goal ← mkFreshExprSyntheticOpaqueMVar (← inferType e)
-        let left ← Term.TermElabM.run' <| Term.withoutErrToSorry <| Tactic.run goal.mvarId! do Tactic.evalTactic (← `(tactic| omega))
-        pure left.isEmpty
-      catch _ => pure false
-    unless shown do holds.set false
+    unless ← provesHere (← inferType e) (← `(tactic| omega)) do holds.set false
     return .done e)
   holds.get
 

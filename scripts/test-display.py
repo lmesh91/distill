@@ -532,9 +532,14 @@ def check_closing(page, from_lean: set[str]) -> list[str]:
     source = page.evaluate("() => window.__distill.getHybridSource()")
     press(page, "As written")
     everything = [shown(l) for l in show(page, "Document", 1100, "light")]
+    # A part with something in it that is not shown stays open, and its mark cannot be used.
+    closable = page.locator('.cm-distill-mark[aria-label="Close this part"]:enabled')
+    is_offered = closable.count() > 0
     press(page, "Close all")
     closed = page.locator('.cm-distill-mark[aria-label="Open this part"]')
     problems = []
+    if is_offered and (closed.count() == 0 or closable.count() > 0):
+        problems.append(f"closed: {closable.count()} parts are still open, and {closed.count()} are closed")
     if closed.count() > 0:
         for width in [1100, 420]:
             there = show(page, "Document", width, "light")
