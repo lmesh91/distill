@@ -372,6 +372,24 @@ private def namedAs : List Name → Expr → Expr
   | x :: xs, .forallE _ d b bi => .forallE x d (namedAs xs b) bi
   | _, e => e
 
+/-- Plan steps one after the other. One that has nothing to say, such as `obtain ⟨h1, h2⟩ := h` after "x ∈ A and x ∈ B", belongs to the sentence after it, or to
+the last one. So every line of a proof belongs to a sentence, and one that does not is a mistake that the page shows. -/
+private def planInOrder (steps : Array ExtractedStep) (plan : ExtractedStep → IO (Array PlannedStep)) : IO (Array PlannedStep) := do
+  let mut out : Array PlannedStep := #[]
+  let mut silent : Array ExtractedStep := #[]
+  for step in steps do
+    let planned ← plan step
+    if planned.isEmpty && step.sourceMode == .lean then silent := silent.push step
+    if let some first := planned[0]? then
+      let whole := if first.sourceMode != .lean then first else silent.foldr (init := first) fun before first =>
+        { first with spans := #[before.span] ++ first.spans, source := .both (.written before.rawSource) first.source }
+      out := out ++ planned.set! 0 whole
+      silent := #[]
+  if let some last := out.back? then if last.sourceMode == .lean then
+    out := out.pop.push <| silent.foldl (init := last) fun last after =>
+      { last with spans := last.spans.push after.span, source := .both last.source (.written after.rawSource) }
+  return out
+
 mutual
 
 /-- Plan a step, or show it as it is if that fails: one step must not hide the others. -/
@@ -474,7 +492,7 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
   let lctxBefore := goalBefore?.map (·.lctx) |>.getD {}
   let lctxAfter := goalAfter?.map (·.lctx) |>.getD lctxBefore
   let planKids : IO (Array PlannedStep) :=
-    step.children.foldlM (init := #[]) fun acc c => return acc ++ (← planStep declName c)
+    planInOrder step.children (planStep declName)
   if step.sourceMode == .english then
     let act :=
       if step.hasSorry && (raw == "Proof omitted." || raw == "proof omitted.") then .move .omit
@@ -1017,9 +1035,7 @@ where
 their steps: that is for someone who works on Distill. -/
 def planDecl (d : ExtractedDecl) (check := true) : IO (Array PlannedStep) := do
   if !d.steps.isEmpty then
-    let mut flatPlanned : Array PlannedStep := #[]
-    for s in d.steps do
-      flatPlanned := flatPlanned ++ (← planStep d.declName s)
+    let flatPlanned ← planInOrder d.steps (planStep d.declName)
     let (rawPlanned, _) := pairBranchGoals flatPlanned
     let start? := d.steps[0]?.bind fun s => s.goalsBefore.head?.bind s.mctxBefore.findDecl?
     let hypotheses := start?.elim #[] fun g => g.lctx.foldl (init := #[]) fun out x => out.push x.type

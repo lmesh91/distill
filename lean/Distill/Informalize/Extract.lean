@@ -814,11 +814,6 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
   visitInto rootRef none tree
   return sortAndIndexSteps (← rootRef.get)
 
-private def RpcSpan.contains (outer inner : RpcSpan) : Bool :=
-  let before (l c l' c' : Nat) := l < l' || (l == l' && c ≤ c')
-  before outer.startLine outer.startChar inner.startLine inner.startChar &&
-    before inner.endLine inner.endChar outer.endLine outer.endChar
-
 /-- The proofs in a command that are not a single `by`, such as `⟨by omega, h⟩`, the fields after
 `where`, or one proof for each pattern. -/
 private partial def termProofs (stx : Syntax) : Array Syntax :=

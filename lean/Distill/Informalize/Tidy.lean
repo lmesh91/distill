@@ -33,10 +33,16 @@ private def saysExists (fact : Formula) (x property : Formula) : Bool :=
   let e := fact.expr.consumeMData
   e.isAppOfArity ``Exists 2 && (mkApp e.appArg! x.expr).headBeta == property.expr.consumeMData
 
-/-- Put the steps inside `outer` in its place. The last one stands for the Lean that was written. -/
+/-- Put the steps inside `outer` in its place. The last one stands for the Lean that was written. Together they are where `outer` was, so that its first line,
+such as `have h : P := by`, belongs to one of them. -/
 private def inPlaceOf (outer : PlannedStep) : Array PlannedStep :=
   outer.children.mapIdx fun i inner =>
-    let inner := { inner with origin := outer.origin, folded := false }
+    let spans := if outer.children.size == 1 then outer.spans else if i == 0 then
+        match outer.spans[0]?, inner.spans[0]? with
+        | some whole, some first => inner.spans.set! 0 { first with startLine := whole.startLine, startChar := whole.startChar }
+        | _, _ => inner.spans
+      else inner.spans
+    let inner := { inner with origin := outer.origin, folded := false, spans }
     if i + 1 < outer.children.size then inner else
       { inner with primaryStep? := outer.primaryStep?, source := outer.source, admittedDeps := outer.admittedDeps }
 
@@ -46,8 +52,10 @@ private def withoutEcho (steps : Array PlannedStep) : Array PlannedStep := Id.ru
   let (.move (.claim #[claim] facts reason manner false), .move (.claim #[goal] #[fact] r _ true)) := (before.action, last.action)
     | return steps
   unless steps.size > 1 && r.isNone && isSame claim goal && isSame fact goal && before.children.isEmpty do return steps
-  return steps.pop.pop.push { before.mergedWith last (.claim #[goal] facts reason manner true) with
-    source := last.source, spans := last.spans, trace := before.trace }
+  let both := { before.mergedWith last (.claim #[goal] facts reason manner true) with trace := before.trace }
+  -- `rwa` is one tactic, and `simp at h` with `exact h` in the next line are two.
+  let isOneTactic := before.spans.all fun a => last.spans.any fun b => b.contains a
+  return steps.pop.pop.push <| if isOneTactic then { both with source := last.source, spans := last.spans } else both
 
 /-- "We show that P" does not end with a step that says "We show that P", but with the parts of it. -/
 private def withoutSecondStart (step : PlannedStep) : Array PlannedStep := Id.run do
