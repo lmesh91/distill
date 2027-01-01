@@ -575,6 +575,28 @@ test('Explanations that Lean has not sent are asked for when they are open, and 
 		treeOf(sent).explanations.map((e) => e.passage.length),
 		[0, 1]
 	);
+	// The first sentence on the line changes. What is open below the second stays there, and is asked for again when Lean has answered.
+	const { lines } = projectView(sent, 'english');
+	const n = lines.findIndex((l) => l.includes('So Q.'));
+	const after = lines.map((l, i) => (i === n ? l.replace('Then P.', 'Then P or R.') : l));
+	const change = {
+		fromLine: n,
+		toLineExclusive: n + 1,
+		replacementLines: [after[n]],
+		fullText: after.join('\n')
+	};
+	const edited = applyBlockOp(
+		sent,
+		mapViewChangeToOp(sent, 'english', projectView(sent, 'english'), change)!
+	);
+	const inside = (d: BlockDocument) => treeOf(d).explanations.map((e) => e.passage.length);
+	const again = directions([['Then P or R.', 'So Q.']], [], checked, edited, unsent);
+	assert.equal(inside(edited).at(-1), 1);
+	assert.equal(inside(again).at(-1), 1);
+	assert.ok(toLoad([treeOf(again)]).some((a) => a.leanId === 's0.1'));
+	// If it has nothing to send any more, nothing of that is left.
+	const none = (s: InteractiveStep[]) => unsent(s).map((x) => ({ ...x, hasExpansion: false }));
+	assert.deepEqual(inside(directions([['Then P or R.', 'So Q.']], [], checked, edited, none)), []);
 });
 
 test('An explanation can be written into the proof if all of it is in words and nothing below the sentence needs it', () => {

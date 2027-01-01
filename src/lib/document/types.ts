@@ -120,6 +120,9 @@ export interface StepNode {
 	sentences?: SentencePlace[];
 	/** For a detail: the step of Lean that it explains. */
 	explains?: string;
+	/** For a detail: Lean has sent it when the reader opened the explanation, and not with its answer about the text. After another answer it may say what is
+	 *  not so any more. Then it stays until the new one is there, so that no line moves. */
+	loaded?: 'now' | 'before';
 	/** For a detail: Lean has read its English in the place of the sentence, so the author could write it there. */
 	isRead?: boolean;
 	/** For a detail: its explanation says all that the sentence of the author does, so the author can put it in its place. */

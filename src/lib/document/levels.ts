@@ -414,7 +414,8 @@ function explained(
 			canWrite = false
 		): Sentence => {
 			const stepId = step.id;
-			if (own.length === 0 && !isMissing) return { stepId, from, to };
+			const isToLoad = isMissing && !own.some((d) => d.loaded === 'now');
+			if (own.length === 0 && !isToLoad) return { stepId, from, to };
 			const words = proj.lines[from.line].slice(
 				from.character,
 				to.line === from.line ? to.character : undefined
@@ -428,7 +429,7 @@ function explained(
 				written: canWrite ? writtenOf(own, leadingWhitespace(proj.lines[from.line])) : undefined,
 				isOpen: folds.opened[id] ?? own.some((d) => d.announces),
 				stepId,
-				missing: own.length === 0 && leanId ? [{ stepId, leanId }] : []
+				missing: isToLoad && leanId ? [{ stepId, leanId }] : []
 			};
 			return { stepId, from, to, explanation };
 		};
