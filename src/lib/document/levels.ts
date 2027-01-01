@@ -33,6 +33,7 @@ export type PartStatus =
 	| 'open'
 	| 'error';
 const WORST: PartStatus[] = ['shown', 'given', 'unexplained', 'open', 'error'];
+const canClose = (status: PartStatus): boolean => status !== 'open' && status !== 'error';
 const worse = (a: PartStatus, b: PartStatus): PartStatus =>
 	WORST[Math.max(WORST.indexOf(a), WORST.indexOf(b))];
 
@@ -55,6 +56,10 @@ export interface Part {
 	/** What stands in its place. All of it is from Distill, and none of it is in the text of the author. */
 	closed: TextPart[];
 	status: PartStatus;
+	/** What is not proved, or wrong, is never hidden. So a part with that in it stays open, and so does every part around it. */
+	canClose: boolean;
+	/** The reader has closed it. If it has to stay open, it closes again once it can, unless somebody has gone into it since. */
+	isMeantClosed: boolean;
 	isClosed: boolean;
 }
 
@@ -243,7 +248,7 @@ function sentencesOn(
 	return found;
 }
 
-type Found = Omit<Part, 'depth' | 'status' | 'isClosed'> & {
+type Found = Omit<Part, 'depth' | 'status' | 'canClose' | 'isMeantClosed' | 'isClosed'> & {
 	isUnfinished: boolean;
 	/** What is true of it in any case, for `closed` */
 	announced: TextPart[];
@@ -586,11 +591,14 @@ export function proofTrees(
 			for (const s of steps) if (s.to >= first && s.from <= last) status = worse(status, s.status);
 			for (const w of wrong)
 				if (w.line >= first && w.line <= last) status = worse(status, w.isError ? 'error' : 'open');
+			const isMeantClosed = folds.closed.includes(part.id);
 			return {
 				...part,
 				depth: found.filter((other) => other !== one && isAround(other, one)).length,
 				status,
-				isClosed: folds.closed.includes(part.id)
+				canClose: canClose(status),
+				isMeantClosed,
+				isClosed: canClose(status) && isMeantClosed
 			};
 		});
 		return [
@@ -616,11 +624,13 @@ export function proofTrees(
 /** The parts of a proof that are in no other one. */
 export const mainParts = ({ parts }: ProofTree): Part[] => parts.filter((p) => p.depth === 0);
 
-/** Whether a proof is closed: all of its main parts are. */
-export const isProofClosed = (tree: ProofTree): boolean => {
-	const main = mainParts(tree);
-	return main.length > 0 && main.every((p) => p.isClosed);
-};
+/** The main parts that can be closed. */
+const closable = (tree: ProofTree): Part[] => mainParts(tree).filter((p) => p.canClose);
+export const canCloseProof = (tree: ProofTree): boolean => closable(tree).length > 0;
+
+/** Whether a proof is closed: all of its main parts are, but for those that have to stay open. */
+export const isProofClosed = (tree: ProofTree): boolean =>
+	canCloseProof(tree) && closable(tree).every((p) => p.isClosed);
 
 const allSaid = (said: Said[]): Said[] => said.flatMap((s) => [s, ...allSaid(s.below)]);
 

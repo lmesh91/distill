@@ -34,7 +34,7 @@ The sentences come from `Move.say`, like every other sentence of Distill. A clai
 ## Rules
 
 - **Closing hides, and never claims.** Each part has two sentences: what it has shown, and what it is there to show. The first is only used if Lean has verified the declaration. Otherwise it is "We show that …", which is true in any case. After an edit, that is so for all parts that are not above it (`changedAt`), until Lean answers.
-- **Nothing wrong is hidden.** A closed part has the worst status of what is in it, as a label next to its sentence: a mistake, something not shown, something without an explanation.
+- **Nothing wrong is hidden.** A part with a mistake or something that is not shown in it stays open, and so does every part around it (`canClose`). What else there is to know of a closed part is a label next to its sentence: a step without an explanation, or one that builds on something not shown above it.
 - **The text never changes.** Closed text is still in the editor, so undo and edits work as before. If the cursor or an edit goes into a closed part, it opens.
 - **Generated text cannot be edited.** It is no longer in lines of the editor, so an edit cannot end up in it. "Add to proof" puts an open explanation in the place of its sentence. That is an edit as if the author had typed it, and Lean reads it like any other.
 - **One mark in one place.** The first sentence of a part has the mark of the part. What that sentence leaves to the reader comes with the next one (`withOneMark`).

@@ -354,6 +354,13 @@
 	outline-offset: 2px;
 }
 
+/* Something in it is not shown, so it stays open. */
+.english-editor .cm-editor .cm-distill-mark:disabled {
+	background: transparent;
+	color: var(--color-text-muted);
+	cursor: default;
+}
+
 /* Every word that the author has not written */
 .english-editor .cm-editor .cm-distill-generated {
 	color: var(--color-text-muted);
