@@ -1,4 +1,5 @@
 import Lean
+import Distill.Core.DetailsOnDemand
 import Distill.Core.Registry
 import Distill.Core.Methods
 import Distill.Core.Document
@@ -56,7 +57,7 @@ structure ExtractedStep where
   /-- Implicit automation steps recorded via `CustomInfo` inside this step's `InfoTree` subtree. -/
   generatedChildren : Array InteractiveStep := #[]
   /-- There are some, and nobody has asked for them: see `DetailsOnDemand`. Then `generatedChildren` is empty. -/
-  hasDetailsOnDemand : Bool := false
+  detailsOnDemand? : Option (IO (Array InteractiveStep)) := none
   /-- Exact Lean tactic syntax recorded during elaboration of an English step (`RecordedLeanTactic`). -/
   recordedLeanTactics : Array String := #[]
   /-- What to show instead if a later step names one of these facts: see `ShownLean`. -/
@@ -296,20 +297,21 @@ private def collectCustomInfo
     (α : Type) [TypeName α] (trees : PersistentArray InfoTree) : Array α :=
   collectOwnCustomInfo α (FileMap.ofString "") {} trees
 
-/-- The details recorded on this step itself, each once, or `none` if some of them are only found when somebody asks, and nobody does. -/
+/-- The details recorded on this step itself, each once, and whether some of them are only found now. -/
 private def collectGeneratedChildren
     (fm : FileMap) (stopSpans : Std.HashSet (Nat × Nat × Nat × Nat))
-    (trees : PersistentArray InfoTree) (isAsked : Bool) : IO (Option (Array InteractiveStep)) := do
+    (trees : PersistentArray InfoTree) : Bool × IO (Array InteractiveStep) :=
   let read? (value : Dynamic) : Option (InteractiveStep ⊕ DetailsOnDemand) := (.inl <$> value.get? InteractiveStep) <|> (.inr <$> value.get? DetailsOnDemand)
   let recorded := trees.foldl (init := #[]) fun a c => collectOwnCustomInfoTree read? fm stopSpans c a
-  if !isAsked && recorded.any (·.isRight) then return none
-  let found ← recorded.flatMapM fun
-    | .inl d => return #[d]
-    | .inr later => later.find
-  return some <| found.foldl (init := #[]) fun a d =>
-    let dup := a.any fun x =>
-      x.kind == d.kind && x.englishSource? == d.englishSource? && x.leanSource? == d.leanSource?
-    if dup then a else a.push d
+  let find := do
+    let found ← recorded.flatMapM fun
+      | .inl d => return #[d]
+      | .inr later => later.find
+    return found.foldl (init := #[]) fun a d =>
+      let dup := a.any fun x =>
+        x.kind == d.kind && x.englishSource? == d.englishSource? && x.leanSource? == d.leanSource?
+      if dup then a else a.push d
+  (recorded.any (·.isRight), find)
 
 /-- Collect recorded Lean tactics for this step, assembling a compound `·` or `have ... := by`
 block from its children's per-step tactics when a `RecordedSectionWrapper` is present. Also returns
@@ -684,16 +686,16 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
         else if k == endOfProofCheckKind then
           -- What the end of a proof adds, such as why a counterexample is one, belongs to the last step.
           let more := (collectOwnCustomInfo RecordedLeanTactic fm {} children).flatMap (·.tactics)
-          let some last := (← outRef.get).back? | return
-          let own? ← if last.hasDetailsOnDemand then pure none else collectGeneratedChildren fm {} children (details.areOf last.span (!last.children.isEmpty))
-          unless more.isEmpty && own?.any (·.isEmpty) do
+          -- Whether there are any decides what the last step is, so nobody has to ask for them.
+          let own ← (collectGeneratedChildren fm {} children).2
+          unless more.isEmpty && own.isEmpty do
             outRef.modify fun steps => match steps.back? with
               | some last => steps.pop.push { last with
                   recordedLeanTactics := last.recordedLeanTactics ++ more
                   -- Code view shows the steps of a section and this around them.
                   leanFrame? := last.leanFrame?.map fun frame => { frame with closer := frame.closer ++ more.flatMap fun line => (line.splitOn "\n").toArray }
-                  generatedChildren := if let some own := own? then last.generatedChildren ++ own else #[]
-                  hasDetailsOnDemand := own?.isNone
+                  generatedChildren := if last.detailsOnDemand?.isSome then #[] else last.generatedChildren ++ own
+                  detailsOnDemand? := last.detailsOnDemand?.map fun find => return (← find) ++ own
                   mctxAfter := ti.mctxAfter, goalsAfter := ti.goalsAfter }
               | none => steps
         else if let some span := syntaxRpcSpan? fm ti.stx then
@@ -784,7 +786,11 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
                   -- Nothing is left out in silence.
                   let some shown := shown? | pure (#[s!"{unsaidStep}{" ".intercalate ((raw.split Char.isWhitespace).toStringList.filter (!·.isEmpty))}"], none)
                   pure (if shown.text == text then recTactics else #[shown.text], shown.keepingAll?.map (shown.usedUp, ·))
-              let details? ← collectGeneratedChildren fm childSpans children (details.areOf span (!nestedChildren.isEmpty))
+              let (isOnDemand, find) := collectGeneratedChildren fm childSpans children
+              -- A detail that says the sentence again explains nothing.
+              let find := (·.filter fun detail => onlyWords (detail.englishSource?.getD "") != onlyWords raw) <$> find
+              let isLater := isOnDemand && mode == .english && !details.areOf span (!nestedChildren.isEmpty)
+              let generatedChildren ← if isLater then pure #[] else find
               let cur ← outRef.get
               outRef.set (cur.push {
                 idx := cur.size
@@ -805,10 +811,8 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
                 children := nestedChildren
                 parts := if isCombined then inside else #[]
                 nested := if isCombined then #[] else inside
-                -- A detail that says the sentence again explains nothing.
-                generatedChildren := (details?.getD #[]).filter fun detail =>
-                  onlyWords (detail.englishSource?.getD "") != onlyWords raw
-                hasDetailsOnDemand := details?.isNone
+                generatedChildren
+                detailsOnDemand? := if isLater then some find else none
                 recordedLeanTactics := recTactics
                 keepingAll?
                 leanFrame?

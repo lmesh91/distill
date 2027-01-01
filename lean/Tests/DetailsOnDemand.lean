@@ -23,33 +23,35 @@ private partial def opened (trees : Array InfoTree) (decl : String) (steps : Arr
     if step.hasExpansion && step.children.isEmpty then return { step with children := ← expandStepInTrees trees { decl, stepId := step.id } }
     return { step with children := ← opened trees decl step.children }
 
-/-- How many steps have details that come later. What they have must be what `whole` says. -/
-private def compared (name : String) (state : Command.State) (text : String) : CommandElabM Nat := do
+/-- How many steps have details that come later, and where they are not what an inspection with all of them says. -/
+private def compared (name : String) (state : Command.State) (text : String) : CommandElabM (Nat × Array String) := do
   let commands ← read state text
   let trees := commands.filterMap (·.tree?)
   let translated (isOnDemand : Bool) := return (← ({} : TranslatedDocument).update commands (first? := state.env) (isOnDemand := isOnDemand)).inspection
   let (sent, whole) := (← translated true, ← translated false)
   unless sent.isVerified == whole.isVerified do throwError "[{name}] has another verdict without its details"
-  let mut count := 0
+  let mut (count, wrong) := (0, #[])
   for (d, all) in sent.declarations.zip whole.declarations do
     let later := (allSteps d.steps).filter fun s => s.hasExpansion && s.children.isEmpty
     count := count + later.size
     for (s, t) in (allSteps (← opened trees d.declName d.steps)).zip (allSteps all.steps) do
-      unless (toJson s).compress == (toJson t).compress do
-        throwError "[{name}] {s.englishSource?.getD ""}\n\n{(toJson s).compress}\n\nbut with all details it is\n\n{(toJson t).compress}"
-      if s.hasExpansion && s.children.isEmpty then throwError "[{name}] “{s.englishSource?.getD ""}” opens to nothing"
-  return count
+      if s.hasExpansion && s.children.isEmpty then wrong := wrong.push s!"[{name}] “{s.englishSource?.getD ""}” opens to nothing"
+      else unless (toJson s).compress == (toJson t).compress do
+        wrong := wrong.push s!"[{name}] {(toJson s).compress}\n\nbut with all details it is\n\n{(toJson t).compress}"
+  return (count, wrong)
 
 run_cmd do
   let header := "open Distill Distill.Set Distill.English\nset_option linter.unusedVariables false\n"
   let definitions := (← IO.FS.readFile "../scripts/survey/corpus/Preliminaries.lean").replace "import Distill.Course\n" ""
   let above ← above (header ++ definitions)
-  let mut count := 0
-  for proof in ((← IO.FS.readFile "../tests/student/proofs.txt").splitOn "=== ").tail do
-    let (first :: body) := proof.splitOn "\n" | continue
+  let mut (count, wrong) := (0, #[])
+  for written in ((← IO.FS.readFile "../tests/student/proofs.txt").splitOn "=== ").tail do
+    let (first :: body) := written.splitOn "\n" | continue
     let (_ :: name) := first.splitOn " " | continue
     let name := " ".intercalate name
-    count := count + (← compared name above.state s!"distill theorem {name}\n{("\n".intercalate body).trimAsciiEnd}\n")
+    let (more, here) ← compared name above.state s!"distill theorem {name}\n{("\n".intercalate body).trimAsciiEnd}\n"
+    (count, wrong) := (count + more, wrong ++ here)
+  unless wrong.isEmpty do throwError "{count} steps with details, and {wrong.size} are wrong:\n{"\n".intercalate wrong.toList}"
   logInfo m!"{count} steps have details that come when they are opened"
   if count < 40 then throwError "only {count} steps have details that come later: this says too little"
 
@@ -57,13 +59,15 @@ run_cmd do
 
 /-- These details are not true, or cannot be found at all. Checking the step cannot notice, since nobody looks at them, and who opens it is told that there is no explanation. -/
 private def unexplained : String := "open Lean Elab Tactic Distill Distill.Core Distill.English
-elab \"wrong_detail\" : tactic => do
+namespace Distill.English
+elab (name := dtWrong) \"wrong_detail\" : tactic => do
   let start ← saveState
   sayOnDemand (discard <| recordValidatedEnglishDetail .justification \"We have that 1 = 2 by arithmetic.\" \"exact wrong\" (some start))
   evalTactic (← `(tactic| trivial))
-elab \"no_detail\" : tactic => do
+elab (name := dtNone) \"no_detail\" : tactic => do
   sayOnDemand (throwError \"nobody can say this\")
   evalTactic (← `(tactic| trivial))
+end Distill.English
 theorem a : True := by
   wrong_detail
 theorem b : True := by
@@ -82,7 +86,7 @@ run_cmd do
 
 -- Two readers ask at the same time.
 run_cmd do
-  let times ← IO.mkRef 0
+  let times ← IO.mkRef (0 : Nat)
   let later ← DetailsOnDemand.of do
     IO.sleep 20
     times.modify (· + 1)

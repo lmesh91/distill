@@ -1225,7 +1225,11 @@ private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedR
     TacticM Unit := do
   if (← getGoalTracking).inDetailValidation then return
   let size ← getStepSize
-  if size == .large then return ← sayOnDemand <| discard <| sayUnsaid kind just cited claimType stateBefore lean
+  if size == .large then
+    -- What is known already has no reason to open.
+    if cited matches .none then if let .fvar h := (← instantiateMVars just.pf).consumeMData then
+      if (← instantiateMVars (← h.getType)) == claimType then return
+    return ← sayOnDemand <| discard <| sayUnsaid kind just cited claimType stateBefore lean
   let (detail?, reason?) ← sayUnsaid kind just cited claimType stateBefore lean
   let ref ← getRef
   if let some run := just.method? then

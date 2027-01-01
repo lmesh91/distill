@@ -494,7 +494,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       else #[{ one with children := one.children ++ details, hasExpansion := true }]
     | others, details => others ++ details
   let allChildren := baseChildren ++ explained
-  let hasDetailsOnDemand := pstep.primaryStep?.any (·.hasDetailsOnDemand)
+  let hasDetailsOnDemand := pstep.primaryStep?.any (·.detailsOnDemand?.isSome)
   let goalFp :=
     match pstep.primaryStep? with
     | some st => s!"{st.goalsBefore.length}->{st.goalsAfter.length}"
