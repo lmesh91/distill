@@ -654,6 +654,10 @@ private def divisibility? (g : MVarId) (way : NumberMethod) : TacticM (Option Sc
     let s ← ppExprClean e
     return if s.contains ' ' then s!"({s})" else s
   let bases := (powers.map (·.1)).toList.eraseDups.toArray ++ common.flatMap (·.2) |>.toList.eraseDups
+  -- What divides a number such as the 2 of `2 ^ n` is no question. First come those that the step is about.
+  let bases := bases.filter (·.hasFVar)
+  let isInGoal (b : Expr) := (goal.find? (· == b)).isSome
+  let bases := bases.filter isInGoal ++ bases.filter (!isInGoal ·)
   /- What divides the bases, and then what divides their powers, one after the other. As implications, `omega` would look at all cases of all of them. -/
   let isLast := way == .commonDivisor
   let chain (g : MVarId) (first : Array String) : TacticM (Option Script) := do
