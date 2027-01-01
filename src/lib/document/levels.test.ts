@@ -552,6 +552,13 @@ test('Explanations that Lean has not sent are asked for when they are open, and 
 	const [, second] = asked;
 	const [detail] = treeOf(directions([['So Q.']], [])).explanations;
 	assert.ok(detail);
+	// Lean has found nothing, so nothing says that there is something.
+	const empty = withDetails(open, second.stepId, second.leanId, []);
+	assert.deepEqual(
+		toLoad([treeOf(empty)]).map((a) => a.leanId),
+		['s0.0']
+	);
+	assert.equal(treeOf(empty).explanations.length, 1);
 	const sent = withDetails(open, second.stepId, second.leanId, [
 		{
 			id: 'd',

@@ -341,6 +341,8 @@
 
 	/** The details that Lean was asked for, by the version of the text. */
 	const asked: Record<string, true> = {};
+	/** How often Lean did not answer that. A session can end while the computer sleeps, and the next one is there a moment later. */
+	let unanswered = $state(0);
 
 	/** The reader opens or closes something. The text stays the same. */
 	function handleFold(fold: Fold) {
@@ -352,6 +354,7 @@
 	/** What is open and was not in Lean's answer about this text is asked for. */
 	$effect(() => {
 		if (!leanEditor || !isAnswered) return;
+		const tries = unanswered;
 		const missing = toLoad(trees);
 		const isStillThis = untrack(sameText);
 		for (const { declName, stepId, leanId } of missing) {
@@ -359,6 +362,13 @@
 			if (asked[key]) continue;
 			asked[key] = true;
 			void leanEditor.expandStep(declName, leanId).then((steps) => {
+				if (!steps) {
+					delete asked[key];
+					if (isStillThis() && tries < 5)
+						setTimeout(() => (unanswered = Math.max(unanswered, tries + 1)), 500 * 2 ** tries);
+					return;
+				}
+				unanswered = 0;
 				const details = steps.flatMap((s, i) => detailNode(s, `${leanId}_${i}`) ?? []);
 				if (!isStillThis()) return;
 				const nextDoc = withDetails(editor.history.present, stepId, leanId, details);

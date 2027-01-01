@@ -336,7 +336,7 @@ export function projectView(doc: BlockDocument, view: StepLanguage): ProjectedVi
 	return { view, text: lines.join('\n'), lines, owners, viewToHybridLine, hybridToViewLines };
 }
 
-/** The document with the details that Lean has sent for a step, when a reader asked for them. */
+/** The document with the details that Lean has sent for a step, when a reader asked for them. If there are none, nothing says any more that there are some. */
 export function withDetails(
 	doc: BlockDocument,
 	stepId: string,
@@ -352,6 +352,12 @@ export function withDetails(
 			...others,
 			...details.map((d): StepNode => ({ ...d, explains, loaded: 'now' }))
 		];
+		if (details.length > 0) continue;
+		step.sentences = step.sentences?.map((s) =>
+			s.leanStepId === explains ? { ...s, canExpand: false } : s
+		);
+		step.hasExpansion =
+			step.children.length > 0 || Boolean(step.sentences?.some((s) => s.canExpand));
 	}
 	return next;
 }
