@@ -219,7 +219,11 @@ def run_tests():
             page.wait_for_function("() => window.__distill.isCurrent()", timeout=60000)
             marks.first.wait_for(state="visible", timeout=10000)
             source = page.evaluate("() => window.__distill.getHybridSource()")
+            # "Let x ∈ A." chooses something, so its explanation cannot take its place.
             marks.first.click()
+            time.sleep(0.3)
+            assert page.locator(".english-editor .cm-distill-write").count() == 0, "Test (e2) FAILED: a sentence that chooses something can be replaced"
+            marks.last.click()
             page.locator(".english-editor .cm-distill-write").first.click()
             time.sleep(0.4)
             promoted = page.evaluate("() => window.__distill.getHybridSource()")
