@@ -1,4 +1,5 @@
 import Distill.Course
+import Tests.CodeViewLib
 
 /-!
 # The smallest solution
@@ -190,5 +191,38 @@ distill theorem not divisible
   Let n, c, x, and y be positive integers. Suppose that n ≥ 2 and 4c^n = 2^(n+1) x^n + 3·2^n y^n. Then c > 0.
 proof
   Since n ≥ 2, the right-hand side is divisible by 8.
+
+/-! ## The Lean for it checks, too -/
+
+open Lean Elab Command in
+run_cmd below "open Distill Distill.English\nset_option linter.unusedVariables false\n" do
+  for (name, text) in [("a cube", "distill theorem t
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Among all such pairs choose one with a + b minimal.
+  Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
+  So (x, y) is a solution with x + y < a + b, which contradicts the minimality of a + b."), ("a pair", "distill theorem t
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Let (a, b) be a solution with a + b minimal.
+  Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
+  Hence (x, y) is a smaller solution. This contradicts the choice of a and b."), ("a counterexample", "distill theorem t
+  Let n be an integer with n ≥ 0. Then n^2 + n is even.
+proof
+  Take a counterexample with n smallest.
+  If n = 0, then n^2 + n = 0 is even, which is a contradiction. So n ≥ 1. Write n = m + 1. Then n^2 + n = m^2 + m + 2(m + 1).
+  Hence m^2 + m is not even. So m is a counterexample with m < n, which contradicts the minimality of n."), ("Putnam 2024 A1", "distill theorem t
+  Let n be a positive integer. Then there exist positive integers a, b, and c satisfying 2a^n + 3b^n = 4c^n if and only if n = 1.
+proof
+  If n = 1, then a = 1, b = 2, c = 2 works, since 2·1 + 3·2 = 8 = 4·2.
+
+  Now let n ≥ 2 and suppose, for contradiction, that there are positive integers a, b, c with 2a^n + 3b^n = 4c^n. Among all such triples choose one with a + b + c minimal.
+
+  Case 1: n = 2. Then 2a^2 + 3b^2 = 4c^2. Reducing modulo 3 gives 2a^2 ≡ c^2 (mod 3). The squares modulo 3 are 0 and 1, so if a were not divisible by 3 we would have c^2 ≡ 2 (mod 3), which is impossible. Hence 3 divides a, and therefore 3 divides c^2, so 3 divides c. Now 3b^2 = 4c^2 - 2a^2 is divisible by 9, so 3 divides b^2 and hence 3 divides b. But then (a/3, b/3, c/3) is a solution in positive integers with a smaller sum, contradicting minimality.
+
+  Case 2: n ≥ 3. Since 3b^n = 4c^n - 2a^n is even, b is even. Write b = 2y. Then 2a^n = 4c^n - 3·2^n·y^n is divisible by 4, so a^n is even and a is even. Write a = 2x. Then 4c^n = 2^(n+1) x^n + 3·2^n y^n. Since n ≥ 3, the right-hand side is divisible by 8, so c^n is even and c is even. Write c = 2z. Dividing the equation by 2^n gives 2x^n + 3y^n = 4z^n, so (x, y, z) is a solution with x + y + z < a + b + c, which contradicts the minimality of a + b + c.
+
+  Hence there is no solution when n ≥ 2, and the theorem is proved. ∎")] do
+    if let some problem ← codeViewProblem? (← read) text then throwError "[{name}] {problem}"
 
 end Distill.Tests.SmallestSolution
