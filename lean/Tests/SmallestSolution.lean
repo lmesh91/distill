@@ -53,6 +53,28 @@ proof
   If n = 0, then n^2 + n = 0 is even, which is a contradiction. So n ≥ 1. Write n = m + 1. Then n^2 + n = m^2 + m + 2(m + 1).
   Hence m^2 + m is not even. So m is a counterexample with m < n, which contradicts the minimality of n.
 
+distill theorem let it be the smallest counterexample
+  Let n be an integer with n ≥ 0. Then n^2 + n is even.
+proof
+  Let n be the smallest counterexample.
+  If n = 0, then n^2 + n = 0 is even, which is a contradiction. So n ≥ 1. Write n = m + 1. Then n^2 + n = m^2 + m + 2(m + 1).
+  Hence m^2 + m is not even. So m is a counterexample with m < n, which contradicts the minimality of n.
+
+distill theorem take the smallest counterexample
+  Let n be an integer with n ≥ 0. Then n^2 + n is even.
+proof
+  Take the smallest counterexample n.
+  If n = 0, then n^2 + n = 0 is even, which is a contradiction. So n ≥ 1. Write n = m + 1. Then n^2 + n = m^2 + m + 2(m + 1).
+  Hence m^2 + m is not even. So m is a counterexample with m < n, which contradicts the minimality of n.
+
+-- "We may assume" is the same reduction.
+distill theorem assumed to be minimal
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. We may assume that a + b is minimal.
+  Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3.
+  Hence (x, y) is a solution with x + y < a + b, which contradicts the minimality of a + b.
+
 -- The author says what comes first in a solution.
 distill theorem in the order of the author
   There are no positive integers a and b with a^3 = 2b^3.
@@ -69,6 +91,21 @@ proof
   Hence (x, y) is a solution with x + y < a + b, which contradicts the minimality of a + b.
 
 /-! ## Refused -/
+
+-- Among all integers, there may be none.
+/-- warning: This step needs a proof that -/
+#guard_msgs (substring := true) in
+distill theorem no smallest counterexample
+  Let n be an integer. Then n^2 + n is even.
+proof
+  Let n be the smallest counterexample.
+
+/-- error: nothing above says what 'm' is -/
+#guard_msgs (substring := true) in
+distill theorem another letter
+  Let n be an integer with n ≥ 0. Then n^2 + n is even.
+proof
+  Let m be the smallest counterexample.
 
 /-- error: Distill cannot see that this follows -/
 #guard_msgs (substring := true) in
@@ -240,10 +277,7 @@ distill theorem not divisible
 proof
   Since n ≥ 2, the right-hand side is divisible by 8.
 
-/-! ## The Lean for it checks, too
-
-This asks only whether it checks. `codeViewProblem?` also compares the theorems, and takes `0 < a` for another claim if "positive" has made it, whose zero Lean has found
-in another way. That these are the theorems that are meant is what the examples here and in `Putnam2024A1.lean` show. -/
+/-! ## The Lean for it checks, too, and is about the same theorem -/
 
 open Lean Elab Command in
 run_cmd below "open Distill Distill.English\nset_option linter.unusedVariables false\nset_option linter.unusedSimpArgs false\n" do
@@ -283,8 +317,6 @@ proof
   Case 2: n ≥ 3. Since 3b^n = 4c^n - 2a^n is even, b is even. Write b = 2y. Then 2a^n = 4c^n - 3·2^n·y^n is divisible by 4, so a^n is even and a is even. Write a = 2x. Then 4c^n = 2^(n+1) x^n + 3·2^n y^n. Since n ≥ 3, the right-hand side is divisible by 8, so c^n is even and c is even. Write c = 2z. Dividing the equation by 2^n gives 2x^n + 3y^n = 4z^n, so (x, y, z) is a solution with x + y + z < a + b + c, which contradicts the minimality of a + b + c.
 
   Hence there is no solution when n ≥ 2, and the theorem is proved. ∎")] do
-    let lean ← codeViewOf (← read) text
-    let problems ← (← read).messagesOf lean
-    unless problems.isEmpty do throwError "[{name}] {lean}\n{problems}"
+    if let some problem ← codeViewProblem? (← read) text then throwError "[{name}] {problem}"
 
 end Distill.Tests.SmallestSolution

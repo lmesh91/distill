@@ -30,6 +30,9 @@ private def statements : List String := [
   "Let n be an integer.\n  Then (2 : Int) ^ 2 = 4 and (2 : Nat) ^ 2 = 4 and n = n.",
   "Let α be a type.\n  Let A be a set in α.\n  Then A = A and (∅ : Set Int) = ∅ and (∅ : Set Nat) = ∅.",
   "Let n be a natural number.\n  Then n = n and ([] : List Int) = [].",
+  -- What is 0 here is for "positive" to say.
+  "Let n be a positive integer.\n  Then n ≠ 0.", "Let n be a positive natural number.\n  Then n ≠ 0.", "There are no positive integers a and b with a^3 = 2b^3.",
+  "Let n be a nonzero integer.\n  Suppose that n is nonnegative.\n  Then n is positive and n is not negative.",
   "Let n be a natural number.\n  Then (n : Int) - 1 = n - 1 and n - 1 = n - 1."]
 
 run_cmd do
@@ -66,6 +69,11 @@ run_cmd do
         "structure S where\n  a : Int\ntheorem t (s : S) : s = s := rfl", false),
       ("theorem t (α : Type u) (β : Type v) (x : α) : x = x := rfl", "theorem t (α : Type a) (β : Type b) (x : α) : x = x := rfl", true),
       ("theorem t (α : Type u) (β : Type v) (x : α) : x = x := rfl", "theorem t (α : Type u) (β : Type u) (x : α) : x = x := rfl", false),
+      ("theorem t (n : Int) : @OfNat.ofNat Int 0 (@instOfNat (OfNat.ofNat 0)) ≤ n := sorry", "theorem t (n : Int) : 0 ≤ n := sorry", true),
+      ("theorem t (n : Int) : @OfNat.ofNat Int 0 (@instOfNat (OfNat.ofNat 0)) ≤ n := sorry", "theorem t (n : Int) : 1 ≤ n := sorry", false),
+      ("theorem t (n : Int) : @OfNat.ofNat Int 0 (@instOfNat (OfNat.ofNat 0)) ≤ n := sorry", "theorem t (n : Int) : @OfNat.ofNat Int 0 ⟨1⟩ ≤ n := sorry", false),
+      ("theorem t (n : Nat) : 0 ≤ n := sorry", "theorem t (n : Nat) : @OfNat.ofNat Nat 0 ⟨1⟩ ≤ n := sorry", false),
+      ("theorem t (n : Nat) : 0 ≤ n := sorry", "theorem t (n : Int) : 0 ≤ n := sorry", false),
       ("example : 1 = 1 := rfl", "example : 1 = 2 := sorry", false)] do
     let (some x, some y) := (← meaningOf a, ← meaningOf b) | throwError "nothing is known of\n{a}\nor of\n{b}"
     unless (x == y) == areSame do throwError "{a}\nand\n{b}\n{if areSame then "are told apart" else "are taken for the same"}"
