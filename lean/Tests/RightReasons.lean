@@ -59,6 +59,14 @@ distill theorem the other one
 proof
   Since b is even, a^2 is even.
 
+-- That n = 6 says more, and without it "n is even" is not enough.
+/-- warning: This gives as a reason that 'n' is even, but that is not needed to see that 'n > 3'. -/
+#guard_msgs in
+distill theorem not enough
+  Let n be an integer. Suppose n = 6. Then n > 3.
+proof
+  Since n is even, n > 3.
+
 -- 2b is even whatever b is.
 /-- warning: This gives as a reason that 'b' is even, but that is not needed to see that 'a' is even. -/
 #guard_msgs in

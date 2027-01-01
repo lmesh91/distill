@@ -1785,4 +1785,45 @@ test('Steps of one level begin in one column in Code view, however their author 
 		'    exact ⟨hp, hq⟩'
 	]);
 	assert.ok(serializeBlocks(doc).endsWith(lines.join('\n')));
+	// What is typed there goes to where the author has the sentence.
+	const view = projectView(doc, 'lean');
+	const edited = view.lines.map((l) => (l.includes('hq : Q') ? `${l} -- sure` : l));
+	const n = edited.findIndex((l) => l.includes('-- sure'));
+	const op = mapViewChangeToOp(doc, 'lean', view, {
+		fromLine: n,
+		toLineExclusive: n + 1,
+		replacementLines: [edited[n]],
+		fullText: edited.join('\n')
+	})!;
+	const after = serializeBlocks(applyBlockOp(doc, op)).split('\n').slice(-3);
+	assert.deepEqual(after, [lines[1], '      have hq : Q := q -- sure', lines[3]]);
+});
+
+test('The lines that Lean adds around the steps of a claim are in the column of these steps', () => {
+	const lines = ['theorem t : P := by', '  We claim that P.', '        Then Q.', '  Therefore, P.'];
+	const inEnglish = (step: ReturnType<typeof leanStep>, lean: string, at: number) => ({
+		...step,
+		leanSpans: [{ ...step.leanSpans[0], startChar: at }],
+		sourceMode: 'english' as const,
+		leanSource: lean
+	});
+	const claim = leanStep(
+		'0',
+		'We claim that P.',
+		[1, 1],
+		inEnglish(leanStep('0.0', 'Then Q.', [2, 2]), 'have hq : Q := q', 8)
+	);
+	const doc = proofDocument(lines, [
+		{
+			...inEnglish(claim, 'have hp : P := by', 2),
+			leanFrame: { opener: ['have hp : P := by'], bullet: false, closer: ['  exact hq'] }
+		},
+		inEnglish(leanStep('1', 'Therefore, P.', [3, 3]), 'exact hp', 2)
+	]);
+	assert.deepEqual(projectView(doc, 'lean').lines.slice(1), [
+		'  have hp : P := by',
+		'    have hq : Q := q',
+		'    exact hq',
+		'  exact hp'
+	]);
 });

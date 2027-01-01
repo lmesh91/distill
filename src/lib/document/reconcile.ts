@@ -561,7 +561,9 @@ export function reconcileInspection(
 				rangeEndExcl: number,
 				parentPath: StepPath,
 				depth: number,
-				parentIndent: string
+				parentIndent: string,
+				/** The step that they are under is in English, and Lean adds lines of its own around them. */
+				isInEnglish = false
 			): StepNode[] => {
 				const out: StepNode[] = [];
 				const groups: Array<{ startLine: number; endLine: number; items: InteractiveStep[] }> = [];
@@ -587,8 +589,14 @@ export function reconcileInspection(
 
 				let cursor = rangeStart;
 				let gi = 0;
-				/** Where the steps of this level begin. */
-				let levelIndent: string | undefined;
+				/**
+				 * Where the steps of this level begin. An author may indent one claim more than the last one, and the steps under it as far as they like. In Lean they
+				 * are all in one column, and so are the lines around them.
+				 */
+				let levelIndent =
+					isInEnglish && groups.every((g) => isEnglishStep(g.items[0]))
+						? `${parentIndent}  `
+						: undefined;
 				/** The first line, right above `cursor`, that waits for the step that it belongs to. */
 				let waitingFrom: number | undefined;
 				while (cursor < rangeEndExcl) {
@@ -628,7 +636,6 @@ export function reconcileInspection(
 						const needsDeep = depth > 0 && rawIndent.length <= parentIndent.length;
 						const ownIndent = needsDeep ? `${parentIndent}  ` : rawIndent;
 						levelIndent ??= ownIndent;
-						// An author may indent one claim more than the last one. In Lean, all steps of a proof begin in the same column.
 						const displayIndent = isLean ? ownIndent : levelIndent;
 						const stepPath = [...parentPath, out.length];
 						// The step that is inside of this one can begin on the same line.
@@ -696,7 +703,8 @@ export function reconcileInspection(
 										subtreeEndExcl,
 										stepPath,
 										depth + 1,
-										displayIndent
+										displayIndent,
+										language === 'english'
 									)
 								: [];
 						const prevGen = prev?.children.filter((c) => c.origin === 'generated') ?? [];
