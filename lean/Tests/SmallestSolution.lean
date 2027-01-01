@@ -571,7 +571,7 @@ proof
 distill theorem a solution and no counterexample
   Let a and b be positive integers with a + b = 7. Then 0 < 1.
 proof
-  Choose a solution (a, b) with a minimal. Hence (1, 6) is a counterexample.
+  Choose a solution (a, b) with a minimal. Then (1, 6) is a counterexample. Then 0 < 1.
 
 /-! ## Numbers side by side -/
 
