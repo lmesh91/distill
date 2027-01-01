@@ -1285,7 +1285,7 @@ end
 The methods above rewrite every fact before they look, and Lean keeps facts as hidden arguments that no step looks at: `omega` takes "b is even" apart, and the
 number that it gets then stands in the list of all numbers. So what a proof mentions does not say what it needs, and a reader would be told of facts that have
 nothing to do with the step, or an author that a wrong reason is right. So the facts that no step uses are taken away, and the search has to succeed again. -/
-private def withoutIdleFacts (search : MVarId → TacticM (Option MethodRun)) (g : MVarId) : TacticM (Option MethodRun) := do
+def fromNeededFacts (search : MVarId → TacticM (Option MethodRun)) (g : MVarId) : TacticM (Option MethodRun) := do
   let start ← saveState
   let some run ← search g | return none
   let found ← saveState
@@ -1300,29 +1300,6 @@ private def withoutIdleFacts (search : MVarId → TacticM (Option MethodRun)) (g
     if let some run ← search left then return some run
   restoreState found
   return some run
-
-/-- What `type` says, in all parts of "P and Q" -/
-private partial def said (type : Expr) : List Expr := match type.consumeMData.and? with
-  | some (p, q) => type :: said p ++ said q
-  | none => [type]
-
-/-- The same, where the words of the author come first: with "since a and b are even", a step is from that, and not from "a is even" and "b is even", which are
-known one by one as well. -/
-def fromNeededFacts (search : MVarId → TacticM (Option MethodRun)) (g : MVarId) : TacticM (Option MethodRun) := do
-  let saidAgain ← g.withContext do
-    let facts ← (← getLCtx).decls.toArray.filterMap id |>.filterMapM fun d => do
-      if d.isImplementationDetail || !(← isProp d.type) then return none
-      return some (d, ← instantiateMVars d.type)
-    let (cited, others) := facts.partition (·.1.userName.toString.startsWith "_distill_cite_")
-    let cited := cited.toList.flatMap (said ·.2)
-    return others.filterMap fun (d, type) => if cited.contains type then some d.fvarId else none
-  unless saidAgain.isEmpty do
-    let start ← saveState
-    let left ← g.tryClearMany saidAgain
-    setGoals [left]
-    if let some run ← withoutIdleFacts search left then return some run
-    restoreState start
-  withoutIdleFacts search g
 
 /-- Whether anything here is about powers or common divisors -/
 def isAboutPowers (g : MVarId) : MetaM Bool := g.withContext do
