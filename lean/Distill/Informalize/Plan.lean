@@ -549,10 +549,11 @@ where
       let isClaim := ["have", "haveI", "show", "suffices", "calc", "obtain"].any (text.startsWith <| · ++ " ") && ((text.splitOn ":=").headD "").any (· == ':')
       isClaim && !isForAutomation written
 
-/-- Whether these steps only name the parts that the last one puts together, as `⟨hxA, hxB⟩` does for x ∈ A ∩ B. A part by arithmetic is a step. -/
+/-- Whether these steps only name the parts that the last one puts together, as `⟨hxA, hxB⟩` does for x ∈ A ∩ B. A part by arithmetic is a step, and so is one that
+takes two facts, such as x ∈ A from C ⊆ A and x ∈ C. -/
 private partial def onlyPutTogether (steps : Array PlannedStep) : Bool :=
   onlyRearrange steps && steps.all fun step => match step.action with
-    | .move (.claim _ _ reason ..) => reason.method?.isNone && reason.theorems.isEmpty && onlyPutTogether step.children
+    | .move (.claim _ facts reason ..) => facts.size ≤ 1 && reason.method?.isNone && reason.theorems.isEmpty && onlyPutTogether step.children
     | .move (.prove ..) => onlyPutTogether step.children
     | _ => false
 

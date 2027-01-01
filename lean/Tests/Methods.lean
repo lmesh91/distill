@@ -60,8 +60,7 @@ set_option Elab.async false in
   explains "theorem t : 7 < 12 := by decide" ["By computation, 7 < 12."]
   -- A tactic without a name says what its proof uses, if that can be said.
   explains "theorem t (a b : Nat) (h : a = b) (p : Prop) (hp : p) : b = a ∧ p := ⟨by rw [h], hp⟩"
-    ["We show that b = a and p.", "  Because a = b, we have that b = a.",
-      "  Therefore, b = a and p."] (readsBack := false)
+    ["Since a = b and p, b = a and p.", "  Because a = b, we have that b = a."] (readsBack := false)
   -- If the term says nothing, the tactics in it are the steps.
   explains "theorem t (a b : Nat) (h : a = b) (p : Prop) (hp : p) : b = a ∧ p := ⟨by cases h; rfl, hp⟩"
     ["We show that b = a and p.", "  We show that b = a.", "    Since a = b, it suffices to show that a = a.",
