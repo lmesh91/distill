@@ -592,6 +592,7 @@ open Lean Elab Command in
 run_cmd do
   let integers := "Let a, b, c, k, n, and x be integers."
   let fractions := "Let a, b, c, k, n, and x be rational numbers."
+  let sequence := "Let s : ℕ → ℕ. Let k, m, and n be natural numbers."
   let naturals := "Let a, b, c, k, n, and x be natural numbers."
   for (kinds, written, meant) in [
       -- An exponent belongs to what is right before it, whatever stands before that.
@@ -606,6 +607,8 @@ run_cmd do
       -- What is beside a power is no part of its exponent.
       (naturals, "2^k(n+1)", "2^k * (n+1)"), (naturals, "2^k(n+1)^2", "2^k * (n+1)^2"), (naturals, "x^(k+1)(n+1)", "x^(k+1) * (n+1)"),
       ("Let f : ℕ → ℕ. Let k be a natural number.", "2^f(k)", "2^(f k)"),
+      (sequence, "2^s_n(m+1)", "2^(s n) * (m+1)"), (sequence, "2^s_n(m+1)^2", "2^(s n) * (m+1)^2"), (sequence, "2^ks_n(m+1)", "2^(k * s n) * (m+1)"),
+      (sequence, "s_n(m+1)^2", "s n * (m+1)^2"), (sequence, "2^s_n m", "2^(s n) * m"), (sequence, "s(n)^2", "(s n)^2"), (sequence, "2^s(n)", "2^(s n)"),
       (naturals, "2^nk(x+1)", "2^(n * k) * (x+1)"), (naturals, "2^nk(x+1)^2", "2^(n * k) * (x+1)^2"), (naturals, "ak(x+1)^2", "a * k * (x+1)^2"),
       -- With a space
       (integers, "2 x^2", "2 * x^2"), (integers, "(2 n) k^2", "(2 * n) * k^2"), (integers, "(n^2+1) k^2", "(n^2+1) * k^2"), (integers, "(-n) k^2", "(-n) * k^2"),

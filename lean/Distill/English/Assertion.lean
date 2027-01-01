@@ -434,7 +434,14 @@ where
       -- `nk` in "2^nk(m + 1)", if nothing has that name
       let .str .anonymous word := s.getId.eraseMacroScopes | return false
       let some letters := lettersOf word | return false
-      if letters.size < 2 || (wordsOfMathematics ++ functionsOfTwoLetters).contains word || (← Term.resolveId? s (withInfo := false)).isSome then return false
+      -- `s_n` is a value of the sequence `s`.
+      let isValue (x : String) : TermElabM Bool := do
+        let some (base, _) := indexOf? x | return false
+        let some d := (← getLCtx).findFromUserName? (.mkSimple base) | return false
+        let .forallE _ _ value info ← whnfR (← instantiateMVars d.type) | return false
+        return info.isExplicit && !value.hasLooseBVars && [``Nat, ``Int, ``Rat].any (← whnfR value).isConstOf
+      if let #[x] := letters then return ← isValue x
+      if (wordsOfMathematics ++ functionsOfTwoLetters).contains word || (← Term.resolveId? s (withInfo := false)).isSome then return false
       return ← letters.allM fun x => isNumber (mkIdentFrom s (.mkSimple x))
     let type ← whnfR (← instantiateMVars d.type)
     return [``Nat, ``Int, ``Rat].any type.isConstOf
