@@ -526,7 +526,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       if words (one.englishSource?.getD "") == words (pstep.primaryStep?.elim "" (·.rawSource)) then details
       else #[{ one with children := one.children ++ details, hasExpansion := true }]
     | others, details => others ++ details
-  let allChildren := baseChildren ++ explained
+  let allChildren := baseChildren ++ explained.map ({ · with isCovering := pstep.isCovered })
+  let hasDetailsOnDemand := pstep.primaryStep?.any (·.detailsOnDemand?.isSome)
   let goalFp :=
     match pstep.primaryStep? with
     | some st => s!"{st.goalsBefore.length}->{st.goalsAfter.length}"
@@ -560,7 +561,9 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     tactic? := some tactic
     sourceMode, origin := pstep.origin, folded := pstep.folded, englishSource?, leanSource?
     sourceText? := phrase.sourceText?
-    children := children ++ traced, hasExpansion := !(children ++ traced).isEmpty, verifiedGivenAdmitted := pstep.admittedDeps
+    -- Who opens it asks for all that is under it.
+    children := if hasDetailsOnDemand then #[] else children ++ traced
+    hasExpansion := hasDetailsOnDemand || !(children ++ traced).isEmpty, verifiedGivenAdmitted := pstep.admittedDeps
     admitted := pstep.isAdmitted || children.any (·.admitted)
   }
   match pstep.action with
@@ -597,7 +600,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       | none => pure (#[.text raw], none, .step)
     let step := mkStep kind { text := uiText, source := raw } leanEq? (sourceMode := .english)
       (originRelation := "1:1") (nodeIds := #[pstep.idx]) (tactic := raw)
-    return { step with leanFrame? := pstep.primaryStep?.bind (·.leanFrame?), isCovered := pstep.isCovered }
+    return { step with leanFrame? := pstep.primaryStep?.bind (·.leanFrame?) }
   | .branch goal? =>
     let goal : Phrase ← ctx.runMetaM {} do goal?.elim (pure {}) (·.asClaim)
     if goal.source.isEmpty then

@@ -34,6 +34,7 @@
 	import { levels, setTrees, shownAgain } from '$lib/editor/levels';
 	import type { Fold, ProofTree } from '$lib/document/levels';
 	import { insertMenu } from '$lib/editor/insertMenu';
+	import { cursorRow } from '$lib/editor/cursorRow';
 	import { atomHover } from '$lib/editor/atomHover';
 
 	let {
@@ -353,6 +354,7 @@
 				}).extension,
 				settling,
 				sharedHistoryKeymap,
+				cursorRow(),
 				keymap.of(defaultKeymap),
 				EditorView.lineWrapping,
 				EditorState.readOnly.of(readonly),

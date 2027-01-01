@@ -164,8 +164,8 @@ unsafe def checkFile (distillEnv : Environment) (path : System.FilePath) (import
            -- A file of the library is translated in an environment that has the file already, with all that Lean's build has checked.
            base := if distillModule?.isSome then distillEnv else env }
 
-/-- What the editor would show for the file. -/
-def CheckedFile.inspection (file : CheckedFile) : IO DocumentInspection :=
-  return (← ({} : TranslatedDocument).update file.commands (start? := file.start) (first? := file.imported) (base? := file.base)).inspection
+/-- What the editor would show for the file. With `isOnlyChecked`, it says what each theorem means and whether it is proved, and nothing to read. -/
+def CheckedFile.inspection (file : CheckedFile) (isOnlyChecked := false) : IO DocumentInspection :=
+  return (← ({} : TranslatedDocument).update file.commands (start? := file.start) (first? := file.imported) (base? := file.base) (isOnlyChecked := isOnlyChecked)).inspection
 
 end Distill

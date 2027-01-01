@@ -582,8 +582,8 @@ structure InteractiveStep where
   folded : Bool := false
   /-- For a detail: Lean has read `englishSource?` in the place of the sentence, so the author could write it there. -/
   isRead : Bool := false
-  /-- For a sentence of the author: its explanation claims everything that the sentence does, and names everything that it names. So it can take its place. -/
-  isCovered : Bool := false
+  /-- For a detail: the explanation that it belongs to claims everything that the sentence of the author does, and names everything that it names. So it can take its place. -/
+  isCovering : Bool := false
   englishSource? : Option String := none
   /-- The words of `englishSource?`, if `text` says it in another way. -/
   sourceText? : Option RichText := none

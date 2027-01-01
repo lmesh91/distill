@@ -414,7 +414,8 @@ function explained(
 			canWrite = false
 		): Sentence => {
 			const stepId = step.id;
-			if (own.length === 0 && !isMissing) return { stepId, from, to };
+			const isToLoad = isMissing && !own.some((d) => d.loaded === 'now');
+			if (own.length === 0 && !isToLoad) return { stepId, from, to };
 			const words = proj.lines[from.line].slice(
 				from.character,
 				to.line === from.line ? to.character : undefined
@@ -428,7 +429,7 @@ function explained(
 				written: canWrite ? writtenOf(own, leadingWhitespace(proj.lines[from.line])) : undefined,
 				isOpen: folds.opened[id] ?? own.some((d) => d.announces),
 				stepId,
-				missing: own.length === 0 && leanId ? [{ stepId, leanId }] : []
+				missing: isToLoad && leanId ? [{ stepId, leanId }] : []
 			};
 			return { stepId, from, to, explanation };
 		};
@@ -445,7 +446,7 @@ function explained(
 				// Nobody knows yet what a changed sentence leaves to the reader. What the cases rest on stays in its place until then, and nobody can add it.
 				const why = s.isChanged ? [] : own.filter((d) => d !== all);
 				// What is indented under a sentence is the proof of what it says, and needs it.
-				const canWrite = Boolean(s.canReplace) && !isBefore(at.to, at.end);
+				const canWrite = why.every((d) => d.isCovering) && !isBefore(at.to, at.end);
 				const isMissing = Boolean(s.canExpand) && !s.isChanged;
 				const sentence = explain(at.from, at.to, why, isMissing, s.leanStepId, canWrite);
 				if (!all) return sentence;

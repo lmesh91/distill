@@ -48,7 +48,8 @@ export const detailOf = (step: InteractiveStep): InteractiveStep => ({
 	...step,
 	origin: 'generated',
 	folded: true,
-	isRead: true
+	isRead: true,
+	isCovering: true
 });
 
 /** The document `lines` with one theorem, whose statement is the first line. */

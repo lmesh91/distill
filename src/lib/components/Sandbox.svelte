@@ -18,6 +18,9 @@
 		anyAuthoredStep,
 		flattenAuthoredSteps,
 		getDeclBlocks,
+		leanFileOf,
+		placeInFile,
+		rangeInView,
 		projectView,
 		serializeBlocks,
 		withDetails,
@@ -115,11 +118,17 @@
 	const hybridSource = $derived(serializeBlocks(hybrid));
 	const englishProj = $derived(projectView(hybrid, 'english'));
 	const leanProj = $derived(projectView(hybrid, 'lean'));
+	/** The same Lean for Lean, and for a file. An answer is about its columns. */
+	const leanFile = $derived(leanFileOf(hybrid, leanProj));
 
 	const leanStatus = $derived(editor.leanStatus);
 	const leanDiagnostics = $derived(editor.diagnostics);
 	let leanViewStatus = $state<LeanViewStatus>('idle');
-	let leanViewDiagnostics = $state<Diagnostic[]>([]);
+	/** What Lean says about its text. The author can move a line without changing that text. */
+	let leanFileDiagnostics = $state.raw<Diagnostic[]>([]);
+	const leanViewDiagnostics = $derived(
+		leanFileDiagnostics.map((d) => ({ ...d, range: rangeInView(leanFile, d.range) }))
+	);
 	let leanViewInspection = $state.raw<DocumentInspection | null>(null);
 	const inspection = $derived(editor.inspection);
 	let goalAt = $state<GoalAtResult | null>(null);
@@ -341,26 +350,41 @@
 
 	/** The details that Lean was asked for, by the version of the text. */
 	const asked: Record<string, true> = {};
+	/** How often Lean did not answer that. A session can end while the computer sleeps, and the next one is there a moment later. */
+	let unanswered = $state(0);
 
-	/** The reader opens or closes something. The text stays the same. What Lean has not sent is asked for when it is open. */
+	/** The reader opens or closes something. The text stays the same. */
 	function handleFold(fold: Fold) {
 		const present = editor.history.present;
 		const folds = withFold(present.folds, trees, fold);
 		dispatch({ type: 'docMutatedLocally', nextDoc: { ...present, folds } });
-		if (!leanEditor) return;
-		const isStillThis = sameText();
-		for (const { declName, stepId, leanId } of toLoad(trees)) {
-			const key = `${editor.editSeq}:${leanId}`;
+	}
+
+	/** What is open and was not in Lean's answer about this text is asked for. */
+	$effect(() => {
+		if (!leanEditor || !isAnswered) return;
+		const tries = unanswered;
+		const missing = toLoad(trees);
+		const isStillThis = untrack(sameText);
+		for (const { declName, stepId, leanId } of missing) {
+			const key = `${untrack(() => editor.editSeq)}:${leanId}`;
 			if (asked[key]) continue;
 			asked[key] = true;
 			void leanEditor.expandStep(declName, leanId).then((steps) => {
+				if (!steps) {
+					delete asked[key];
+					if (isStillThis() && tries < 5)
+						setTimeout(() => (unanswered = Math.max(unanswered, tries + 1)), 500 * 2 ** tries);
+					return;
+				}
+				unanswered = 0;
 				const details = steps.flatMap((s, i) => detailNode(s, `${leanId}_${i}`) ?? []);
-				if (!isStillThis() || details.length === 0) return;
+				if (!isStillThis()) return;
 				const nextDoc = withDetails(editor.history.present, stepId, leanId, details);
 				dispatch({ type: 'docMutatedLocally', nextDoc });
 			});
 		}
-	}
+	});
 
 	async function handleResolveAtom(atom: AtomInfo): Promise<AtomInfo | null> {
 		if (!leanEditor || !atom.leanName) return null;
@@ -453,7 +477,11 @@
 		cursorView = pos;
 		// A problem can be opened in Lean that is not on the screen.
 		if (viewMode === 'document') goalTracker.moved(cursorPos);
-		else goalTracker.moved({ ...cursorPos, inLean: { ...pos, text: leanProj.text } });
+		else
+			goalTracker.moved({
+				...cursorPos,
+				inLean: { ...placeInFile(leanFile, pos), text: leanFile.text }
+			});
 	}
 
 	// An undo with the button, or a translation while the author is in another window, moves the lines around a cursor that nobody has touched.
@@ -650,7 +678,7 @@
 			const note = exportNote(statusSummary.disagreements);
 			const isWritten = await desk.export(
 				name.replace(/(\.lean)?$/, '-exported.lean'),
-				leanProj.text
+				leanFile.text
 			);
 			if (isWritten && note) fileNote = note;
 		});
@@ -788,6 +816,10 @@
 		});
 	});
 
+	/** Lean has looked at the text as it is now. */
+	const isAnswered = $derived(
+		editor.inspectedVersion >= editor.docVersion && !editor.inspection?.isDraft
+	);
 	const trees = $derived(proofTrees(hybrid, englishProj, mappedEnglishDiagnostics));
 
 	const leanViewCheck = createLeanViewCheck({
@@ -795,7 +827,7 @@
 		setStatus(status) {
 			leanViewStatus = status;
 			leanViewInspection = null;
-			if (status === 'idle') leanViewDiagnostics = [];
+			if (status === 'idle') leanFileDiagnostics = [];
 		}
 	});
 
@@ -806,7 +838,7 @@
 
 	// Check the Lean of Code view by itself whenever it settles.
 	$effect(() => {
-		const leanText = leanProj.text;
+		const leanText = leanFile.text;
 		const isReady =
 			leanEditor !== undefined &&
 			hybrid.structuredFromLean &&
@@ -842,9 +874,10 @@
 			/** Whether what the page shows is about the text as it is now. Lean can still be confirming it. */
 			isRead: () => editor.inspectedVersion >= editor.docVersion,
 			/** Whether Lean has said everything about the text as it is now. */
-			isCurrent: () => editor.inspectedVersion >= editor.docVersion && !editor.inspection?.isDraft,
+			isCurrent: () => isAnswered,
 			getEnglishText: () => englishProj.text,
 			getLeanText: () => leanProj.text,
+			getLeanFile: () => leanFile.text,
 			getStatus: () => leanStatus,
 			getToolbarStatus: () => toolbarStatus,
 			getLeanViewStatus: () => leanViewStatus,
@@ -1076,14 +1109,14 @@
 					ondiagnostics={handleDiagnostics}
 					onleanviewstatus={(s, source) => {
 						// An answer about Lean that Code view does not show any more says nothing.
-						if (source === undefined || source === leanProj.text) leanViewStatus = s;
+						if (source === undefined || source === leanFile.text) leanViewStatus = s;
 					}}
 					onleanviewinspection={(i, source) => {
-						if (source === undefined || source === leanProj.text) leanViewInspection = i;
+						if (source === undefined || source === leanFile.text) leanViewInspection = i;
 					}}
 					leanViewDisagreements={statusSummary.disagreements}
 					onleanviewdiagnostics={(d, source) => {
-						if (source === undefined || source === leanProj.text) leanViewDiagnostics = d;
+						if (source === undefined || source === leanFile.text) leanFileDiagnostics = d;
 					}}
 					oninspection={handleInspection}
 					oncursor={handleLeanCursor}

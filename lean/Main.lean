@@ -170,7 +170,7 @@ unsafe def answer : IO UInt32 := do
   for ({ source, name }, number) in files.zipIdx do
     try
       let file ← checkFile env name (source? := some source)
-      let v ← verdict name file (← file.inspection)
+      let v ← verdict name file (← file.inspection (isOnlyChecked := true))
       say { file := number, code := if v.verified then 0 else 1, shown := if asJson then (toJson v).compress else v.show }
     catch e => say { file := number, code := 2, shown := s!"{name}: could not be checked: {e}" }
   return 0

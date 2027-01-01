@@ -163,8 +163,8 @@ export type InteractiveStep = {
 	hasExpansion: boolean;
 	/** For a detail: Lean has read its English in the place of the sentence. */
 	isRead?: boolean;
-	/** For a sentence of the author: its explanation says all that the sentence does, so it can take its place. */
-	isCovered?: boolean;
+	/** For a detail: the explanation that it is in says all that the sentence of the author does, so that can take its place. */
+	isCovering?: boolean;
 	admitted?: boolean;
 	verifiedGivenAdmitted?: number[];
 };
@@ -567,6 +567,9 @@ export function connectLean(
 		}
 	}
 
+	/** Whoever waits for an answer is told when there will be none. */
+	const waiting = new Set<() => void>();
+
 	function rpcCall<M extends keyof DistillRpcContract>(
 		method: M,
 		params: DistillRpcContract[M]['params'],
@@ -575,11 +578,17 @@ export function connectLean(
 	): Promise<DistillRpcContract[M]['result'] | null> {
 		const session = isAboutLeanView ? leanViewSessionId : sessionId;
 		const versionNow = () => (isAboutLeanView ? leanViewVersion : version);
-		return new Promise((resolve) => {
+		return new Promise((answer) => {
 			if (disposed || !session || socket.readyState !== WebSocket.OPEN) {
-				resolve(null);
+				answer(null);
 				return;
 			}
+			const resolve = (result: DistillRpcContract[M]['result'] | null) => {
+				waiting.delete(giveUp);
+				answer(result);
+			};
+			const giveUp = () => resolve(null);
+			waiting.add(giveUp);
 			const requestedVersion = versionNow();
 			request(
 				'$/lean/rpc/call',
@@ -763,6 +772,7 @@ export function connectLean(
 		leanViewOpened = false;
 		stopKeepAlive();
 		pending.clear();
+		for (const giveUp of [...waiting]) giveUp();
 		callbacks.onstatus(disconnected(event.reason, callbacks.noConnection));
 		callbacks.onleanviewstatus?.('idle');
 	};
@@ -924,13 +934,13 @@ export function connectLean(
 				);
 			});
 		},
-		/** On-demand proof step expansion for steps with `hasExpansion = true` (cached per version). */
-		async expandStep(decl: string, stepId: string): Promise<InteractiveStep[]> {
+		/** The details of a step with `hasExpansion`, kept for this version of the text. `null` if Lean has not answered, which is not the same as none. */
+		async expandStep(decl: string, stepId: string): Promise<InteractiveStep[] | null> {
 			const key = `${version}:${decl}:${stepId}`;
 			const cached = expansionCache.get(key);
 			if (cached) return cached;
 			const steps = await rpcCall('Distill.expandStep', { decl, stepId });
-			if (!Array.isArray(steps)) return [];
+			if (!Array.isArray(steps)) return null;
 			expansionCache.set(key, steps);
 			return steps;
 		},
@@ -948,6 +958,7 @@ export function connectLean(
 			clearTimeout(endedTimer);
 			stopKeepAlive();
 			pending.clear();
+			for (const giveUp of [...waiting]) giveUp();
 			atomCache.clear();
 			expansionCache.clear();
 			if (opened) {
