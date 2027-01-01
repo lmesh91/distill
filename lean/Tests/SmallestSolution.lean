@@ -89,7 +89,7 @@ proof
   Then a^2 is even, so a is even. Write a = 2x. Then x^2 = b^2.
   So (x, b) is a solution with x + b < a + b, which contradicts the minimality of a + b.
 
-/-- error: something is missing after '… a + b maximal' -/
+/-- error: This sentence cannot be read -/
 #guard_msgs (substring := true) in
 distill theorem the largest one
   There are no positive integers a and b with a^2 = 4b^2.

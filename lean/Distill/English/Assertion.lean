@@ -383,6 +383,11 @@ partial def withProducts (stx : Syntax) : TermElabM Syntax := do
   let apart? (s : Syntax) : TermElabM (Option (Term × Array Term)) := do
     let `($f:term $args:term*) := s | return none
     unless args.size > 0 && (← isNumber f) do return none
+    -- In "a R b", `R` is a relation, and nobody multiplies by one.
+    let isFunction (a : Term) : TermElabM Bool := do
+      let some d := if a.raw.isIdent then lctx.findFromUserName? a.raw.getId else none | return false
+      return (← whnfR (← instantiateMVars d.type)).isForall
+    if ← args.anyM isFunction then return none
     return some (f, args)
   let times (first : Term) (rest : Array Term) : TermElabM Term := rest.foldlM (init := first) fun p a => `($p * $a)
   let .node info kind args := stx | return stx
