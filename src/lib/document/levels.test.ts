@@ -470,7 +470,7 @@ test('A closed part only says that something is shown if all of it is, and has t
 	const unfinished = [PARTS[0], { ...PARTS[1], isFinished: false }];
 	const statuses = treeOf(directions(PROOF, unfinished)).parts.map((p) => p.status);
 	assert.deepEqual(statuses, ['shown', 'open', 'shown', 'shown']);
-	// Closing a part does not change that.
+	// What is not shown is never hidden, and neither is a part that has it inside.
 	const wrong = (s: InteractiveStep[]) =>
 		s.map((x) => (x.id === 's3.1' ? { ...x, admitted: true } : x));
 	const closed = all(directions(PROOF, PARTS, checked, undefined, wrong), 'closed');
@@ -478,10 +478,18 @@ test('A closed part only says that something is shown if all of it is, and has t
 		treeOf(closed).parts.map((p) => [p.isClosed, p.status]),
 		[
 			[true, 'shown'],
-			[true, 'open'],
+			[false, 'open'],
 			[true, 'shown'],
-			[true, 'open']
+			[false, 'open']
 		]
+	);
+	assert.ok(isProofClosed(treeOf(closed)), 'all is closed that can be');
+	const left = partsOf(
+		proofDocument(LINES, steps({ ...leanStep('1.0', 'Then Q.', [7, 7]), kind: 'gap' }))
+	);
+	assert.deepEqual(
+		left.map((p) => p.canClose),
+		[true, true, false]
 	);
 });
 

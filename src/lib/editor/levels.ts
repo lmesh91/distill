@@ -19,6 +19,7 @@ import {
 import { Decoration, EditorView, keymap, WidgetType, type DecorationSet } from '@codemirror/view';
 import type { AtomInfo, TextPart } from '../lean/client.ts';
 import {
+	canCloseProof,
 	isProofClosed,
 	mainParts,
 	type Fold,
@@ -46,15 +47,13 @@ interface TreeState {
 	decorations: DecorationSet;
 }
 
-const BADGES: Record<PartStatus, { label: string; tip: string } | undefined> = {
-	shown: undefined,
+/** What is open or wrong is never in a closed part. */
+const BADGES: Partial<Record<PartStatus, { label: string; tip: string }>> = {
 	given: {
 		label: 'Builds on a step not shown yet',
 		tip: 'This follows, but from an earlier step that has not been shown yet.'
 	},
-	unexplained: { label: 'In Lean', tip: 'A step in this part has no explanation in English.' },
-	open: { label: 'Not shown', tip: 'Something in this part has not been shown yet.' },
-	error: { label: 'Has a mistake', tip: 'Something in this part is wrong, or cannot be read.' }
+	unexplained: { label: 'In Lean', tip: 'A step in this part has no explanation in English.' }
 };
 
 function button(className: string, name: string, label: string, onclick: () => void) {
@@ -144,8 +143,11 @@ abstract class TreeWidget extends WidgetType {
 export class MarkWidget extends TreeWidget {
 	readonly of: Extract<Fold, { isOpen: boolean }>;
 	readonly what: string;
-	constructor(of: MarkWidget['of'], what: string, fold: OnFold) {
-		super([of, what], fold);
+	/** It stays open, since something in it is not shown. The mark keeps its place, so that no line moves when that changes. */
+	readonly isStuck: boolean;
+	constructor(of: MarkWidget['of'], what: string, fold: OnFold, isStuck = false) {
+		super([of, what, isStuck], fold);
+		this.isStuck = isStuck;
 		this.of = of;
 		this.what = what;
 	}
@@ -154,7 +156,12 @@ export class MarkWidget extends TreeWidget {
 	}
 	toDOM(): HTMLElement {
 		const id = this.of.kind === 'proof' ? this.of.declId : this.of.id;
-		return mark(this.what, id, this.of.isOpen, () => this.toggle());
+		const element = mark(this.what, id, this.of.isOpen, () => this.toggle());
+		if (this.isStuck) {
+			element.disabled = true;
+			element.title = `Something in ${this.what} is not shown yet, so it stays open.`;
+		}
+		return element;
 	}
 }
 
@@ -251,7 +258,8 @@ export class ProofWidget extends TreeWidget {
 	readonly tree: ProofTree;
 	constructor(tree: ProofTree, fold: OnFold) {
 		const { declId, lead, isAsWritten, parts } = tree;
-		super([declId, lead, isAsWritten, isProofClosed(tree), parts.length > 0], fold);
+		const canClose = parts.some((p) => p.canClose);
+		super([declId, lead, isAsWritten, mainParts(tree).every((p) => p.isClosed), canClose], fold);
 		this.tree = tree;
 	}
 	set(to: 'written' | 'open' | 'closed'): void {
@@ -260,7 +268,8 @@ export class ProofWidget extends TreeWidget {
 	toDOM(): HTMLElement {
 		const { tree } = this;
 		const element = document.createElement('span');
-		if (isProofClosed(tree) && tree.lead.length) element.append(' ', generated(tree.lead));
+		if (tree.lead.length && mainParts(tree).every((p) => p.isClosed))
+			element.append(' ', generated(tree.lead));
 		const all = document.createElement('span');
 		all.className = 'cm-distill-all';
 		const add = (label: string, name: string, to: 'written' | 'open' | 'closed') => {
@@ -269,7 +278,8 @@ export class ProofWidget extends TreeWidget {
 			return b;
 		};
 		add('As written', 'Show the proof as it was written', 'written').disabled = tree.isAsWritten;
-		if (tree.parts.length > 0) add('Close all', 'Close all parts of the proof', 'closed');
+		if (tree.parts.some((p) => p.canClose))
+			add('Close all', 'Close all parts of the proof', 'closed');
 		if (tree.explanations.length + tree.between.length > 0)
 			add('Open all', 'Open all explanations', 'open');
 		element.append(all);
@@ -322,7 +332,16 @@ function decorate(
 			const heading = doc.line(line + 1);
 			if (mainParts(tree).length > 0) {
 				const isOpen = !isProofClosed(tree);
-				add(heading.from, new MarkWidget({ kind: 'proof', declId, isOpen }, 'the proof', fold), -1);
+				add(
+					heading.from,
+					new MarkWidget(
+						{ kind: 'proof', declId, isOpen },
+						'the proof',
+						fold,
+						!canCloseProof(tree)
+					),
+					-1
+				);
 			}
 			add(heading.to, new ProofWidget(tree, fold), 1);
 		}
@@ -333,7 +352,7 @@ function decorate(
 			const to = posOf(doc, part.hidden.to);
 			if (from < (hidden.at(-1)?.[1] ?? -1)) continue;
 			const of = { kind: 'part', id: part.id, isOpen: !isClosed(state, part) } as const;
-			add(posOf(doc, part.from), new MarkWidget(of, 'this part', fold), 1);
+			add(posOf(doc, part.from), new MarkWidget(of, 'this part', fold, !part.canClose), 1);
 			if (of.isOpen || from >= to) continue;
 			out.push(Decoration.replace({ widget: new ClosedWidget(part, fold) }).range(from, to));
 			hidden.push([from, to]);
@@ -499,7 +518,7 @@ export function levels(fold: OnFold): { field: StateField<TreeState>; extension:
 		const line = view.state.doc.lineAt(view.state.selection.main.head).number - 1;
 		const tree =
 			trees.findLast((t) => t.line <= line) ?? (trees.length === 1 ? trees[0] : undefined);
-		if (!tree || mainParts(tree).length === 0) return false;
+		if (!tree || !canCloseProof(tree)) return false;
 		fold({ kind: 'proof', declId: tree.declId, isOpen: isProofClosed(tree) });
 		return true;
 	};
