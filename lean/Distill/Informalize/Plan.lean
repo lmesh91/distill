@@ -135,6 +135,8 @@ private def shownProofs (step : ExtractedStep) : Array DetailProof :=
 
 /-- Whether one of these sentences claims `claim`. One sentence of the author can make two claims, and what was recorded can be about the other one. -/
 private def isRecorded (step : ExtractedStep) (claim : Expr) : MetaM Bool := do
+  -- Nothing was recorded, so nothing is about another claim.
+  if step.generatedChildren.isEmpty then return true
   if step.generatedProofs.isEmpty then
     -- Nobody has read it as a sentence, so only its words say what it is about.
     let said := (← (← Formula.of claim).asClaim).source
