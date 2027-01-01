@@ -132,6 +132,19 @@ structure RpcSpan where
   endChar : Nat
   deriving Inhabited, Repr, BEq, DecidableEq, FromJson, ToJson
 
+/-- Convert a `Syntax` node's canonical byte range into a 0-based `RpcSpan`. -/
+def syntaxRpcSpan? (fm : Lean.FileMap) (stx : Lean.Syntax) : Option RpcSpan := do
+  let s ← stx.getPos? (canonicalOnly := true)
+  let e ← stx.getTailPos? (canonicalOnly := true)
+  let sp := editorPosition fm s
+  let ep := editorPosition fm e
+  return {
+    startLine := sp.line - 1
+    startChar := sp.column
+    endLine := ep.line - 1
+    endChar := ep.column
+  }
+
 /-- Which language authored a given proof step. -/
 inductive StepSourceMode where
   | lean
@@ -390,6 +403,31 @@ structure AdmittedDependency where
   stepIndices : Array Nat
   deriving Inhabited, Repr, BEq, TypeName, FromJson, ToJson
 
+/-- `CustomInfo` marker of a sentence that says which case comes next, such as "Case 1: n = 2." -/
+structure CaseHeading where
+  deriving Inhabited, Repr, BEq, TypeName
+
+/-- `CustomInfo` marker of a case that its author supposes in other words than the split has left: "n = 2", where `n` is at least 2 and not at least 3. -/
+structure CaseInOtherWords where
+  said : Expr
+  deriving Inhabited, TypeName
+
+/-- `CustomInfo` marker of a sentence that explains another one: the proof that Lean found when it read `sentence`. That can be put into words as well. -/
+structure DetailProof where
+  sentence : String
+  lctx : LocalContext
+  found : Expr
+  /-- What it claims -/
+  claims : Array Expr := #[]
+  /-- It is a sentence of a passage, which can take the place of the author's own. -/
+  isOfPassage := true
+  deriving Inhabited, TypeName
+
+/-- `CustomInfo` marker of a sentence of the author that claims something and does nothing else: it gives no reason, and names nothing. These are its claims. -/
+structure OnlyClaims where
+  claims : Array Expr
+  deriving Inhabited, TypeName
+
 /-- `CustomInfo` marker recording an unused-citation warning inside an English proof step. -/
 structure CitationWarning where
   deriving Inhabited, Repr, BEq, TypeName
@@ -429,6 +467,8 @@ inductive StepKind where
   | substep
   | explanationUnavailable
   | detail
+  /-- "Either n = 2 or n ≥ 3": what the cases rest on. It is about all of them. -/
+  | cases
   deriving Repr, BEq
 
 instance : Inhabited StepKind := ⟨.step⟩
@@ -455,6 +495,7 @@ def StepKind.toWire : StepKind → String
   | .substep => "substep"
   | .explanationUnavailable => "explanation_unavailable"
   | .detail => "detail"
+  | .cases => "cases"
 
 /-- Parse a `StepKind` from its JSON wire string. -/
 def StepKind.fromWire? : String → Option StepKind
@@ -478,6 +519,7 @@ def StepKind.fromWire? : String → Option StepKind
   | "substep" => some .substep
   | "explanation_unavailable" => some .explanationUnavailable
   | "detail" => some .detail
+  | "cases" => some .cases
   | _ => none
 
 /-- True when a child step kind is concrete enough to inline under a parent `have` summary. -/
@@ -485,7 +527,7 @@ def StepKind.isInlinableChild : StepKind → Bool
   | .opaque | .gap | .step => false
   | .intro | .«have» | .goal | .split | .branch | .unfold | .close | .remark
   | .apply | .justification | .projection | .inferredFact | .unpack | .lemma
-  | .substep | .explanationUnavailable | .detail => true
+  | .substep | .explanationUnavailable | .detail | .cases => true
 
 instance : ToString StepKind := ⟨StepKind.toWire⟩
 instance : ToJson StepKind := ⟨fun k => toJson k.toWire⟩
@@ -529,6 +571,7 @@ structure InteractiveStep where
   anchorHash : String := ""
   kind : StepKind
   text : RichText
+  /-- For a detail: the sentence that it is about. That is not always the one where Lean has found it: what ends a case is found when the next one begins. -/
   leanSpans : Array RpcSpan
   originRelation : String := "1:1"
   nodeIds : Array Nat := #[]
@@ -537,6 +580,10 @@ structure InteractiveStep where
   sourceMode : StepSourceMode := .lean
   origin : StepOrigin := .authored
   folded : Bool := false
+  /-- For a detail: Lean has read `englishSource?` in the place of the sentence, so the author could write it there. -/
+  isRead : Bool := false
+  /-- For a sentence of the author: its explanation claims everything that the sentence does, and names everything that it names. So it can take its place. -/
+  isCovered : Bool := false
   englishSource? : Option String := none
   /-- The words of `englishSource?`, if `text` says it in another way. -/
   sourceText? : Option RichText := none
@@ -551,6 +598,24 @@ structure InteractiveStep where
 /-- The steps, with those inside them. -/
 partial def allSteps (steps : Array InteractiveStep) : Array InteractiveStep :=
   steps.flatMap fun s => #[s] ++ allSteps s.children
+
+/-- Steps next to each other that show one of several goals, such as a direction or a case. The author has written them below each other, and what they
+have in common is only in the goals of Lean. See `Distill.Informalize.Parts`. -/
+structure ProofPart where
+  /-- The ids of its steps, in order, with those of `children`. -/
+  steps : Array String
+  /-- The first step says what the part is about, as "Case 1: n = 2." does. Then `shown` and `announced` say only what follows. -/
+  hasHeading : Bool := false
+  /-- What the step says that has made the parts, if its author has not: "We show both directions." It is in the first part. -/
+  lead : RichText := #[]
+  /-- What the part has shown. Only a part without anything open can say this. -/
+  shown : RichText
+  /-- What the part is there to show, which is true in any case. -/
+  announced : RichText
+  /-- Its last step leaves nothing to show. -/
+  isFinished : Bool
+  children : Array ProofPart := #[]
+  deriving Inhabited, Repr, FromJson, ToJson
 
 /-- The step is shown as Lean, because Distill cannot explain it. -/
 def InteractiveStep.isUnexplained (s : InteractiveStep) : Bool :=
@@ -604,6 +669,8 @@ structure InteractiveDecl where
   fullEnglish? : Option String := none
   verification : VerificationSummary
   steps : Array InteractiveStep
+  /-- The directions and cases that `steps` go through, if the author has not indented them. -/
+  parts : Array ProofPart := #[]
   members : Array MemberLine := #[]
   attachedNotations : Array NotationEntry := #[]
   /-- The English proof stops with goals still open, so its Lean rendering needs a final `sorry`. -/
@@ -728,14 +795,18 @@ partial def withOwnIds (ds : Array InteractiveDecl) : Array InteractiveDecl := I
     seen := seen.insert d.declName n
     out := out.push <| if n == 1 then d else
       let name := s!"{d.declName}#{n}"
-      { d with id := makeDocumentId name [], steps := d.steps.map (renamed d.declName name) }
+      { d with
+        id := makeDocumentId name [], steps := d.steps.map (renamed d.declName name)
+        parts := d.parts.map (renamedPart d.declName name) }
   return out
 where
-  renamed (old new : String) (s : InteractiveStep) : InteractiveStep :=
+  renamedId (old new id : String) : String :=
     let before := s!"step:{old}:"
-    { s with
-      id := if s.id.startsWith before then s!"step:{new}:{s.id.drop before.length}" else s.id
-      children := s.children.map (renamed old new) }
+    if id.startsWith before then s!"step:{new}:{id.drop before.length}" else id
+  renamed (old new : String) (s : InteractiveStep) : InteractiveStep :=
+    { s with id := renamedId old new s.id, children := s.children.map (renamed old new) }
+  renamedPart (old new : String) (p : ProofPart) : ProofPart :=
+    { p with steps := p.steps.map (renamedId old new), children := p.children.map (renamedPart old new) }
 
 def CommandTranslation.shift (by_ : Int) (t : CommandTranslation) : CommandTranslation :=
   if by_ == 0 then t else { t with

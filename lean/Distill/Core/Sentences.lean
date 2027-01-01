@@ -261,9 +261,10 @@ def boundName (x : Name) (index : Nat := 0) : MetaM String := do
   if !(← isTaken name) then return name
   return (← ["y", "z", "w", "u", "v", s!"{name}'"].findM? fun n => return !(← isTaken n)).getD name
 
-/-- `b < a` for `¬ a ≤ b`, if that is the same in this order. A number comes last: `x < 0`. -/
+/-- `a ≠ b` for `¬ a = b`, and `b < a` for `¬ a ≤ b`, if that is the same in this order. A number comes last: `x < 0`. -/
 private def opposite? (e : Expr) : MetaM (Option Expr) := do
   let (``Not, #[p]) := e.getAppFnArgs | return none
+  if let (``Eq, #[_, a, b]) := p.consumeMData.getAppFnArgs then return some (← mkAppM ``Ne #[a, b])
   let (c, #[_, _, a, b]) := p.consumeMData.getAppFnArgs | return none
   let (theorem_, a, b) ← match c with
     | ``LE.le => pure (``Std.not_le, a, b)
@@ -336,6 +337,18 @@ private def saysType (p : Expr) : MetaM Bool := do
     let type ← x.getType
     return !type.isSort && (← isClass? type).isNone
 
+/-- For sentences that Distill puts in the place of others. A detail names each fact by itself, since the steps around it do. -/
+register_option distill.describesObjects : Bool := {
+  defValue := false
+  descr := "say what holds of all objects with their kind, as in \"there exist positive integers a and b\""
+}
+
+/-- For explanations, which are read as text. The author's `2 ∣ a` is a formula, and stays one. -/
+register_option distill.saysDivides : Bool := {
+  defValue := false
+  descr := "say that 2 divides a in words, and not as a formula"
+}
+
 /-- What the words so far are about, which decides how much "and" can add to them. -/
 private inductive Scope where
   | nothing
@@ -390,7 +403,7 @@ partial def sayProp (e : Expr) (objectsLast : Bool := false) : MetaM Phrase := d
   -- "Not P x for every x" would be about every x that it is not so.
   -- "There exists y such that P x y for every x" could mean a different y for each x.
   if objectsLast && (e.consumeMData.isAppOfArity ``Not 1 || e.consumeMData.isAppOfArity ``Exists 2) then return ← sayProp e
-  cachedPhrase s!"say {objectsLast}" e do
+  cachedPhrase s!"say {objectsLast} {distill.describesObjects.get (← getOptions)} {distill.saysDivides.get (← getOptions)}" e do
   let hasObjects := (e.find? fun e => e.isForall || e.isAppOf ``Exists).isSome
   -- The types of objects are said if they do not follow from the rest.
   let needsTypes ← if !hasObjects then pure false else if ← isOfSeveralKinds e then pure true else if ← typesFollow e then pure false else
@@ -450,6 +463,9 @@ where
     -- "x is rational" for `¬ Irrational x`
     if isNegated then if let some said ← sayConcept? e (isNegated := false) then return said
     if let some said ← sayConcept? body isNegated then return said
+    if distill.saysDivides.get (← getOptions) && body.isAppOfArity ``Dvd.dvd 4 then
+      let slots := [("m", ← formulaPhrase (body.getArg! 2)), ("x", ← formulaPhrase body.appArg!)]
+      return say (if isNegated then "{m} does not divide {x}" else "{m} divides {x}") slots
     -- "P is false", but `a ≠ b` and `x ∉ A`.
     if isNegated then
       let body ← instantiateMVars body
@@ -519,9 +535,46 @@ where
       | (``And, #[p, _]) => p.isAppOf ``Membership.mem
       | (``Membership.mem, _) => true
       | _ => false
+  /-- What the facts `ps` say of each of `xs` alone, with the same adjectives, and the other facts: "positive" for `0 < a` and `0 < b`. -/
+  sharedAdjectives (xs : List Expr) (ps : List Expr) : MetaM (List Phrase × List Expr) := do
+    let mut said : List (Expr × Phrase) := []
+    let mut others := []
+    -- "less than b" says something of two objects.
+    let isAdjective (c : Concept) := c.wordClass == .adjective && c.subjects.size == 1 && c.singular.all (· matches .word _)
+    for p in ps do
+      match ← conceptOf? p [.property] isAdjective with
+      | some s => match s.subjects.toList.filter xs.contains with
+        | [x] => said := said ++ [(x, s.one)]
+        | _ => others := others ++ [p]
+      | none => others := others ++ [p]
+    let of (x : Expr) := said.filterMap fun (y, a) => if x == y then some a else none
+    let first := (xs.head?.map of).getD []
+    if first.isEmpty || !xs.all fun x => (of x).map (·.source) == first.map (·.source) then return ([], ps)
+    return (first, others)
+  /-- "there exist positive integers a, b, and c such that P", if all objects are of one kind and the same is known of each of them. -/
+  described? (e : Expr) (index : Nat) (objects : Array (Expr × Phrase) := #[]) (kind? : Option SaidConcept := none) : MetaM (Option Phrase) := do
+    if let (``Exists, #[_, .lam x type body _]) := e.consumeMData.getAppFnArgs then
+      return ← bind true x type body index fun x noun? v body => do
+        let some noun := noun? | return none
+        if kind?.any (·.one.source != noun.one.source) then return none
+        described? body (index + 1) (objects.push (v, x)) (some noun)
+    let (adjectives, facts@(_ :: _)) ← sharedAdjectives (objects.toList.map (·.1)) (parts ``And e) | return none
+    if adjectives.isEmpty then return none
+    let some kind := kind? | return none
+    let with_ (noun : Phrase) : Phrase := adjectives.foldr (fun (a out : Phrase) => a ++ (" " : Phrase) ++ out) noun
+    let kind := { kind with singular := with_ kind.singular, plural := with_ kind.plural }
+    let named := kind.named (objects.toList.map (·.2))
+    let rest := mkAndN facts
+    -- "satisfying 2a + 3b = 4c", but "such that a divides b"
+    let with_ := if facts.length == 1 && !(← go true rest (.about (objects.map (·.1)))).hasWords then "satisfying" else "such that"
+    let slots := [("xs", if objects.size == 1 then withArticle named else named), ("body", ← go true rest (.about (objects.map (·.1))))]
+    return some <| say ((if objects.size == 1 then "there exists {xs} " else "there exist {xs} ") ++ with_ ++ " {body}") slots
   /-- `∃ x, P` as "there exists x such that P", and `∃ x y, P` as "there exist x and y such that P". -/
-  sayExists (needsTypes : Bool) (x : Name) (type body : Expr) (index : Nat) (isNegated : Bool) : MetaM Phrase :=
-    bind (needsTypes || saysNumber type body) x type body index fun x noun? v body => do
+  sayExists (needsTypes : Bool) (x : Name) (type body : Expr) (index : Nat) (isNegated : Bool) : MetaM Phrase := do
+    if distill.describesObjects.get (← getOptions) && !isNegated then
+      if let some said ← described? (← mkAppM ``Exists #[.lam x type body .default]) index then return said
+    -- If this does not fit all of the objects, it is not said of the last ones either.
+    withOptions (distill.describesObjects.set · false) <| bind (needsTypes || saysNumber type body) x type body index fun x noun? v body => do
       let (shown, body) ← bounded needsTypes x noun? v body
       let object := match noun? with
         | some n => if isNegated then n.named [shown] else withArticle (n.named [shown])
@@ -637,7 +690,7 @@ where
       let p ← if let some said := said? then pure ((← formula p).shownAs said)
         else if isFlat then go needsTypes p else if goesOn then go needsTypes p (.if_ scope.objects) else formula p
       -- "if P, then if Q, then R" is easier to follow with commas.
-      let isNested := goesOn || q?.isSome || (← shapeOf? q) == some .implies || q.isForall
+      let isNested := distill.describesObjects.get (← getOptions) || goesOn || q?.isSome || (← shapeOf? q) == some .implies || q.isForall
       let said := say (if isNested then "if {p}, then {q}" else "if {p} then {q}")
         [("p", p), ("q", ← if let some said := q? then (·.shownAs said) <$> formula q else go needsTypes q (.if_ scope.objects))]
       if q.isForall then

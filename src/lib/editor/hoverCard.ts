@@ -64,7 +64,9 @@ const pointerTracker = ViewPlugin.fromClass(
 		eventHandlers: {
 			mousemove(event, view) {
 				this.target = event.target instanceof Element ? event.target : null;
-				const widget = this.target?.closest('.cm-distill-katex, .cm-distill-said');
+				const widget = this.target?.closest(
+					'.cm-distill-katex, .cm-distill-said, .cm-distill-generated'
+				);
 				if (!widget || !hasHoverTooltips(view.state)) return;
 				if (cardKey(sectionsAt(view, view.posAtDOM(widget), this.target)) !== this.shown)
 					view.dispatch({ effects: closeHoverTooltips });

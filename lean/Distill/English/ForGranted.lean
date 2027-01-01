@@ -39,6 +39,8 @@ private def takeApart (type : Expr) (lean : String) (ref : Syntax) : TacticM Uni
   let fact ← withMainContext do (← Formula.of type).asFact (allInWords := true)
   withEnableInfoTree false <| withoutRecover <| evalTactic stx
   recordLeanTactic tactic
+  -- After "Suppose that there are integers a and b with …", a sentence about them leaves nothing to the reader.
+  if type.consumeMData.isAppOfArity ``Exists 2 && !lean.contains ' ' then return
   recordImplicitDetail .unpack (say "Here we use that {fact}." [("fact", fact)]) tactic
 
 /-- If the goal is about all objects, and a sentence mentions some of them by their names, introduce them. -/

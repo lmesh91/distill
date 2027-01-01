@@ -430,13 +430,13 @@ def check_details(page):
     """Details come one level at a time, and are typeset as Lean says, however their source is written."""
     load(page, (CASES / "details.lean").read_text())
     show(page, "document")
-    details = page.locator(".english-editor .cm-distill-implicit-detail")
-    closed = page.locator('.english-editor .cm-distill-fold-btn[aria-expanded="false"]')
+    details = page.locator(".english-editor .cm-distill-passage .cm-distill-generated")
+    closed = page.locator('.english-editor .cm-distill-mark[aria-expanded="false"]:not([aria-label$="the Lean"])')
     assert details.count() == 0, details.all_inner_texts()
     closed.last.click()
     time.sleep(0.5)
     first = details.count()
-    inner = page.locator('.english-editor .cm-distill-implicit-detail .cm-distill-fold-btn')
+    inner = page.locator('.english-editor .cm-distill-passage .cm-distill-mark:not([aria-label$="the Lean"])')
     assert first and inner.count(), "the step has no levels"
     assert all(b.get_attribute("aria-expanded") == "false" for b in inner.all()), "inner levels are open at once"
     inner.first.click()
@@ -448,7 +448,7 @@ def check_details(page):
         closed.first.click()
         time.sleep(0.15)
     # What is left when the formulas are taken away has no sign of a formula in it.
-    words = page.evaluate("""() => [...document.querySelectorAll('.english-editor .cm-distill-implicit-detail')].map((line) => {
+    words = page.evaluate("""() => [...document.querySelectorAll('.english-editor .cm-distill-passage .cm-distill-generated')].map((line) => {
       const copy = line.cloneNode(true);
       copy.querySelectorAll('.cm-distill-katex, button').forEach((e) => e.remove());
       return copy.textContent;
@@ -464,8 +464,10 @@ def check_details(page):
       const words = (s) => s.toLowerCase().replace(/definition|theorem|lemma/g, ' $& ').replace(/[^a-z ]/g, '').split(' ').filter((w) => w.length > 3).join(' ');
       return [...document.querySelectorAll('.english-editor .cm-line')].map((line) => {
         const copy = line.cloneNode(true);
-        copy.querySelectorAll('.cm-distill-katex, button').forEach((e) => e.remove());
-        return [words(copy.textContent), words(view.state.doc.lineAt(view.posAtDOM(line)).text)];
+        // The words of Distill, and the lines of one paragraph
+        copy.querySelectorAll('.cm-distill-katex, button, .cm-distill-generated, .cm-distill-passage').forEach((e) => e.remove());
+        const [from, to] = [0, line.childNodes.length].map((i) => view.state.doc.lineAt(view.posAtDOM(line, i)));
+        return [words(copy.textContent), words(view.state.sliceDoc(from.from, to.to))];
       }).filter(([shown]) => shown); }"""
     for key in "So ":
         page.keyboard.type(key)
@@ -948,15 +950,22 @@ EXAMPLES = [
 
 
 def replace_line(page, view: str, line: int, text: str):
-    """Select a line of a view as it is, and type over it."""
-    ty.put_cursor(page, view, line)
-    page.keyboard.press("End")
-    for _ in range(12):
-        before = page.evaluate("() => getSelection().toString()")
-        page.keyboard.press("Shift+Home")
-        if page.evaluate("() => getSelection().toString()") == before:
-            break
-    page.keyboard.insert_text(text)
+    """Select a line of a view as it is, and type over it. A row of the page can have more than this line, since paragraphs run on."""
+    indent = text[: len(text) - len(text.lstrip())]
+    is_same = page.evaluate(
+        """([sel, n, indent]) => {
+            const el = document.querySelector(sel + ' .cm-content');
+            const { view } = el.cmTile ?? el.cmView;
+            const { from, to, text } = view.state.doc.line(n + 1);
+            const isSame = text.slice(0, text.search(/\\S|$/)) === indent;
+            view.focus();
+            view.dispatch({ selection: { anchor: isSame ? from + indent.length : from, head: to }, scrollIntoView: true });
+            return isSame;
+        }""",
+        [ty.EDITOR[view], line, indent],
+    )
+    time.sleep(0.05)
+    page.keyboard.insert_text(text.lstrip() if is_same else text)
 
 
 def check_compact_theorem(page, lean, name):

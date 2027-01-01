@@ -107,6 +107,21 @@ def claimOf? (env : Environment) (c : Syntax) : Option Syntax :=
   | some (.claim #[claim] ..) | some (.apply _ claim _) => some claim
   | _ => none
 
+/-- Whether a sentence claims something and does nothing else: "Then P." or "P, so Q.", and not "Then P by Q.", "Since P, Q." or "Then P for some k.". So whatever
+makes the same claims says all that it says. -/
+def onlyClaims (env : Environment) (body : Syntax) : Bool :=
+  let b := unwrapChoice body (some ``dsbPrefixed)
+  let (lead, links) := if b.isOfKind ``dsbPrefixed then (b[0].getArgs, b[2].getArgs) else (#[], b[1].getArgs)
+  (b.isOfKind ``dsbPrefixed || b.isOfKind ``dsbPlain) && lead.all (fun d => d.isOfKind ``ddLinked || d.isOfKind ``ddAdverb) && isClaim (mainClause body) &&
+    links.all fun l => (l[0].isOfKind ``dlConseq || l[0].isOfKind ``dlAnd) && isClaim l[1]
+where
+  isClaim (c : Syntax) : Bool :=
+    let c := clauseOf env c
+    if c.isOfKind ``dscBareClaim then (c.getArgs.extract 3 6).all (·.getNumArgs == 0) else
+    match readMove? env c with
+    | some (.claim #[_] #[] { given? := none, notes := #[] } _ _) => true
+    | _ => false
+
 /-- Remember what `name` is, wherever the sentence `stx` has it outside a formula. Lean remembers that itself for the names
 that it reads in formulas. -/
 partial def noteName (stx : Syntax) (name : Name) (value : Expr) (isNew := false) : TermElabM Unit := do
