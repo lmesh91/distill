@@ -54,6 +54,14 @@ def Set.unexpandMk : Lean.PrettyPrinter.Unexpander
 instance : Membership α (Set α) where
   mem A x := A.mem x
 
+-- `A.mem x` is what is left of it when a tactic has unfolded the definition. It is the same, and nobody would write it.
+open Lean PrettyPrinter.Delaborator SubExpr in
+@[delab app.Distill.Set.mem] def delabMem : Delab := do
+  guard <| (← getExpr).getAppNumArgs == 3
+  let A ← withNaryArg 1 delab
+  let x ← withNaryArg 2 delab
+  `($x ∈ $A)
+
 /-- We say that a set `A` is a subset of a set `B` (written `A ⊆ B`) if
 every element of `A` is also an element of `B`.
 -/

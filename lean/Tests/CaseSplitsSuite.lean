@@ -563,4 +563,12 @@ private def englishOf (src : String) : CommandElabM (Array String × Array RpcSp
   for line in [2:10] do
     unless spans.any fun s => s.startLine ≤ line && line ≤ s.endLine do throwError "nothing speaks of line {line}: {repr spans}"
 
+-- A tactic can unfold what "x ∈ A" means, and nobody would write what is left then.
+#eval show CommandElabM Unit from do
+  let (said, _) ← englishOf "theorem t {α : Type} (A B : Distill.Set α) (x : α) (h1 : x ∈ A ∧ ¬x ∈ A \\ B) : x ∈ B := by
+  dsimp only [Membership.mem, SDiff.sdiff, Distill.Set.Diff] at h1 ⊢
+  simp only [not_and, Classical.not_not] at h1
+  exact h1.2 h1.1"
+  if said.any fun s => (s.splitOn ".mem").length > 1 then throwError "Lean in English: {said}"
+
 end Distill.Tests.CaseSplitsSuite
