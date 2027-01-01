@@ -322,34 +322,31 @@ function openablesOf(steps: StepNode[]): Openable[] {
 }
 
 const isSubset = (a: ReadonlySet<string>, b: ReadonlySet<string>) => [...a].every((x) => b.has(x));
-const isSame = (a: OpenSet, b: OpenSet) =>
-	a.open.size === b.open.size && isSubset(a.open, b.open) && a.isMarked === b.isMarked;
+
+/** A level of the tree: its name, and what is open in it. */
+type Level = Pick<OpenSet, 'label' | 'open'>;
 
 /** Each level opens everything of the one above it, and the next layer of the tree. One that opens nothing new is left out. */
-function levelsOf(parts: Part[], openables: Openable[]): OpenSet[] {
+function levelsOf(parts: Part[], openables: Openable[], isMarked: boolean): Level[] {
 	const layers = 1 + Math.max(-1, ...parts.map((p) => p.depth));
 	const below = 1 + Math.max(-1, ...openables.map((o) => o.depth));
-	const levels: OpenSet[] = [];
+	const nameOf = (level: number): string => {
+		if (level === 0 && layers > 0) return 'Outline';
+		if (level < layers) return layers > 2 ? `Longer outline ${level}` : 'Longer outline';
+		if (level === layers) return isMarked ? 'Whole proof' : 'As written';
+		return level === layers + below ? 'All details' : 'With reasons';
+	};
+	const levels: Level[] = [];
 	for (let level = 0; level <= layers + below; level++) {
 		const open = new Set([
 			...parts.filter((p) => p.depth < level || isWrong(p.status)).map((p) => p.id),
 			...openables.filter((o) => o.opensAtFirst || o.depth < level - layers).map((o) => o.key)
 		]);
-		const isMarked = level < layers;
-		const label = isMarked
-			? `Outline${layers > 1 ? ` ${level + 1} of ${layers}` : ''}`
-			: level === layers
-				? 'As written'
-				: level === layers + below
-					? 'All details'
-					: 'With reasons';
+		const next = { label: nameOf(level), open };
 		const last = levels.at(-1);
-		const next = { label, open, isMarked };
-		if (last?.open.size === open.size && isSubset(open, last.open)) {
-			if (level === layers) levels[levels.length - 1] = next;
-			continue;
-		}
-		levels.push(next);
+		if (last?.open.size !== open.size) levels.push(next);
+		// The proof itself is always one of them.
+		else if (level === layers) levels[levels.length - 1] = next;
 	}
 	return levels;
 }
@@ -389,23 +386,29 @@ export function proofLevels(
 		});
 		const openables = openablesOf(decl.steps);
 		if (parts.length === 0 && openables.length === 0) return [];
-		const levels = levelsOf(parts, openables);
 		const isMarked =
 			parts.length > 0 && (marked.includes(decl.id) || parts.some((p) => p.isClosed));
+		const levels = levelsOf(parts, openables, isMarked);
 		const isSeen = (p: Part) =>
 			!p.isClosed && !parts.some((other) => other !== p && other.isClosed && isAround(other, p));
-		const now: OpenSet = {
-			label: '',
-			open: new Set([
-				...parts.filter(isSeen).map((p) => p.id),
-				...openables.filter((o) => o.isOpen).map((o) => o.key)
-			]),
-			isMarked
-		};
-		const at = levels.findIndex((l) => isSame(l, now));
-		const isMore = (a: OpenSet, b: OpenSet) =>
-			b.open.size < a.open.size && isSubset(b.open, a.open);
-		const written = levels.find((l) => !l.isMarked)!;
+		const now: ReadonlySet<string> = new Set([
+			...parts.filter(isSeen).map((p) => p.id),
+			...openables.filter((o) => o.isOpen).map((o) => o.key)
+		]);
+		const at = levels.find((l) => l.open.size === now.size && isSubset(l.open, now));
+		// "More" opens the next layer that is not all open, and "less" closes the last one that is open somewhere. So what a
+		// reader has opened by hand stays open with "more", and nothing that they have closed opens with "less".
+		const next = levels.find((l) => !isSubset(l.open, now));
+		const before = levels.findLast((l) => !isSubset(now, l.open));
+		/** Nothing goes with "more", so the headings stay. Only the first outline brings them. */
+		const to = (level: Level | undefined, open: (l: Level) => Iterable<string>) =>
+			level && {
+				label: level.label,
+				open: new Set(open(level)),
+				isMarked: isMarked || parts.some((p) => !level.open.has(p.id))
+			};
+		const allParts = parts.map((p) => p.id);
+		const top = parts.some((p) => !levels[0].open.has(p.id)) ? levels[0] : undefined;
 		return [
 			{
 				declId: decl.id,
@@ -413,11 +416,18 @@ export function proofLevels(
 				parts,
 				detailLines: proof.detailLines,
 				isMarked,
-				label: levels[at]?.label ?? 'Your own view',
-				less: at >= 0 ? levels[at - 1] : (levels.findLast((l) => isMore(now, l)) ?? levels[0]),
-				more: at >= 0 ? levels[at + 1] : (levels.find((l) => isMore(l, now)) ?? levels.at(-1)),
-				written,
-				top: levels[0].isMarked ? levels[0] : undefined
+				label: at?.label ?? 'Your own view',
+				less: to(before, (l) => [...now].filter((id) => l.open.has(id))),
+				more: to(next, (l) => [...now, ...l.open]),
+				written: {
+					label: 'As written',
+					open: new Set([
+						...allParts,
+						...openables.filter((o) => o.opensAtFirst).map((o) => o.key)
+					]),
+					isMarked: false
+				},
+				top: top && { ...top, isMarked: true }
 			}
 		];
 	});

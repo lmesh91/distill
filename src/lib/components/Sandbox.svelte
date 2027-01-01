@@ -16,7 +16,6 @@
 	import { exportNote } from '$lib/document/verification';
 	import {
 		anyAuthoredStep,
-		findStepNode,
 		flattenAuthoredSteps,
 		getDeclBlocks,
 		projectView,
@@ -380,8 +379,8 @@
 		for (const { declName, stepId, detailId, leanId } of leanEditor ? toLoad(next) : []) {
 			const id = detailId ?? stepId;
 			const key = `${editor.editSeq}:${id}`;
-			if (asked.has(key)) continue;
-			asked.add(key);
+			if (asked[key]) continue;
+			asked[key] = true;
 			void leanEditor?.expandStep(declName, leanId).then((steps) => {
 				if (!isStillThis() || steps.length === 0) return;
 				const details = mapExpandedStepsToDetails(steps, id);
@@ -392,7 +391,7 @@
 		}
 	}
 	/** The details that Lean was asked for, by the version of the text. */
-	const asked = new Set<string>();
+	const asked: Record<string, true> = {};
 
 	const handleLevel = (change: LevelChange) =>
 		showOpened(changeLevel(editor.history.present, levels, change));

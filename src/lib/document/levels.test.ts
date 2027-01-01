@@ -227,13 +227,14 @@ test('Each level opens the next layer of the tree, and one that opens nothing ne
 		closed.push(now.parts.filter((p) => p.isClosed).length);
 		seen.push(projectView(doc, 'english').lines.length);
 		assert.equal(serializeBlocks(doc), source, 'the text is the same at every level');
+		assert.ok(now.isMarked, '"more" takes nothing away, and so the headings stay');
 		if (!now.more) break;
 		doc = go(doc, 'more');
 	}
 	assert.deepEqual(labels, [
-		'Outline 1 of 2',
-		'Outline 2 of 2',
-		'As written',
+		'Outline',
+		'Longer outline',
+		'Whole proof',
 		'With reasons',
 		'All details'
 	]);
@@ -342,15 +343,38 @@ test('What is closed stays closed when something else is edited', () => {
 	assert.equal(after[3].id, second.id);
 });
 
-test('A view of the reader lies between two levels', () => {
-	let doc = go(directions(), 'less', 2);
-	const { id } = levelsOf(doc).parts[1];
-	doc = changeLevel(doc, [levelsOf(doc)], { kind: 'part', declId: 'decl:t', id, isClosed: false });
-	const now = levelsOf(doc);
+test('"More" keeps what a reader has opened, and "less" closes the deepest layer first', () => {
+	const toggle = (doc: BlockDocument, nth: number, isClosed: boolean) =>
+		changeLevel(doc, [levelsOf(doc)], {
+			kind: 'part',
+			declId: 'decl:t',
+			id: levelsOf(doc).parts[nth].id,
+			isClosed
+		});
+	const closed = (doc: BlockDocument) => levelsOf(doc).parts.map((p) => p.isClosed);
+	const outline = go(directions(), 'less', 2);
+	// The second direction and its first case, but not the first direction.
+	const own = toggle(toggle(outline, 1, false), 2, false);
+	assert.deepEqual(closed(own), [true, false, false, true]);
 	assert.deepEqual(
-		[now.label, now.less?.label, now.more?.label],
-		['Your own view', 'Outline 1 of 2', 'Outline 2 of 2']
+		[levelsOf(own).label, levelsOf(own).more?.label],
+		['Your own view', 'Longer outline']
 	);
+	assert.deepEqual(closed(go(own, 'more')), [false, false, false, true]);
+	assert.deepEqual(closed(go(own, 'more', 2)), [false, false, false, false]);
+	assert.deepEqual(closed(go(own, 'less')), [true, false, true, true]);
+	assert.deepEqual(closed(go(own, 'less', 2)), [true, true, true, true]);
+});
+
+test('The way back to what the author wrote is one step, from everywhere', () => {
+	const written = projectView(directions(), 'english').text;
+	for (const doc of [go(directions(), 'less', 2), go(directions(), 'more', 2)]) {
+		const to = levelsOf(doc).written;
+		const back = changeLevel(doc, [levelsOf(doc)], { kind: 'set', declId: 'decl:t', to });
+		assert.equal(levelsOf(back).label, 'As written');
+		assert.ok(!levelsOf(back).isMarked);
+		assert.equal(projectView(back, 'english').text, written);
+	}
 });
 
 test('Details that Lean has not sent are asked for when they are open, and once they are there no more', () => {

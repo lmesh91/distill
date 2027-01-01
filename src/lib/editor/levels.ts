@@ -84,12 +84,12 @@ abstract class LevelWidget extends WidgetType {
 	}
 }
 
-/** "− Outline +" next to "Proof." */
+/** "− Outline +" next to "Proof.", and the way back to the text of the author */
 export class LevelControl extends LevelWidget {
 	readonly proof: ProofLevels;
 	constructor(proof: ProofLevels, change: OnChange) {
 		const set = (s?: OpenSet) => s && [s.label, s.isMarked, [...s.open]];
-		super([proof.declId, proof.label, set(proof.less), set(proof.more)], change);
+		super([proof.declId, proof.label, proof.isMarked, set(proof.less), set(proof.more)], change);
 		this.proof = proof;
 	}
 	/** Shows less or more, if there is such a level. */
@@ -112,7 +112,14 @@ export class LevelControl extends LevelWidget {
 		now.setAttribute('aria-live', 'polite');
 		now.textContent = label;
 		group.append(step('−', 'Show less', less), now, step('+', 'Show more', more));
-		return group;
+		if (!this.proof.isMarked) return group;
+		const written = button('Only what the author wrote (Ctrl+Alt+O)', 'As written', () =>
+			this.go(this.proof.written)
+		);
+		written.className = 'cm-distill-levels-written';
+		const both = document.createElement('span');
+		both.append(group, written);
+		return both;
 	}
 }
 
