@@ -1988,7 +1988,8 @@ private def best (rs : Array Reading) : Array Reading :=
 /-- `*` for each dot that stands between two things, as in "a · b" and "3·2^n". The one of `(· + 1)` stays. The text stays as long as it was. -/
 private def timesForDots (sentence : String) : String := Id.run do
   let chars := sentence.toList.toArray
-  let isThing (c : Char) := c.isAlphanum || "([{)]}|√".contains c || c.val > 0x2000 && c != '·'
+  -- `a'`, `α` and `a⁻¹` end in something that is no letter or digit of a keyboard.
+  let isThing (c : Char) := c.isAlphanum || isIdRest c || "([{)]}|√¹²³".contains c || c.val > 0x2000 && c != '·'
   let mut out := ""
   for c in chars, i in [0:chars.size] do
     if c != '·' then out := out.push c; continue

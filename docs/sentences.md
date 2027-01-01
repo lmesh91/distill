@@ -221,7 +221,7 @@ one, as in `Then P, so Q.`, and have an adverb, such as `clearly`. In braces is 
 - `(Let|Take|Fix) {object} be such an element`
 - `(Let|Write|Say) {claim}`
 - `We (can|may) write {claim}`
-- `(Let|Write|Say) {claim} (for|with) [(an|a|some)] {described}`
+- `(Let|Write|Say) {claim} (for|with) [{article}] {described}`
 - `[We (can|may) ] (Write|Say) {claim} [,] where {facts}`
 - `(Take|Choose|Consider) {values}`
 - `(Let|Set|Put|Define|Where) {values}`
