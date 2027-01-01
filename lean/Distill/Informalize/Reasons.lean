@@ -499,6 +499,8 @@ def usesOf (declName : Name) (lctx : LocalContext) (claim proof : Expr) : MetaM 
     let some c := used.getAppFn.constName? | return false
     if isOfLibrary env c || reason.theorems.any (·.declName == c) then return false
     if env.find? c matches some (.ctorInfo _) | some (.recInfo _) | some (.inductInfo _) then return false
+    -- What belongs to taking an object or a fact apart, which Lean makes for every type
+    if isAuxRecursor env c || isNoConfusion env c || Meta.isMatcherCore env c then return false
     isProof used
   if ← (← supportOf proof).anyM isUncited then return (#[], {})
   return (← (facts.filter (· != claim)).mapM (Formula.of ·), { reason with definition? := none })
