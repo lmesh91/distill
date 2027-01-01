@@ -1099,10 +1099,6 @@ where
   hasName (name line : String) : Bool :=
     (line.split fun c => !isIdRest c).toStringList.contains name
 
-private def leanest (claim : Expr) : Sum String String → TacticM (Sum String String)
-  | .inl term => return .inl term
-  | .inr tactics => .inr <$> leaner claim tactics
-
 /-- What a detail gives as the reason for a proof, and whether it is "the definition of" that. -/
 private def Justified.reason? (just : Justified) (cited : ResolvedReason) (exprs : Array Expr)
     (claimType : Expr) : MetaM (Option (String × Bool)) := do
@@ -1214,7 +1210,7 @@ private def sayUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReas
   let facts ← usedFacts just.pf
   let reason? ← just.reason? cited ((facts.map (·.expr)).push claimType) claimType
   let derivation ← match just.method?, lean with
-    | some _, .inr tactic => pure (byBlock tactic)
+    | some _, .inr tactic => byBlock <$> leaner claimType tactic
     | none, .inl term => pure term
     | _, _ => try formatCleanProofTerm just.pf catch _ => pure "assumption"
   return (← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome), reason?)
@@ -1324,7 +1320,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
     let pf := just.pf
     auditReason claimType reason pf
     recordAdmittedDependency pf
-    let recordedLean ← leanest claimType (← just.lean)
+    let recordedLean ← just.lean
     let usesFacts := !(← usedFacts pf).isEmpty
     if usesFacts || (just.method?.isSome && reason.method?.isNone) then
       recordUnsaid .justification just reason {} claimType stateBefore recordedLean
@@ -1387,7 +1383,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
   for ld in usedDecls (← getLCtx) finalPf do
     if !ld.isImplementationDetail && !citedFvs.contains ld.fvarId then
       if ← isProp ld.type then hasUncitedHyp := true
-  let recordedLean ← leanest claimType (← just.lean cited)
+  let recordedLean ← just.lean cited
   if hasUncitedHyp || (just.method?.isSome && reason.method?.isNone) then
     recordUnsaid .justification just reason citedFvs claimType stateBefore recordedLean (said := facts.map (·.prop))
   return { pf := finalPf, usedFVars := usedFinal, usedDefs := just.defs, recordedLean }

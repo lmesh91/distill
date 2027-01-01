@@ -782,7 +782,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
               let (recTactics, keepingAll?) ← if !isWhole then pure (recTactics, none) else do
                 let text := "\n".intercalate recTactics.toList
                 if (text.splitOn "sorry").length > 1 then pure (recTactics, none) else
-                  let shown? ← shownLean? ctx ti.mctxBefore ti.mctxAfter ti.goalsBefore goalsAfter text unconfirmed?
+                  let shown? ← shownLean? ctx ti.mctxBefore ti.mctxAfter ti.goalsBefore goalsAfter text unconfirmed? (isRead := !(details matches .ofNone))
                   -- Nothing is left out in silence.
                   let some shown := shown? | pure (#[s!"{unsaidStep}{" ".intercalate ((raw.split Char.isWhitespace).toStringList.filter (!·.isEmpty))}"], none)
                   pure (if shown.text == text then recTactics else #[shown.text], shown.keepingAll?.map (shown.usedUp, ·))
