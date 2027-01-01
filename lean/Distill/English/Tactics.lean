@@ -182,7 +182,7 @@ where
     | some p => ((String.Pos.Raw.extract source 0 p).splitOn "\n").getLast?.any (·.trimAscii.isEmpty)
     | none => false
 
-private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats <| forAuthor do
+private def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats <| forAuthor do
   let there ← inClosedPart refStx body do
     let before ← getObjects
     inOwnTime (withRef refStx (elabSentBody body))
@@ -288,6 +288,10 @@ where
       for d in ← getLCtx do
         if d.isImplementationDetail || (before.find? d.fvarId).any (·.userName == d.userName) then continue
         noteName body d.userName d.toExpr (isNew := true)
+
+private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := do
+  carryOut refStx body
+  modifyGoalTracking fun gt => { gt with lastSentence? := some refStx }
 
 /-- At the end of a proof: what a counterexample has to do, or that an object is the only one, is left to the
 reader if it is routine, and shown as a detail. -/

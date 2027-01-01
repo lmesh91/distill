@@ -193,7 +193,7 @@ private def beginCase (ref : Syntax) : TacticM Unit := do
       throwErrorAt ref "this is written as a part of Case {around}. Move it out to where \"Case {around}\" begins (Shift+Tab)"
   modifyGoalTracking fun gt => { gt with
     caseNumbers := number :: gt.caseNumbers.drop 1
-    ruledOut := if number == 1 then gt.ruledOut.filter (·.2.2 < level.length) else gt.ruledOut }
+    ruledOut := if number == 1 then gt.ruledOut.filter (·.level < level.length) else gt.ruledOut }
 
 /-- "P and Q" as one sentence. -/
 private def allOf (facts : Array Syntax) : Syntax :=
@@ -202,35 +202,46 @@ private def allOf (facts : Array Syntax) : Syntax :=
       let fact := if isGrammarNode fact then fact else mkNode dpTerm #[fact, mkNullNode]
       if items.isEmpty then #[fact] else items ++ #[mkNullNode, fact])]
 
-/-- In the cases after this one, `fact` rules out what this one supposes. -/
-private def ruleOut (fact : FVarId) (supposed : Expr) : TacticM Unit :=
-  modifyGoalTracking fun gt => { gt with ruledOut := gt.ruledOut.push (fact, supposed, gt.caseNumbers.length) }
+private def ruleOut (heading : Syntax) (fact : FVarId) (supposed : Expr) : TacticM Unit :=
+  modifyGoalTracking fun gt => { gt with ruledOut := gt.ruledOut.push { fact, supposed, level := gt.caseNumbers.length, heading } }
 
 /-- Record "Either n = 2 or n ≥ 3." for the last case, where `P` is supposed. This is what a proof by cases rests on, so it is a sentence of its own, and Lean
-reads it without what the cases before have ruled out. -/
-private def recordAllCases (P : Expr) : TacticM Unit := withMainContext do
+reads it without what the cases before have ruled out. It is about the first of the cases, and `why`, the details that say why `P` is left, are below it. -/
+private def recordAllCases (P : Expr) (why : Array InteractiveStep) : TacticM Unit := withMainContext do
+  let isSaid ← say?
+  for detail in why do
+    pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk { detail with nestingDepth := detail.nestingDepth + if isSaid then 1 else 0 } })
+where
+  say? : TacticM Bool := withMainContext do
   let gt ← getGoalTracking
   let known ← getLCtx
-  let before := gt.ruledOut.filter fun (fact, _, level) => known.contains fact && level == gt.caseNumbers.length
-  if before.isEmpty then return
-  let cases ← (before.map (·.2.1) |>.push P).mapM fun c => do (← Formula.of c).asClaim
+  let before := gt.ruledOut.filter fun case => known.contains case.fact && case.level == gt.caseNumbers.length
+  if before.isEmpty then return false
+  let cases ← (before.map (·.supposed) |>.push P).mapM fun c => do (← Formula.of c).asClaim
   let listed := match cases.toList.reverse with
     | [last, first] => joinSentences [first, last] " or "
     | last :: others => joinSentences [joinSentences others.reverse ", ", last] ", or "
     | [] => {}
   let saved ← saveState
   let start ← try
-      setGoals [← (← getMainGoal).tryClearMany (before.map (·.1))]
+      setGoals [← (← getMainGoal).tryClearMany (before.map (·.fact))]
       saveState
     finally saved.restore (restoreInfo := true)
-  discard <| recordPassage .cases #[{ sentence := say "Either {cases}." [("cases", listed)] }] start
+  recordPassage .cases #[{ sentence := say "Either {cases}." [("cases", listed)] }] start (about? := before[0]?.map (·.heading))
 
 /-- Conclude `P` from what is known in this case: after "Case 1: n is even", the other one can be "n is odd". -/
 private def sayInOtherWords (P : Expr) : TacticM Bool := withMainContext do
   let saved ← saveState
   try
+    let before := (← getInfoState).trees.size
     let found ← proveClaimWithAudit P #[] .none
-    recordAllCases P
+    let trees := (← getInfoState).trees
+    let detail? (tree : InfoTree) : Option InteractiveStep := match tree with
+      | .node (.ofCustomInfo ci) _ => ci.value.get? InteractiveStep
+      | _ => none
+    let new := trees.toArray.extract before
+    modifyInfoState fun s => { s with trees := (trees.toArray.take before ++ new.filter (fun tree => (detail? tree).isNone)).toPArray' }
+    recordAllCases P (new.filterMap detail?)
     applyOrAssertClaim P found
     pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk (CaseInOtherWords.mk (← instantiateMVars P)) })
     return true
@@ -308,7 +319,7 @@ private def elabCaseHolds (headerRef propStx : Syntax) (childTacs : Array Syntax
       { st with caseBranchGoals := st.caseBranchGoals.insert sibling }
     runCaseBranch headerRef focused childTacs
     setGoals (sibling :: rest)
-    ruleOut other pTy
+    ruleOut headerRef other pTy
     let dir := if negFirst then "neg" else "pos"
     withRef headerRef (recordSectionWrapper (.custom `by_cases_branch #[toString hName, pStr, dir]))
 
@@ -393,7 +404,7 @@ private def elabCaseWithParts (headerRef : Syntax) (facts : Array Syntax) (objec
     setGoals (yes :: no :: goals)
     modifyGoalTracking fun gt => { gt with caseBranchGoals := (gt.caseBranchGoals.insert yes).insert no }
     recordLeanTactic s!"by_cases {h} : {said}"
-    ruleOut (if isNegative then hYes else hNo) P
+    ruleOut (← getRef) (if isNegative then hYes else hNo) P
     if isNegative then goToGoal 1
   remember (← getRef)
 where

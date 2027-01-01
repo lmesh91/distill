@@ -149,6 +149,7 @@ const paragraphs = (lines: string[][]) => ({
 				...leanStep(`s${i}.${j}`, s, [line, line], why),
 				kind: 'have',
 				leanSpans: [span],
+				isCovered: true,
 				sourceMode: 'english'
 			};
 		});
@@ -334,15 +335,22 @@ test('What the cases rest on is a sentence of its own before the first of them, 
 	const twice = [...proof, ['Case 1: C.', 'So S.'], ['Case 2: D.', 'So S.']];
 	const cases = (...of: string[]) =>
 		of.map((s) => part([`${s}.0`, `${s}.1`], 'Q', { hasHeading: true }));
-	/** Lean says it with the last case. */
-	const saying = (said: Record<string, string>) => (steps: InteractiveStep[]) =>
+	/** Lean finds it with the last case, and says which sentence is the first. Why there is no other one is below it. */
+	const saying = (said: Record<string, [string, string]>) => (steps: InteractiveStep[]) =>
 		steps.map((s): InteractiveStep => {
-			const words = said[s.englishSource!];
-			if (!words) return s;
-			const all = detailOf({ ...leanStep(`c${s.id}`, words, [5, 5]), kind: 'cases' });
-			return { ...s, children: [...s.children, { ...all, leanSource: 'omega' }] };
+			if (!said[s.englishSource!]) return s;
+			const [words, first] = said[s.englishSource!];
+			const { leanSpans } = steps.find((one) => one.englishSource === first)!;
+			const all = detailOf({
+				...leanStep(`c${s.id}`, words, [5, 5], ...s.children),
+				kind: 'cases'
+			});
+			return { ...s, children: [{ ...all, leanSpans, leanSource: 'omega' }] };
 		});
-	const both = { 'Case 2: B.': 'Either A or B.', 'Case 2: D.': 'Either C or D.' };
+	const both: Record<string, [string, string]> = {
+		'Case 2: B.': ['Either A or B.', 'Case 1: A.'],
+		'Case 2: D.': ['Either C or D.', 'Case 1: C.']
+	};
 	const doc = directions(twice, cases('s1', 's2', 's4', 's5'), checked, undefined, saying(both));
 	const { between, explanations } = treeOf(doc);
 	const { lines } = projectView(doc, 'english');
@@ -524,12 +532,12 @@ test('An explanation can be written into the proof if all of it is in words and 
 	const so = (s: InteractiveStep) => detailOf(leanStep(`${s.id}.1`, 'So that is it.', [3, 3]));
 	const two = (s: InteractiveStep[]) => s.map((x) => ({ ...x, children: [...x.children, so(x)] }));
 	assert.equal(written(two)[0], 'Reason of Then P.\n  So that is it.');
-	// What Lean has not read, and a sentence that supposes something, which a claim cannot replace
+	// What Lean has not read, and a sentence that says more than its explanation
 	const unread = (s: InteractiveStep[]) =>
 		s.map((x) => ({ ...x, children: x.children.map((c) => ({ ...c, isRead: false })) }));
 	assert.deepEqual(written(unread), [undefined, undefined]);
-	const supposes = (s: InteractiveStep[]) => s.map((x) => ({ ...x, kind: 'intro' as const }));
-	assert.deepEqual(written(supposes), [undefined, undefined]);
+	const saysMore = (s: InteractiveStep[]) => s.map((x) => ({ ...x, isCovered: false }));
+	assert.deepEqual(written(saysMore), [undefined, undefined]);
 	const inLean = (s: InteractiveStep[]) =>
 		s.map((x) => ({
 			...x,
@@ -591,7 +599,60 @@ test('An edit leaves what is known of the other sentences on its line until Lean
 		before.explanations.map((e) => e.id)
 	);
 	assert.deepEqual(ids(atEnd), ids(before));
-	// Within a sentence: nobody knows what the new one leaves to the reader, and the next one has moved.
+	// Within a sentence: nobody knows what the new one leaves to the reader. What is there is about the heading above it, and the next sentence has moved.
 	const inside = typed('Then R.', 'Then not R.');
-	assert.deepEqual(words(inside, lines[n].replace('Then R.', 'Then not R.')), ['So Q.']);
+	assert.deepEqual(words(inside, lines[n].replace('Then R.', 'Then not R.')), [
+		'Then not R.',
+		'So Q.'
+	]);
+	const why = (tree: ProofTree) =>
+		tree.explanations.filter((e) => e.from.line === n).map((e) => e.passage.map(wordsOf));
+	assert.deepEqual(why(inside), [['Reason of Case 2: B.'], ['Reason of So Q.']]);
+	// In the heading: the part is still there, so the line does not move.
+	assert.deepEqual(ids(typed('Case 2: B.', 'Case 2: BC.')), ids(before));
+});
+
+test('What is below an edit is not said to be shown until Lean answers, and what is above it is', () => {
+	const closed = all(directions(), 'closed');
+	const { lines } = projectView(closed, 'english');
+	const said = (doc: BlockDocument) =>
+		treeOf(doc).parts.map((p) => p.closed.map((t) => (t.kind === 'atom' ? '' : t.text)).join(''));
+	const edit = (n: number) => {
+		const after = lines.map((l, i) => (i === n ? `${l} More.` : l));
+		const change = {
+			fromLine: n,
+			toLineExclusive: n + 1,
+			replacementLines: [after[n]],
+			fullText: after.join('\n')
+		};
+		return applyBlockOp(
+			closed,
+			mapViewChangeToOp(closed, 'english', projectView(closed, 'english'), change)!
+		);
+	};
+	assert.ok(said(closed).every((s) => s.startsWith('We have that')));
+	const first = lines.findIndex((l) => l.includes('Suppose Q.'));
+	const last = lines.findIndex((l) => l.includes('Case 2'));
+	assert.ok(said(edit(first)).every((s) => s.startsWith('We show that')));
+	assert.deepEqual(
+		said(edit(last)).map((s) => s.startsWith('We show that')),
+		// The first direction, the second one around the edit, and its two cases
+		[false, true, false, true]
+	);
+});
+
+test('Lean that ends a section is no gap unless it is `sorry`', () => {
+	const ending = (closer: string) =>
+		partsOf(
+			proofDocument(LINES, [
+				{
+					...steps()[0],
+					sourceMode: 'english',
+					leanFrame: { opener: [], bullet: true, closer: [closer] }
+				},
+				...steps().slice(1)
+			])
+		)[0]?.status;
+	assert.equal(ending('exact .inl h'), 'shown');
+	assert.equal(ending('sorry'), 'open');
 });

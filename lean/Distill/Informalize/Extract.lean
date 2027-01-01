@@ -165,19 +165,6 @@ partial def commandContext? : InfoTree → Option ContextInfo
   | .node _ cs => cs.toList.findSome? commandContext?
   | .hole _ => none
 
-/-- Convert a `Syntax` node's canonical byte range into a 0-based `RpcSpan`. -/
-def syntaxRpcSpan? (fm : FileMap) (stx : Syntax) : Option RpcSpan := do
-  let s ← stx.getPos? (canonicalOnly := true)
-  let e ← stx.getTailPos? (canonicalOnly := true)
-  let sp := editorPosition fm s
-  let ep := editorPosition fm e
-  return {
-    startLine := sp.line - 1
-    startChar := sp.column
-    endLine := ep.line - 1
-    endChar := ep.column
-  }
-
 /-- `text` without blank lines and lines of `-- …` at its beginning and end -/
 private def withoutEdges (text : String) : String :=
   let isSkip (line : String) := line.trimAscii.isEmpty || line.trimAscii.startsWith "--"

@@ -70,13 +70,24 @@ function button(className: string, name: string, label: string, onclick: () => v
 }
 
 /** "+" or "−", which belongs to the text after it and stands in the line. */
-function mark(what: string, isOpen: boolean, toggle: () => void): HTMLButtonElement {
+function mark(what: string, id: string, isOpen: boolean, toggle: () => void): HTMLButtonElement {
 	const element = button(
 		'cm-distill-mark',
 		`${isOpen ? 'Close' : 'Open'} ${what}`,
 		isOpen ? '−' : '+',
-		toggle
+		() => {
+			const root = element.closest('.cm-content');
+			const hadFocus = document.activeElement === element;
+			toggle();
+			// It is drawn again, and who came with the keyboard goes on from there.
+			if (hadFocus)
+				requestAnimationFrame(() => {
+					const marks = [...(root?.querySelectorAll<HTMLElement>('.cm-distill-mark') ?? [])];
+					marks.find((m) => m.dataset.of === id)?.focus({ preventScroll: true });
+				});
+		}
 	);
+	element.dataset.of = id;
 	element.setAttribute('aria-expanded', String(isOpen));
 	return element;
 }
@@ -142,7 +153,8 @@ export class MarkWidget extends TreeWidget {
 		this.fold({ ...this.of, isOpen: !this.of.isOpen });
 	}
 	toDOM(): HTMLElement {
-		return mark(this.what, this.of.isOpen, () => this.toggle());
+		const id = this.of.kind === 'proof' ? this.of.declId : this.of.id;
+		return mark(this.what, id, this.of.isOpen, () => this.toggle());
 	}
 }
 
@@ -193,7 +205,7 @@ export class PassageWidget extends TreeWidget {
 			const what = lean === undefined ? 'the explanation' : 'the Lean';
 			if (below.length > 0 || lean !== undefined)
 				element.append(
-					mark(what, isOpen, () => this.fold({ kind: 'explanation', id, isOpen: !isOpen }))
+					mark(what, id, isOpen, () => this.fold({ kind: 'explanation', id, isOpen: !isOpen }))
 				);
 			element.append(generated(text), ' ');
 			if (isOpen && below.length > 0) element.append(this.draw(below));
@@ -208,6 +220,8 @@ export class PassageWidget extends TreeWidget {
 	}
 	toDOM(view: EditorView): HTMLElement {
 		const element = this.draw(this.passage);
+		// A tap is what hovering is elsewhere.
+		element.tabIndex = -1;
 		const isBetween = this.indent !== undefined;
 		if (isBetween) {
 			element.classList.add('cm-distill-between', 'cm-distill-step-english');
@@ -386,7 +400,10 @@ function enteredBy(state: TreeState, tr: Transaction): string[] {
 			const [start, end] = [tr.changes.mapPos(from), tr.changes.mapPos(to)];
 			const { main } = tr.newSelection;
 			const isIn = main.from > start && main.to < end;
-			return isIn || changesInside(tr.changes, from, to) ? [part.id] : [];
+			// After the heading of the author, the next word belongs to the part.
+			const hasHeading = part.hidden.from.character !== part.from.character;
+			const goesOn = hasHeading && tr.docChanged && tr.changes.touchesRange(from, from) !== false;
+			return isIn || goesOn || changesInside(tr.changes, from, to) ? [part.id] : [];
 		})
 	);
 }
@@ -441,7 +458,7 @@ export function levels(fold: OnFold): { field: StateField<TreeState>; extension:
 				if (!e.is(setTrees)) continue;
 				// Until the page has heard of it, a part that is still closed there is open here.
 				const waiting = e.value.flatMap(({ parts }) =>
-					parts.filter((p) => p.isClosed && entered.includes(p.id)).map((p) => p.id)
+					parts.filter((p) => p.isClosed && next.entered.has(p.id)).map((p) => p.id)
 				);
 				next = { ...next, trees: e.value, entered: new Set(waiting) };
 			}

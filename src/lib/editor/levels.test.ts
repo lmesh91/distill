@@ -194,6 +194,7 @@ test('An explanation that is written into the proof takes the place of its sente
 			{ startLine: line, startChar: from, endLine: line, endChar: from + english.length }
 		],
 		kind: 'have' as const,
+		isCovered: true,
 		sourceMode: 'english' as const
 	});
 	const reasons = ['So R.', 'Because of R, Q.'].map((s, i) =>
@@ -251,4 +252,24 @@ test('An explanation that is written into the proof takes the place of its sente
 	const after = state.doc.toString();
 	widgets[0].write!(view);
 	assert.equal(state.doc.toString(), after);
+});
+
+test('Who types after the heading of a closed part opens it, and who types before the part does not', () => {
+	const after = closed();
+	const end = after.lineStart(3) + '  We show that P.'.length;
+	after.apply({
+		changes: { from: end, insert: ' ' },
+		selection: { anchor: end + 1 },
+		userEvent: 'input'
+	});
+	assert.equal(after.entered().length, 1);
+	assert.ok(after.shown().includes('Let x.'));
+	const before = closed();
+	const start = before.lineStart(3) + 2;
+	before.apply({
+		changes: { from: start, insert: 'X' },
+		selection: { anchor: start + 1 },
+		userEvent: 'input'
+	});
+	assert.deepEqual(before.entered(), []);
 });

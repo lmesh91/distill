@@ -37,7 +37,13 @@ proof
 "   [
     "Since 2 * a ^ n + 3 * b ^ n = 4 * c ^ n, 3 * b ^ n = 4 * c ^ n - 2 * a ^ n.",
     "So 2 divides 3 * b ^ n and b ^ n is even.",
+    "  Because 2 * a ^ n + 3 * b ^ n = 4 * c ^ n, we have that 2 ∣ 3 * b ^ n by arithmetic.",
+    "  We show that b ^ n is even.",
+    "    Because 2 * a ^ n + 3 * b ^ n = 4 * c ^ n, we have that b ^ n = 2 * (b ^ n / 2) by arithmetic.",
+    "    Since b ^ n = 2 * (b ^ n / 2), b ^ n is even by the definition of even.",
+    "  Therefore, 2 ∣ 3 * b ^ n and b ^ n is even.",
     "Since b ^ n is even, b is even by Euclid's lemma.",
+    "  We use that a prime that divides a power divides its base.",
     "We know that b is even and that b is odd."]
 
 -- A power of an even number. What is known of `c` is not needed, and 4 is enough, where 8 divides `b ^ n` as well.
@@ -48,9 +54,11 @@ proof
   We have that a ^ n is even. So a is even.
 "   [
     "Since b is even and n ≥ 3, 4 divides b ^ n.",
+    "  We use that if $p$ divides $b$ and $k ≤ n$, then $p^k$ divides $b^n$.",
     "Since 2 * a ^ n + 3 * b ^ n = 4 * c ^ n, 2 * a ^ n = 4 * c ^ n - 3 * b ^ n.",
     "So 4 divides 2 * a ^ n and a ^ n is even.",
-    "Since a ^ n is even, a is even by Euclid's lemma."]
+    "Since a ^ n is even, a is even by Euclid's lemma.",
+    "  We use that a prime that divides a power divides its base."]
 
 -- Squares and their remainders. That is true of all numbers, and below the step that uses it.
 run_meta do
@@ -70,6 +78,7 @@ proof
     "    If c ≡ 1 (mod 3) then c ^ 2 ≡ 1 (mod 3).",
     "    If c ≡ 2 (mod 3) then c ^ 2 ≡ 1 (mod 3).",
     "So 3 divides a by Euclid's lemma.",
+    "  We use that a prime that divides a power divides its base.",
     "We know that 3 ∣ a and that ¬3 ∣ a."]
 
 -- Numbers that are known

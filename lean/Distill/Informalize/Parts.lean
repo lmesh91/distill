@@ -240,7 +240,7 @@ private def splitInto (made : ExtractedStep) : Option Parts := do
 mutual
 
 /-- A part in words, with those inside it. -/
-private partial def sayFound (declName : Name) (ctx : ContextInfo) (steps : Array (PlannedStep × ExtractedStep)) (part : FoundPart MVarId)
+private partial def sayFound (declName : Name) (path : List Nat) (ctx : ContextInfo) (steps : Array (PlannedStep × ExtractedStep)) (part : FoundPart MVarId)
     (isFirst : Bool) : IO (Option ProofPart) := do
   let some (_, made) := steps[part.madeBy]? | return none
   let hasHeading := steps[part.first]?.any (·.2.isCaseHeading)
@@ -250,35 +250,22 @@ private partial def sayFound (declName : Name) (ctx : ContextInfo) (steps : Arra
   let lead ← match splitInto made with
     | some into => if isFirst && !hasHeading && part.first ≤ part.madeBy then (·.text) <$> ctx.runMetaM {} (Move.say (.split #[] into {})) else pure #[]
     | none => pure #[]
-  let ids := (steps.extract part.first part.last).map fun (p, _) => makeDocumentId (toString declName) [p.idx]
-  return some { steps := ids, hasHeading, lead, shown, announced, isFinished := part.isFinished, children := ← sayAll declName ctx steps part.children }
+  let ids := (steps.extract part.first part.last).map fun (p, _) => makeDocumentId (toString declName) (path ++ [p.idx])
+  return some { steps := ids, hasHeading, lead, shown, announced, isFinished := part.isFinished, children := ← sayAll declName path ctx steps part.children }
 
 /-- "We show both directions" with one of them would be wrong, so either all parts that a step makes can be said or none. -/
-private partial def sayAll (declName : Name) (ctx : ContextInfo) (steps : Array (PlannedStep × ExtractedStep)) (parts : Array (FoundPart MVarId)) :
+private partial def sayAll (declName : Name) (path : List Nat) (ctx : ContextInfo) (steps : Array (PlannedStep × ExtractedStep)) (parts : Array (FoundPart MVarId)) :
     IO (Array ProofPart) := do
   let mut out := #[]
   for made in (parts.map (·.madeBy)).toList.eraseDups do
-    let said ← (parts.filter (·.madeBy == made)).mapIdxM fun i p => sayFound declName ctx steps p (i == 0)
+    let said ← (parts.filter (·.madeBy == made)).mapIdxM fun i p => sayFound declName path ctx steps p (i == 0)
     if said.all (·.isSome) then out := out ++ said.filterMap id
   return out
 
 end
 
-/-- The cases with steps indented under them, by the id of the heading. It says what the case is about, and here is what the steps show. -/
-private partial def casesWithin (declName : Name) (planned : Array PlannedStep) (path : List Nat := []) : IO (Array ProofPart) := do
-  let mut out := #[]
-  for step in planned do
-    let path := path ++ [step.idx]
-    let isCase := step.action matches .move (.case ..) || step.primaryStep?.any (·.isCaseHeading)
-    if let (true, some first) := (isCase, step.children[0]?.bind (·.primaryStep?)) then if let some goal := first.goalsBefore.head? then
-      let made := { first with mctxAfter := first.mctxBefore }
-      if let some (shown, announced) ← sayPart first.ctx made goal true false none then
-        out := out.push { steps := #[makeDocumentId (toString declName) path], hasHeading := true, shown, announced, isFinished := !step.isAdmitted }
-    out := out ++ (← casesWithin declName step.children path)
-  return out
-
-/-- The directions and cases among `planned` that are not indented -/
-private def partsInLine (declName : Name) (ctx : ContextInfo) (planned : Array PlannedStep) : IO (Array ProofPart) := do
+/-- The directions and cases among `planned` whose steps are not indented under them -/
+private def partsInLine (declName : Name) (ctx : ContextInfo) (planned : Array PlannedStep) (path : List Nat := []) : IO (Array ProofPart) := do
   -- Without the goals of every step, nothing says where a part ends.
   let some steps := planned.mapM (·.primaryStep?) | return #[]
   -- What a proof in Lean shows is on the page by lines, and its cases are indented already.
@@ -287,7 +274,9 @@ private def partsInLine (declName : Name) (ctx : ContextInfo) (planned : Array P
     let context (mctx : MetavarContext) (g? : Option MVarId) := (g?.bind mctx.findDecl?).elim {} (·.lctx)
     let made := ({ before := s.goalsBefore, after := s.goalsAfter : GoalStep MVarId }).made
     let supposes := !(newlyIntroducedDeclsPlan (context s.mctxBefore s.goalsBefore.head?) (context s.mctxAfter made.head?)).isEmpty
-    let isAbove := steps[i + 1]?.any (·.isCaseHeading) && !s.isCaseHeading
+    -- "We consider two cases." makes the goals of the cases below it. After "Suppose n ≥ 2.", the first case makes them itself, and the sentence is in a direction.
+    let splits (s : ExtractedStep) := ({ before := s.goalsBefore, after := s.goalsAfter : GoalStep MVarId }).made.length ≥ 2
+    let isAbove := steps[i + 1]?.any (fun next => next.isCaseHeading && !splits next) && !s.isCaseHeading
     { before := s.goalsBefore, after := s.goalsAfter, isHeading := s.isCaseHeading, isInFirst := s.isCaseHeading || (supposes && !isAbove) }
   let parts := findParts goalSteps
   -- "So n = 1." after the last case, when nothing is left to show: it says what the last part has shown.
@@ -295,10 +284,24 @@ private def partsInLine (declName : Name) (ctx : ContextInfo) (planned : Array P
   let parts := match parts.back? with
     | some part => if isAfterwards part then parts.pop.push { part with last := steps.size } else parts
     | none => parts
-  sayAll declName ctx (planned.zip steps) (withConditions steps 0 parts)
+  sayAll declName path ctx (planned.zip steps) (withConditions steps 0 parts)
+
+/-- The cases with steps indented under them, by the id of the heading, and what is in any steps that are indented. The heading says what the case is about, and here is what
+the steps show. -/
+private partial def casesWithin (declName : Name) (ctx : ContextInfo) (planned : Array PlannedStep) (path : List Nat := []) : IO (Array ProofPart) := do
+  let mut out := #[]
+  for step in planned do
+    let path := path ++ [step.idx]
+    let isCase := step.action matches .move (.case ..) || step.primaryStep?.any (·.isCaseHeading)
+    if let (true, some first) := (isCase, step.children[0]?.bind (·.primaryStep?)) then if let some goal := first.goalsBefore.head? then
+      let made := { first with mctxAfter := first.mctxBefore }
+      if let some (shown, announced) ← sayPart first.ctx made goal true false none then
+        out := out.push { steps := #[makeDocumentId (toString declName) path], hasHeading := true, shown, announced, isFinished := !step.isAdmitted }
+    out := out ++ (← partsInLine declName ctx step.children path) ++ (← casesWithin declName ctx step.children path)
+  return out
 
 /-- The parts of a proof whose steps are `planned`, with their steps by id. One with a single step is a case whose steps are indented under it. -/
 def partsOfProof (declName : Name) (ctx : ContextInfo) (planned : Array PlannedStep) : IO (Array ProofPart) :=
-  return (← partsInLine declName ctx planned) ++ (← casesWithin declName planned)
+  return (← partsInLine declName ctx planned) ++ (← casesWithin declName ctx planned)
 
 end Distill.Informalize

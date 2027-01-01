@@ -132,6 +132,19 @@ structure RpcSpan where
   endChar : Nat
   deriving Inhabited, Repr, BEq, DecidableEq, FromJson, ToJson
 
+/-- Convert a `Syntax` node's canonical byte range into a 0-based `RpcSpan`. -/
+def syntaxRpcSpan? (fm : Lean.FileMap) (stx : Lean.Syntax) : Option RpcSpan := do
+  let s ← stx.getPos? (canonicalOnly := true)
+  let e ← stx.getTailPos? (canonicalOnly := true)
+  let sp := editorPosition fm s
+  let ep := editorPosition fm e
+  return {
+    startLine := sp.line - 1
+    startChar := sp.column
+    endLine := ep.line - 1
+    endChar := ep.column
+  }
+
 /-- Which language authored a given proof step. -/
 inductive StepSourceMode where
   | lean
@@ -404,6 +417,8 @@ structure DetailProof where
   sentence : String
   lctx : LocalContext
   found : Expr
+  /-- It is a sentence of a passage, which can take the place of the author's own. -/
+  isOfPassage := true
   deriving Inhabited, TypeName
 
 /-- `CustomInfo` marker recording an unused-citation warning inside an English proof step. -/
@@ -549,6 +564,7 @@ structure InteractiveStep where
   anchorHash : String := ""
   kind : StepKind
   text : RichText
+  /-- For a detail: the sentence that it is about. That is not always the one where Lean has found it: what ends a case is found when the next one begins. -/
   leanSpans : Array RpcSpan
   originRelation : String := "1:1"
   nodeIds : Array Nat := #[]
@@ -559,6 +575,8 @@ structure InteractiveStep where
   folded : Bool := false
   /-- For a detail: Lean has read `englishSource?` in the place of the sentence, so the author could write it there. -/
   isRead : Bool := false
+  /-- For a sentence of the author: its explanation claims everything that the sentence does, and names everything that it names. So it can take its place. -/
+  isCovered : Bool := false
   englishSource? : Option String := none
   /-- The words of `englishSource?`, if `text` says it in another way. -/
   sourceText? : Option RichText := none

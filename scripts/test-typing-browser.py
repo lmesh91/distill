@@ -678,6 +678,55 @@ def run_small_parts(page):
     page.keyboard.press("Backspace")
 
 
+def run_after_a_heading(page):
+    """Who goes on after the heading of a closed part, or changes the heading, writes there and nowhere else, and the line stays in its place."""
+    page.set_viewport_size({"width": 1000, "height": 1000})
+    source = """import Distill.Course
+open Distill Distill.English
+
+distill theorem two cases
+  Let n be an integer with n ≥ 2. Then n ≥ 1.
+proof
+  Case 1: n ≤ 5. Then n ≥ 1.
+  Case 2: n ≥ 6. Then n ≥ 1.
+"""
+    page.evaluate("(code) => window.__distill.loadSource(code)", source)
+    wait_answer(page)
+    page.get_by_role("button", name="Document", exact=True).click()
+    place = """(n) => {
+        const el = document.querySelector('.english-editor .cm-content');
+        const { view } = el.cmTile ?? el.cmView;
+        view.focus();
+        view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf(n) + n.length } });
+    }"""
+    for heading, other in (("Case 1: n ≤ 5.", "Case 2: n ≥ 6."), ("Case 2: n ≥ 6.", "Case 1: n ≤ 5.")):
+        page.locator(".english-editor .cm-line:has(.cm-distill-all)").first.hover()
+        page.locator(".cm-distill-all-btn", has_text="Close all").first.click()
+        time.sleep(0.3)
+        page.evaluate(place, heading)
+        type_text(page, " So n ≤ 6.")
+        wanted = source.replace(heading, heading + " So n ≤ 6.")
+        assert source_of(page).strip() == wanted.strip(), source_of(page)
+        page.evaluate("(code) => window.__distill.loadSource(code)", source)
+        wait_answer(page)
+        # Lean has to answer before it is known what the changed case rests on, and nothing moves in the meantime.
+        page.evaluate(place, heading[:-1])
+        before = page.evaluate(CARET)
+        page.keyboard.press("Backspace")
+        time.sleep(0.15)
+        during = page.evaluate(CARET)
+        assert abs(during["y"] - before["y"]) < 2, f"{heading}: the line moved by {during['y'] - before['y']}"
+        assert other in during["text"]
+        page.evaluate("(code) => window.__distill.loadSource(code)", source)
+        wait_answer(page)
+    # The focus stays on a mark that was used with the keyboard.
+    mark = page.locator('.english-editor .cm-distill-mark[aria-label="Close this part"]').first
+    mark.focus()
+    page.keyboard.press("Enter")
+    time.sleep(0.3)
+    assert page.evaluate("() => document.activeElement?.getAttribute('aria-label')") == "Open this part"
+
+
 def run_arrow_keys(page):
     """The arrow keys go through a proof letter by letter and row by row, whatever is open or closed in it."""
     page.set_viewport_size({"width": 1000, "height": 900})
@@ -758,6 +807,7 @@ def run_tests(only: str):
             jobs.append(("hover words", lambda: run_hover_words(page)))
             jobs.append(("from the head", lambda: run_from_the_head(page)))
             jobs.append(("small parts", lambda: run_small_parts(page)))
+            jobs.append(("after a heading", lambda: run_after_a_heading(page)))
             jobs.append(("arrow keys", lambda: run_arrow_keys(page)))
             page_size = page.viewport_size
             jobs.append(("context edge", lambda: (page.set_viewport_size(page_size), run_context_edge(page))))

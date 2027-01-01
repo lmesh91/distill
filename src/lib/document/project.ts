@@ -564,8 +564,28 @@ export function withTitle(
 }
 
 /** Execute a single typed `BlockOp` immutably, touching ONLY its target block. */
+/** Notes from where on a declaration is not what Lean has looked at. */
+function withChangedAt(doc: BlockDocument, op: BlockOp): BlockDocument {
+	if (!('blockId' in op) || op.op === 'delete_block') return doc;
+	const at =
+		op.op === 'insert_steps'
+			? (op.parentPath?.[0] ?? op.index)
+			: op.op === 'replace_steps' || op.op === 'delete_steps'
+				? (op.parentPath?.[0] ?? op.startIdx)
+				: op.op === 'replace_decl_header'
+					? 0
+					: undefined;
+	if (at === undefined) return doc;
+	const blocks = doc.blocks.map((b) =>
+		b.id === op.blockId && b.kind === 'declaration'
+			? { ...b, changedAt: Math.min(at, b.changedAt ?? at) }
+			: b
+	);
+	return { ...doc, blocks };
+}
+
 export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
-	const next = applyOp(doc, op);
+	const next = withChangedAt(applyOp(doc, op), op);
 	return settlePieces({
 		...next,
 		blocks: settleWords(next.blocks, (b) => doc.blocks.includes(b))
@@ -777,14 +797,28 @@ function stillSaying(step: StepNode, before: StepNode | undefined): StepNode {
 		before.rawLines.slice(0, line).reduce((sum, l) => sum + l.length + 1, character);
 	const sentences = before.sentences.flatMap((s) => {
 		const [from, to] = [offset(s.from), offset(s.to)];
+		const by = text.length - old.length;
 		// A sentence without its period is still being written.
 		const isBefore = to < start || (to === start && old[to - 1] === '.');
-		const by = isBefore ? 0 : text.length - old.length;
-		if (!isBefore && from < old.length - end) return [];
-		return [{ ...s, from: placeIn(text, from + by), to: placeIn(text, to + by) }];
+		const isAfter = from >= old.length - end;
+		// The edit is in this sentence, which stays where it is: a part can begin with it.
+		const isAround = from <= start && to >= old.length - end;
+		if (!isBefore && !isAfter && !isAround) return [];
+		return [
+			{
+				...s,
+				from: placeIn(text, isAfter && !isBefore ? from + by : from),
+				to: placeIn(text, isBefore ? to : to + by),
+				...(!isBefore && !isAfter && { isChanged: true })
+			}
+		];
 	});
+	const isHere = (id?: string) => before.sentences!.some((s) => s.leanStepId === id);
 	const isKnown = (id?: string) => sentences.some((s) => s.leanStepId === id);
-	const details = before.children.filter((c) => c.origin === 'generated' && isKnown(c.explains));
+	// What is about a changed sentence is not shown (see `explained`), and what is about a sentence in another step is not touched.
+	const details = before.children.filter(
+		(c) => c.origin === 'generated' && (isKnown(c.explains) || !isHere(c.explains))
+	);
 	return sentences.length === 0
 		? step
 		: { ...step, id: before.id, sentences, children: [...step.children, ...details] };

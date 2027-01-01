@@ -428,6 +428,7 @@
 .english-editor .cm-editor .cm-line:hover .cm-distill-all,
 .english-editor .cm-editor .cm-distill-all:focus-within,
 .english-editor .cm-editor .cm-distill-passage:hover > .cm-distill-write,
+.english-editor .cm-editor .cm-distill-passage:focus-within > .cm-distill-write,
 .english-editor .cm-editor .cm-distill-write:focus-visible {
 	opacity: 1;
 	pointer-events: auto;
@@ -459,6 +460,10 @@
 	cursor: default;
 }
 
+.english-editor .cm-editor .cm-distill-passage:focus {
+	outline: none;
+}
+
 /* After the last word of a passage. Where that leaves no room, it needs a row, but only while it is there. */
 .english-editor .cm-editor .cm-distill-write {
 	position: absolute;
@@ -467,6 +472,7 @@
 }
 
 .english-editor .cm-editor .cm-distill-passage:hover > .cm-distill-write,
+.english-editor .cm-editor .cm-distill-passage:focus-within > .cm-distill-write,
 .english-editor .cm-editor .cm-distill-write:focus-visible {
 	position: relative;
 }

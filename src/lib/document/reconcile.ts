@@ -199,7 +199,28 @@ export function detailNode(c: InteractiveStep, fid: string): StepNode | null {
 	return { ...node, isRead: c.isRead };
 }
 
-function buildGeneratedChildren(said: SaidStep[], parentId: string): StepNode[] {
+const allSteps = (steps: InteractiveStep[]): InteractiveStep[] =>
+	steps.flatMap((s) => [s, ...allSteps((s.children ?? []).filter(isAuthoredVisible))]);
+
+/** The sentence that a detail is about, if it is not the one that it was found with: what ends a case is found when the next one begins. */
+const aboutOf = (detail: InteractiveStep, step: InteractiveStep, all: InteractiveStep[]) => {
+	const [span] = detail.leanSpans;
+	const isAt = (
+		{ startLine, startChar, endLine, endChar }: InteractiveStep['leanSpans'][number],
+		of: InteractiveStep['leanSpans'][number]
+	) =>
+		(startLine < of.startLine || (startLine === of.startLine && startChar <= of.startChar)) &&
+		(endLine > of.startLine || (endLine === of.startLine && endChar > of.startChar));
+	if (!span || step.leanSpans.some((own) => isAt(own, span))) return step.id;
+	// The innermost step comes last.
+	return all.findLast((other) => other.leanSpans.some((s) => isAt(s, span)))?.id ?? step.id;
+};
+
+function buildGeneratedChildren(
+	said: SaidStep[],
+	parentId: string,
+	all: InteractiveStep[]
+): StepNode[] {
 	const out: StepNode[] = [];
 	const seen = new Set<string>();
 	for (const one of said) {
@@ -213,7 +234,7 @@ function buildGeneratedChildren(said: SaidStep[], parentId: string): StepNode[] 
 			if (seen.has(key)) continue;
 			seen.add(key);
 			node.afterLine = Math.max(0, Math.min(firstLine, lastLine));
-			node.explains = step.id;
+			node.explains = aboutOf(c, step, all);
 			if (announces(one)) node.announces = true;
 			out.push(node);
 		}
@@ -237,7 +258,7 @@ function sentencesOf(
 			{
 				leanStepId: step.id,
 				canExpand: step.hasExpansion && !step.children?.length,
-				isClaim: step.kind === 'have' || step.kind === 'close',
+				canReplace: Boolean(step.isCovered),
 				from: { line: span.startLine - first, character: span.startChar },
 				to: isWhole
 					? { line: span.endLine - first, character: span.endChar }
@@ -526,7 +547,7 @@ export function reconcileInspection(
 			const stepId = prev?.id ?? makeBlockId('term');
 			const endChar = (rawLines[rawLines.length - 1] ?? '').length;
 			const termSaid = sayInOrder(inOrder(rawSteps), indent).said;
-			const termDetails = buildGeneratedChildren(termSaid, stepId);
+			const termDetails = buildGeneratedChildren(termSaid, stepId, allSteps(iDecl.steps));
 			steps.push(
 				makeAuthoredNode({
 					id: stepId,
@@ -701,7 +722,7 @@ export function reconcileInspection(
 									)
 								: [];
 						const prevGen = prev?.children.filter((c) => c.origin === 'generated') ?? [];
-						const sent = buildGeneratedChildren(said, stepId);
+						const sent = buildGeneratedChildren(said, stepId, allSteps(iDecl.steps));
 						const fresh = sent.filter((d) => !isLead(d, g.items));
 						const isUnchanged = prev?.rawLines.join('\n') === rawLines.join('\n');
 						// Details that were loaded when the reader asked for them are not in this answer.

@@ -386,13 +386,13 @@ private def enrichGeneratedChildren (parentId : String) (span : RpcSpan)
     IO (Array InteractiveStep) := do
   if raws.isEmpty then return #[]
   -- If only one detail says why the claim holds, it is about the whole claim.
-  let isWhy (g : InteractiveStep) := g.kind == .justification || g.kind == .explanationUnavailable
+  let isWhy (g : InteractiveStep) := (g.kind == .justification || g.kind == .explanationUnavailable) && g.nestingDepth == 0 && g.leanSpans.isEmpty
   -- "Since P, we have that P" is not a reason, and `Move.say` has no words for it.
   let raws := if justification?.any (·.text.isEmpty) && (raws.filter isWhy).size == 1 then raws.filter (!isWhy ·) else raws
   let justification? := justification?.filter fun why => !why.text.isEmpty && (raws.filter isWhy).size == 1
   let enrichOne (g : InteractiveStep) (i : Nat) (rt : RichText) : InteractiveStep :=
     let hash := computeAnchorHash g.kind.toWire (g.englishSource?.getD "") (g.leanSource?.getD "")
-    { g with id := s!"{parentId}:gen:{i}", leanSpans := #[span], text := rt, anchorHash := hash }
+    { g with id := s!"{parentId}:gen:{i}", leanSpans := if g.leanSpans.isEmpty then #[span] else g.leanSpans, text := rt, anchorHash := hash }
   let fallback := raws.mapIdx fun i g => enrichOne g i g.text
   let built ← match st? with
     | some st =>
@@ -468,6 +468,10 @@ where
     id := s!"{stepId}:{c}", kind := .lemma, text := phrase.text, leanSpans := #[], nestingDepth := 0, origin := .generated, folded := true
     sourceMode := .english, englishSource? := some phrase.source, sourceText? := phrase.sourceText?, leanSource? := some s!"#check {c}" }
 
+/-- A theorem about integers and the same about natural numbers have the same words. -/
+private def withoutSame (facts : Array InteractiveStep) : Array InteractiveStep :=
+  facts.foldl (fun out f => if out.any (·.englishSource? == f.englishSource?) then out else out.push f) #[]
+
 /-- The details with `more` below the one that says `sentence`, if nothing is below it yet -/
 private partial def explainedBy (sentence : String) (more : Array InteractiveStep) (step : InteractiveStep) : InteractiveStep :=
   if step.englishSource? == some sentence && step.children.isEmpty then { step with children := more, hasExpansion := !more.isEmpty }
@@ -500,7 +504,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   for (sentence, steps, theorems) in pstep.why do
     let steps ← steps.mapM fun d => renderPlannedStep declName ctx d (path ++ [96])
     let steps := if steps.any isHalfInWords then #[] else steps
-    let facts ← theorems.mapM fun c => ctx.runMetaM {} (theoremAsDetail stepId c)
+    let facts ← withoutSame <$> theorems.mapM fun c => ctx.runMetaM {} (theoremAsDetail stepId c)
     genChildren := genChildren.map (explainedBy sentence (steps ++ facts))
   let baseChildren := if !renderedChildren.isEmpty then renderedChildren else renderedGrouped
   let details ← pstep.details.mapM fun d => renderPlannedStep declName ctx d (path ++ [97])
@@ -508,7 +512,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   let details := if details.any isHalfInWords then #[] else details
   -- A detail that only says the sentence again gives way to them. One that names the facts has them inside.
   let words (text : String) := (onlyWordsOf text).mergeSort
-  let facts ← pstep.theorems.mapM fun c => ctx.runMetaM {} (theoremAsDetail stepId c)
+  let facts ← withoutSame <$> pstep.theorems.mapM fun c => ctx.runMetaM {} (theoremAsDetail stepId c)
   let explained := match genChildren, details with
     | #[one], details => if details.isEmpty then #[if facts.isEmpty then one else { one with children := one.children ++ facts, hasExpansion := true }] else
       if words (one.englishSource?.getD "") == words (pstep.primaryStep?.elim "" (·.rawSource)) then details
@@ -585,7 +589,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       | none => pure (#[.text raw], none, .step)
     let step := mkStep kind { text := uiText, source := raw } leanEq? (sourceMode := .english)
       (originRelation := "1:1") (nodeIds := #[pstep.idx]) (tactic := raw)
-    return { step with leanFrame? := pstep.primaryStep?.bind (·.leanFrame?) }
+    return { step with leanFrame? := pstep.primaryStep?.bind (·.leanFrame?), isCovered := pstep.isCovered }
   | .branch goal? =>
     let goal : Phrase ← ctx.runMetaM {} do goal?.elim (pure {}) (·.asClaim)
     if goal.source.isEmpty then

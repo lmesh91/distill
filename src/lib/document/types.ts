@@ -90,8 +90,10 @@ export interface SentencePlace {
 	to: { line: number; character: number };
 	/** Lean has details for it that it has not sent. */
 	canExpand?: boolean;
-	/** It claims something, and supposes or chooses nothing. */
-	isClaim?: boolean;
+	/** Its explanation says all that it does, so the author can put that in its place. */
+	canReplace?: boolean;
+	/** The author has changed it, and Lean has not answered yet. */
+	isChanged?: boolean;
 }
 
 /** Unified proof step node: authored steps, remarks, sections, and generated details. */
@@ -180,6 +182,8 @@ export interface DeclBlock {
 	isTermProof: boolean;
 	/** Lean accepts all of it, so its warnings are only about style. */
 	isVerified?: boolean;
+	/** The first step at the outer level that the author has changed since Lean has looked at it. What is said of the steps from there on may not be so any more. */
+	changedAt?: number;
 	/** English proof with goals still open at the end: the Lean view closes it with `sorry`. */
 	endsUnfinished?: boolean;
 	attachedNotations?: NotationEntry[];
