@@ -353,16 +353,6 @@ private def parseLean (parse : ParserFn) (p stop : String.Pos.Raw) (mustReach : 
     | some own, some divides => some (if own.stop ≥ divides.stop then own else divides)
     | own?, divides? => own? <|> divides?
 
-/-- In `ak^2`, the exponent belongs to `k`. Lean reads it as belonging to all of `ak`, and only when the names are known
-is it clear whether that is one name. -/
-private partial def withPowers (stx : Syntax) : Syntax := match stx with
-  | .node info kind args =>
-    let args := args.map withPowers
-    match kind, args with
-    | `«term_^_», #[base, sign, exponent] => powerOnPaper info base sign exponent
-    | _, _ => .node info kind args
-  | _ => stx
-
 /-- The formulas at `p`, with each place where they can end. -/
 private def formulas (p : String.Pos.Raw) : ReadM (Array Reading) := do
   let key := (p.byteIdx, (← read).limit.byteIdx)
@@ -383,7 +373,7 @@ private def formulas (p : String.Pos.Raw) : ReadM (Array Reading) := do
           if !isEnd && r.stop < stop then continue
           -- It is unusual for a formula to go past a word that can follow it.
           unless found.any (·.stop == r.stop) do
-            found := found.push { r with stx := withPowers r.stx, cost := 2 * found.size }
+            found := found.push { r with stx := powersOnPaper r.stx, cost := 2 * found.size }
       pure found
   modify fun m => { m with formulas := m.formulas.insert key found }
   return found

@@ -333,4 +333,14 @@ def powerOnPaper (info : SourceInfo) (base sign exponent : Syntax) : Syntax :=
     | _ => false
   .node info (if isLong || beginsSideBySide (fun _ => true) base || beginsSideBySide (fun _ => true) exponent then `Distill.English.paperPower else `«term_^_») #[base, sign, exponent]
 
+/-- All powers in something that somebody has written in a sentence. The reader of sentences calls this, and so whatever Lean's parser has read in one is read as on paper,
+and Lean below it is not. -/
+partial def powersOnPaper (stx : Syntax) : Syntax := match stx with
+  | .node info kind args =>
+    let args := args.map powersOnPaper
+    match kind, args with
+    | `«term_^_», #[base, sign, exponent] => powerOnPaper info base sign exponent
+    | _, _ => .node info kind args
+  | _ => stx
+
 end Distill.English

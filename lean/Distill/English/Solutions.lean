@@ -94,20 +94,40 @@ private def Solutions.isAlso (s t : Solutions) : MetaM Bool := do
     let P := partsOf P
     (if xs.size ≤ 4 then orders xs.toList else [xs.toList]).anyM fun ys => withoutModifyingState do
       let Q := partsOf (t.property.beta ys.toArray)
-      try return (← Q.allM fun q => P.anyM fun p => withReducibleAndInstances (isDefEq p q)) catch _ => return false
+      try return (← Q.allM fun q => P.anyM fun p => withReducibleAndInstances do return (← isDefEq p q) || (← turned p q)) catch _ => return false
 where
+  turned (p q : Expr) : MetaM Bool := match p.eq?, q.eq? with
+    | some (_, a, b), some (_, c, d) => isDefEq a d <&&> isDefEq b c
+    | _, _ => return false
   orders : List Expr → List (List Expr)
     | [] => [[]]
     | x :: xs => (orders xs).flatMap fun p => (List.range (p.length + 1)).map fun i => p.take i ++ [x] ++ p.drop i
 
+/-- What the proof speaks of besides the solution that was chosen: what the innermost claim with steps of its own says, or the last statement, and what is known to exist. In
+"there is an integer m with n = 2m", `m` belongs to the chosen `n`, and that is no problem of its own. -/
+private def otherExistences (h : LocalDecl) (chosen : Array FVarId) : MetaM (Array Expr) := do
+  let lctx ← getLCtx
+  let gt ← getGoalTracking
+  let mut found := #[]
+  let mut announced : Array Expr := #[]
+  if let some d := gt.announced.back?.bind (← getMCtx).findDecl? then
+    if d.lctx.contains h.fvarId then announced := #[← instantiateMVars d.type]
+  for type in announced ++ (← statements).back?.toArray do found := found ++ (← existencesIn type)
+  let supposed := lctx.foldl (init := #[]) fun out d => if d.index > h.index && !d.isImplementationDetail then out.push d.type else out
+  let claimed := gt.existences.filterMap fun (e, last?) => if last?.all lctx.contains then some e else none
+  for e in supposed ++ claimed do
+    let e ← instantiateMVars e
+    if e.consumeMData.isAppOf ``Exists && !chosen.any e.containsFVar && (collectFVars {} e).fvarIds.all lctx.contains then found := found.push e.consumeMData
+  return found
+
 /-- What a solution is here. If the sentence says of how many numbers, only that many can be meant. -/
 def solutions (count? : Option Nat := none) : TermElabM Solutions := do
-  if let some (h, _) ← smallest? then
+  if let some (h, chosen) ← smallest? then
     let found? ← withSmallest h.type fun objects facts _ _ => do
       Solutions.ofNumbers? objects (mkAndN (← facts.mapM (inferType ·)).toList)
     if let some found := found? then
-      -- After that, somebody can have begun to show something about other numbers.
-      if let some last := (← statements).back? then for e in (← existencesIn last) do
+      -- After that, somebody can have begun to speak of other numbers.
+      for e in ← otherExistences h chosen do
         let some other ← withExistence e #[] Solutions.ofNumbers? | continue
         if count?.any (· != other.count) then continue
         unless ← found.isAlso other do throwError "it is not clear which solutions these are: the ones of which the smallest was chosen, or the ones that this is about now. Say what holds for these numbers"
@@ -122,21 +142,48 @@ def solutions (count? : Option Nat := none) : TermElabM Solutions := do
   | #[] => throwError "nothing before this says what a solution is. Say what holds for these numbers"
   | _ => throwError "it is not clear which solutions these are. Say what holds for these numbers"
 
-/-- "No solution in integers" says of which numbers nobody solves it. If a solution has to be odd, or at least 1, as well, that is not all integers. An equation
-says what a solution is, and not what it is looked for among, and so does the only condition on a single number. -/
+/-- An equation between sums, products and powers of numbers. `gcd a b = 1` is another condition. -/
+private partial def isEquation (e : Expr) : Bool := match e.consumeMData.eq? with
+  | some (_, a, b) => isPlain a && isPlain b
+  | none => false
+where
+  isPlain (e : Expr) : Bool :=
+    let e := e.consumeMData
+    if e.isFVar || e.isBVar || e.isRawNatLit then true else match e.getAppFnArgs with
+    | (``HAdd.hAdd, #[_, _, _, _, a, b]) | (``HMul.hMul, #[_, _, _, _, a, b]) | (``HSub.hSub, #[_, _, _, _, a, b]) | (``HPow.hPow, #[_, _, _, _, a, b]) =>
+      isPlain a && isPlain b
+    | (``Neg.neg, #[_, _, a]) => isPlain a
+    | (``OfNat.ofNat, _) => true
+    | _ => false
+
+/-- "There is no solution in integers" says of which numbers nobody solves it. What these have to solve is equations. If something else has to hold for a solution here, such
+as that the numbers are odd, coprime, or not 0, the sentence does not say whether that is a part of the problem, and the claim could be false without it. What every number of
+the kind satisfies can be left out. -/
 private def checkNumbers (place : Syntax) (s : Solutions) : TermElabM Unit := do
   let numbers := place.getAtomVal
   if numbers.isEmpty then return
   lambdaBoundedTelescope s.property s.count fun xs P => do
     let known := partsOf P
+    -- "No integer n with n^2 < 0": this is the problem.
+    if known.size == 1 then return
+    let isSaid (e : Expr) : TermElabM Bool := do
+      let bounds ← xs.filterMapM fun x => do
+        let zero ← mkNumeral (← whnfR (← inferType x)) 0
+        if numbers.startsWith "positive" then some <$> mkAppM ``LT.lt #[zero, x]
+        else if numbers.startsWith "nonnegative" || numbers == "natural numbers" then some <$> mkAppM ``LE.le #[zero, x] else return none
+      let goal ← bounds.foldrM (init := e) fun b e => mkArrow b e
+      try
+        let m ← mkFreshExprSyntheticOpaqueMVar goal
+        let left ← Tactic.run m.mvarId! do Tactic.evalTactic (← `(tactic| intros; omega))
+        return left.isEmpty
+      catch _ => return false
+    -- `inNumbers` compares these with what the sentence says.
     let isBound (e : Expr) : MetaM Bool := xs.anyM fun x => do
       let zero ← mkNumeral (← whnfR (← inferType x)) 0
       withReducibleAndInstances do return (← isDefEq e (← mkAppM ``LT.lt #[zero, x])) || (← isDefEq e (← mkAppM ``LE.le #[zero, x]))
-    let conditions ← known.filterM fun e => return !(← isBound e)
-    if xs.size == 1 && conditions.size == 1 then return
-    for e in conditions do
-      if (xs.filter fun x => e.containsFVar x.fvarId!).size == 1 && !e.isAppOfArity ``Eq 3 then
-        throwErrorAt place m!"for a solution here, '{← ppExprOneLine e}' has to hold as well, and nothing is known of other {numbers}"
+    for e in known do
+      unless isEquation e || (← isBound e) || (← withoutModifyingState (isSaid e)) do
+        throwErrorAt place m!"it is not clear whether '{← ppExprOneLine e}' has to hold for a solution in {numbers}. Say what there is none of, as in \"Hence there are no … with …\""
 
 /-- `P`, and that these are numbers of the kind that is said, if `P` does not say it. That can only ask for more: where the statement is about positive integers,
 "there is no solution in integers" claims more than anybody has shown, and `P` would hide that. What else says so: `checkNumbers`. -/
@@ -179,7 +226,6 @@ private def readNumbers (place : Syntax) (numbers : Array Syntax) (s : Solutions
   if hasWord stx[1] ["counterexample"] then if (← smallest?).isNone then
     throwError "nothing before this says what a counterexample is. Say what holds for it"
   let s ← solutions stx[0].getNumArgs
-  checkNumbers stx[2] s
   let numbers ← readNumbers stx[1] stx[0].getArgs s
   inNumbers stx[2] (s.property.beta numbers) numbers
 
