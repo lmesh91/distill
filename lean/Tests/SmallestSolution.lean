@@ -566,7 +566,7 @@ distill theorem after a contradiction
 proof
   Suppose there are integers a and b with a ≥ 1 and b ≥ 1 and a + b = 1. Then a + b ≥ 2. Hence there is no solution in integers. This is a contradiction.
 
-/-- error: a solution is no counterexample here -/
+/-- error: the smallest solution was not chosen on the way to a contradiction -/
 #guard_msgs (substring := true) in
 distill theorem a solution and no counterexample
   Let a and b be positive integers with a + b = 7. Then 0 < 1.
