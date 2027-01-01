@@ -101,6 +101,8 @@ structure GoalTrackingState where
   conditionals : Array (FVarId × Nat × Syntax) := #[]
   /-- What a strong induction is on. The sentence after it can give that another name. -/
   strongObjects : Array FVarId := #[]
+  /-- What the sentence that is carried out has claimed so far -/
+  claims : Array Expr := #[]
   /-- What each induction is on, and what that is in the base cases. -/
   inductionObjects : Array (Name × Array String) := #[]
   /-- What was known before each of the last sentences that added something, the latest first. -/
@@ -145,6 +147,9 @@ def modifyGoalTracking (f : GoalTrackingState → GoalTrackingState) : TacticM U
 
 /-! ## 2. InfoTree Recording (Implicit Details, Recorded Lean, Admitted Dependencies) -/
 
+/-- The sentence that is carried out claims this. See `OnlyClaims`. -/
+def noteClaim (claim : Expr) : TacticM Unit := modifyGoalTracking fun gt => { gt with claims := gt.claims.push claim }
+
 /-- Append an implicit child step (unfold, projection, or justification) to the current step's trace. -/
 def recordImplicitDetail (kind : StepKind) (summary : Phrase) (leanTactic : String)
     (depth : Nat := 0) (isRead : Bool := false) (about? : Option Syntax := none) : TacticM Unit := do
@@ -181,13 +186,13 @@ def recordValidatedEnglishDetail (kind : StepKind) (engSentence : Phrase)
       try
         Elab.withEnableInfoTree false do
           if let some st := stateForValidation? then restoreState st
-          modifyGoalTracking fun gt => { gt with inDetailValidation := true }
+          modifyGoalTracking fun gt => { gt with inDetailValidation := true, claims := #[] }
           Core.setMessageLog {}
           let goal ← getMainGoal
           evalTactic (Syntax.node .none ``dtSentence #[stx])
           let msgs ← Core.getMessageLog
           if msgs.toList.any fun m => m.severity == .error || m.severity == .warning then return none
-          return some { sentence := sent, lctx := (← goal.getDecl).lctx, found := ← foundProof goal, isOfPassage := false }
+          return some { sentence := sent, lctx := (← goal.getDecl).lctx, found := ← foundProof goal, claims := (← getGoalTracking).claims, isOfPassage := false }
       catch _ => return none
       finally
         restoreState saved
@@ -227,13 +232,13 @@ partial def recordPassage (kind : StepKind) (sentences : Array Explained) (start
     for sentence in sentences do
       let .ok stx := Parser.runParserCategory env `distill_sentence sentence.sentence.source | return none
       let place ← saveState
-      modifyGoalTracking fun gt => { gt with inDetailValidation := true, captured? := some #[] }
+      modifyGoalTracking fun gt => { gt with inDetailValidation := true, captured? := some #[], claims := #[] }
       Core.setMessageLog {}
       let goal ← getMainGoal
       evalTactic (Syntax.node .none ``dtSentence #[stx])
       if (← Core.getMessageLog).toList.any fun m => m.severity == .error || m.severity == .warning then return none
       lean := lean.push ("\n".intercalate ((← getGoalTracking).captured?.getD #[]).toList, place,
-        ({ sentence := sentence.sentence.source, lctx := (← goal.getDecl).lctx, found := ← foundProof goal } : DetailProof))
+        ({ sentence := sentence.sentence.source, lctx := (← goal.getDecl).lctx, found := ← foundProof goal, claims := (← getGoalTracking).claims } : DetailProof))
     return lean
   let lean? ← try Elab.withEnableInfoTree false read catch _ => pure none
   restoreState saved

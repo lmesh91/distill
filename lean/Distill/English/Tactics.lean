@@ -182,7 +182,13 @@ where
     | some p => ((String.Pos.Raw.extract source 0 p).splitOn "\n").getLast?.any (·.trimAscii.isEmpty)
     | none => false
 
+/-- Remember the claims of a sentence that does nothing else: see `OnlyClaims`. -/
+private def noteClaims (body : Syntax) : TacticM Unit := do
+  if onlyClaims (← getEnv) body then
+    Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk ({ claims := (← getGoalTracking).claims } : OnlyClaims) })
+
 private def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats <| forAuthor do
+  modifyGoalTracking fun gt => { gt with claims := #[] }
   let there ← inClosedPart refStx body do
     let before ← getObjects
     inOwnTime (withRef refStx (elabSentBody body))
@@ -204,6 +210,7 @@ private def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats
       missingCase refStx
       return
     noteNewObjects before
+    noteClaims body
   catch e =>
     restoreState saved
     -- Distill has introduced what the goal is about, and the author does it here.

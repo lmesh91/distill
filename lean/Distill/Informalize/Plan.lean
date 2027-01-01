@@ -217,11 +217,28 @@ private partial def withoutCircles (step : PlannedStep) : PlannedStep :=
 private partial def withoutWholes (step : PlannedStep) : PlannedStep :=
   if step.children.isEmpty then step else { step with source := .written "", children := step.children.map withoutWholes }
 
+/-- Whether `omega` does show what it is said to show. A proof is marked with the tactic after it has been put together, and another tactic can have prepared what
+`omega` was given inside, so that "by omega" in its place would not check. -/
+private def marksHold (proof : Expr) : MetaM Bool := do
+  let holds ← IO.mkRef true
+  discard <| Meta.transform proof (pre := fun e => do
+    if !(← holds.get) then return .done e
+    unless tacticOfProof? e == some ``Lean.Parser.Tactic.omega do return .continue
+    let shown ← try
+        let goal ← mkFreshExprSyntheticOpaqueMVar (← inferType e)
+        let left ← Term.TermElabM.run' <| Term.withoutErrToSorry <| Tactic.run goal.mvarId! do Tactic.evalTactic (← `(tactic| omega))
+        pure left.isEmpty
+      catch _ => pure false
+    unless shown do holds.set false
+    return .done e)
+  holds.get
+
 /-- The steps of a proof that Distill has found, if they are worth reading -/
 private def proofInWords (declName : Name) (span : RpcSpan) (claim proof : Expr) : MetaM (Array PlannedStep) := do
   let proof := readableProof (← getEnv) (withoutHints (← Core.betaReduce proof))
   if ← isVisiblePart proof then return #[]
   unless ← isWrittenLikeAProof proof do return #[]
+  unless ← marksHold proof do return #[]
   -- A reader who wants to know how `omega` calculates can open the claim that it proves elsewhere. For every detail, that takes too long.
   let steps ← withOptions (fun o => distill.traces.set (distill.fieldsAsMembership.set o true) false) <| planExprProof (← getEnv) declName span claim proof
   -- The sentence itself says what is shown.
@@ -274,26 +291,18 @@ private def whyOf (declName : Name) (step : ExtractedStep) : IO (Array (String �
     let attempt {α} [EmptyCollection α] (act : MetaM α) : IO α := try step.ctx.runMetaM lctx act catch _ => return {}
     return some (sentence, ← attempt words, ← attempt do theoremsIn declName (← instantiateMVars (← inferType proof)) proof)
 
-/-- Whether the explanation of a sentence can take its place: it claims all that the sentence adds to what is known, and the sentence gives no name to anything. -/
-private partial def isCoveredByPassage (step : ExtractedStep) : IO Bool := do
-  let some before := step.goalsBefore.head?.bind step.mctxBefore.findDecl? | return false
-  let after := step.goalsAfter.head?.bind step.mctxAfter.findDecl?
-  -- "Then P, and Q follows": a step that leaves other goals does more than to claim something.
-  if step.goalsAfter.length > step.goalsBefore.length then return false
-  let isOver := step.goalsAfter.length < step.goalsBefore.length
-  ({ step.ctx with mctx := step.mctxAfter }).runMetaM before.lctx do
-    let claimed : Array Expr ← (shownProofs step).flatMapM fun (one : DetailProof) => do
-      let some proof := provedIn? one.found | return #[]
-      withLCtx one.lctx #[] do return conjunctsOf (← instantiateMVars (← inferType proof))
-    let added : Array LocalDecl := if isOver then #[] else newlyIntroducedDeclsPlan before.lctx (after.elim {} (·.lctx))
-    let parts : Array Expr ← if isOver then pure (conjunctsOf (← instantiateMVars before.type)) else
-      added.flatMapM fun (d : LocalDecl) => return conjunctsOf (← instantiateMVars d.type)
-    for d in added do if d.isLet || !(← isProp d.type) then return false
-    return !parts.isEmpty && parts.all fun p => claimed.any (·.eqv p)
-where
-  conjunctsOf (e : Expr) : Array Expr := match e.consumeMData.and? with
-    | some (p, q) => conjunctsOf p ++ conjunctsOf q
-    | none => #[e.consumeMData]
+private partial def partsOf (e : Expr) : Array Expr := match e.consumeMData.and? with
+  | some (p, q) => partsOf p ++ partsOf q
+  | none => #[e.consumeMData]
+
+/-- Whether the explanation of a sentence can take its place: the sentence does nothing but to claim something, and the explanation claims all of that. What else
+a sentence can do, such as to name something or to give a reason, would be lost, so the syntax of the sentence decides and not what Lean has made of it. -/
+private def isCoveredByPassage (step : ExtractedStep) : MetaM Bool := do
+  let some claims := step.onlyClaims? | return false
+  let wanted ← claims.flatMapM conjunctsOf
+  let claimed ← (shownProofs step).flatMapM fun (one : DetailProof) => one.claims.flatMapM conjunctsOf
+  return !wanted.isEmpty && wanted.all fun p => claimed.any (·.eqv p)
+where conjunctsOf (e : Expr) : MetaM (Array Expr) := return partsOf (← instantiateMVars e)
 
 /-- What a sentence leaves to the reader. If all that was recorded for it is one claim, the proof that was found still has its parts: what a definition asks for, and why each of that holds. They are read like the proof of any other term. -/
 private def detailsOf (declName : Name) (step : ExtractedStep) : IO (Array PlannedStep × Array Name) := do
@@ -583,7 +592,7 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
       if step.hasSorry && (raw == "Proof omitted." || raw == "proof omitted.") then .move .omit
       else .english raw
     let justification? ← try justify declName step catch _ => pure none
-    let isCovered ← try isCoveredByPassage step catch _ => pure false
+    let isCovered ← try ({ step.ctx with mctx := step.mctxAfter }).runMetaM {} (isCoveredByPassage step) catch _ => pure false
     let (details, theorems) ← try detailsOf declName step catch _ => pure (#[], #[])
     return #[{ mkStep act (children := ← planKids) (sourceMode := .english) with justification?, details, theorems, why := ← whyOf declName step, isCovered }]
   if !step.children.isEmpty && isBranchContainerKind step.stxKind then

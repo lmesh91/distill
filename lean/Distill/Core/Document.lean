@@ -417,8 +417,15 @@ structure DetailProof where
   sentence : String
   lctx : LocalContext
   found : Expr
+  /-- What it claims -/
+  claims : Array Expr := #[]
   /-- It is a sentence of a passage, which can take the place of the author's own. -/
   isOfPassage := true
+  deriving Inhabited, TypeName
+
+/-- `CustomInfo` marker of a sentence of the author that claims something and does nothing else: it gives no reason, and names nothing. These are its claims. -/
+structure OnlyClaims where
+  claims : Array Expr
   deriving Inhabited, TypeName
 
 /-- `CustomInfo` marker recording an unused-citation warning inside an English proof step. -/

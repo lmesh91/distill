@@ -659,6 +659,33 @@ test('An edit leaves what is known of the other sentences on its line until Lean
 	assert.deepEqual(ids(typed('Case 2: B.', 'Case 2: BC.')), ids(before));
 });
 
+test('The end of a heading can be deleted letter by letter, and its part stays where it is', () => {
+	let doc = directions();
+	const part = () => treeOf(doc).parts.find((p) => p.id === whole.id);
+	const whole = treeOf(doc).parts.at(-1)!;
+	for (const [from, to] of [
+		['Case 2: B. ', 'Case 2: B '],
+		['Case 2: B ', 'Case 2:  '],
+		['Case 2:  ', 'Case 2: '],
+		['Case 2: ', 'Case 2:']
+	]) {
+		const { lines } = projectView(doc, 'english');
+		const n = lines.findIndex((l) => l.includes('Case 2'));
+		const after = lines.map((l, i) => (i === n ? l.replace(from, to) : l));
+		const change = {
+			fromLine: n,
+			toLineExclusive: n + 1,
+			replacementLines: [after[n]],
+			fullText: after.join('\n')
+		};
+		doc = applyBlockOp(
+			doc,
+			mapViewChangeToOp(doc, 'english', projectView(doc, 'english'), change)!
+		);
+		assert.deepEqual(part()?.from, whole.from, `after '${to}'`);
+	}
+});
+
 test('What is below an edit is not said to be shown until Lean answers, and what is above it is', () => {
 	const closed = all(directions(), 'closed');
 	const { lines } = projectView(closed, 'english');
