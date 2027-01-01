@@ -355,7 +355,14 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
     | [] => pure ()
   return { isOnlyChecked, isOnDemand, isFinished, isDraft, commands := done, facts, accounting }
 
-/-- What a draft did not wait for: Lean confirms the text that is shown for each step, and the kernel checks everything once more. -/
+/-- The verdict on a draft: the kernel checks everything once more. What there is to read stays a draft, and `confirm` does the rest. -/
+def TranslatedDocument.judge (draft : TranslatedDocument) (base? : Option Environment := none) : IO TranslatedDocument := do
+  let toCount := draft.commands.map fun c => { state := c.state, stx := c.stx, line := c.line, hasErrors := c.hasErrors }
+  let facts ← draft.facts.update draft.facts.commands.size toCount base?
+  let (accounting, facts) := facts.account toCount.back? draft.isFinished
+  return { draft with isDraft := false, facts, accounting }
+
+/-- What a draft did not wait for: Lean confirms the text that is shown for each step, and the kernel checks everything once more, unless it has done so. -/
 def TranslatedDocument.confirm (draft : TranslatedDocument) (first? : Option Environment := none) (base? : Option Environment := first?) : IO TranslatedDocument :=
   draft.update (draft.commands.map (·.toCheckedCommand)) draft.isFinished none first? base? draft.isOnlyChecked draft.isOnDemand
 

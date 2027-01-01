@@ -843,6 +843,7 @@
 			leanEditor !== undefined &&
 			hybrid.structuredFromLean &&
 			!editor.inspection?.isDraft &&
+			!editor.inspection?.isLeanOpen &&
 			declBlocks.length > 0 &&
 			(leanStatus === 'Done' || leanStatus === 'Ready') &&
 			!declBlocks.some((d) =>

@@ -37,6 +37,11 @@ private def sameVerdict (name text : String) : CommandElabM Bool := do
   if draft.inspection.isVerified || draft.inspection.accounting.isVerified then throwError "[{name}] a draft is verified"
   unless same (← draft.confirm (first? := state.env)) whole do throwError "[{name}] is confirmed as something else"
   unless same (← draft.update commands (first? := state.env)) whole do throwError "[{name}] is translated in another way after a draft"
+  -- The verdict comes first. It is the final one, and the Lean that comes after it changes nothing in it.
+  let judged ← draft.judge (base? := state.env)
+  unless verdicts judged.inspection == verdicts whole.inspection do throwError "[{name}] {verdicts judged.inspection}\n\nbut in the end: {verdicts whole.inspection}"
+  unless same (← judged.confirm (first? := state.env)) whole do throwError "[{name}] is confirmed as something else after its verdict"
+  unless same (← judged.update commands (first? := state.env)) whole do throwError "[{name}] is translated in another way after a verdict"
   return whole.inspection.isVerified
 
 private partial def leanFiles (dir : System.FilePath) : IO (Array System.FilePath) := do

@@ -136,27 +136,37 @@ structure ConfirmParams where
   draft : WithRpcRef TranslatedDocument
   deriving RpcEncodable
 
-/-- What was still open in a draft: the whole inspection if a step reads differently now, and otherwise only the account, since the rest is what the client has. -/
+/-- The verdict on a draft. What there is to read is what the client has. -/
 structure ConfirmResult where
   accounting : Accounting
   isVerified : Bool
-  inspection? : Option DocumentInspection
+  /-- The Lean of some steps is not confirmed yet, and `Distill.writeLean` does that. -/
+  isLeanOpen : Bool
   document : WithRpcRef TranslatedDocument
   deriving RpcEncodable
 
-/-- The rest of a draft. Only this can say that a document is verified. -/
+/-- Whether everything in a draft is proved. Only this can say that a document is verified, and it waits for nothing else. -/
 @[server_rpc_method]
 def confirm (params : ConfirmParams) : RequestM (RequestTask ConfirmResult) :=
   RequestM.asTask do
     let draft := params.draft.val
     -- The next version may be there already.
     RequestM.checkCancelled
-    let document ← draft.confirm
+    let document ← draft.judge
     let inspection := document.inspection
     -- Nobody hears of a reference that is made for an answer that is not sent, so nobody releases it.
     RequestM.checkCancelled
     return { accounting := inspection.accounting, isVerified := inspection.isVerified, document := ← WithRpcRef.mk document
-             inspection? := if draft.commands.any (·.isDraft) then some inspection else none }
+             isLeanOpen := draft.commands.any (·.isDraft) }
+
+/-- The same document with Lean that does what each step does, and has nothing in it that it does not need. Whoever reads and writes English does not wait for this. -/
+@[server_rpc_method]
+def writeLean (params : ConfirmParams) : RequestM (RequestTask InspectResult) :=
+  RequestM.asTask do
+    RequestM.checkCancelled
+    let document ← params.draft.val.confirm
+    RequestM.checkCancelled
+    return { inspection := document.inspection, document? := some (← WithRpcRef.mk document) }
 
 /-- Empty parameter payload for `Distill.translate`. -/
 structure TranslateParams where
