@@ -400,11 +400,18 @@ where
       let (some b, some p) := (base.back?, power[0]?) | return none
       let p ← if isNegative then pure #[← `(-$(← Factor.write p))] else pure p
       return some (base.pop.push (b ++ p) ++ power.extract 1)
+    -- `n(k + 1)` and `(n + 1)(k + 1)`: in `2^n(k + 1)`, Lean sees all of it as the exponent.
+    let apart (first second : Syntax) : TermElabM (Option (Array Factor)) := do
+      unless ← isNumber first do return none
+      let inParens (t : Syntax) : TermElabM Factor := return #[← `(($(⟨← withProducts t⟩)))]
+      return some #[← if first.isIdent then pure #[⟨first⟩] else inParens first, ← inParens second]
+    if s.isOfKind `Distill.English.fnAppNoSpace then if let #[arg] := s[2].getSepArgs then return ← apart s[0] arg
+    if s.isOfKind `Distill.English.juxtaposed then if let #[arg] := s[4].getSepArgs then return ← apart s[1] arg
     let `($f:term $args:term*) := s | return none
     unless args.size > 0 && (← isNumber f) do return none
     -- In "a R b", `R` is a relation, and nobody multiplies by one.
     if ← args.anyM (isFunction ·) then return none
-    return some (← (#[f] ++ args).mapM fun a => return #[(⟨← withProducts a⟩ : Term)])
+    return some (← (#[f] ++ args).flatMapM fun a => factorsOf a)
   factorsOf (s : Syntax) : TermElabM (Array Factor) := do
     if let some factors ← factors? s then return factors
     return #[#[⟨← withProducts s⟩]]

@@ -591,6 +591,40 @@ test('another connection goes on with higher versions, and says what to try when
 	client.dispose();
 });
 
+test('whoever asks for the details of a step is told when Lean has not answered, which is not the same as none', async () => {
+	const sent: { id?: number; method: string }[] = [];
+	const socket = {
+		readyState: WebSocket.OPEN,
+		send: (data: string) => sent.push(JSON.parse(data)),
+		close: () => {}
+	} as unknown as WebSocket;
+	const client = connectLean(socket, 'import Distill', {
+		onstatus: () => {},
+		ondiagnostics: () => {},
+		oninspection: () => {}
+	});
+	const receive = (message: unknown) =>
+		socket.onmessage?.call(socket, new MessageEvent('message', { data: JSON.stringify(message) }));
+	const answer = (method: string, body: object) =>
+		receive({ id: sent.findLast((m) => m.method === method)!.id, ...body });
+	socket.onopen?.call(socket, new Event('open'));
+	receive({ id: 0, result: {} });
+	const textDocument = { uri: 'file:///Scratch.lean', version: 1 };
+	receive({ method: '$/lean/fileProgress', params: { textDocument, processing: [] } });
+	answer('$/lean/rpc/connect', { result: { sessionId: '1' } });
+	const expired = client.expandStep('t', 's0');
+	answer('$/lean/rpc/call', { error: { code: -32900, message: 'expired' } });
+	assert.equal(await expired, null);
+	answer('$/lean/rpc/connect', { result: { sessionId: '2' } });
+	const again = client.expandStep('t', 's0');
+	answer('$/lean/rpc/call', { result: [] });
+	assert.deepEqual(await again, []);
+	const lost = client.expandStep('t', 's1');
+	socket.onclose?.call(socket, { reason: '' } as CloseEvent);
+	assert.equal(await lost, null);
+	client.dispose();
+});
+
 test('a session for Code view that has expired is opened again by the next question', async () => {
 	const sent: { id?: number; method: string; params?: { uri?: string; method?: string } }[] = [];
 	const socket = {

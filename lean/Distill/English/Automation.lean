@@ -1399,6 +1399,13 @@ private partial def isRightReason (claim : Expr) (reason : ResolvedReason) (cite
     start.restore
     setGoals goals
 
+/-- The Lean of a sentence in a detail. That of a whole step is made shorter where it is shown, and nobody does that for a detail. -/
+private def shorterInDetail (claim : Expr) (lean : Sum String String) : TacticM (Sum String String) := do
+  let gt ← getGoalTracking
+  match lean with
+  | .inr tactics => if gt.inDetailValidation && gt.captured?.isSome then .inr <$> leaner claim tactics else return lean
+  | .inl _ => return lean
+
 /-- Synthesize a proof of `claimType` from `facts` and `reason`, enforcing `must_use` warnings,
 admitted-dependency tracking, validated detail recording, and derived Lean recording. -/
 private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason : ResolvedReason) :
@@ -1414,7 +1421,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
     let pf := just.pf
     auditReason claimType reason pf
     recordAdmittedDependency pf
-    let recordedLean ← just.lean
+    let recordedLean ← shorterInDetail claimType (← just.lean)
     let usesFacts := !(← usedFacts pf).isEmpty
     if usesFacts || (just.method?.isSome && reason.method?.isNone) then
       recordUnsaid .justification just reason {} claimType stateBefore recordedLean
@@ -1489,7 +1496,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
   for ld in usedDecls (← getLCtx) finalPf do
     if !ld.isImplementationDetail && !citedFvs.contains ld.fvarId then
       if ← isProp ld.type then hasUncitedHyp := true
-  let recordedLean ← just.lean cited
+  let recordedLean ← shorterInDetail claimType (← just.lean cited)
   if hasUncitedHyp || (just.method?.isSome && reason.method?.isNone) then
     recordUnsaid .justification just reason citedFvs claimType stateBefore recordedLean (said := facts.map (·.prop))
   return { pf := finalPf, usedFVars := usedFinal, usedDefs := just.defs, recordedLean }

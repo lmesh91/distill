@@ -169,11 +169,12 @@ private def justify (declName : Name) (step : ExtractedStep) : IO (Option (Move 
     if facts.isEmpty && reason.isNone then return none
     return some <| .claim #[← Formula.of claim] (← facts.mapM (Formula.of ·)) reason .plain (closes := false)
 
-/-- "Since P, we have that P" has no words, and then a step that says it has details can open to nothing. So these are found at once. -/
+/-- "Since P, we have that P" has no words, and "Since P, Q" may be what the author has written. Then a step that says it has details could open to nothing. So these are found at once. -/
 private def withDetailsIfUnsaid (declName : Name) (step : ExtractedStep) : IO ExtractedStep := do
   let some find := step.detailsOnDemand? | return step
-  let hasWords? ← try (← justify declName step).mapM fun move => step.ctx.runMetaM {} move.hasWords catch _ => pure none
-  if hasWords? == some false then
+  let hasMore? ← try (← justify declName step).mapM fun move => step.ctx.runMetaM {} (move.saysMoreThan step.rawSource) catch _ => pure none
+  -- Also where nobody can tell, such as after the end of a proof.
+  if hasMore? != some true then
     let { steps, proofs } ← find
     return { step with generatedChildren := steps, generatedProofs := proofs, detailsOnDemand? := none }
   return step

@@ -821,7 +821,7 @@ private def factorsSideBySide? (s : Syntax) : TermElabM (Option (Array Term)) :=
     Term.elabTerm (← `($(← whole base) ^ $(← whole exponent))) type?
   Term.elabTerm (← product (factors.pop.push (← `($(factors.back!) ^ $exponent)))) type?
 
-/-- `2 x` is a product, wherever it is written. In "a b", the reader of a whole formula knows more: see `withProducts`. -/
+/-- `2 x` is a product in every formula on paper. In "a b", the reader of a whole formula knows more: see `withProducts`. -/
 @[term_elab Lean.Parser.Term.app] def elabSideBySide : Term.TermElab := fun stx type? => do
   unless (← getAround).isOnPaper && isSurelyNumber stx[0] do throwUnsupportedSyntax
   let apart ← withProducts stx

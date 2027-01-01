@@ -180,11 +180,6 @@ scoped macro_rules
 /-- `ak^2` and `a(k + 1)^2`, where the exponent belongs to the last factor. The reader of sentences makes these from
 `x ^ n`. -/
 syntax:75 (name := paperPower) term:75 "^" term:75 : distill_on_paper
-/-- So are the powers in what Lean has parsed without the reader: "Multiplying both sides by 2 x^2", "with (a + b)(a + b)^2 minimal". -/
-scoped macro_rules
-  | `($x ^ $n) => do
-    unless beginsSideBySide isSurelyNumber x || beginsSideBySide isSurelyNumber n do Macro.throwUnsupported
-    return mkNode ``paperPower #[x, mkAtom "^", n]
 /-- `A × B`, for sets or for types -/
 syntax:35 (name := paperProduct) term:36 " × " term:35 : distill_on_paper
 
@@ -716,7 +711,7 @@ private def tryParseEnglishSentences (c : ParserContext) (s : ParserState)
       if h : dotPos ≤ c.endPos then
         let s1 := runWithin c s (categoryParser `distill_sent_body 0).fn cur dotPos h
         if !s1.hasError && reachedEndOfSlice input s1.pos dotPos && s1.stxStack.size == 1 then
-          let body := s1.stxStack.back
+          let body := powersOnPaper s1.stxStack.back
           let afterWs := skipWsAndComments input dotEnd unitEnd
           let trail := Substring.Raw.mk input dotEnd afterWs
           let dotAtom := Syntax.atom (.original "".toRawSubstring dotPos trail dotEnd) "."
@@ -746,7 +741,7 @@ private def tryParseColonHeader (c : ParserContext) (s : ParserState)
       let colonEnd := String.Pos.Raw.next input colon
       let trail := Substring.Raw.mk input colonEnd next
       let atom := Syntax.atom (.original "".toRawSubstring colon trail colonEnd) ":"
-      some (Syntax.node .none ``dsSentence #[s1.stxStack.back, atom])
+      some (Syntax.node .none ``dsSentence #[powersOnPaper s1.stxStack.back, atom])
     else none
   else none
 
