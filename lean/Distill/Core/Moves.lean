@@ -620,4 +620,7 @@ where go : Move Formula Reason → MetaM Phrase
       else "Adding {terms} gives a contradiction.") [("terms", listPhrases terms)]
   | .shortened => return "The rest is long and is not shown."
 
+/-- Whether there is anything to say: "Since P, we have that P" has no words. Only whoever says it knows that, so a plan asks here. -/
+def Move.hasWords (move : Move Formula Reason) : MetaM Bool := return !(← move.say).text.isEmpty
+
 end Distill.Core

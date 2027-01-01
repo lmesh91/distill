@@ -233,7 +233,7 @@ def sayOnDemand (say : TacticM Unit) : TacticM Unit := do
       | _ => none
     return { steps := found.filterMap (·.get? InteractiveStep), proofs := found.filterMap (·.get? DetailProof) }
   let find : IO FoundDetails := do
-    let coreCtx := { coreCtx with initHeartbeats := ← IO.getNumHeartbeats, cancelTk? := none }
+    let recorded := withTimeLimit (coreCtx.maxHeartbeats / 1000) recorded (isLater := true)
     try (·.1) <$> (((recorded tacticCtx).run' tactic |>.run' termCtx term).run' metaCtx «meta» |>.toIO coreCtx core)
     catch _ =>
       let what := "Explanation unavailable"

@@ -172,8 +172,8 @@ private def justify (declName : Name) (step : ExtractedStep) : IO (Option (Move 
 /-- "Since P, we have that P" has no words, and then a step that says it has details can open to nothing. So these are found at once. -/
 private def withDetailsIfUnsaid (declName : Name) (step : ExtractedStep) : IO ExtractedStep := do
   let some find := step.detailsOnDemand? | return step
-  let said? ← try (← justify declName step).mapM fun move => step.ctx.runMetaM {} move.say catch _ => pure none
-  if said?.any (·.text.isEmpty) then
+  let hasWords? ← try (← justify declName step).mapM fun move => step.ctx.runMetaM {} move.hasWords catch _ => pure none
+  if hasWords? == some false then
     let { steps, proofs } ← find
     return { step with generatedChildren := steps, generatedProofs := proofs, detailsOnDemand? := none }
   return step
