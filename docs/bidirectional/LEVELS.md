@@ -35,14 +35,31 @@ The sentences come from `Move.say`, like every other sentence of Distill. A clai
 - **Closing hides, and never claims.** Each part has two sentences: what it has shown, and what it is there to show. The first is only used if Lean has verified the declaration. Otherwise it is "We show that …", which is true in any case.
 - **Nothing wrong is hidden.** A closed part has the worst status of what is in it, as a label next to its sentence: a mistake, something not shown, something without an explanation.
 - **The text never changes.** Closed text is still in the editor, so undo and edits work as before. If the cursor or an edit goes into a closed part, it opens.
-- **Generated text cannot be edited.** It is no longer in lines of the editor, so an edit cannot end up in it.
+- **Generated text cannot be edited.** It is no longer in lines of the editor, so an edit cannot end up in it. "Write this into the proof" puts an open explanation in the place of its sentence. That is an edit as if the author had typed it, and Lean reads it like any other.
+- **One mark in one place.** The first sentence of a part has the mark of the part. What that sentence leaves to the reader comes with the next one. That there are no other cases is said of the sentence before the first case, and if there is none, at the end of the first explanation in the last case (`withOneMark`).
 - **Identity.** A part is named after the step that it begins with, and an explanation after its step and its words. Steps keep their ids across edits. The numbers of Lean are never kept. A sentence that is changed has a new explanation, which is closed.
 - **On demand.** An explanation that Lean has not sent is asked for with `expandStep` when it is opened (`toLoad`). The tree is the same before and after.
 - **Paragraphs.** Lines of one indentation run on. An empty line, a part, and what comes after a part begin a new paragraph. A line that the author has just begun stays a line until the cursor leaves it. The source keeps its lines.
 
+## What an explanation says
+
+"Since 2aⁿ + 3bⁿ = 4cⁿ, aⁿ is even by divisibility" explains nothing. The explanation is the longer form, also if it has only one or two steps:
+
+```
+Then aⁿ is even.
+    Since b is even and n ≥ 3, 4 divides bⁿ. Since 2aⁿ + 3bⁿ = 4cⁿ, 2aⁿ = 4cⁿ - 3bⁿ. So 4 divides 2aⁿ and aⁿ is even.
+```
+
+1. **A search for a proof says that something is true, and a second one finds how to say it.** The script of a method is made for Lean and for speed. `numberSteps` (`Distill/English/NumberSteps.lean`) begins with the claim and the facts that the proof used, and goes back from the claim in the steps that a person would take: an equation solved for what the claim is about, a power of a number with a known divisor, a prime that divides a power, the remainders of squares, a common divisor.
+2. **A step is a claim with its facts.** `NumberStep` has formulas and no text. Every fact is tried without the others (`neededFor?`), so a sentence names only what it needs, and "4 divides bⁿ" is not "8 divides bⁿ" if 4 is enough.
+3. **`Move.say` writes the sentence.** "Since P, Q." names facts from further above. "So Q." follows from what the passage has just said.
+4. **Lean reads every sentence** (`recordPassage`), one after another, as if the author had written them in this place. If one is not accepted, the whole passage is dropped, and there is the one sentence that there was before. So a plan that is wrong can cost an explanation, and never makes a wrong one.
+
+Another method gets such explanations with a function from a claim and its facts to steps. Nothing after that depends on numbers.
+
 ## What it replaces
 
-The outline (`outline.ts`) with its button, the triangles in front of steps, the details as lines in the text with their own state in each step, and the edit that turned such a line into a step (`promote_detail`).
+The outline (`outline.ts`) with its button, the triangles in front of steps, the details as lines in the text with their own state in each step, and the edit of such a line that turned it into a step (`promote_detail`), which is a button now.
 
 ## What was rejected
 

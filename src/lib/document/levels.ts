@@ -78,11 +78,10 @@ export interface Explanation {
 	passage: Said[];
 	/** The passage as the author could have written it in the place of the sentence, if it can be. */
 	written?: string;
-	isMissing: boolean;
 	isOpen: boolean;
 	stepId: string;
-	/** What to ask Lean about, if `isMissing`. */
-	leanId?: string;
+	/** What Lean has not sent yet. */
+	missing: { stepId: string; leanId: string }[];
 }
 
 export interface ProofTree {
@@ -223,20 +222,39 @@ function sentencesOn(
 	return found;
 }
 
-type Found = Omit<Part, 'depth' | 'status' | 'isClosed'> & { isUnfinished: boolean };
+type Found = Omit<Part, 'depth' | 'status' | 'isClosed'> & {
+	isUnfinished: boolean;
+	/** It is one of several cases, and begins with what it is about. */
+	isCase: boolean;
+};
+
+/** A sentence, or a line that Distill translates from Lean, with what it leaves to the reader if it has any of that. */
+interface Sentence {
+	stepId: string;
+	from: Place;
+	to: Place;
+	explanation?: Explanation;
+}
 
 /** The steps that have others indented under them. Their authors have said what they show. */
 function indentedParts({ steps, decl }: ShownProof, proj: ProjectedView): Found[] {
+	const cases = new Map(
+		(decl.parts ?? []).filter((p) => p.steps.length === 1).map((p) => [p.steps[0], p])
+	);
 	return steps.flatMap((head, i): Found[] => {
 		const next = steps.findIndex((s, j) => j > i && s.depth <= head.depth);
 		const last = steps.slice(i, next < 0 ? undefined : next).at(-1)!;
 		if (last === head) return [];
+		const ids = [...(head.step.sentences ?? []).map((s) => s.leanStepId), head.step.leanStepId];
+		const said = ids.flatMap((id) => (id && cases.get(id)) || [])[0];
 		return [
 			{
 				id: head.id,
 				from: startOf(proj, head.from),
 				hidden: { from: endOf(proj, head.to), to: endOf(proj, last.to) },
-				closed: [],
+				// A claim says itself what its steps show, and a case does not.
+				closed: said ? (decl.isVerified ? said.shown : said.announced) : [],
+				isCase: Boolean(said),
 				isUnfinished: Boolean(decl.endsUnfinished) && next < 0
 			}
 		];
@@ -265,6 +283,7 @@ function foundParts(decl: DeclBlock, sentences: Map<string, ShownSentence>): Fou
 				hidden: { from: isHead ? first.to : first.from, to: last.end },
 				// A theorem above it can be unproved, and then no sentence of Distill's own says that this is shown.
 				closed: decl.isVerified ? part.shown : part.announced,
+				isCase: isHead,
 				isUnfinished: !part.isFinished
 			},
 			...inside()
@@ -329,15 +348,15 @@ function writtenOf(details: StepNode[], indent: string): string | undefined {
 	return lines.length > 0 && lines.every(Boolean) ? lines.join(`\n${indent}`) : undefined;
 }
 
-/** What the sentences leave to the reader. A step that Distill translates from Lean has one for each of its lines. */
-function explanationsOf(
+/** The sentences with what they leave to the reader. A step that Distill translates from Lean has one for each of its lines. */
+function explained(
 	{ steps, lines }: ShownProof,
 	proj: ProjectedView,
 	sentences: Map<string, ShownSentence>,
 	folds: Folds
-): Explanation[] {
+): Sentence[] {
 	const seen = new Set<StepNode>();
-	return steps.flatMap(({ step }): Explanation[] => {
+	return steps.flatMap(({ step }): Sentence[] => {
 		if (seen.has(step)) return [];
 		seen.add(step);
 		const details = step.children.filter((c) => c.origin === 'generated');
@@ -349,26 +368,25 @@ function explanationsOf(
 			isMissing: boolean,
 			leanId?: string,
 			canWrite = false
-		): Explanation[] => {
-			if (own.length === 0 && !isMissing) return [];
+		): Sentence => {
+			const stepId = step.id;
+			if (own.length === 0 && !isMissing) return { stepId, from, to };
 			const words = proj.lines[from.line].slice(
 				from.character,
 				to.line === from.line ? to.character : undefined
 			);
 			const id = keyOf(step.id, words, taken);
-			return [
-				{
-					id,
-					from,
-					to,
-					passage: passageOf(own, id, folds.opened),
-					written: canWrite ? writtenOf(own, leadingWhitespace(proj.lines[from.line])) : undefined,
-					isMissing: isMissing && own.length === 0,
-					isOpen: folds.opened[id] ?? own.some((d) => d.announces),
-					stepId: step.id,
-					leanId
-				}
-			];
+			const explanation: Explanation = {
+				id,
+				from,
+				to,
+				passage: passageOf(own, id, folds.opened),
+				written: canWrite ? writtenOf(own, leadingWhitespace(proj.lines[from.line])) : undefined,
+				isOpen: folds.opened[id] ?? own.some((d) => d.announces),
+				stepId,
+				missing: own.length === 0 && leanId ? [{ stepId, leanId }] : []
+			};
+			return { stepId, from, to, explanation };
 		};
 		const shown = lines.get(step.id) ?? [];
 		if (step.language === 'english' && step.sentences)
@@ -385,13 +403,93 @@ function explanationsOf(
 				return explain(at.from, at.to, own, Boolean(s.canExpand), s.leanStepId, canWrite);
 			});
 		const isOne = step.language === 'english';
-		return (isOne ? shown.slice(0, 1) : shown).flatMap((line, i) => {
+		return (isOne ? shown.slice(0, 1) : shown).map((line, i) => {
 			const own = isOne ? details : details.filter((d) => lineOfDetail(step, d) === i);
 			const canAsk = i === 0 && Boolean(step.hasExpansion) && step.children.length === 0;
 			const last = isOne ? shown.at(-1)! : line;
 			return explain(startOf(proj, line), endOf(proj, last), own, canAsk, step.leanStepId);
 		});
 	});
+}
+
+/**
+ * Gives every place in the text one mark at most. The first sentence of a part has that of the part, so what it leaves to the reader comes with another one:
+ * that there are no other cases is said of the sentence before the first of them, or at the end of the last. What begins another part is explained with the
+ * next sentence. Where there is none, the part is a single sentence, which need not be closed. Of two parts that begin together, the outer one has the mark.
+ */
+function withOneMark(
+	all: Found[],
+	sentences: Sentence[],
+	opened: Folds['opened']
+): { found: Found[]; explanations: Explanation[] } {
+	const key = ({ line, character }: Place) => `${line}:${character}`;
+	const at = new Map(all.toReversed().map((p) => [key(p.from), p]));
+	const found = all.filter((p) => at.get(key(p.from)) === p);
+	const isIn = ({ from, hidden }: Found, place: Place) =>
+		!isBefore(place, from) && isBefore(place, hidden.to);
+	const around = (p: Found) => found.findLast((other) => other !== p && isAround(other, p));
+	/** The innermost part that a sentence is in */
+	const partOf = (s: Sentence) => found.findLast((p) => isIn(p, s.from));
+	const free = sentences.filter((s) => !at.has(key(s.from)));
+	const added = new Map<Sentence, Explanation[]>();
+	const explanations = (s: Sentence): Explanation[] => [
+		...(s.explanation ? [s.explanation] : []),
+		...(added.get(s) ?? [])
+	];
+	const kept = new Set(found);
+	/** The cases that come one after another, with nothing between them that is in none */
+	const casesWith = (part: Found): Found[] => {
+		const all = found.filter((p) => p.isCase && around(p) === around(part));
+		const isNew = (p: Found, i: number) =>
+			i > 0 &&
+			sentences.some(
+				(s) =>
+					isBefore(all[i - 1].from, s.from) && isBefore(s.from, p.from) && partOf(s) === around(p)
+			);
+		const groups: Found[][] = [];
+		all.forEach((p, i) =>
+			groups.length === 0 || isNew(p, i) ? groups.push([p]) : groups.at(-1)!.push(p)
+		);
+		return groups.find((g) => g.includes(part))!;
+	};
+	for (const s of sentences) {
+		const part = at.get(key(s.from));
+		if (!part || !s.explanation) continue;
+		const cases = part.isCase ? casesWith(part) : [part];
+		const before = part.isCase
+			? free.findLast((f) => isBefore(f.from, cases[0].from) && partOf(f) === around(part))
+			: undefined;
+		const last = cases.at(-1)!;
+		const next = free.find((f) => isIn(last, f.from)) ?? free.find((f) => isIn(part, f.from));
+		const target = before ?? next;
+		if (target) added.set(target, [...(added.get(target) ?? []), s.explanation]);
+		else {
+			kept.delete(part);
+			free.push(s);
+		}
+	}
+	return {
+		found: found.filter((p) => kept.has(p)),
+		explanations: sentences.flatMap((s): Explanation[] => {
+			if (!free.includes(s)) return [];
+			const own = explanations(s);
+			if (own.length === 0) return [];
+			const [{ id, written }] = own;
+			return [
+				{
+					id,
+					from: s.from,
+					to: s.to,
+					passage: own.flatMap((e) => e.passage),
+					// What came from another sentence is not about this one.
+					written: s.explanation && written,
+					isOpen: opened[id] ?? own.some((e) => e.isOpen),
+					stepId: s.stepId,
+					missing: own.flatMap((e) => e.missing)
+				}
+			];
+		})
+	};
 }
 
 /** The lines that go on in the paragraph above them. An empty line begins another one, and so does a part, or what comes after one. */
@@ -435,11 +533,19 @@ export function proofTrees(
 			.filter((d) => d.severity === 1 || (d.severity === 2 && !decl.isVerified))
 			.map((d) => ({ line: d.range.start.line, isError: d.severity === 1 }));
 		const sentences = sentencesOn(proof, proj);
-		const found = [...foundParts(decl, sentences), ...indentedParts(proof, proj)].sort((a, b) =>
-			isBefore(a.from, b.from) ? -1 : isBefore(b.from, a.from) ? 1 : 0
+		const all = [...foundParts(decl, sentences), ...indentedParts(proof, proj)].sort((a, b) =>
+			isBefore(a.from, b.from) || (!isBefore(b.from, a.from) && isBefore(b.hidden.to, a.hidden.to))
+				? -1
+				: 1
+		);
+		const { found, explanations } = withOneMark(
+			all,
+			explained(proof, proj, sentences, folds),
+			folds.opened
 		);
 		const parts = found.map((one): Part => {
-			const { isUnfinished, ...part } = one;
+			const { id, from, hidden, closed, isUnfinished } = one;
+			const part = { id, from, hidden, closed };
 			const [first, last] = [part.from.line, part.hidden.to.line];
 			let status: PartStatus = isUnfinished ? 'open' : 'shown';
 			for (const s of steps) if (s.to >= first && s.from <= last) status = worse(status, s.status);
@@ -452,7 +558,6 @@ export function proofTrees(
 				isClosed: folds.closed.includes(part.id)
 			};
 		});
-		const explanations = explanationsOf(proof, proj, sentences, folds);
 		return [
 			{
 				declId: decl.id,
@@ -520,7 +625,5 @@ export function withFold(before: Folds | undefined, trees: ProofTree[], fold: Fo
 /** What is open and has nothing to show, since Lean has not sent it yet. */
 export const toLoad = (trees: ProofTree[]) =>
 	trees.flatMap(({ declName, explanations }) =>
-		explanations
-			.filter((e) => e.isOpen && e.isMissing && e.leanId)
-			.map(({ stepId, leanId }) => ({ declName, stepId, leanId: leanId! }))
+		explanations.filter((e) => e.isOpen).flatMap((e) => e.missing.map((m) => ({ declName, ...m })))
 	);

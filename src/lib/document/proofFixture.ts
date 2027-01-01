@@ -83,8 +83,23 @@ export const proofDocument = (
 		[]
 	);
 
-export const treeOf = (doc: BlockDocument): ProofTree =>
-	proofTrees(doc, projectView(doc, 'english'))[0];
+export const treeOf = (doc: BlockDocument): ProofTree => {
+	const proj = projectView(doc, 'english');
+	const [tree] = proofTrees(doc, proj);
+	if (tree) checkMarks(tree, proj.lines);
+	return tree;
+};
+
+/** No two marks of a proof have nothing between them. */
+function checkMarks({ parts, explanations }: ProofTree, lines: string[]): void {
+	const marks = [...parts, ...explanations].map((m) => m.from);
+	marks.sort((a, b) => a.line - b.line || a.character - b.character);
+	marks.forEach((b, i) => {
+		const a = marks[i - 1];
+		if (a?.line === b.line && !lines[a.line].slice(a.character, b.character).trim())
+			throw new Error(`two marks next to each other in "${lines[a.line]}"`);
+	});
+}
 
 /** The document after the reader has done something. */
 export const folded = (doc: BlockDocument, fold: Fold): BlockDocument => ({

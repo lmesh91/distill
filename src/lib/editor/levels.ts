@@ -310,16 +310,12 @@ function decorate(
 			hidden.push([from, to]);
 		}
 		const isHidden = (pos: number) => hidden.some(([from, to]) => pos >= from && pos < to);
-		/** The closed parts that begin with a heading. What it leaves to the reader is a part of them. */
-		const headings = new Set(
-			parts.filter((p) => isClosed(state, p)).map((p) => posOf(doc, p.from))
-		);
 		const marked = new Set(parts.map((p) => posOf(doc, p.from)).filter((at) => !isHidden(at)));
 		for (const e of explanations) {
 			const at = posOf(doc, e.from);
-			if (isHidden(at) || headings.has(at)) continue;
+			if (isHidden(at)) continue;
 			const of = { kind: 'explanation', id: e.id, isOpen: e.isOpen } as const;
-			add(at, new MarkWidget(of, 'the explanation', fold), 2);
+			add(at, new MarkWidget(of, 'the explanation', fold), 1);
 			marked.add(at);
 			if (!e.isOpen) continue;
 			const end = posOf(doc, e.to);

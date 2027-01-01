@@ -301,6 +301,48 @@ test('Every sentence has one mark at its start, and its passage comes after all 
 	assert.deepEqual(treeOf(directions(PROOF, PARTS, checked, undefined, bare)).explanations, []);
 });
 
+test('A place in the text has one mark at most: what begins a part is explained with the next sentence, and the cases before the first of them', () => {
+	const reasons = (doc: BlockDocument) =>
+		treeOf(doc).explanations.map((e) => {
+			const { lines } = projectView(doc, 'english');
+			const words = lines[e.from.line].slice(e.from.character, e.to.character);
+			const said = e.passage.map((s) =>
+				s.text.map((t) => (t.kind === 'atom' ? '' : t.text)).join('')
+			);
+			return [words, ...said.map((w) => w.replace('Reason of ', ''))];
+		});
+	// Nothing but other parts is before the cases, so what they leave to the reader is at the end of the last one.
+	assert.deepEqual(reasons(directions()), [
+		['Then P.', 'Then P.', 'Suppose Q.'],
+		['Then Q.', 'Then Q.', 'Conversely, suppose P.'],
+		['Then R.', 'Then R.', 'Case 1: A.', 'Case 2: B.'],
+		['So Q.', 'So Q.']
+	]);
+	const proof = [['Suppose P.'], ['Case 1: A.', 'Then Q.'], ['Case 2: B.', 'So Q.'], ['Then R.']];
+	const cases = (a: string, b: string) => [
+		part([`${a}.0`, `${a}.1`], 'Q', { hasHeading: true }),
+		part([`${b}.0`, `${b}.1`], 'Q', { hasHeading: true })
+	];
+	assert.deepEqual(reasons(directions(proof, cases('s1', 's2'))), [
+		['Suppose P.', 'Suppose P.', 'Case 1: A.', 'Case 2: B.'],
+		['Then Q.', 'Then Q.'],
+		['So Q.', 'So Q.'],
+		['Then R.', 'Then R.']
+	]);
+	// Each split has its own sentence before it.
+	const twice = [...proof, ['Case 1: C.', 'So S.'], ['Case 2: D.', 'So S.']];
+	assert.deepEqual(reasons(directions(twice, [...cases('s1', 's2'), ...cases('s4', 's5')]))[3], [
+		'Then R.',
+		'Then R.',
+		'Case 1: C.',
+		'Case 2: D.'
+	]);
+	// A part of one sentence has nothing to close, and two that begin together are closed by one mark.
+	assert.deepEqual(reasons(directions([['So Q.']], [part(['s0.0'], 'Q')])), [['So Q.', 'So Q.']]);
+	const nested = [part(['s0.0', 's0.1'], 'Q', { children: [part(['s0.0', 's0.1'], 'Q')] })];
+	assert.equal(treeOf(directions([['Then P.', 'So Q.']], nested)).parts.length, 1);
+});
+
 test('All explanations open at once, but Lean only for one sentence', () => {
 	const { explanations } = treeOf(all(directions(), 'open'));
 	assert.ok(explanations.length > 0 && explanations.every((e) => e.isOpen));
