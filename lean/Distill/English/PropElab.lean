@@ -570,18 +570,6 @@ def checkIndex (x : Syntax) : TermElabM Unit := do
     if dependsOn word letter later.contains then
       throwErrorAt x "'{word}' is one object here, which was there before '{letter}', so it is the same for every '{letter}'. If it depends on '{letter}', introduce '{base}' as a function first, as in 'Let {base} be a function from ℕ to …', and '{word}' is its value"
 
-/-- Whether nobody reads `word` as a product of letters: it is a word of mathematics, or starts or ends with one that this file has defined. -/
-private def isWord (word : String) (letters : Array String) (isApplied : Bool := false) : TermElabM Bool := do
-  if isApplied && functionsOfTwoLetters.any (word.endsWith ·) then return true
-  if wordsOfMathematics.any fun w => (word.splitOn w).length > 1 then return true
-  let env ← getEnv
-  for i in [0:letters.size] do
-    for j in [i + 2:letters.size + 1] do
-      let part := letters.extract i j
-      let found ← resolveGlobalName (.mkSimple (String.join part.toList))
-      if found.any fun (c, _) => !isOfLibrary env c then return true
-  return false
-
 /-- `a` and `k` for `ak`, if nothing has that name and both of them are numbers, or something else that is no
 function. An index belongs to the letter before it (`Core/Letters.lean`): `ak₁` is `a` times `k₁`, and `a_nk` is `a_n` times `k`. -/
 def factorsOf? (x : Ident) (isApplied : Bool := false) : TermElabM (Option (Array Ident)) := do
@@ -601,7 +589,7 @@ def factorsOf? (x : Ident) (isApplied : Bool := false) : TermElabM (Option (Arra
     if d.isAuxDecl then return none
     let type ← whnf (← instantiateMVars d.type)
     if type.isForall || type.isSort || type.getAppFn.isMVar || (← isProp type) then return none
-  if ← isWord word letters isApplied then return none
+  if ← isWordInMathematics word letters isApplied then return none
   return some (letters.map fun l => mkIdentFrom x (.mkSimple l))
 
 private def product (factors : Array Term) : TermElabM Term := do
@@ -672,7 +660,7 @@ private def factorsOfApp? (stx : Syntax) : TermElabM (Option (Array Term)) := do
   if factors?.isNone then
     let .str .anonymous word := f.getId.eraseMacroScopes | return none
     let some letters := lettersOf word | return none
-    if letters.size < 2 || (← Term.resolveId? f (withInfo := false)).isSome || (← isWord word letters (isApplied := true)) then return none
+    if letters.size < 2 || (← Term.resolveId? f (withInfo := false)).isSome || (← isWordInMathematics word letters (isApplied := true)) then return none
     let some last := (← getLCtx).findFromUserName? (.mkSimple letters.back!) | return none
     unless ← isFunctionHere last do return none
     let first := String.join letters.pop.toList

@@ -689,6 +689,13 @@ distill theorem no product with a function
 proof
   This is clear.
 
+/-- error: -/
+#guard_msgs (substring := true) in
+distill theorem a number as index
+  Let s : ℕ → ℕ. Let m be a natural number. Then 2^s_1(m+1) = 0.
+proof
+  This is clear.
+
 /-- error: it is not clear how far this goes after '/' -/
 #guard_msgs (substring := true) in
 distill theorem after a fraction
