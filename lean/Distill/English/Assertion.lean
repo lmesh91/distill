@@ -430,7 +430,12 @@ where
     if s.isOfKind `Distill.English.fnAppNoSpace then return s[2].getSepArgs.size == 1 && (← isNumber s[0]) && (← isNumber s[2][0])
     if s.isOfKind `Distill.English.juxtaposed then return s[4].getSepArgs.size == 1 && (← isNumber s[1]) && (← isNumber s[4][0])
     unless s.isIdent do return false
-    let some d := (← getLCtx).findFromUserName? s.getId | return false
+    let some d := (← getLCtx).findFromUserName? s.getId | do
+      -- `nk` in "2^nk(m + 1)", if nothing has that name
+      let .str .anonymous word := s.getId.eraseMacroScopes | return false
+      let some letters := lettersOf word | return false
+      if letters.size < 2 || (wordsOfMathematics ++ functionsOfTwoLetters).contains word || (← Term.resolveId? s (withInfo := false)).isSome then return false
+      return ← letters.allM fun x => isNumber (mkIdentFrom s (.mkSimple x))
     let type ← whnfR (← instantiateMVars d.type)
     return [``Nat, ``Int, ``Rat].any type.isConstOf
 

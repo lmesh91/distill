@@ -559,6 +559,13 @@ distill theorem a product as small as possible
 proof
   Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Choose a solution (a, b) with a b^2 + a minimal.
 
+/-- error: it is not clear whether 'a ≥ 1' has to hold for a solution in integers -/
+#guard_msgs (substring := true) in
+distill theorem after a contradiction
+  There are no integers a and b with a ≥ 1 and b ≥ 1 and a + b = 1.
+proof
+  Suppose there are integers a and b with a ≥ 1 and b ≥ 1 and a + b = 1. Then a + b ≥ 2. Hence there is no solution in integers. This is a contradiction.
+
 /-! ## Numbers side by side -/
 
 -- As on paper, 2 x^2 is two times a square, and not the square of 2x.
@@ -599,6 +606,7 @@ run_cmd do
       -- What is beside a power is no part of its exponent.
       (naturals, "2^k(n+1)", "2^k * (n+1)"), (naturals, "2^k(n+1)^2", "2^k * (n+1)^2"), (naturals, "x^(k+1)(n+1)", "x^(k+1) * (n+1)"),
       ("Let f : ℕ → ℕ. Let k be a natural number.", "2^f(k)", "2^(f k)"),
+      (naturals, "2^nk(x+1)", "2^(n * k) * (x+1)"), (naturals, "2^nk(x+1)^2", "2^(n * k) * (x+1)^2"), (naturals, "ak(x+1)^2", "a * k * (x+1)^2"),
       -- With a space
       (integers, "2 x^2", "2 * x^2"), (integers, "(2 n) k^2", "(2 * n) * k^2"), (integers, "(n^2+1) k^2", "(n^2+1) * k^2"), (integers, "(-n) k^2", "(-n) * k^2"),
       (fractions, "(1/2) k^2", "(1/2) * k^2"), (integers, "a^2 b^2 c", "a^2 * b^2 * c")] do
