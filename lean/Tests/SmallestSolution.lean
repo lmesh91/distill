@@ -573,6 +573,16 @@ distill theorem a solution and no counterexample
 proof
   Choose a solution (a, b) with a minimal. Then (1, 6) is a counterexample. Then 0 < 1.
 
+/-- error: it is not clear to what this is a counterexample -/
+#guard_msgs (substring := true) in
+distill theorem a counterexample to a claim
+  There are no positive integers a and b with a^3 = 2b^3.
+proof
+  Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Choose a solution (a, b) with a + b minimal.
+  We claim that for all positive integers u and v, u + v ≥ 2.
+    Let u and v be positive integers. Suppose, for contradiction, that u + v < 2. Then (a, b) is a counterexample. This is a contradiction.
+  Then a^3 is even, so a is even. Write a = 2x. Then 8x^3 = 2b^3, so b^3 = 4x^3 is even. Hence b is even. Write b = 2y. Then x^3 = 2y^3. So (x, y) is a smaller solution. This is a contradiction.
+
 /-! ## Numbers side by side -/
 
 -- As on paper, 2 x^2 is two times a square, and not the square of 2x.

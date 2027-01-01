@@ -232,6 +232,10 @@ private def checkWord (said : Syntax) : TermElabM Unit := do
   let some (h, _) ← smallest? | throwErrorAt said "nothing before this says what a counterexample is. Say what holds for it"
   unless (← getGoalTracking).refuting.contains h.fvarId do
     throwErrorAt said "the smallest solution was not chosen on the way to a contradiction, so a solution is no counterexample here. Say what holds for these numbers"
+  -- In a claim with steps of its own, a counterexample is one to that claim.
+  if let some d := (← getGoalTracking).announced.back?.bind (← getMCtx).findDecl? then
+    if d.lctx.contains h.fvarId then
+      throwErrorAt said "it is not clear to what this is a counterexample: to this claim, or to the statement for which the smallest solution was chosen. Say what holds for these numbers"
 
 @[term_elab solutionTerm] def elabSolution : Term.TermElab := fun stx _ => withRef stx[1] do
   -- A counterexample is the opposite of what the statement says exists.
