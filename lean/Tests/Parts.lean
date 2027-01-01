@@ -63,7 +63,7 @@ private def check (source : String) (wanted : List String) : MetaM Unit := do
   let found ← partsIn source
   unless found == wanted do throwError "{"\n".intercalate found}\n\nis not\n\n{"\n".intercalate wanted}"
 
-private def solution := "there exist positive integers a, b, and c such that 2 * a ^ n + 3 * b ^ n = 4 * c ^ n"
+private def solution := "there exist positive integers a, b, and c satisfying 2 * a ^ n + 3 * b ^ n = 4 * c ^ n"
 
 -- Putnam 2024 A1, as in `Tests.Putnam2024A1`
 run_meta do
@@ -80,13 +80,13 @@ proof
     "We show both directions.",
     s!"If n = 1, then {solution}. | We show that if n = 1, then {solution}. | 3",
     s!"Conversely, if {solution}, then n = 1. | We show that if {solution}, then n = 1. | 13",
-    "  Case 1: n = 2. This is a contradiction. | We derive a contradiction. | 5",
-    "  Case 2: n ≥ 3. This is a contradiction. | We derive a contradiction. | 5"]
+    "  Case 1: n = 2. This leads to a contradiction. | We derive a contradiction. | 5",
+    "  Case 2: n ≥ 3. This leads to a contradiction. | We derive a contradiction. | 5"]
 
 -- Those words mean what the goals of the two directions are.
 open English in
 distill theorem first direction
-  Let n be a positive integer. If n = 1, then there exist positive integers a, b, and c such that 2 * a ^ n + 3 * b ^ n = 4 * c ^ n.
+  Let n be a positive integer. If n = 1, then there exist positive integers a, b, and c satisfying 2 * a ^ n + 3 * b ^ n = 4 * c ^ n.
 proof
   Suppose n = 1. Let a = 1, b = 2, and c = 2. Then 2a^n + 3b^n = 4c^n.
 
@@ -125,7 +125,7 @@ private def checkSaid (text : String) (wanted : String) : MetaM Unit := do
 
 run_meta
   -- Each of them
-  checkSaid "∃ a b : Int, 0 < a ∧ 0 < b ∧ a = b + 1" "there exist positive integers a and b such that a = b + 1"
+  checkSaid "∃ a b : Int, 0 < a ∧ 0 < b ∧ a = b + 1" "there exist positive integers a and b satisfying a = b + 1"
   -- Only one of them: then it is said of this one.
   checkSaid "∃ a b : Int, 0 < a ∧ a = b + 1" "there exist integers a and b such that 0 < a and a = b + 1"
   -- An order between them is about both, and something else than 0 is no adjective.

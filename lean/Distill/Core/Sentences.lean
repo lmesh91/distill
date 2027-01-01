@@ -555,8 +555,10 @@ where
     let kind := { kind with singular := with_ kind.singular, plural := with_ kind.plural }
     let named := kind.named (objects.toList.map (·.2))
     let rest := mkAndN facts
+    -- "satisfying 2a + 3b = 4c", but "such that a divides b"
+    let with_ := if facts.length == 1 && !(← go true rest (.about (objects.map (·.1)))).hasWords then "satisfying" else "such that"
     let slots := [("xs", if objects.size == 1 then withArticle named else named), ("body", ← go true rest (.about (objects.map (·.1))))]
-    return some <| say (if objects.size == 1 then "there exists {xs} such that {body}" else "there exist {xs} such that {body}") slots
+    return some <| say ((if objects.size == 1 then "there exists {xs} " else "there exist {xs} ") ++ with_ ++ " {body}") slots
   /-- `∃ x, P` as "there exists x such that P", and `∃ x y, P` as "there exist x and y such that P". -/
   sayExists (needsTypes : Bool) (x : Name) (type body : Expr) (index : Nat) (isNegated : Bool) : MetaM Phrase := do
     if distill.describesObjects.get (← getOptions) && !isNegated then

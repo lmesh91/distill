@@ -125,7 +125,7 @@ private def samples : MetaM (Array (Move Formula Reason)) := do
       moves := moves.push (.claim #[xInA] facts {} .similarly false)
     return moves ++ #[.claim #[P] #[] {} .known true, .claim #[P] #[Q] {} .known true,
       .claim #[P] #[] {} .inParticular true,
-      .claim #[PimpQ] #[] {} .stated false, .claim #[PimpQ] #[] {} .conversely false, .claim #[R] #[] byName .plain true]
+      .claim #[PorQ] #[] {} .stated false, .claim #[PimpQ] #[] {} .conversely false, .claim #[R] #[] byName .plain true]
 
 run_cmd liftTermElabM do
   let moves ← samples

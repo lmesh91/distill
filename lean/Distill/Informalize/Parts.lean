@@ -105,7 +105,7 @@ private def sayPart (ctx : ContextInfo) (made : ExtractedStep) (goal : MVarId) (
       claim ← instantiateMVars (← mkForallFVars ((newlyIntroducedDeclsPlan before after.lctx).map (mkFVar ·.fvarId)) claim)
     if claim.hasExprMVar then return none
     let said ← Formula.of claim
-    let shown ← Move.say (.claim #[said] #[] {} (if hasHeading then .plain else if isConverse then .conversely else .stated) (closes := hasHeading))
+    let shown ← Move.say (.claim #[said] #[] {} (if ← pure hasHeading <&&> (return !(← said.isFalse)) then .plain else if isConverse then .conversely else .stated) (closes := hasHeading))
     let announced ← Move.say (.prove said {})
     return some (shown.text, announced.text)
   catch _ => return none
