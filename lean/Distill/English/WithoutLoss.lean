@@ -309,7 +309,7 @@ private def nameSolution (said : Syntax) : TacticM Unit := do
 private def chooseSmallest (ref said : Syntax) (steps : Array Syntax) : TacticM Unit := do
   if hasWord said[0] ["counterexample", "counterexamples"] then supposeFalse
   nameSolution said
-  let least ← withMainContext do instantiateMVars (← Term.withoutErrToSorry <| Term.withSynthesize <| Tactic.elabTerm said[1] none)
+  let least ← withMainContext do instantiateMVars (← Term.withoutErrToSorry <| Term.withSynthesize <| Tactic.elabTerm (valued ⟨said[1]⟩) none)
   let type ← withMainContext do whnfR (← inferType least)
   let isNat := type.isConstOf ``Nat
   unless isNat || type.isConstOf ``Int do

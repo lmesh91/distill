@@ -401,7 +401,11 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
     let focused := goals[idx]!
     let rest := goals.take idx ++ goals.drop (idx + 1)
     setGoals [focused]
-    if ← runBlock then recordGoalClosed focused
+    let announced := (← getGoalTracking).announced
+    modifyGoalTracking fun gt => { gt with announced := gt.announced.push focused }
+    let isDone ← runBlock
+    modifyGoalTracking fun gt => { gt with announced }
+    if isDone then recordGoalClosed focused
     setGoals rest
     withRef headerRef (recordSectionWrapper .cdot)
   | none =>
@@ -411,7 +415,10 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
     let gOuter ← getMainGoal
     let subMVar ← gOuter.withContext (mkFreshExprSyntheticOpaqueMVar pTy)
     setGoals [subMVar.mvarId!]
+    let announced := (← getGoalTracking).announced
+    modifyGoalTracking fun gt => { gt with announced := gt.announced.push subMVar.mvarId! }
     let _ ← runBlock
+    modifyGoalTracking fun gt => { gt with announced }
     let pf ← instantiateMVars subMVar
     setGoals goals
     let hypName ← gOuter.withContext (mkPropHypName pTy "h")

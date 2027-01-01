@@ -41,6 +41,10 @@ structure GoalTrackingState where
   closedSubgoalTypes : Array (MVarId × Expr) := #[]
   /-- Goals about all objects, before a step introduced them. -/
   generalGoals : Array MVarId := #[]
+  /-- The claims with steps of their own that these steps are in, the innermost one last: what "We claim that P" announces, until it is shown -/
+  announced : Array MVarId := #[]
+  /-- What the author has claimed to exist, each with the last fact that was known then: if that is known, the claim is about the same part of the proof. -/
+  existences : Array (Expr × Option FVarId) := #[]
   /-- The goal that the claim which is being read is a step to. -/
   goalOfClaim? : Option MVarId := none
   localLemmas : Array FVarId := #[]
@@ -159,7 +163,12 @@ def modifyGoalTracking (f : GoalTrackingState → GoalTrackingState) : TacticM U
 /-! ## 2. InfoTree Recording (Implicit Details, Recorded Lean, Admitted Dependencies) -/
 
 /-- The sentence that is carried out claims this. See `OnlyClaims`. -/
-def noteClaim (claim : Expr) : TacticM Unit := modifyGoalTracking fun gt => { gt with claims := gt.claims.push claim }
+def noteClaim (claim : Expr) : TacticM Unit := do
+  let last? := (← getLCtx).foldl (init := none) fun last? d => if d.isImplementationDetail then last? else some d.fvarId
+  let claim ← instantiateMVars claim
+  modifyGoalTracking fun gt => { gt with
+    claims := gt.claims.push claim
+    existences := if claim.consumeMData.isAppOf ``Exists then gt.existences.push (claim, last?) else gt.existences }
 
 /-- Append an implicit child step (unfold, projection, or justification) to the current step's trace. -/
 def recordImplicitDetail (kind : StepKind) (summary : Phrase) (leanTactic : String)
