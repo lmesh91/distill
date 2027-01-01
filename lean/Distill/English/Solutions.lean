@@ -100,7 +100,7 @@ private def inNumbers (place : Syntax) (P : Expr) (objects : Array Expr) : TermE
     let said? ← if numbers.startsWith "positive" then some <$> mkAppM ``LT.lt #[zero, t]
       else if !isNat && (numbers.startsWith "nonnegative" || numbers == "natural numbers") then some <$> mkAppM ``LE.le #[zero, t]
       else pure none
-    if let some said := said? then if !known.contains said then more := more.push said
+    if let some said := said? then unless ← known.anyM fun e => withReducibleAndInstances (isDefEq e said) do more := more.push said
   return mkAndN (more.toList ++ known.toList)
 
 /-- Read the numbers that a solution consists of. -/

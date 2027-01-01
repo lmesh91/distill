@@ -198,6 +198,7 @@ private def followsFromWhole (propStx : Syntax) (reason : ResolvedReason) : Tact
       let here ← mkFreshExprSyntheticOpaqueMVar claim
       let (_, g) ← (← here.mvarId!.assert (← mkFreshHypName "shown") (← instantiateMVars (← root.getType)) (.mvar root)).intro1P
       let (_, g) ← g.intros
+      let g ← g.withContext do forward g (← instantiateMVars (← root.getType)) (.mvar root)
       modifyGoalTracking fun gt => { gt with suppressTacticRecording := true }
       setGoals [g]
       withMainContext do discard <| proveClaimWithAudit (← getMainTarget) #[] .none
@@ -210,6 +211,20 @@ private def followsFromWhole (propStx : Syntax) (reason : ResolvedReason) : Tact
   catch _ =>
     undo saved
     return false
+where
+  /-- With `Q`, if the theorem says "P if and only if Q" or "if P, then Q", and `P` is known -/
+  forward (g : MVarId) (type pf : Expr) : TacticM MVarId := do
+    let ways ← match type.iff? with
+      | some (P, Q) => do pure [(P, Q, ← mkAppM ``Iff.mp #[pf]), (Q, P, ← mkAppM ``Iff.mpr #[pf])]
+      | none => pure <| match type.arrow? with
+        | some (P, Q) => [(P, Q, pf)]
+        | none => []
+    for (P, Q, use) in ways do
+      let some h ← (← getLCtx).findDeclRevM? fun d => do
+          return if !d.isImplementationDetail && (← withReducible (isDefEq d.type P)) then some d.toExpr else none
+        | continue
+      return (← (← g.assert (← mkFreshHypName) Q (mkApp use h)).intro1P).2
+    return g
 
 private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReason) :
     TacticM Unit := do

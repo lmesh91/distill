@@ -439,8 +439,8 @@ private partial def divisibleParts (goal : Expr) : MetaM (List String) := do
       let some q ← go b | return none
       return some s!"(Int.dvd_{if e.isAppOf ``HAdd.hAdd then "add" else "sub"} {p} {q})"
     | (``HMul.hMul, #[_, _, _, _, a, b]) =>
-      if let some p ← go a then return some s!"(Int.dvd_mul_of_dvd_left {p} _)"
-      return (← go b).map fun q => s!"(Int.dvd_mul_of_dvd_right {q} _)"
+      if let some p ← go a then return some s!"(Int.dvd_mul_of_dvd_left {p})"
+      return (← go b).map fun q => s!"(Int.dvd_mul_of_dvd_right {q})"
     | (``HPow.hPow, #[_, _, _, _, b, n]) =>
       let some c := b.nat? | return none
       if c < 2 || !n.hasFVar then return none
