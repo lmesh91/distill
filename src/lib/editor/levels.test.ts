@@ -1,10 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EditorState, type TransactionSpec } from '@codemirror/state';
-import { projectView } from '../document/hybridDocument.ts';
-import { changeLevel, proofLevels, type LevelChange } from '../document/levels.ts';
-import { leanStep, proofDocument } from '../document/proofFixture.ts';
-import { LevelControl, levels, PartWidget, setLevels } from './levels.ts';
+import { projectView, type BlockDocument } from '../document/hybridDocument.ts';
+import { proofTrees, withFold, type Fold } from '../document/levels.ts';
+import { detailOf, leanStep, proofDocument } from '../document/proofFixture.ts';
+import {
+	ClosedWidget,
+	levels,
+	MarkWidget,
+	PassageWidget,
+	ProofWidget,
+	setTrees
+} from './levels.ts';
 
 const LINES = [
 	'theorem t : P ∧ Q := by',
@@ -15,9 +22,11 @@ const LINES = [
 	'    exact this',
 	'  have hq : Q := by',
 	'    exact q',
-	'  exact ⟨hp, hq⟩'
+	'  exact ⟨hp, hq⟩',
+	'  done'
 ];
 const inner = leanStep('0.1', 'We show that R.', [3, 4], leanStep('0.1.0', 'Then R.', [4, 4]));
+const reason = detailOf(leanStep('2.0', 'Because of both.', [8, 8]));
 const STEPS = [
 	leanStep(
 		'0',
@@ -28,118 +37,138 @@ const STEPS = [
 		leanStep('0.2', 'Then P.', [5, 5])
 	),
 	leanStep('1', 'We show that Q.', [6, 7], leanStep('1.0', 'Then Q.', [7, 7])),
-	leanStep('2', 'Therefore, P and Q.', [8, 8])
+	leanStep('2', 'Therefore, P and Q.', [8, 8], reason),
+	leanStep('3', 'We are done.', [9, 9])
 ];
 
-/** The lines on screen of an editor whose proof has all of its parts closed. */
-function openOutline() {
-	let doc = proofDocument(LINES, STEPS);
+/** An editor with a proof, and the page around it that keeps what is open. */
+function open() {
+	let doc: BlockDocument = proofDocument(LINES, STEPS);
 	const proj = projectView(doc, 'english');
-	const entered: string[] = [];
-	const change = (c: LevelChange) => {
-		doc = changeLevel(doc, proofLevels(doc, proj), c);
-		apply({ effects: setLevels.of(proofLevels(doc, proj)) });
+	const folds: Fold[] = [];
+	const fold = (f: Fold) => {
+		folds.push(f);
+		doc = { ...doc, folds: withFold(doc.folds, proofTrees(doc, proj), f) };
+		apply({ effects: setTrees.of(proofTrees(doc, proj)) });
 	};
-	const { field, extension } = levels(change);
+	const { field, extension } = levels(fold);
 	let state = EditorState.create({ doc: proj.text, extensions: [extension] });
-	const apply = (spec: TransactionSpec) => {
-		state = state.update(spec).state;
-		entered.push(...state.field(field).entered);
-	};
-	const widgets = () => {
-		const found: unknown[] = [];
-		state.field(field).decorations.between(0, state.doc.length, (_f, _t, d) => {
-			found.push(d.spec.widget);
+	const apply = (spec: TransactionSpec) => (state = state.update(spec).state);
+	const drawn = <T>(kind: new (...args: never[]) => T): T[] => {
+		const found: T[] = [];
+		state.field(field).decorations.between(0, state.doc.length, (_f, _t, { spec }) => {
+			if (spec.widget instanceof kind) found.push(spec.widget);
 		});
 		return found;
 	};
-	const control = () => widgets().find((w) => w instanceof LevelControl)!;
-	const triangles = () =>
-		widgets().filter((w): w is PartWidget => w instanceof PartWidget && w.place === 'mark');
+	/** The rows of the page: what is hidden is left out, and lines of one paragraph are one. */
 	const shown = () => {
-		const hidden: Array<[number, number]> = [];
-		state.field(field).decorations.between(0, state.doc.length, (from, to) => {
-			if (to > from) hidden.push([state.doc.lineAt(from).number, state.doc.lineAt(to).number]);
+		const { doc } = state;
+		let [text, at] = ['', 0];
+		state.field(field).decorations.between(0, doc.length, (from, to, { spec }) => {
+			if (to <= from) return;
+			text += doc.sliceString(at, from) + (spec.widget instanceof ClosedWidget ? '' : ' ');
+			at = to;
 		});
-		return state.doc
-			.toString()
-			.split('\n')
-			.filter((_, i) => !hidden.some(([a, b]) => i + 1 > a && i + 1 <= b))
-			.slice(3)
-			.map((l) => l.trim());
+		const rows = (text + doc.sliceString(at)).split('\n').map((l) => l.trim());
+		return rows.slice(rows.indexOf('proof') + 1);
 	};
-	apply({ effects: setLevels.of(proofLevels(doc, proj)) });
-	control().go(control().proof.top);
-	const lineStart = (n: number) => state.doc.line(n + 1).from;
+	apply({ effects: setTrees.of(proofTrees(doc, proj)) });
 	return {
 		proj,
+		folds,
 		apply,
-		control,
-		triangles,
-		entered,
+		drawn,
 		shown,
-		lineStart,
+		parts: () => drawn(MarkWidget).filter((m) => m.of.kind === 'part'),
+		lineStart: (n: number) => state.doc.line(n + 1).from,
+		entered: () => [...state.field(field).entered],
 		text: () => state.doc.toString()
 	};
 }
-const MAIN = ['We show that P.', 'We show that Q.', 'Therefore, P and Q.'];
-const closedCounts = (page: ReturnType<typeof openOutline>) =>
-	page
-		.triangles()
-		.filter((t) => t.part.isClosed)
-		.map((t) => t.part.count);
+const WRITTEN = [
+	'We show that P.',
+	'Let x.',
+	'We show that R.',
+	'Then R.',
+	'Then P.',
+	'We show that Q.',
+	'Then Q.',
+	'Therefore, P and Q. We are done.'
+];
+const CLOSED = ['We show that P.', 'We show that Q.', 'Therefore, P and Q. We are done.'];
+function closed() {
+	const page = open();
+	page.drawn(ProofWidget)[0].set('closed');
+	return page;
+}
 
-test('The first level keeps the main line, and each part opens by itself', () => {
-	const page = openOutline();
-	assert.deepEqual(page.shown(), MAIN);
-	assert.equal(page.text(), page.proj.text, 'the text is the same');
-	assert.deepEqual(closedCounts(page), [4, 1]);
-	page.triangles()[0].toggle();
-	assert.deepEqual(page.shown(), [
-		'We show that P.',
-		'Let x.',
-		'We show that R.',
-		'Then P.',
-		'We show that Q.',
-		'Therefore, P and Q.'
-	]);
-	page.triangles()[0].toggle();
-	assert.deepEqual(page.shown(), MAIN);
-	page.control().go(page.control().proof.written);
-	assert.equal(page.shown().length, 8);
-	assert.equal(
-		page.triangles().length,
-		0,
-		'the proof as it was written has no triangles for parts'
+test('The page has the text of the author, with a mark for each part, each explanation and the proof', () => {
+	const page = open();
+	assert.deepEqual(page.shown(), WRITTEN);
+	assert.deepEqual(
+		page.drawn(MarkWidget).map((m) => [m.of.kind, m.of.isOpen]),
+		[
+			['proof', true],
+			['part', true],
+			['part', true],
+			['part', true],
+			['explanation', false]
+		]
 	);
+	assert.deepEqual(page.drawn(PassageWidget), []);
+});
+
+test('A mark closes and opens what it belongs to, and the text stays the same', () => {
+	const page = open();
+	page.parts()[2].toggle();
+	assert.deepEqual(page.shown(), WRITTEN.toSpliced(6, 1));
+	page.parts()[2].toggle();
+	assert.deepEqual(page.shown(), WRITTEN);
+	page.drawn(MarkWidget).at(-1)!.toggle();
+	assert.equal(page.drawn(PassageWidget).length, 1);
+	page.drawn(MarkWidget)[0].toggle();
+	assert.deepEqual(page.shown(), CLOSED);
+	page.drawn(ProofWidget)[0].set('written');
+	assert.deepEqual(page.shown(), WRITTEN);
+	assert.equal(page.drawn(PassageWidget).length, 0);
+	assert.equal(page.text(), page.proj.text);
 });
 
 test('The cursor and edits open the part that they go into, and nothing else does', () => {
-	const into = openOutline();
+	const into = closed();
 	into.apply({ selection: { anchor: into.lineStart(9) + 3 } });
-	assert.deepEqual(into.shown(), [MAIN[0], MAIN[1], 'Then Q.', MAIN[2]]);
-	assert.equal(into.entered.length, 1, 'the page hears of it');
+	assert.deepEqual(into.shown(), [CLOSED[0], CLOSED[1], 'Then Q.', CLOSED[2]]);
+	assert.equal(into.entered().length, 1, 'the page hears of it');
 
-	const past = openOutline();
+	const past = closed();
 	past.apply({ selection: { anchor: past.lineStart(10) } });
 	past.apply({ selection: { anchor: 0, head: past.text().length } });
 	past.apply({ changes: { from: past.lineStart(8), insert: ' ' } });
-	assert.equal(past.shown().length, 3);
+	assert.deepEqual(past.shown(), CLOSED);
 
-	const newLine = openOutline();
+	const newLine = closed();
 	const end = newLine.lineStart(9) - 1;
 	newLine.apply({
 		changes: { from: end, insert: '\n    Let y.' },
 		selection: { anchor: end + 11 }
 	});
-	assert.deepEqual(newLine.shown().slice(1), [MAIN[1], 'Let y.', 'Then Q.', MAIN[2]]);
+	assert.deepEqual(newLine.shown().slice(1), [CLOSED[1], 'Let y.', 'Then Q.', CLOSED[2]]);
 
-	const deleted = openOutline();
+	const deleted = closed();
 	const at = deleted.lineStart(9) - 1;
 	deleted.apply({ changes: { from: at, to: at + 1 } });
 	assert.ok(
 		deleted.text().includes('Then Q.'),
 		'Delete before a closed part removes one character'
 	);
-	assert.deepEqual(closedCounts(deleted), [4]);
+	assert.equal(deleted.shown()[0], CLOSED[0]);
+	assert.ok(deleted.shown()[1].includes('Then Q.'));
+});
+
+test('A line that the author begins stays a line until the cursor leaves it', () => {
+	const page = open();
+	const before = page.lineStart(11) - 1;
+	page.apply({ changes: { from: before, insert: '\n  So' }, selection: { anchor: before + 5 } });
+	assert.deepEqual(page.shown().slice(-2), ['Therefore, P and Q.', 'So We are done.']);
 });

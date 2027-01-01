@@ -14,11 +14,12 @@ import {
 	pushBlockHistory,
 	redoBlockHistory,
 	serializeBlocks,
-	toggleStepExpanded,
 	undoBlockHistory,
 	type BlockDocument,
 	type StepNode
 } from './hybridDocument.ts';
+import { proofTrees } from './levels.ts';
+import { folded } from './proofFixture.ts';
 
 function mulberry32(seed: number): () => number {
 	let a = seed >>> 0;
@@ -173,8 +174,7 @@ function makeMultiBlockDoc(): BlockDocument {
 						nestingDepth: 0,
 						englishLines: ['  Remark: keep this hypothesis.'],
 						leanLines: ['  -- Remark: keep this hypothesis.'],
-						children: [],
-						expanded: false
+						children: []
 					},
 					{
 						id: 's_eng',
@@ -199,11 +199,9 @@ function makeMultiBlockDoc(): BlockDocument {
 								nestingDepth: 1,
 								englishLines: ['By assumption h, we have P.'],
 								leanLines: ['exact h'],
-								children: [],
-								expanded: false
+								children: []
 							}
-						],
-						expanded: false
+						]
 					}
 				]
 			},
@@ -237,8 +235,7 @@ function makeMultiBlockDoc(): BlockDocument {
 						nestingDepth: 0,
 						englishLines: ['  Therefore, Q.'],
 						leanLines: ['  exact hq'],
-						children: [],
-						expanded: false
+						children: []
 					}
 				]
 			}
@@ -311,27 +308,13 @@ test('Block operations touch only target block, preserve untouched blocks byte-i
 	assert.ok(src3.includes('  assumption'));
 	assert.ok(src3.includes('  Remark: updated note.'));
 
-	// 4. Promote generated detail to authored step (verify no `-- [detail]` prefix in projected view)
-	const expandedDoc = toggleStepExpanded(hist.present, 's_eng');
-	const engExp = projectView(expandedDoc, 'english');
-	assert.ok(
-		!engExp.text.includes('-- [detail]'),
-		'detail line must not contain -- [detail] prefix'
-	);
-	const detIdx = engExp.lines.findIndex((l) => l.includes('By assumption h, we have P.'));
-	assert.ok(detIdx >= 0, 'expanded detail line should appear in Document view');
-	const nextExp = [...engExp.lines];
-	nextExp[detIdx] = '    By hypothesis h, we directly conclude P.';
-	const op4 = mapViewChangeToOp(expandedDoc, 'english', engExp, {
-		fromLine: detIdx,
-		toLineExclusive: detIdx + 1,
-		replacementLines: ['    By hypothesis h, we directly conclude P.'],
-		fullText: nextExp.join('\n')
-	});
-	assert.equal(op4?.op, 'promote_detail');
-	const promotedDoc = applyBlockOp(expandedDoc, op4!);
-	assert.equal(getDeclBlocks(promotedDoc)[0].steps[1].origin, 'authored');
-	assert.ok(serializeBlocks(promotedDoc).includes('  By hypothesis h, we directly conclude P.'));
+	// 4. What Distill explains is not in the text, so an edit in Document view cannot change it.
+	const detail = 'By assumption h, we have P.';
+	const open = folded(hist.present, { kind: 'all', declId: 'decl_0', to: 'open' });
+	const { explanations } = proofTrees(open, projectView(open, 'english'))[0];
+	assert.ok(explanations.some((e) => e.isOpen && JSON.stringify(e.passage).includes(detail)));
+	assert.equal(projectView(open, 'english').text, projectView(hist.present, 'english').text);
+	assert.ok(!projectView(open, 'english').text.includes(detail));
 
 	// 5. Cross-view undo & redo restore byte-identical documents
 	const u1 = undoBlockHistory(hist)!;
@@ -464,7 +447,6 @@ test('replace_block_range preserves untouched step language and source byte-for-
 						englishLines: ['  Let x ∈ C.'],
 						leanLines: ['  intro x hx'],
 						children: [],
-						expanded: false,
 						hasExpansion: false
 					},
 					{
@@ -481,7 +463,6 @@ test('replace_block_range preserves untouched step language and source byte-for-
 						],
 						leanLines: ['  have hA : x ∈ A := hCA x hx'],
 						children: [],
-						expanded: false,
 						hasExpansion: false
 					},
 					{
@@ -500,7 +481,6 @@ test('replace_block_range preserves untouched step language and source byte-for-
 						],
 						leanLines: ['  have hB : x ∈ B := hCB x hx'],
 						children: [],
-						expanded: false,
 						hasExpansion: false
 					},
 					{
@@ -515,7 +495,6 @@ test('replace_block_range preserves untouched step language and source byte-for-
 						englishLines: ['  Since x ∈ A and x ∈ B, x ∈ A ∩ B by the definition of intersection.'],
 						leanLines: ['  exact ⟨hA, hB⟩'],
 						children: [],
-						expanded: false,
 						hasExpansion: false
 					}
 				]
@@ -592,7 +571,6 @@ test('an unfinished section with Lean steps is shown and edited one step at a ti
 		englishLines: null,
 		leanLines: null,
 		children: [],
-		expanded: false,
 		...fields
 	});
 	const doc: BlockDocument = {

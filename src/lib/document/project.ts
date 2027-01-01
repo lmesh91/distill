@@ -60,7 +60,7 @@ export const makeAuthoredStep = (
 	nestingDepth,
 	englishLines: null,
 	leanLines: null,
-	children: [],
+	children: []
 });
 
 const linesToAuthoredSteps = (

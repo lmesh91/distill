@@ -94,11 +94,14 @@ export interface ProofTree {
 	lead: TextPart[];
 	/** The lines that go on in the paragraph of the line above them. */
 	runOn: ReadonlySet<number>;
+	/** Nothing was opened or closed in it. */
+	isAsWritten: boolean;
 }
 
 /** What a reader can do. */
 export type Fold =
-	| { kind: 'part' | 'explanation'; id: string; isOpen: boolean }
+	| { kind: 'part'; id: string; isOpen: boolean }
+	| { kind: 'explanation'; id: string; isOpen: boolean }
 	/** The whole proof: what is left of it is its main parts, closed. */
 	| { kind: 'proof'; declId: string; isOpen: boolean }
 	| { kind: 'all'; declId: string; to: 'written' | 'open' | 'closed' }
@@ -191,7 +194,10 @@ const endOf = (proj: ProjectedView, line: number): Place => ({
 });
 
 /** Where the sentences are that the author has written in English, by the ids that Lean has for them. */
-function sentencesOn({ steps, lines }: ShownProof, proj: ProjectedView): Map<string, ShownSentence> {
+function sentencesOn(
+	{ steps, lines }: ShownProof,
+	proj: ProjectedView
+): Map<string, ShownSentence> {
 	const found = new Map<string, ShownSentence>();
 	steps.forEach(({ step, depth }, i) => {
 		const next = steps.findIndex((s, j) => j > i && s.depth <= depth);
@@ -276,7 +282,12 @@ const keyOf = (around: string, text: string, taken: Set<string>): string => {
 	return key;
 };
 
-function passageOf(details: StepNode[], around: string, { opened }: Folds): Said[] {
+function passageOf(
+	details: StepNode[],
+	around: string,
+	opened: Folds['opened'],
+	isAnnounced = false
+): Said[] {
 	const taken = new Set<string>();
 	return details.map((detail): Said => {
 		const words = detail.englishLines?.[0] ?? '';
@@ -285,15 +296,19 @@ function passageOf(details: StepNode[], around: string, { opened }: Folds): Said
 		const isLean = detail.kind === 'explanation_unavailable' || words === lean;
 		// Comments only tell Distill what it did.
 		const isCode = lean.split('\n').some((l) => l.trim() && !l.trim().startsWith('--'));
-		const below = passageOf(detail.children, id, { closed: [], opened });
+		// "We show that P." in a passage that is open at first leaves as much open as in the proof.
+		const announces = (isAnnounced || Boolean(detail.announces)) && detail.kind === 'goal';
+		const below = passageOf(detail.children, id, opened, announces);
 		return {
 			id,
 			text: isLean
 				? [{ kind: 'code', text: lean }]
-				: (detail.richText ?? [{ kind: 'text', text: words }]),
+				: detail.richText?.length
+					? detail.richText
+					: [{ kind: 'text', text: words }],
 			below,
 			...(!isLean && isCode && below.length === 0 && { lean }),
-			isOpen: opened[id] ?? false
+			isOpen: opened[id] ?? announces
 		};
 	});
 }
@@ -329,7 +344,7 @@ function explanationsOf(
 					id,
 					from,
 					to,
-					passage: passageOf(own, id, folds),
+					passage: passageOf(own, id, folds.opened),
 					isMissing: isMissing && own.length === 0,
 					isOpen: folds.opened[id] ?? own.some((d) => d.announces),
 					stepId: step.id,
@@ -346,13 +361,7 @@ function explanationsOf(
 				const isOwn = (d: StepNode) =>
 					d.explains === s.leanStepId ||
 					(i === 0 && !step.sentences!.some((other) => other.leanStepId === d.explains));
-				return explain(
-					at.from,
-					at.to,
-					details.filter(isOwn),
-					Boolean(s.canExpand),
-					s.leanStepId
-				);
+				return explain(at.from, at.to, details.filter(isOwn), Boolean(s.canExpand), s.leanStepId);
 			});
 		const isOne = step.language === 'english';
 		return (isOne ? shown.slice(0, 1) : shown).flatMap((line, i) => {
@@ -381,7 +390,9 @@ function runOnLines({ steps }: ShownProof, proj: ProjectedView, parts: Part[]): 
 		// A line that a sentence goes on in can have any indentation.
 		const isSame = textOn.get(n - 1) === textOn.get(n);
 		const isLevel = leadingWhitespace(above).length === leadingWhitespace(here).length;
-		const isComment = [above, here].some((l) => /^\s*(--|⋯)/.test(l));
+		const isComment = [above, here].some((l) =>
+			['--', '⋯'].some((c) => l.trimStart().startsWith(c))
+		);
 		if ((isSame || isLevel) && !isComment) found.add(n);
 	}
 	return found;
@@ -420,15 +431,19 @@ export function proofTrees(
 				isClosed: folds.closed.includes(part.id)
 			};
 		});
+		const explanations = explanationsOf(proof, proj, sentences, folds);
 		return [
 			{
 				declId: decl.id,
 				declName: decl.declName,
 				line,
 				parts,
-				explanations: explanationsOf(proof, proj, sentences, folds),
+				explanations,
 				lead: decl.parts?.[0]?.lead ?? [],
-				runOn: runOnLines(proof, proj, parts)
+				runOn: runOnLines(proof, proj, parts),
+				isAsWritten:
+					!parts.some((p) => p.isClosed) &&
+					!explanations.some((e) => folds.opened[e.id] !== undefined)
 			}
 		];
 	});
@@ -445,19 +460,19 @@ export const isProofClosed = (tree: ProofTree): boolean => {
 
 const allSaid = (said: Said[]): Said[] => said.flatMap((s) => [s, ...allSaid(s.below)]);
 
-/** Whether a proof is on the page as its author has written it. */
-export const isAsWritten = ({ parts, explanations }: ProofTree, { opened }: Folds): boolean =>
-	!parts.some((p) => p.isClosed) && !explanations.some((e) => opened[e.id] !== undefined);
-
 /** What is open and closed after the reader has done something. */
 export function withFold(before: Folds | undefined, trees: ProofTree[], fold: Fold): Folds {
 	const { closed, opened } = before ?? NOTHING;
 	const open = (ids: string[]) => closed.filter((id) => !ids.includes(id));
 	const close = (ids: string[]) => [...open(ids), ...ids];
-	if (fold.kind === 'part')
-		return { opened, closed: fold.isOpen ? open([fold.id]) : close([fold.id]) };
-	if (fold.kind === 'explanation') return { closed, opened: { ...opened, [fold.id]: fold.isOpen } };
-	if (fold.kind === 'enter') return { opened, closed: open(fold.ids) };
+	switch (fold.kind) {
+		case 'part':
+			return { opened, closed: fold.isOpen ? open([fold.id]) : close([fold.id]) };
+		case 'explanation':
+			return { closed, opened: { ...opened, [fold.id]: fold.isOpen } };
+		case 'enter':
+			return { opened, closed: open(fold.ids) };
+	}
 	const tree = trees.find((t) => t.declId === fold.declId);
 	if (!tree) return { closed, opened };
 	if (fold.kind === 'proof') {
@@ -474,7 +489,9 @@ export function withFold(before: Folds | undefined, trees: ProofTree[], fold: Fo
 	return {
 		closed: fold.to === 'closed' ? close(parts) : open(parts),
 		opened:
-			fold.to === 'open' ? { ...others, ...Object.fromEntries(inWords.map((id) => [id, true])) } : others
+			fold.to === 'open'
+				? { ...others, ...Object.fromEntries(inWords.map((id) => [id, true])) }
+				: others
 	};
 }
 

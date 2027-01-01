@@ -31,8 +31,8 @@
 	import '$lib/styles/comments.css';
 	import type { Verdict } from '$lib/document/status';
 	import { indentAfter, keywordFor, settledIndent } from '$lib/editor/englishIndent';
-	import { levels, setLevels, shownAgain } from '$lib/editor/levels';
-	import type { LevelChange, ProofLevels } from '$lib/document/levels';
+	import { levels, setTrees, shownAgain } from '$lib/editor/levels';
+	import type { Fold, ProofTree } from '$lib/document/levels';
 	import { insertMenu } from '$lib/editor/insertMenu';
 	import { atomHover } from '$lib/editor/atomHover';
 
@@ -43,12 +43,12 @@
 		previewMeta = { lineSteps: new Map() },
 		highlightedLines = [],
 		diagnostics = [],
-		proofLevels = [],
+		trees = [],
 		placeholderText = 'Write a theorem and proof in English (e.g. "distill theorem ...")…',
 		suggestionsFor,
 		onuseredit,
 		onlocked,
-		onlevel,
+		onfold,
 		oncursor,
 		onhoverline,
 		onscrollline,
@@ -63,7 +63,7 @@
 		highlightedLines?: number[];
 		diagnostics?: Diagnostic[];
 		/** The levels of detail of each proof. */
-		proofLevels?: ProofLevels[];
+		trees?: ProofTree[];
 		placeholderText?: string;
 		/** What the author can write instead, with places in this view. */
 		suggestionsFor?: (diagnostic: Diagnostic) => Promise<Suggestion[]>;
@@ -71,7 +71,7 @@
 		/** The author tried to change a statement that can only be changed in Lean. */
 		onlocked?: () => void;
 		/** The reader opens or closes something. */
-		onlevel?: (change: LevelChange) => void;
+		onfold?: (fold: Fold) => void;
 		oncursor?: (pos: { line: number; character: number }) => void;
 		onhoverline?: (line: number | null) => void;
 		onscrollline?: (line: number) => void;
@@ -347,7 +347,7 @@
 				drawSelection(),
 				symbolOnTab,
 				insertMenu,
-				levels((change) => onlevel?.(change)).extension,
+				levels((fold) => onfold?.(fold)).extension,
 				settling,
 				sharedHistoryKeymap,
 				keymap.of(defaultKeymap),
@@ -501,8 +501,8 @@
 	});
 
 	$effect(() => {
-		const next = proofLevels;
-		view?.dispatch({ effects: setLevels.of(next) });
+		const next = trees;
+		view?.dispatch({ effects: setTrees.of(next) });
 	});
 
 	$effect(() => {

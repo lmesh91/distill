@@ -97,14 +97,7 @@ function atomSectionsAt(view: EditorView, pos: number, target: Element | null): 
 	const role = meta.lineRoles?.get(viewLine);
 	const named = target?.closest('[data-atom]');
 	const isIntro = Boolean(named?.closest('.cm-distill-said-intro'));
-	const said =
-		role?.kind === 'callout_body'
-			? isIntro
-				? role.intro
-				: role.said
-			: role?.kind === 'detail'
-				? richText
-				: undefined;
+	const said = role?.kind === 'callout_body' ? (isIntro ? role.intro : role.said) : undefined;
 	if (named && said) {
 		const atom = namedAtoms(said)[Number(named.getAttribute('data-atom'))];
 		return atom ? [atomSection(atom, line.from, line.to, meta.onResolveAtom, named)] : [];
@@ -136,8 +129,7 @@ function atomSectionsAt(view: EditorView, pos: number, target: Element | null): 
 		return [atomSection(atom, from, to, meta.onResolveAtom, glyph?.element)];
 	}
 
-	const isDetail = role?.kind === 'detail';
-	const words = getWordsForLine(line.text, isDetail ? undefined : hybridLine, richText).find(
+	const words = getWordsForLine(line.text, hybridLine, richText).find(
 		(w) => offset >= w.from && offset <= w.to
 	);
 	if (!words) return [];

@@ -703,8 +703,7 @@ export function reconcileInspection(
 						const fresh = sent.filter((d) => !isLead(d, g.items));
 						const isUnchanged = prev?.rawLines.join('\n') === rawLines.join('\n');
 						// Details that were loaded when the reader asked for them are not in this answer.
-						const genChildren =
-							fresh.length === 0 && isUnchanged ? prevGen : fresh;
+						const genChildren = fresh.length === 0 && isUnchanged ? prevGen : fresh;
 
 						const endLine = Math.max(g.startLine, subtreeEndExcl - 1);
 						const admitted = hasAdmittedStep(primary) || g.items.some(hasAdmittedStep);

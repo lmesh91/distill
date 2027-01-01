@@ -33,15 +33,12 @@ import { renderSegments } from '../richText/render.ts';
 /** Marks a change that the author did not make: the same document, shown again. */
 export const shownAgain = Annotation.define<boolean>();
 
-export interface ShownTree extends ProofTree {
-	isAsWritten: boolean;
-}
-export const setTrees = StateEffect.define<ShownTree[]>();
+export const setTrees = StateEffect.define<ProofTree[]>();
 
 type OnFold = (fold: Fold) => void;
 
 interface TreeState {
-	trees: ShownTree[];
+	trees: ProofTree[];
 	/** The parts that something has just gone into. The page hears of it, and then they are open in `trees`. */
 	entered: ReadonlySet<string>;
 	/** Where the author has just begun a line. While the cursor is in it, it stays a line of its own. */
@@ -111,7 +108,7 @@ abstract class TreeWidget extends WidgetType {
 
 /** The mark of a part, of the explanation of a sentence, or of a proof */
 export class MarkWidget extends TreeWidget {
-	readonly of: Fold & { isOpen: boolean };
+	readonly of: Extract<Fold, { isOpen: boolean }>;
 	readonly what: string;
 	constructor(of: MarkWidget['of'], what: string, fold: OnFold) {
 		super([of, what], fold);
@@ -185,8 +182,8 @@ export class PassageWidget extends TreeWidget {
 
 /** What can be done with a whole proof, and what its closed parts show together */
 export class ProofWidget extends TreeWidget {
-	readonly tree: ShownTree;
-	constructor(tree: ShownTree, fold: OnFold) {
+	readonly tree: ProofTree;
+	constructor(tree: ProofTree, fold: OnFold) {
 		const { declId, lead, isAsWritten, parts } = tree;
 		super([declId, lead, isAsWritten, isProofClosed(tree), parts.length > 0], fold);
 		this.tree = tree;
@@ -238,7 +235,10 @@ function decorate(state: TreeState, { doc }: EditorState, fold: OnFold): Decorat
 		out.push(Decoration.widget({ widget, side }).range(pos));
 	for (const tree of state.trees) {
 		const { declId, line, parts, explanations, runOn } = tree;
-		const places = [...parts.flatMap((p) => [p.from, p.hidden.to]), ...explanations.map((e) => e.to)];
+		const places = [
+			...parts.flatMap((p) => [p.from, p.hidden.to]),
+			...explanations.map((e) => e.to)
+		];
 		if (line >= doc.lines || !places.every((p) => isThere(doc, p))) continue;
 		if (parts.length + explanations.length > 0) {
 			const heading = doc.line(line + 1);

@@ -20,9 +20,7 @@
 		getDeclBlocks,
 		projectView,
 		serializeBlocks,
-		setStepExpansionDetails,
-		toggleDetailExpanded,
-		toggleStepExpanded,
+		withDetails,
 		type StepNode,
 		type ViewChange
 	} from '$lib/document/hybridDocument';
@@ -45,8 +43,8 @@
 	import { reportAbout, type Report } from '$lib/report';
 	import { createShownTexts } from '$lib/editor/viewText';
 	import { deduplicateDiagnostics, mapDiagnosticsToView } from '$lib/editor/diagnosticsInView';
-	import { changeLevel, proofLevels, toLoad, type LevelChange } from '$lib/document/levels';
-	import type { BlockDocument } from '$lib/document/types';
+	import { proofTrees, toLoad, withFold, type Fold } from '$lib/document/levels';
+	import { detailNode } from '$lib/document/reconcile';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
 	import {
 		getPlatform,
@@ -188,14 +186,7 @@
 
 	// Build always-on preview metadata (per-step fold buttons and hover) for Distill view
 	const previewMeta = $derived.by((): LivePreviewMeta =>
-		buildPreviewMeta(
-			hybrid,
-			englishProj,
-			handleToggleExpand,
-			handleToggleDetailExpand,
-			handleResolveAtom,
-			levels
-		)
+		buildPreviewMeta(hybrid, englishProj, handleResolveAtom)
 	);
 
 	// Bidirectional hover (or cursor in Split mode) highlight spans
@@ -343,62 +334,34 @@
 		syncToLean(editor.lastSentSource);
 	}
 
-	function mapExpandedStepsToDetails(
-		steps: import('$lib/lean/client').InteractiveStep[],
-		prefix: string
-	): StepNode[] {
-		return steps.map((s, idx) => ({
-			id: s.id || `${prefix}_exp_${idx}`,
-			origin: 'generated',
-			kind: s.kind,
-			language: 'english',
-			status: 'verified',
-			rawLines: [],
-			indent: '  ',
-			nestingDepth: 1,
-			englishLines: [(s.englishSource ?? '').trim() || s.leanSource || ''],
-			leanLines: s.leanSource ? [s.leanSource] : null,
-			children: [],
-			hasExpansion: Boolean(s.hasExpansion),
-			expanded: false,
-			richText: s.text
-		}));
-	}
-
 	/** Whether the text is still the same, for an answer that Lean gives later. */
 	function sameText(): () => boolean {
 		const asked = editor.editSeq;
 		return () => editor.editSeq === asked;
 	}
 
-	/** Shows `next`, which has the same text, and asks Lean for the details that are open in it and were not sent. */
-	function showOpened(next: BlockDocument) {
-		dispatch({ type: 'docMutatedLocally', nextDoc: next });
-		englishEditor?.setDisplayedCode(projectView(next, 'english').text);
+	/** The details that Lean was asked for, by the version of the text. */
+	const asked: Record<string, true> = {};
+
+	/** The reader opens or closes something. The text stays the same. What Lean has not sent is asked for when it is open. */
+	function handleFold(fold: Fold) {
+		const present = editor.history.present;
+		const folds = withFold(present.folds, trees, fold);
+		dispatch({ type: 'docMutatedLocally', nextDoc: { ...present, folds } });
+		if (!leanEditor) return;
 		const isStillThis = sameText();
-		for (const { declName, stepId, detailId, leanId } of leanEditor ? toLoad(next) : []) {
-			const id = detailId ?? stepId;
-			const key = `${editor.editSeq}:${id}`;
+		for (const { declName, stepId, leanId } of toLoad(trees)) {
+			const key = `${editor.editSeq}:${leanId}`;
 			if (asked[key]) continue;
 			asked[key] = true;
-			void leanEditor?.expandStep(declName, leanId).then((steps) => {
-				if (!isStillThis() || steps.length === 0) return;
-				const details = mapExpandedStepsToDetails(steps, id);
-				const present = editor.history.present;
-				const nextDoc = setStepExpansionDetails(present, stepId, details, detailId);
+			void leanEditor.expandStep(declName, leanId).then((steps) => {
+				const details = steps.flatMap((s, i) => detailNode(s, `${leanId}_${i}`) ?? []);
+				if (!isStillThis() || details.length === 0) return;
+				const nextDoc = withDetails(editor.history.present, stepId, leanId, details);
 				dispatch({ type: 'docMutatedLocally', nextDoc });
 			});
 		}
 	}
-	/** The details that Lean was asked for, by the version of the text. */
-	const asked: Record<string, true> = {};
-
-	const handleLevel = (change: LevelChange) =>
-		showOpened(changeLevel(editor.history.present, levels, change));
-	const handleToggleExpand = (stepId: string, line = 0) =>
-		showOpened(toggleStepExpanded(editor.history.present, stepId, line));
-	const handleToggleDetailExpand = (stepId: string, detailId: string) =>
-		showOpened(toggleDetailExpanded(editor.history.present, stepId, detailId));
 
 	async function handleResolveAtom(atom: AtomInfo): Promise<AtomInfo | null> {
 		if (!leanEditor || !atom.leanName) return null;
@@ -826,13 +789,7 @@
 		});
 	});
 
-	const levels = $derived(proofLevels(hybrid, englishProj, mappedEnglishDiagnostics));
-
-	// What goes wrong in a closed part opens it, and it stays open once it is right again.
-	$effect(() => {
-		const ids = levels.flatMap((p) => p.parts.filter((q) => q.hasToOpen).map((q) => q.id));
-		if (ids.length > 0) untrack(() => handleLevel({ kind: 'enter', ids }));
-	});
+	const trees = $derived(proofTrees(hybrid, englishProj, mappedEnglishDiagnostics));
 
 	const leanViewCheck = createLeanViewCheck({
 		verify: (leanText) => leanEditor?.verifyLeanView(leanText),
@@ -879,8 +836,7 @@
 						rawLines: s.rawLines,
 						nestingDepth: s.nestingDepth,
 						unresolved: s.status === 'error' || s.status === 'unresolved',
-						detailsCount: s.children.filter((c) => c.origin === 'generated').length,
-						expanded: s.expanded
+						detailsCount: s.children.filter((c) => c.origin === 'generated').length
 					}))
 				),
 			isStructuredFromLean: () => hybrid.structuredFromLean,
@@ -1184,8 +1140,8 @@
 						{previewMeta}
 						highlightedLines={highlightedEnglishLines}
 						diagnostics={mappedEnglishDiagnostics}
-						proofLevels={levels}
-						onlevel={handleLevel}
+						{trees}
+						onfold={handleFold}
 						{suggestionsFor}
 						onuseredit={handleEnglishUserEdit}
 						onlocked={() => (isLockedShown = true)}
