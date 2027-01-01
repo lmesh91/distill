@@ -1,3 +1,4 @@
+import { OUTSIDE, tokensOf } from '../lean/tokens.ts';
 import { projectView } from './project.ts';
 import {
 	cloneBlockDocument,
@@ -10,15 +11,17 @@ import {
 
 const spaces = (n: number) => ' '.repeat(n);
 
-/** Lines that begin `by` columns further to the right, or to the left. */
-const movedBy = (lines: string[], by: number): string[] =>
-	lines.map((l) =>
-		!l.trim() || by === 0
-			? l
-			: by > 0
-				? spaces(by) + l
-				: l.slice(Math.min(-by, leadingWhitespace(l).length))
-	);
+/** Lines that begin `by` columns further to the right, or to the left. What a string has on a line belongs to the string. */
+function movedBy(lines: string[], by: number): string[] {
+	let inside = OUTSIDE;
+	return lines.map((line) => {
+		const isInString = inside.string !== '';
+		inside = tokensOf(line, inside).inside;
+		if (!line.trim() || isInString) return line;
+		return by > 0 ? spaces(by) + line : line.slice(Math.min(-by, leadingWhitespace(line).length));
+	});
+}
+
 /** The Lean of Code view as Lean can read it. It has the same lines as the view, and some begin in another column. */
 export interface LeanFile {
 	text: string;

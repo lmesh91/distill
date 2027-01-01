@@ -103,3 +103,30 @@ test('a case of which the author has indented the steps further does not keep th
 	assert.deepEqual(file.text.split('\n').slice(1), ['  · exact p', '  · exact p']);
 	assert.deepEqual(file.moved, [0, -4, 0]);
 });
+
+test('the lines of a string stay as they are, since their spaces belong to it', () => {
+	const lines = [
+		'theorem t : P := by',
+		'    Then P.',
+		'  We claim that Q.',
+		'    have s := "',
+		'      x"'
+	];
+	const claim = leanStep('1', 'We claim that Q.', [2, 4], {
+		...leanStep('1.0', lines.slice(3).join('\n'), [3, 4]),
+		sourceMode: 'lean'
+	});
+	const { doc, view } = proofOf(lines, [
+		inEnglish(leanStep('0', 'Then P.', [1, 1]), 'have hp : P := p', 4),
+		{
+			...inEnglish(claim, 'have hq : Q := by', 2),
+			leanFrame: { opener: ['have hq : Q := by'], bullet: false, closer: [] }
+		}
+	]);
+	assert.deepEqual(leanFileOf(doc, view).text.split('\n').slice(1), [
+		'    have hp : P := p',
+		'    have hq : Q := by',
+		'      have s := "',
+		'      x"'
+	]);
+});

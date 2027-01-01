@@ -124,7 +124,11 @@
 	const leanStatus = $derived(editor.leanStatus);
 	const leanDiagnostics = $derived(editor.diagnostics);
 	let leanViewStatus = $state<LeanViewStatus>('idle');
-	let leanViewDiagnostics = $state<Diagnostic[]>([]);
+	/** What Lean says about its text. The author can move a line without changing that text. */
+	let leanFileDiagnostics = $state.raw<Diagnostic[]>([]);
+	const leanViewDiagnostics = $derived(
+		leanFileDiagnostics.map((d) => ({ ...d, range: rangeInView(leanFile, d.range) }))
+	);
 	let leanViewInspection = $state.raw<DocumentInspection | null>(null);
 	const inspection = $derived(editor.inspection);
 	let goalAt = $state<GoalAtResult | null>(null);
@@ -804,7 +808,7 @@
 		setStatus(status) {
 			leanViewStatus = status;
 			leanViewInspection = null;
-			if (status === 'idle') leanViewDiagnostics = [];
+			if (status === 'idle') leanFileDiagnostics = [];
 		}
 	});
 
@@ -1093,8 +1097,7 @@
 					}}
 					leanViewDisagreements={statusSummary.disagreements}
 					onleanviewdiagnostics={(d, source) => {
-						if (source === undefined || source === leanFile.text)
-							leanViewDiagnostics = d.map((x) => ({ ...x, range: rangeInView(leanFile, x.range) }));
+						if (source === undefined || source === leanFile.text) leanFileDiagnostics = d;
 					}}
 					oninspection={handleInspection}
 					oncursor={handleLeanCursor}
