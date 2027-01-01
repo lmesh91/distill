@@ -185,7 +185,7 @@ private partial def withoutWholes (step : PlannedStep) : PlannedStep :=
 
 /-- What a sentence leaves to the reader. If all that was recorded for it is one claim, the proof that was found still has its parts: what a definition asks for, and why each of that holds. They are read like the proof of any other term. -/
 private def detailsOf (declName : Name) (step : ExtractedStep) : IO (Array PlannedStep) := do
-  if step.generatedChildren.size > 1 || step.generatedChildren.any (!·.children.isEmpty) || !step.children.isEmpty || step.hasSorry then return #[]
+  if step.hasDetailsOnDemand || step.generatedChildren.size > 1 || step.generatedChildren.any (!·.children.isEmpty) || !step.children.isEmpty || step.hasSorry then return #[]
   let some proof := step.assignedExpr? | return #[]
   let some before := step.goalsBefore.head?.bind step.mctxBefore.findDecl? | return #[]
   ({ step.ctx with mctx := step.mctxAfter }).runMetaM before.lctx do

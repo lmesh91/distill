@@ -1,4 +1,5 @@
 import Distill.Core.Context
+import Distill.Core.DetailsOnDemand
 import Distill.Core.Document
 import Distill.Core.Formula
 import Distill.Core.LeanForms
@@ -189,6 +190,28 @@ def recordValidatedEnglishDetail (kind : StepKind) (engSentence : Phrase)
   recordImplicitDetail .explanationUnavailable
     s!"Explanation unavailable (Lean evidence: {leanTactic})" leanTactic
   return none
+
+/-- Keep what `say` records for the reader as a detail of the current step, and find it when somebody opens the step: see `DetailsOnDemand`. Nothing in the
+proof can depend on it. -/
+def sayOnDemand (say : TacticM Unit) : TacticM Unit := do
+  if (← getGoalTracking).inDetailValidation then return
+  let (tacticCtx, termCtx, metaCtx, coreCtx) := (← readThe Tactic.Context, ← readThe Term.Context, ← readThe Meta.Context, ← readThe Core.Context)
+  let (tactic, term, «meta», core) := (← getThe Tactic.State, ← getThe Term.State, ← getThe Meta.State, ← getThe Core.State)
+  -- The step is over by then. So what is known of it stays, and not its messages, its time, or that it was stopped.
+  let core := { core with messages := {}, infoState := { enabled := true }, snapshotTasks := #[], traceState := {} }
+  let recorded : TacticM (Array InteractiveStep) := do
+    say
+    return (← getInfoTrees).toArray.filterMap fun
+      | .node (.ofCustomInfo { value, .. }) _ => value.get? InteractiveStep
+      | _ => none
+  let find : IO (Array InteractiveStep) := do
+    let coreCtx := { coreCtx with initHeartbeats := ← IO.getNumHeartbeats, cancelTk? := none }
+    try (·.1) <$> (((recorded tacticCtx).run' tactic |>.run' termCtx term).run' metaCtx «meta» |>.toIO coreCtx core)
+    catch _ =>
+      let what := "Explanation unavailable"
+      return #[{ id := "", kind := .explanationUnavailable, text := #[.text what], leanSpans := #[], sourceMode := .english, origin := .generated, folded := true
+                 englishSource? := some what }]
+  Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk (← DetailsOnDemand.of find) })
 
 /-- Mark the current step as depending on an admitted hypothesis if `pf` references any admitted fvar. -/
 def recordAdmittedDependency (pf : Expr) : TacticM Unit := do

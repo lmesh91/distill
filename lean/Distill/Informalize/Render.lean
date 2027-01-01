@@ -494,6 +494,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       else #[{ one with children := one.children ++ details, hasExpansion := true }]
     | others, details => others ++ details
   let allChildren := baseChildren ++ explained
+  let hasDetailsOnDemand := pstep.primaryStep?.any (·.hasDetailsOnDemand)
   let goalFp :=
     match pstep.primaryStep? with
     | some st => s!"{st.goalsBefore.length}->{st.goalsAfter.length}"
@@ -527,7 +528,9 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     tactic? := some tactic
     sourceMode, origin := pstep.origin, folded := pstep.folded, englishSource?, leanSource?
     sourceText? := phrase.sourceText?
-    children := children ++ traced, hasExpansion := !(children ++ traced).isEmpty, verifiedGivenAdmitted := pstep.admittedDeps
+    -- Who opens it asks for all that is under it.
+    children := if hasDetailsOnDemand then #[] else children ++ traced
+    hasExpansion := hasDetailsOnDemand || !(children ++ traced).isEmpty, verifiedGivenAdmitted := pstep.admittedDeps
     admitted := pstep.isAdmitted || children.any (·.admitted)
   }
   match pstep.action with

@@ -228,7 +228,7 @@ def recordDetail (kind : StepKind) (facts : Array Formula) (claim : Expr)
 
 /-- Record how `claim` follows from `facts` by the proof `pf`. -/
 def recordDerivation (kind : StepKind) (facts : Array Formula) (claim pf : Expr)
-    (reason : ResolvedReason) (stateBefore : Tactic.SavedState) : TacticM Unit := do
+    (reason : ResolvedReason) (stateBefore : Tactic.SavedState) : TacticM Unit := sayOnDemand do
   let reason? ← inferUsedReason? reason ((facts.map (·.expr)).push claim) claim pf
   let term ← try formatCleanProofTerm pf catch _ => pure "assumption"
   discard <| recordDetail kind facts claim reason? term stateBefore
@@ -1208,20 +1208,25 @@ private partial def isSaidAgain (pf : Expr) : Bool :=
   | .proj ``And _ p, #[] => isSaidAgain p
   | _, _ => false
 
-/-- Show what a proof used that the sentence does not say, as a detail of the step, and point it out if
-the steps of this document should be smaller. -/
-private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (named : FVarIdSet)
-    (claimType : Expr) (stateBefore : Tactic.SavedState) (lean : Sum String String) (said : Array Expr := #[]) :
-    TacticM Unit := do
+/-- Show what a proof used that the sentence does not say, as a detail of the step. Returns that sentence, and the reason in it. -/
+private def sayUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (claimType : Expr) (stateBefore : Tactic.SavedState)
+    (lean : Sum String String) : TacticM (Option Phrase × Option (String × Bool)) := do
   let facts ← usedFacts just.pf
   let reason? ← just.reason? cited ((facts.map (·.expr)).push claimType) claimType
   let derivation ← match just.method?, lean with
     | some _, .inr tactic => pure (byBlock tactic)
     | none, .inl term => pure term
     | _, _ => try formatCleanProofTerm just.pf catch _ => pure "assumption"
-  let detail? ← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome)
+  return (← recordDetail kind facts claimType reason? derivation stateBefore (needsReason := just.method?.isSome), reason?)
+
+/-- `sayUnsaid`, and point it out if the steps of this document should be smaller. Only then does the check need to know what the sentence could say. -/
+private def recordUnsaid (kind : StepKind) (just : Justified) (cited : ResolvedReason) (named : FVarIdSet)
+    (claimType : Expr) (stateBefore : Tactic.SavedState) (lean : Sum String String) (said : Array Expr := #[]) :
+    TacticM Unit := do
+  if (← getGoalTracking).inDetailValidation then return
   let size ← getStepSize
-  if size == .large || (← getGoalTracking).inDetailValidation then return
+  if size == .large then return ← sayOnDemand <| discard <| sayUnsaid kind just cited claimType stateBefore lean
+  let (detail?, reason?) ← sayUnsaid kind just cited claimType stateBefore lean
   let ref ← getRef
   if let some run := just.method? then
     if run.method.tactics.any (·.isOfKind ``routineTactic) then
