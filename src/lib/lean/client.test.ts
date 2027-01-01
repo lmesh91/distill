@@ -8,7 +8,7 @@ import {
 } from './client.ts';
 import { headerOf } from './header.ts';
 
-function setup() {
+function setup(more: Partial<Parameters<typeof connectLean>[2]> = {}) {
 	const sent: { id?: number; method: string; params: Record<string, unknown> }[] = [];
 	const statuses: string[] = [];
 	const diagnostics: Diagnostic[][] = [];
@@ -24,7 +24,8 @@ function setup() {
 	} as unknown as WebSocket;
 	const client = connectLean(socket, 'example : True := by\n  trivial', {
 		onstatus: (status) => statuses.push(status),
-		ondiagnostics: (items) => diagnostics.push(items)
+		ondiagnostics: (items) => diagnostics.push(items),
+		...more
 	});
 	const receive = (message: unknown) =>
 		socket.onmessage?.call(socket, new MessageEvent('message', { data: JSON.stringify(message) }));
@@ -592,23 +593,10 @@ test('another connection goes on with higher versions, and says what to try when
 });
 
 test('whoever asks for the details of a step is told when Lean has not answered, which is not the same as none', async () => {
-	const sent: { id?: number; method: string }[] = [];
-	const socket = {
-		readyState: WebSocket.OPEN,
-		send: (data: string) => sent.push(JSON.parse(data)),
-		close: () => {}
-	} as unknown as WebSocket;
-	const client = connectLean(socket, 'import Distill', {
-		onstatus: () => {},
-		ondiagnostics: () => {},
-		oninspection: () => {}
-	});
-	const receive = (message: unknown) =>
-		socket.onmessage?.call(socket, new MessageEvent('message', { data: JSON.stringify(message) }));
+	const { client, socket, sent, receive, open } = setup({ oninspection: () => {} });
 	const answer = (method: string, body: object) =>
 		receive({ id: sent.findLast((m) => m.method === method)!.id, ...body });
-	socket.onopen?.call(socket, new Event('open'));
-	receive({ id: 0, result: {} });
+	open();
 	const textDocument = { uri: 'file:///Scratch.lean', version: 1 };
 	receive({ method: '$/lean/fileProgress', params: { textDocument, processing: [] } });
 	answer('$/lean/rpc/connect', { result: { sessionId: '1' } });
