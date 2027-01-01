@@ -411,6 +411,12 @@ def powersOfMultiples (goal : Expr) : MetaM (List String) := do
         lines := lines.push s!"have : ({whole}) ^ ({exponent}) = {k} ^ ({exponent}) * ({base}) ^ ({exponent}) := (by rw [← Int.mul_pow, Int.mul_ediv_cancel' (show ({k} : Int) ∣ {whole} by omega)])"
         factors := factors.push s!"({k} : Int) ^ ({exponent})"
       continue
+    -- `2 * y`
+    if let (``HMul.hMul, #[_, _, _, _, k, _]) := b.getAppFnArgs then
+      if k.nat?.any (· > 1) then
+        lines := lines.push s!"have : ({base}) ^ ({exponent}) = _ := Int.mul_pow _ _ _"
+        factors := factors.push s!"({← ppExprClean k} : Int) ^ ({exponent})"
+      continue
     -- `b`, where `b = 2 * y`
     let some (h, k, _) := known.findSome? fun (h, type) => do
         let (_, l, r) ← type.eq?

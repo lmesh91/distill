@@ -238,14 +238,19 @@ private def valuesOf (list : Syntax) : Option (Array Syntax × Array Syntax) :=
     some (values.map fun _ => mkIdent .anonymous, values)
   else some ((list[0].getSepArgs).map (·[0]), (list[0].getSepArgs).map (·[2]))
 
+/-- What comes after "of" in such words -/
+private partial def afterOf? (said : Syntax) : Option Syntax := do
+  let args := said.getArgs
+  if let some i := args.findIdx? (·.isToken "of ") then return ← args[i + 1]?
+  args.findSome? fun arg => if arg.isOfKind nullKind || arg.isOfKind groupKind then afterOf? arg else none
+
 /-- The fact that something is as small as possible -/
 private def minimalityOf (said : Syntax) : Syntax :=
-  let of_ := said.getArgs.back!
-  let about : Array Syntax := if of_.isOfKind nullKind then
-      match of_.getArgs[1]? with
-      | some t => if t.isOfKind ``Lean.Parser.Term.tuple then #[t[1]] ++ t[3].getSepArgs else #[t]
-      | none => #[]
-    else (extractVarList of_).map (·.raw)
+  let about : Array Syntax := match afterOf? said with
+    | some t =>
+      let names := extractVarList t
+      if !names.isEmpty then names.map (·.raw) else if t.isOfKind ``Lean.Parser.Term.tuple then #[t[1][0]] ++ t[1][2].getSepArgs else #[t]
+    | none => #[]
   mkNode dpProp #[mkNode dpTerm #[mkNode ``minimalityTerm #[mkAtomFrom said "minimality", mkNullNode about], mkNullNode]]
 
 /-- Read a clause as the move that it makes. -/
@@ -354,7 +359,7 @@ def readMove? (env : Environment) (clause : Syntax) : Option (Move Syntax SaidRe
     -- "Choose one with a + b + c minimal", "Let n be the smallest counterexample"
     if (slots.find? `minimal).isSome then
       let measure ← slot `measure <|> slot `object
-      let word := (slots.find? `solution).elim (mkAtomFrom measure "") (·[0])
+      let word := ((slots.find? `solution).bind (·.find? (·.isAtom))).getD (mkAtomFrom measure "")
       let numbers := (slots.find? `tuple).elim #[] (·[1].getSepArgs)
       let chosen := mkNode ``smallestTerm #[word, measure, mkNullNode numbers]
       return .wlog (mkNode dpProp #[mkNode dpTerm #[chosen, mkNullNode]])

@@ -85,7 +85,7 @@ proof
   Suppose, for contradiction, that there are positive integers a and b with a^3 = 2b^3. Among all such pairs choose one with a + b minimal.
   Then (a, b) is a solution, which contradicts the minimality of a + b.
 
-/-- error: Distill cannot see that this follows -/
+/-- error: Distill cannot see that 'a + b < a + b' follows -/
 #guard_msgs (substring := true) in
 distill theorem no smaller sum
   There are no positive integers a and b with a^3 = 2b^3.

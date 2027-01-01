@@ -208,7 +208,8 @@ private def followsFromWhole (propStx : Syntax) (reason : ResolvedReason) : Tact
     Core.setMessageLog messages
     discard <| root.withContext do Tactic.elabTermEnsuringType (← distillPropToTerm propStx) (mkSort .zero)
     return true
-  catch _ =>
+  catch e =>
+    dbg_trace "FOLLOWS {← e.toMessageData.toString}"
     undo saved
     return false
 where
