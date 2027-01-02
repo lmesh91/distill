@@ -626,6 +626,8 @@ n," for `n : Nat`. The line is counted from the first line of the English header
 structure MemberLine where
   line : Nat
   text : RichText
+  /-- It stands by itself, and does not go on with the sentence of a structure. -/
+  isSentence : Bool := false
   deriving Inhabited, Repr, FromJson, ToJson
 
 /-- A place in the source, counted from 0. -/

@@ -378,8 +378,10 @@ def translateCommand (cache : RenderCache) (tree : InfoTree) (hasErrors : Bool)
   let (wordSpans, symbols) ← if isOnlyChecked then pure (#[], symbols) else try extractWordSpans tree symbols catch _ => pure (#[], symbols)
   let extracted ← extractTree tree (if isDraft then some unconfirmed else none) (if isOnlyChecked then .ofNone else details)
   let declarations ← extracted.filterMapM fun d => do
+    -- A program that works with Lean's syntax is Lean, as other commands are.
+    if d.headerOrigin != .english && isProgram d.ctx.env d.declName then return none
     let said ← informalizeDecl d (hasErrors := hasErrors) (isOnlyChecked := isOnlyChecked) (extraNotations := extraNotations d.declName) (before? := before?) (below? := atEnd?)
-    -- Any other instance is Lean, as other commands are.
+    -- Any other instance is Lean, too.
     let isSaid := d.role != "instance" || d.headerOrigin == .english || said.englishHeader?.any (· matches .exact ..)
     return if isSaid then some said else none
   let declarations := declarations ++ (← if extracted.isEmpty then wordsDeclaration? tree hasErrors else pure none).toArray

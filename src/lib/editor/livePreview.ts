@@ -80,6 +80,8 @@ export type LineRole =
 			isDef?: boolean;
 			isCode?: boolean;
 			said?: TextPart[];
+			/** It is a whole sentence, and not a part of a structure. */
+			isSentence?: boolean;
 			/** The sentence that this line and the ones below it complete, on a row above it. */
 			intro?: TextPart[];
 	  }
@@ -635,11 +637,12 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 				const bodyCls = role.isDef ? 'cm-distill-def-body' : 'cm-distill-callout-body';
 				const isSaid = role.said && isStill && !cursorInRange(view, line.from, line.to);
 				const codeCls = role.isCode && !isSaid ? ' cm-distill-code-body' : '';
-				const memberCls = role.said
-					? leadingWhitespace(text)
-						? ' cm-distill-member'
-						: ' cm-distill-member-intro'
-					: '';
+				const memberCls =
+					role.said && !role.isSentence
+						? leadingWhitespace(text)
+							? ' cm-distill-member'
+							: ' cm-distill-member-intro'
+						: '';
 				addHangingLine(builder, line, `${bodyCls}${codeCls}${memberCls}${hlClass}`, {
 					above: isStill && role.intro ? new SaidWidget(role.intro, true) : undefined
 				});
@@ -844,10 +847,10 @@ export function buildPreviewMeta(
 				const dRole = decl.role ?? 'theorem';
 				const isDef = roleLabel(dRole).isDef;
 				const code = isDef ? codeDefinition(headerLinesOf(decl)) : null;
-				const memberOn = (line: number) => decl.members?.find((m) => m.line === line)?.text;
-				const said = memberOn(owner.lineOffset);
+				const memberOn = (line: number) => decl.members?.find((m) => m.line === line);
+				const { text: said, isSentence } = memberOn(owner.lineOffset) ?? {};
 				// `where` can be on the line of the title. The title bar has only the title.
-				const intro = owner.lineOffset === 1 ? memberOn(0) : undefined;
+				const intro = owner.lineOffset === 1 ? memberOn(0)?.text : undefined;
 				if (text.trim() === 'proof') {
 					lineRoles.set(vl, { kind: 'proof_divider' });
 				} else if (isFirstHeaderLine) {
@@ -876,7 +879,7 @@ export function buildPreviewMeta(
 							kind: 'callout_body',
 							isDef,
 							isCode: code !== null,
-							...(said && { said }),
+							...(said && { said, isSentence }),
 							...(intro && { intro })
 						});
 					}

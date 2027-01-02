@@ -15,6 +15,6 @@ private def withBelow (below : String) : String :=
 private def withInstance (below : String) : String :=
   "structure Bag where\n  has : Nat → Prop\n\n@[distill_unfold Singleton.singleton]\ndef Bag.only (n : Nat) : Bag := ⟨fun m => m = n⟩\n" ++ three ++ "\n" ++ below
 
-#eval check "an operation that the definition is for" (withInstance "") (withInstance "instance : Singleton Nat Bag := ⟨Bag.only⟩") ["Bag.only", "instSingletonNatBag"] ["Bag.only"]
+#eval check "an operation that the definition is for" (withInstance "") (withInstance "instance : Singleton Nat Bag := ⟨Bag.only⟩") ["Bag.only"]
 
 end Distill.Tests.KeptTranslations

@@ -258,21 +258,21 @@ private def formatLeanNotationLines
       out := out.push s!"attribute [distill_latex \"{escLatex}\"] {declName}"
   return out
 
-/-- Whether this is a program that works with Lean's own syntax, such as a tactic. It is no mathematics, so no sentence says it. -/
-private def isProgram (type value : Expr) : Bool :=
-  (type.getUsedConstants ++ value.getUsedConstants).any fun c =>
-    [`Lean.Expr, `Lean.Syntax, `Lean.TSyntax, `Lean.Meta, `Lean.Elab, `Lean.Parser, `Lean.PrettyPrinter, `Lean.Macro, `Lean.MacroM, `Lean.Name].any (·.isPrefixOf c)
+/-- Whether a definition is a program that works with Lean's own syntax, such as a tactic. It is no mathematics, so no sentence says it. -/
+def isProgram (env : Environment) (declName : Name) : Bool :=
+  (env.find? declName).any fun info => !(info matches .thmInfo _) &&
+    (info.type.getUsedConstants ++ ((info.value? (allowOpaque := true)).map (·.getUsedConstants)).getD #[]).any fun c =>
+      [`Lean.Expr, `Lean.Syntax, `Lean.TSyntax, `Lean.Meta, `Lean.Elab, `Lean.Parser, `Lean.PrettyPrinter, `Lean.Macro, `Lean.MacroM, `Lean.Name].any (·.isPrefixOf c)
 
 /-- Render a non-proof declaration (`def`, `structure`, `inductive`, `axiom`, `opaque`) into UI
-`RichText`, canonical `Distill.English` source, and Lean 4 source. -/
+`RichText`, canonical `Distill.English` source, and Lean 4 source. The last part is how lines of the English are read, which can have more in it than they say: see `Below`. -/
 def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     (title? : Option String) (attachedNotations : Array NotationEntry)
     (leanText? : Option Faithful := none) (declBodyText? : Option String := none)
-    (currNs : Name := .anonymous) (below? : Option Below := none) : MetaM (RichText × String × Option Faithful) := do
+    (currNs : Name := .anonymous) (below? : Option Below := none) : MetaM (RichText × String × Option Faithful × Array (Nat × RichText)) := do
   let env ← getEnv
   let localStr := (declName.replacePrefix currNs .anonymous).toString
   let shortTitle := title?.getD localStr
-  let asProgram : RichText := #[.text s!"{shortTitle} is a program for Lean, and no part of the mathematics."]
   let syms := attachedNotations.filterMap fun n =>
     if n.symbol.isEmpty then none else some n.symbol
   let notUi : RichText :=
@@ -309,14 +309,19 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
       return (
         #[.text s!"Define {shortTitle}: ", .math uiBody] ++ notUi,
         eng ++ engAttr,
-        leanText?
+        leanText?, #[]
       )
-    if below?.isSome && isProgram di.type di.value then return (asProgram, shown.2)
     let isWritten := below?.isSome && !attachedNotations.isEmpty
     let some (sentences, saysName, isRead) ← try sayDefinition? declName localStr di.value below? isWritten catch _ => pure none | return shown
     let notUi := if isWritten then #[] else notUi
     let text := (joinSentences sentences.toList).text ++ notUi
-    unless isRead do return (text, shown.2)
+    unless isRead do
+      -- The lines are Lean, and a reader sees the sentences in their place.
+      let places := (shown.2.1.splitOn "\n").length - 1
+      let lines := if places == 0 || sentences.any (·.source.contains '\n') then #[] else
+        let (first, last) := if places == 1 then (sentences, #[]) else (sentences.pop, sentences.back?.toArray)
+        #[(1, (joinSentences first.toList).text)] ++ last.map fun sentence => (places, sentence.text)
+      return (text, shown.2.1, shown.2.2.1, lines)
     -- Lean's name follows from the title, if no sentence says it.
     let title := title?.getD localStr
     let canTitle := saysName || isFromTitle
@@ -324,7 +329,8 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     let isNamed := canTitle || (conceptsFor env declName).any (·.words == title)
     let lines := #[s!"distill def {if canTitle then title else localStr}"] ++ sentences.map ("  " ++ ·.source) ++ engNots
     return (text,
-      "\n".intercalate lines.toList ++ (if isNamed then "" else engAttr), shown.2.2)
+      "\n".intercalate lines.toList ++ (if isNamed then "" else engAttr), shown.2.2.1,
+      if sentences.any (·.source.contains '\n') then #[] else sentences.mapIdx fun i sentence => (i + 1, sentence.text))
   | some (.inductInfo ind) =>
     let isStruct := role == "structure" || isStructure env declName
     let parents := if isStruct then (getStructureParentInfo env declName).map (·.structName) else #[]
@@ -363,7 +369,7 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     let eng := String.intercalate "\n" (engHdr ++ memberLines).toList ++ engAttr
     if isStruct || !ind.isUnsafe then
       let shown ← try if isStruct then sayStructure shortTitle ind else sayInductive shortTitle ind catch _ => pure ""
-      if !shown.text.isEmpty then return (shown.text ++ notUi, eng, leanText?)
+      if !shown.text.isEmpty then return (shown.text ++ notUi, eng, leanText?, #[])
     let (uiLead, uiBody) :=
       if isStruct then
         let fs := String.intercalate "; " (memberLines.toList.map (·.trimAscii.toString))
@@ -373,7 +379,7 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
           let t := l.trimAscii.toString
           if t.startsWith "| " then (t.drop 2).toString else t
         (s!"Inductive type {shortTitle}: ", String.intercalate " | " cs)
-    return (#[.text uiLead, .math uiBody] ++ notUi, eng, leanText?)
+    return (#[.text uiLead, .math uiBody] ++ notUi, eng, leanText?, #[])
   | other =>
     let tyStr ← ppExprClean declType
     let uPart :=
@@ -389,11 +395,10 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     let stated? ← if role == "axiom" && (← isProp declType) then
         (try pure (some (← renderStatement declName declType).1.text) catch _ => pure none)
       else pure none
-    if below?.isSome && role == "opaque" && isProgram declType declType then return (asProgram, engHead ++ engAttr, leanText?)
     return (
       stated?.getD #[.text s!"{role.capitalize} {shortTitle}: ", .math tyStr] ++ notUi,
       engHead ++ engAttr,
-      leanText?
+      leanText?, #[]
     )
 
 end Distill.Informalize

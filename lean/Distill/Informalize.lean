@@ -211,7 +211,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false) (isOnlyCheck
     d.role == "definition" || d.role == "structure" || d.role == "inductive" ||
     d.role == "axiom" || d.role == "opaque" || d.role == "instance"
   if isNonProof then
-    let (stmtUi, engSource, leanSource?) ←
+    let (stmtUi, engSource, leanSource?, sentenceLines) ←
       try
         d.ctx.runMetaM {} do
           renderNonProofDecl d.declName d.role d.declType d.title? attached
@@ -221,7 +221,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false) (isOnlyCheck
         pure (
           #[.text (toString d.declName)],
           s!"distill def {d.declName}",
-          d.leanText?
+          d.leanText?, #[]
         )
     let read (text : String) : IO Core.Sentences := do
       let (modifiers, aboves) ← linesAbove d
@@ -282,7 +282,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false) (isOnlyCheck
       else lineIn? source word
     let members ← match sentences? with
       | some (_, members, _) => pure members
-      | none => try d.ctx.runMetaM {} (do
+      | none => if header?.isNone && !sentenceLines.isEmpty then pure (sentenceLines.map fun (line, text) => { line, text, isSentence := true }) else try d.ctx.runMetaM {} (do
           if d.role != "instance" then return ← memberLines d.declName lineOf?
           -- Its lines are the sentences, unless the author has put them in lines of their own.
           let said := (← sayInstance? d.declName).getD #[]

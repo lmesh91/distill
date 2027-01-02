@@ -2,7 +2,7 @@ import { isFullyVerified } from '../document/verification.ts';
 import type { StepKind, StepOrigin } from '$lib/document/types';
 import { disconnected } from '../document/leanStatus.ts';
 import type { LeanConnection } from './connection.ts';
-import { headerOf } from './header.ts';
+import { headerOf, withEngine } from './header.ts';
 
 import {
 	setActiveNotations,
@@ -177,7 +177,8 @@ export type ConvertStepResult = {
 };
 
 /** What to show for a line of a structure or an inductive type, counted from its first line. */
-export type MemberLine = { line: number; text: TextPart[] };
+/** With `isSentence`, the line stands by itself, and does not go on with the sentence of a structure. */
+export type MemberLine = { line: number; text: TextPart[]; isSentence?: boolean };
 
 export type InteractiveDecl = {
 	id: string;
@@ -572,13 +573,13 @@ export function connectLean(
 					uri: leanViewUri,
 					languageId: 'lean4',
 					version: leanViewVersion,
-					text: leanViewCode
+					text: withEngine(leanViewCode)
 				}
 			});
 		} else {
 			send('textDocument/didChange', {
 				textDocument: { uri: leanViewUri, version: ++leanViewVersion },
-				contentChanges: [{ text: leanViewCode }]
+				contentChanges: [{ text: withEngine(leanViewCode) }]
 			});
 		}
 	}
@@ -821,7 +822,7 @@ export function connectLean(
 			}
 			send('initialized', {});
 			send('textDocument/didOpen', {
-				textDocument: { uri, languageId: 'lean4', version, text: code }
+				textDocument: { uri, languageId: 'lean4', version, text: withEngine(code) }
 			});
 			opened = true;
 			callbacks.onstatus('Checking…');
@@ -908,7 +909,7 @@ export function connectLean(
 			callbacks.onstatus('Checking…');
 			send('textDocument/didChange', {
 				textDocument: { uri, version: ++version },
-				contentChanges: [{ text: code }]
+				contentChanges: [{ text: withEngine(code) }]
 			});
 			return version;
 		},

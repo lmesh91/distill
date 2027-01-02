@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { headerOf } from './header.ts';
+import { headerOf, withEngine } from './header.ts';
 import { isCode, OUTSIDE, tokensOf } from './tokens.ts';
 
 /** Lean 4.36 reads each of these as it stands here. */
@@ -72,6 +72,8 @@ test('the header of a file', () => {
 		start: 1,
 		end: 5,
 		imports: ['A'],
+		importsEnd: 16,
+		isModule: true,
 		code: 5,
 		hasRoom: true
 	});
@@ -79,6 +81,8 @@ test('the header of a file', () => {
 		start: 0,
 		end: 0,
 		imports: [],
+		importsEnd: 0,
+		isModule: false,
 		code: 0,
 		hasRoom: true
 	});
@@ -86,7 +90,30 @@ test('the header of a file', () => {
 		start: 0,
 		end: 1,
 		imports: ['A'],
+		importsEnd: 8,
+		isModule: false,
 		code: 3,
 		hasRoom: true
 	});
+});
+
+test('a file that does not import Distill can be read, and nothing in it moves', () => {
+	assert.equal(
+		withEngine('import A\nimport B -- why\n\ntheorem x'),
+		'import A\nimport B import Distill.Engine -- why\n\ntheorem x'
+	);
+	assert.equal(
+		withEngine('/- import A -/\nimport Distill.Library.Sets\n'),
+		'/- import A -/\nimport Distill.Library.Sets import Distill.Engine\n'
+	);
+	// It is there already, there is nothing to put it behind, or a module could not import it.
+	for (const text of [
+		'import Distill\ntheorem x',
+		'import Mathlib\nimport Distill.Course\ntheorem x',
+		'import Mathlib\nimport Distill.Engine',
+		'theorem x',
+		'-- import A',
+		'module\nimport A\ntheorem x'
+	])
+		assert.equal(withEngine(text), text);
 });

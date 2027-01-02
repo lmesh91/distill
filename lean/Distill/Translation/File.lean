@@ -111,7 +111,10 @@ unsafe def importFor (modules : Array Name) : IO Environment := do
 
 /-- The module of `env` that the file at `path` is the source of. -/
 private def importedModule? (env : Environment) (path : System.FilePath) : IO (Option Name) := do
-  let roots := (← getSrcSearchPath) ++ [(← findSysroot) / "src" / "lean"]
+  -- Lake builds the files of a package in `.lake/build/lib/lean` beside them. It only says where the sources are to what runs in `lake env`.
+  let packages := (← searchPathRef.get).filterMap fun built =>
+    if (built.components.drop (built.components.length - 4)) == [".lake", "build", "lib", "lean"] then built.parent.bind (·.parent) |>.bind (·.parent) |>.bind (·.parent) else none
+  let roots := packages ++ (← getSrcSearchPath) ++ [(← findSysroot) / "src" / "lean"]
   roots.findSomeM? fun root => do
     let module? ← searchModuleNameOfFileName path [root]
     return module?.filter env.header.moduleNames.contains
