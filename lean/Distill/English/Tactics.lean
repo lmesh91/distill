@@ -205,7 +205,7 @@ private partial def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHe
     inOwnTime (withRef refStx (elabSentBody body))
     noteNewObjects before
   if there matches .ok true then return
-  let read := aboutItsCases (elabSentBody body)
+  let read : TacticM Unit := do unless ← isAboutItsCases (elabSentBody body) do throwError onlyLastCase
   let untouched ← saveState
   let goalBefore? := (← getGoals).head?
   introduceForSentence body
@@ -672,9 +672,8 @@ private def settleReading (env : Environment) (stx : Syntax) : Syntax :=
   noteAbove (isAboutAllCases := saysAllCases stx[0])
   if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then
     modifyGoalTracking fun gt => { gt with isPartOver := true }
-    if (← openLastCase?).isSome then
-      logStepErrorAt stx[0] "only the last case is open here, so these steps show nothing for the others. Show it in each case"
-    return ← inBlock (elabSentenceWithSteps stx[0] stx[1].getArgs)
+    unless ← isAboutItsCases (inBlock (elabSentenceWithSteps stx[0] stx[1].getArgs)) do logStepErrorAt stx[0] onlyLastCase
+    return
   let sent := stx[0]
   let body := if sent.isOfKind ``dsSentence then sent[0] else sent
   -- A block header with nothing under it yet (`Case P holds.`) is an unfinished block, unless the
