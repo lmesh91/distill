@@ -261,6 +261,8 @@ interface Sentence {
 	stepId: string;
 	from: Place;
 	to: Place;
+	/** The reader has opened all that is said about it, whenever it comes. */
+	isWhole?: boolean;
 	explanation?: Explanation;
 	/** It begins the first of several cases, and this is what they rest on. */
 	allCases?: Between;
@@ -344,8 +346,8 @@ const isOnlyLean = ({ kind, englishLines, leanLines }: StepNode): boolean =>
 function passageOf(
 	details: StepNode[],
 	around: string,
-	opened: Folds['opened'],
-	isAnnounced = false
+	folds: Folds,
+	{ isAnnounced = false, isWhole = false } = {}
 ): Said[] {
 	const taken = new Set<string>();
 	return details.map((detail): Said => {
@@ -357,7 +359,8 @@ function passageOf(
 		const isCode = lean.split('\n').some((l) => l.trim() && !l.trim().startsWith('--'));
 		// "We show that P." in a passage that is open at first leaves as much open as in the proof.
 		const announces = (isAnnounced || Boolean(detail.announces)) && detail.kind === 'goal';
-		const below = passageOf(detail.children, id, opened, announces);
+		const below = passageOf(detail.children, id, folds, { isAnnounced: announces, isWhole });
+		const ownLean = !isLean && isCode && below.length === 0 ? lean : undefined;
 		return {
 			id,
 			text: isLean
@@ -366,17 +369,20 @@ function passageOf(
 					? detail.richText
 					: [{ kind: 'text', text: words }],
 			below,
-			...(!isLean && isCode && below.length === 0 && { lean }),
+			...(ownLean !== undefined && { lean: ownLean }),
 			...(detail.kind === 'branch' && { isCase: true as const }),
-			isOpen: opened[id] ?? announces
+			// What Lean did is there for one sentence at a time. All of it at once would bury the proof.
+			isOpen: folds.opened[id] ?? (announces || (isWhole && ownLean === undefined))
 		};
 	});
 }
 
-/** The sentences of a passage for the text of the author, each on a line of its own, if Lean has read all of them. */
+/** The sentences of a passage for the text of the author, each on a line of its own, if Lean has read all of them in the text as it is now. */
 function writtenOf(details: StepNode[], indent: string): string | undefined {
 	const lines = details.map((d) =>
-		isOnlyLean(d) || !d.isRead ? undefined : d.englishLines?.map((l) => l.trim()).join(' ')
+		isOnlyLean(d) || !d.isRead || d.loaded === 'before'
+			? undefined
+			: d.englishLines?.map((l) => l.trim()).join(' ')
 	);
 	return lines.length > 0 && lines.every(Boolean) ? lines.join(`\n${indent}`) : undefined;
 }
@@ -386,7 +392,7 @@ function explained(
 	{ steps, lines }: ShownProof,
 	proj: ProjectedView,
 	sentences: Map<string, ShownSentence>,
-	folds: Folds
+	{ folds = NOTHING, isAhead = false }: Pick<BlockDocument, 'folds' | 'isAhead'>
 ): Sentence[] {
 	/** The details by the sentence that they are about, whatever step they came with */
 	const about = new Map<string, StepNode[]>();
@@ -415,23 +421,27 @@ function explained(
 		): Sentence => {
 			const stepId = step.id;
 			const isToLoad = isMissing && !own.some((d) => d.loaded === 'now');
-			if (own.length === 0 && !isToLoad) return { stepId, from, to };
 			const words = proj.lines[from.line].slice(
 				from.character,
 				to.line === from.line ? to.character : undefined
 			);
 			const id = keyOf(step.id, words, taken);
+			const isWhole = folds.whole?.includes(id);
+			if (own.length === 0 && !isToLoad) return { stepId, from, to, isWhole };
 			const explanation: Explanation = {
 				id,
 				from,
 				to,
-				passage: passageOf(own, id, folds.opened),
-				written: canWrite ? writtenOf(own, leadingWhitespace(proj.lines[from.line])) : undefined,
+				passage: passageOf(own, id, folds, { isWhole }),
+				written:
+					canWrite && !isAhead
+						? writtenOf(own, leadingWhitespace(proj.lines[from.line]))
+						: undefined,
 				isOpen: folds.opened[id] ?? own.some((d) => d.announces),
 				stepId,
 				missing: isToLoad && leanId ? [{ stepId, leanId }] : []
 			};
-			return { stepId, from, to, explanation };
+			return { stepId, from, to, isWhole, explanation };
 		};
 		const shown = lines.get(step.id) ?? [];
 		if (step.language === 'english' && step.sentences)
@@ -453,8 +463,8 @@ function explained(
 				const sentence = explain(at.from, at.to, why, isMissing, s.leanStepId, canWrite);
 				if (!all) return sentence;
 				const indent = leadingWhitespace(proj.lines[at.from.line]);
-				const [said] = passageOf([all], step.id, folds.opened);
-				const written = s.isChanged ? undefined : writtenOf([all], indent);
+				const [said] = passageOf([all], step.id, folds, { isWhole: sentence.isWhole });
+				const written = s.isChanged || isAhead ? undefined : writtenOf([all], indent);
 				return { ...sentence, allCases: { id: said.id, at: at.from, said, written } };
 			});
 		const isOne = step.language === 'english';
@@ -580,7 +590,7 @@ export function proofTrees(
 		);
 		const { found, explanations, between } = withOneMark(
 			all,
-			explained(proof, proj, sentences, folds),
+			explained(proof, proj, sentences, doc),
 			folds.opened
 		);
 		const parts = found.map((one): Part => {
@@ -640,22 +650,24 @@ const allSaid = (said: Said[]): Said[] => said.flatMap((s) => [s, ...allSaid(s.b
 /** What is open and closed after the reader has done something. */
 export function withFold(before: Folds | undefined, trees: ProofTree[], fold: Fold): Folds {
 	const { closed, opened } = before ?? NOTHING;
+	// Whatever else is opened or closed, this stays what the reader wants to see.
+	const rest = before?.whole && { whole: before.whole };
 	const open = (ids: string[]) => closed.filter((id) => !ids.includes(id));
 	const close = (ids: string[]) => [...open(ids), ...ids];
 	switch (fold.kind) {
 		case 'part':
-			return { opened, closed: fold.isOpen ? open([fold.id]) : close([fold.id]) };
+			return { ...rest, opened, closed: fold.isOpen ? open([fold.id]) : close([fold.id]) };
 		case 'explanation':
-			return { closed, opened: { ...opened, [fold.id]: fold.isOpen } };
+			return { ...rest, closed, opened: { ...opened, [fold.id]: fold.isOpen } };
 		case 'enter':
-			return { opened, closed: open(fold.ids) };
+			return { ...rest, opened, closed: open(fold.ids) };
 	}
 	const tree = trees.find((t) => t.declId === fold.declId);
-	if (!tree) return { closed, opened };
+	if (!tree) return { ...rest, closed, opened };
 	if (fold.kind === 'proof') {
 		// What is inside of the parts stays as it was.
 		const main = mainParts(tree).map((p) => p.id);
-		return { opened, closed: fold.isOpen ? open(main) : close(main) };
+		return { ...rest, opened, closed: fold.isOpen ? open(main) : close(main) };
 	}
 	const parts = tree.parts.map((p) => p.id);
 	const said = allSaid([
@@ -666,7 +678,11 @@ export function withFold(before: Folds | undefined, trees: ProofTree[], fold: Fo
 	// What Lean did is there for one sentence at a time. All of it at once would bury the proof.
 	const inWords = own.filter((id) => !said.some((s) => s.id === id && s.lean !== undefined));
 	const others = Object.fromEntries(Object.entries(opened).filter(([id]) => !own.includes(id)));
+	const tops = tree.explanations.map((e) => e.id);
+	const whole = (before?.whole ?? []).filter((id) => !tops.includes(id));
+	if (fold.to === 'open') whole.push(...tops);
 	return {
+		...(whole.length > 0 && { whole }),
 		closed: fold.to === 'closed' ? close(parts) : open(parts),
 		opened:
 			fold.to === 'open'

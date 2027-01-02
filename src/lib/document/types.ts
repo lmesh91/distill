@@ -216,12 +216,16 @@ export interface Folds {
 	closed: readonly string[];
 	/** The explanations that were opened or closed, and whether they are open. The others are as they are at first. */
 	opened: Readonly<Record<string, boolean>>;
+	/** The explanations that were opened with all that is in them. What Lean sends later is open there, too, unless the reader closes it. */
+	whole?: readonly string[];
 }
 
 export interface BlockDocument {
 	blocks: DocBlock[];
 	folds?: Folds;
 	structuredFromLean: boolean;
+	/** The text was edited after Lean's last answer. What that says of a sentence stays on the page, but nobody knows whether it is still right. */
+	isAhead?: boolean;
 	/** What Lean says that a command can start with here, also commands that the author has made. */
 	commandWords?: readonly string[];
 	/** Which of the documents that were opened this is, since undo goes from one to another. */
@@ -479,6 +483,7 @@ export function cloneBlock(b: DocBlock): DocBlock {
 export const cloneBlockDocument = (doc: BlockDocument): BlockDocument => ({
 	structuredFromLean: doc.structuredFromLean,
 	blocks: doc.blocks.map(cloneBlock),
+	...(doc.isAhead && { isAhead: true }),
 	...(doc.folds && { folds: doc.folds }),
 	...(doc.commandWords && { commandWords: doc.commandWords }),
 	...(doc.openId !== undefined && { openId: doc.openId })
