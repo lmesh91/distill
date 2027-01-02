@@ -461,14 +461,19 @@ private def sayUnexplained (tactic : String) (goal? : Option Formula) (branches 
       else "{lean} Goal before: {goal}. Goals after: {left}.") slots
 
 /-- `h.choose` or `S.carrier`: a dot between two letters, and not after a sentence -/
-private def hasDottedName (sentence : String) : Bool :=
-  (sentence.splitOn ".").zip ((sentence.splitOn ".").drop 1) |>.any fun (before, after) =>
-    before.toList.getLast?.any (·.isAlphanum) && after.toList.head?.any (·.isAlpha)
+private def hasDottedName (env : Environment) (sentence : String) : Bool :=
+  -- `Int.le_antisymm` is a theorem, and where there are no words for it, its name is what there is. `A.mem` and `h.choose` are names of nothing.
+  let isKnown (c : Name) := env.contains c && !(`Distill).isPrefixOf c
+  let isInName (c : Char) := c.isAlphanum || c == '_' || c == '\'' || c == '.'
+  (sentence.split (!isInName ·)).toList.any fun word =>
+    let word := (word.dropSuffix ".").toString
+    let parts := word.splitOn "."
+    parts.length > 1 && parts.all (·.front.isAlpha) && !isKnown word.toName
 
 /-- Whether something inside is said with a formula of logic or with a name from Lean, since there are no words for it. -/
-private partial def isHalfInWords (step : InteractiveStep) : Bool :=
+private partial def isHalfInWords (env : Environment) (step : InteractiveStep) : Bool :=
   let said := String.join (step.text.toList.map (·.plain))
-  said.any (['∧', '∨', '∃', '∀', '¬'].contains ·) || hasDottedName said || step.children.any isHalfInWords
+  said.any (['∧', '∨', '∃', '∀', '¬'].contains ·) || hasDottedName env said || step.children.any (isHalfInWords env)
 
 /-- What a theorem says, for a reader who asks for more than its name: in the words of its library, or else its statement -/
 private def theoremAsDetail (stepId : String) (c : Name) : MetaM InteractiveStep := do
@@ -498,6 +503,10 @@ private partial def explainedBy (sentence : String) (more : Array InteractiveSte
   if step.englishSource? == some sentence && step.children.isEmpty then { step with children := withLeanOf step more, hasExpansion := !more.isEmpty }
   else { step with children := step.children.map (explainedBy sentence more) }
 
+private def isBranch : PlannedAction → Bool
+  | .branch _ | .move (.case ..) => true
+  | _ => false
+
 /-- Render a `PlannedStep` (and recursively all its children) into an `InteractiveStep` with
 persistent IDs, `anchorHash`, UI `RichText`, canonical `englishSource?`, and `leanSource?`. -/
 partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : PlannedStep)
@@ -507,10 +516,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   let mut renderedChildren : Array InteractiveStep := #[]
   let mut seenBr := false
   for c in pstep.children do
-    let isBr :=
-      match c.action with
-      | .branch _ | .move (.case ..) => true
-      | _ => false
+    let isBr := isBranch c.action
     let rc ← renderPlannedStep declName ctx c path (isFirstBranch := isBr && !seenBr)
     if !rc.isNews renderedChildren then continue
     renderedChildren := renderedChildren.push rc
@@ -524,13 +530,17 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   let mut genChildren ← enrichGeneratedChildren stepId sp0 pstep.generatedChildren pstep.primaryStep? why?
   for (sentence, steps, theorems) in pstep.why do
     let steps ← steps.mapM fun d => renderPlannedStep declName ctx d (path ++ [96])
-    let steps := if steps.any isHalfInWords then #[] else steps
+    let steps := if steps.any (isHalfInWords ctx.env) then #[] else steps
     let facts ← withoutSame <$> theorems.mapM fun c => ctx.runMetaM {} (theoremAsDetail stepId c)
     genChildren := genChildren.map (explainedBy sentence (steps ++ facts))
   let baseChildren := if !renderedChildren.isEmpty then renderedChildren else renderedGrouped
-  let details ← pstep.details.mapM fun d => renderPlannedStep declName ctx d (path ++ [97])
+  let firstBranch? := pstep.details.findIdx? (isBranch ·.action)
+  let details ← pstep.details.mapIdxM fun i d => renderPlannedStep declName ctx d (path ++ [97]) (isFirstBranch := firstBranch? == some i)
+  -- `have k := h.2` gives a name to what the reader has seen already.
+  let details := details.filter fun d => !d.text.isEmpty || !d.children.isEmpty
   -- A sentence with formulas of logic in it has no words for something, and then the author's own sentence says more.
-  let details := if details.any isHalfInWords then #[] else details
+  -- Why something can be supposed without loss of generality stands nowhere else, so that stays in whatever words.
+  let details := if details.any (isHalfInWords ctx.env) && !(pstep.action matches .move (.wlog _)) then #[] else details
   -- A detail that only says the sentence again gives way to them. One that names the facts has them inside.
   let words (text : String) := (onlyWordsOf text).mergeSort
   let facts ← withoutSame <$> pstep.theorems.mapM fun c => ctx.runMetaM {} (theoremAsDetail stepId c)
@@ -540,7 +550,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       else #[{ one with children := one.children ++ details, hasExpansion := true }]
     | others, details => others ++ details
   let allChildren := baseChildren ++ explained.map ({ · with isCovering := pstep.isCovered })
-  let hasDetailsOnDemand := pstep.primaryStep?.any (·.detailsOnDemand?.isSome)
+  -- What is there already is shown. The tactic in it has its own details on demand.
+  let hasDetailsOnDemand := details.isEmpty && pstep.primaryStep?.any (·.detailsOnDemand?.isSome)
   let goalFp :=
     match pstep.primaryStep? with
     | some st => s!"{st.goalsBefore.length}->{st.goalsAfter.length}"
@@ -562,6 +573,9 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       englishSource? := some phrase.source, sourceText? := phrase.sourceText? : InteractiveStep }
   -- Nothing that a reader would see has changed.
   let traced := traced.filter (!·.text.isEmpty)
+  -- "Therefore, P by arithmetic" does not explain the same words. What explains them is inside.
+  let telling (children : Array InteractiveStep) (phrase : Phrase) := children.flatMap fun c =>
+    if c.origin == .generated && !c.admitted && c.hasExpansion == !c.children.isEmpty && joinedLatex c.text == joinedLatex phrase.text then c.children else #[c]
   let mkStep (kind : StepKind) (phrase : Phrase) (leanSource? : Option String := some lean)
       (englishSource? : Option String := some phrase.source)
       (sourceMode : StepSourceMode := .lean)
@@ -575,8 +589,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     sourceMode, origin := pstep.origin, folded := pstep.folded, englishSource?, leanSource?
     sourceText? := phrase.sourceText?
     -- Who opens it asks for all that is under it.
-    children := if hasDetailsOnDemand then #[] else children ++ traced
-    hasExpansion := hasDetailsOnDemand || !(children ++ traced).isEmpty, verifiedGivenAdmitted := pstep.admittedDeps
+    children := if hasDetailsOnDemand then #[] else telling children phrase ++ traced
+    hasExpansion := hasDetailsOnDemand || !(telling children phrase ++ traced).isEmpty, verifiedGivenAdmitted := pstep.admittedDeps
     admitted := pstep.isAdmitted || children.any (·.admitted)
   }
   match pstep.action with
@@ -624,10 +638,10 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       [("goal", goal)]
     return mkStep .branch phrase (originRelation := "1:N") (nodeIds := #[pstep.idx])
   | .move m =>
-    -- The steps inside a claim explain it, so it does not also need a reason.
+    -- The steps inside a claim explain it, so it does not also need a reason. Details are not on the page until somebody asks.
     let m := match m with
       | .claim claims facts _ manner false =>
-        if allChildren.isEmpty then m else .claim claims facts {} manner false
+        if allChildren.isEmpty || (baseChildren.isEmpty && !details.isEmpty) then m else .claim claims facts {} manner false
       | m => m
     let phrase ← ctx.runMetaM {} m.say
     match m with
@@ -646,7 +660,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     | .split .. | .cases .. => return mkStep .split phrase
     | .case .. => return mkStep .branch phrase (originRelation := "1:N") (nodeIds := #[pstep.idx])
     | .reduce .. => return mkStep .unfold phrase (children := #[])
-    | .calculate .. | .addUp .. | .shortened => return mkStep .close phrase
+    | .calculate .. => return mkStep (if pstep.primaryStep?.any fun step => step.goalsAfter.length ≥ step.goalsBefore.length then .«have» else .close) phrase
+    | .addUp .. | .shortened => return mkStep .close phrase
     | .apply .. | .obtain .. => return mkStep .«have» phrase
     | .define .. => return mkStep .intro phrase
     | .sameCase .. => return mkStep .close phrase
@@ -657,8 +672,9 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         let written := source.trimAscii.toString
         let isTactic := written.isEmpty || written.startsWith "exact " || written.startsWith "apply "
         let leanSource := if pstep.primaryStep?.isNone && !isTactic then s!"exact {written}" else source
-        return mkStep .close phrase leanSource (children := #[])
-      let inlinable := !allChildren.isEmpty && allChildren.all fun c =>
+        -- What closes a goal says it all, unless there are steps that it stands for.
+        return mkStep .close phrase leanSource (children := if pstep.details.isEmpty then #[] else allChildren)
+      let inlinable := !allChildren.isEmpty && pstep.details.isEmpty && allChildren.all fun c =>
         c.kind.isInlinableChild && c.children.all (·.origin == .generated) && c.englishSource?.isSome
       if !inlinable then return mkStep .«have» phrase
       let steps := allChildren.toList.filterMap fun c => c.englishSource?.map fun s =>
