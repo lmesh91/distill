@@ -130,20 +130,30 @@ private def withChosen (steps : Array PlannedStep) : Array PlannedStep :=
     unless before.sourceMode == .lean && step.sourceMode == .lean && before.children.isEmpty && step.children.isEmpty do return out.push step
     return out.pop.push { before.mergedWith step (.obtain objects properties facts reason) with details := before.details ++ step.details, trace := before.trace ++ step.trace }
 
+/-- "We show that if P then Q. Suppose that P. Since P, Q by algebra." is "If P, then Q, by algebra", and how it is shown is the detail. -/
+private def inOneConditional (step : PlannedStep) : PlannedStep := Id.run do
+  let (.move (.prove goal _), #[begins, ends]) := (step.action, step.children) | return step
+  let (.move (.introduce #[.fact given]), .move (.claim #[claim] facts reason .plain true)) := (begins.action, ends.action) | return step
+  let .forallE _ p q _ := goal.expr.consumeMData | return step
+  -- Only one idea, and one that has a name
+  unless !q.hasLooseBVars && p == given.expr.consumeMData && q == claim.expr.consumeMData && reason.method?.isSome && reason.theorems.isEmpty do return step
+  unless step.sourceMode == .lean && begins.children.isEmpty && ends.children.isEmpty && !step.isAdmitted do return step
+  let others := facts.filter fun f => !isSame f given
+  return { step with action := .move (.claim #[goal] others reason .plain false), children := #[], details := step.children ++ step.details }
+
 /-- Leave out what was just said, in a list of steps and in the ones inside them. -/
 partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : Array PlannedStep := Id.run do
   let mut out : Array PlannedStep := #[]
   let mut said : Said := { goal? }
   for step in withoutSecondList (withChosen (withoutDetour steps)) do
     let children := withoutEcho (withoutSecondStart step)
-    let isShorter := children.size < step.children.size
-    let step := { step with children }
+    let step := inOneConditional { step with children }
     let mut new := #[step]
     match step.action with
     | .move (.prove goal _) =>
       -- A contradiction is not something to announce.
-      -- Neither is what a single step shows, if that is all that is left.
-      if goal.expr.consumeMData.isFalse || said.goal?.any (isSame goal) || isShorter && closesAlone goal children then
+      -- Neither is what a single step shows, if that is all there is.
+      if goal.expr.consumeMData.isFalse || said.goal?.any (isSame goal) || closesAlone goal children then
         if !step.children.isEmpty then new := inPlaceOf step
     | .move (.obtain #[x] #[property] #[] r) =>
       let isValue := property.expr.eq?.any fun (_, y, value) => y.consumeMData == x.expr && !value.containsFVar x.expr.fvarId!

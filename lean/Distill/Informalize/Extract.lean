@@ -91,7 +91,8 @@ def ExtractedStep.states? (step : ExtractedStep) : Option (Syntax × Bool) :=
   else if stx.isOfKind ``Parser.Tactic.obtain then if stx[2].isNone then none else some (stx[2][1], true)
   else if #[``Parser.Tactic.tacticHave__, ``Parser.Tactic.tacticHaveI__].contains stx.getKind then
     let decl := stx[2][0]
-    let type? := if decl.isOfKind ``Parser.Term.letIdDecl then decl[2][0]? else if decl.isOfKind ``Parser.Term.letPatDecl then decl[2][0]? else none
+    -- A name, or a pattern, then its binders, and then the type, if it is there
+    let type? := if decl.isOfKind ``Parser.Term.letIdDecl || decl.isOfKind ``Parser.Term.letPatDecl then decl[2].getArgs[0]? else none
     let isNamed := !(decl.isOfKind ``Parser.Term.letIdDecl) || decl[0][0].isIdent
     type?.map fun type => (type[1], isNamed)
   else none

@@ -38,6 +38,14 @@ partial def findOrElimInfo? (e : Expr) :
     | .letE _ _ _ b _ => findOrElimInfo? b
     | _ => none
 
+/-- Whether `proof` shows y = x from x = y. Nobody says that as a step. -/
+private def isTurnedAround (claim proof : Expr) : MetaM Bool := do
+  let some (_, x, y) := claim.eq? | return false
+  let #[fact] := (← supportOf proof true).filter (!·.isMVar) | return false
+  unless fact.isFVar do return false
+  let some (_, a, b) := (← instantiateMVars (← inferType fact)).eq? | return false
+  return x == b && y == a
+
 mutual
 
 /-- Walk a compound proof term `Expr` and unfold nontrivial proof subterms into folded child steps
@@ -99,7 +107,7 @@ partial def planCompoundClose (env : Environment) (declName : Name)
   let proofArgs := if valClean.isAppOf ``And.intro then proofArgs else proofArgs.filter fun (_, aTy) =>
     !(aTy.eq?.any fun (_, x, y) => x == y) && !(aTy.heq?.any fun (_, x, _, y) => x == y)
   -- A reader sees a part of "P and Q" in the fact.
-  let steps ← proofArgs.filterM fun (a, _) => return !(← isTrivialProofArg a) && !(← isVisiblePart a)
+  let steps ← proofArgs.filterM fun (a, aTy) => return !(← isTrivialProofArg a) && !(← isVisiblePart a) && !(← isTurnedAround aTy a)
   if steps.isEmpty then return none
   -- What is left uses the claims of these steps, which stand for their proofs.
   let claimed ← steps.mapM fun (a, aTy) => return (a, ← mkFreshExprMVar aTy)
