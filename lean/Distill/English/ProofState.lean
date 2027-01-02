@@ -43,8 +43,11 @@ structure GoalTrackingState where
   blocks : Nat := 0
   /-- The block in which `lastClosedGoal?` was closed -/
   closedIn : Nat := 0
-  /-- All goals that were closed, in their order, and how many there were when this block began: what is known after several cases is what each of them knew. -/
-  closedGoals : Array MVarId := #[]
+  /-- Goals whose proof the sentence that is carried out is a part of. All that they suppose holds there, also if it was taken apart since. -/
+  above : Array MVarId := #[]
+  /-- All goals that were closed, in their order, each with what was `above` it, and how many there were when this block began: what is known after several cases is what
+  each of them knew. -/
+  closedGoals : Array (MVarId × Array MVarId) := #[]
   closedBefore : Nat := 0
   pendingSubgoals : Array (MVarId × Expr) := #[]
   closedSubgoalTypes : Array (MVarId × Expr) := #[]

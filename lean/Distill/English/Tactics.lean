@@ -202,6 +202,7 @@ private def noteClaims (body : Syntax) : TacticM Unit := do
 
 private partial def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats <| forAuthor do
   modifyGoalTracking fun gt => { gt with claims := #[], cited := #[] }
+  noteAbove
   let there ← inClosedPart refStx body do
     let before ← getObjects
     inOwnTime (withRef refStx (elabSentBody body))

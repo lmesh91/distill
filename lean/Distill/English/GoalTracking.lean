@@ -120,7 +120,7 @@ def recordGoalClosed (g : MVarId) : TacticM Unit := do
     st with
     lastClosedGoal? := some g
     closedIn := st.block
-    closedGoals := st.closedGoals.push g
+    closedGoals := st.closedGoals.push (g, st.above)
     afterClosed? := none
     isPartOver := false
     pendingSubgoals := stillPending
@@ -133,6 +133,17 @@ def inBlock (run : TacticM Unit) : TacticM Unit := do
   let outer ← getGoalTracking
   modifyGoalTracking fun gt => { gt with block := gt.blocks + 1, blocks := gt.blocks + 1, closedBefore := gt.closedGoals.size }
   try run finally modifyGoalTracking fun gt => { gt with block := outer.block, closedBefore := outer.closedBefore }
+
+/-- Remember which goals this sentence is a part of the proof of. -/
+def noteAbove : TacticM Unit := do
+  let some next := (← getUnsolvedGoals).head? | return ()
+  -- What the proof is about is only noted after its first objects are introduced, so there may be nothing yet.
+  let gt ← getGoalTracking
+  if gt.declName? != (← Term.getDeclName?) then return ()
+  let above ← (gt.rootGoal?.toArray ++ gt.generalGoals).filterM fun g => do
+    if ((← getMCtx).findDecl? g).isNone || !(← g.isAssigned) then return g == next
+    return (← getMVars (← instantiateMVars (.mvar g))).contains next
+  modifyGoalTracking fun gt => { gt with above }
 
 /-- Whether everything that `g` supposes is known at `place`. -/
 private def isKnownAt (g place : MVarId) : TacticM Bool := do
@@ -151,7 +162,8 @@ after the blocks it is what each of them knew. -/
 def isKnownHere (g : MVarId) : TacticM Bool := do
   let gt ← getGoalTracking
   let isInside := gt.closedIn == gt.block
-  let wasJustFinished : TacticM Bool := do if let some last := gt.lastClosedGoal? then isKnownAt g last else return false
+  let isKnownIn (part : MVarId × Array MVarId) : TacticM Bool := do if part.2.contains g then return true else isKnownAt g part.1
+  let wasJustFinished : TacticM Bool := do if let some last := gt.closedGoals.back? then isKnownIn last else return false
   match (← getUnsolvedGoals).head? with
   | some next =>
     if ← isKnownAt g next then return true
@@ -162,8 +174,8 @@ def isKnownHere (g : MVarId) : TacticM Bool := do
     if isInside then wasJustFinished else
       -- What was closed on trial is not there any more.
       let mctx ← getMCtx
-      let inIt := (gt.closedGoals.extract gt.closedBefore gt.closedGoals.size).filter fun g => (mctx.findDecl? g).isSome
-      return !inIt.isEmpty && (← inIt.allM (isKnownAt g))
+      let inIt := (gt.closedGoals.extract gt.closedBefore gt.closedGoals.size).filter fun (g, _) => (mctx.findDecl? g).isSome
+      return !inIt.isEmpty && (← inIt.allM isKnownIn)
 
 /-- Whether a goal that says `claim` was shown, and all that it supposes is known here. This goes through the whole proof, and is asked where a sentence would be refused. -/
 def wasShown (claim : Expr) : TacticM Bool := do
