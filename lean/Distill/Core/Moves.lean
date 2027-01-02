@@ -326,6 +326,11 @@ private def isRenamed (x : Formula) (shown : String) : Bool :=
   ((x.expr.fvarId?.bind x.lctx.find?).map fun d => toString d.userName != shown).getD false
 
 
+/-- "Because P and Q, we have that P" tells the reader nothing. -/
+def Move.saysNothing : Move Formula Reason → Bool
+  | .claim claims #[fact] reason _ false => reason.isNone && claims.all (fact.conjuncts.contains ·.expr)
+  | _ => false
+
 /-- "x = 3" for each object with its value. -/
 private def givenValues (objects values : Array Formula) : MetaM (List Phrase) :=
   (objects.zip values).toList.mapM fun (x, v) => do
@@ -468,8 +473,7 @@ where go : Move Formula Reason → MetaM Phrase
       return Core.say (if facts.isEmpty then "Therefore, {claims}{by}."
         else "Since {facts}, {claims}{by}.") slots
     let similarly := manner == .similarly
-    -- "Because P and Q, we have that P" tells the reader nothing.
-    if !closes && facts.size == 1 && reason.isNone && claims.all (fun c => facts[0]!.conjuncts.contains c.expr) then return {}
+    if (Move.claim claims facts reason manner closes).saysNothing then return {}
     -- Two ways to write the same, such as `¬ 0 ≤ x` and `x < 0`, or the same with a cast.
     let about (f : Formula) := (collectFVars {} f.expr).fvarIds.qsort (·.name.quickLt ·.name)
     let mayBeSame (f : Formula) := claims.size == 1 && about f == about claims[0]!

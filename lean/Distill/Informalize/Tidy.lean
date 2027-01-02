@@ -147,6 +147,11 @@ partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : 
   let mut said : Said := { goal? }
   for step in withoutSecondList (withChosen (withoutDetour steps)) do
     let children := withoutEcho (withoutSecondStart step)
+    let saysNothing (step : PlannedStep) := step.sourceMode == .lean && step.children.isEmpty && step.details.isEmpty &&
+      match step.action with | .move m => m.saysNothing | _ => false
+    -- A name for a part of a known fact is there for Lean. It stays if more than one step is left, since each line of Lean belongs to one.
+    let telling := children.filter (!saysNothing ·)
+    let children := if telling.size == 1 then telling else children
     let step := inOneConditional { step with children }
     let mut new := #[step]
     match step.action with
