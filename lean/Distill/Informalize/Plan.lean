@@ -527,7 +527,7 @@ private def isComputation (step : PlannedStep) : Bool :=
 
 /-- `have : P := …` by one of Distill's own theorems, which is there so that the next tactic finds it -/
 private def isForAutomation (step : ExtractedStep) : Bool :=
-  (step.states?.any fun (_, isNamed) => !isNamed) && step.stx.isOfKind ``Parser.Tactic.tacticHave__ && step.usedConstants.any (isFromDistill step.ctx.env)
+  (step.haveDecl?.any fun decl => decl.isOfKind ``Parser.Term.letIdDecl && !decl[0][0].isIdent) && step.usedConstants.any (isFromDistill step.ctx.env)
 
 /-- Whether a proof has an idea in it: a new object, which the claim does not determine -/
 private def hasIdea (env : Environment) (proof : Expr) : Bool :=

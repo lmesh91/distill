@@ -82,20 +82,21 @@ structure ExtractedStep where
   /-- `cases … with`: `goalsAfter` are the goals of the alternatives, which are the next steps. -/
   hasAlternatives : Bool := false
 
-/-- What a tactic states before its proof, as in `have h : P := …`, `show P` and `calc a = b`, and whether it gives that a name -/
-def ExtractedStep.states? (step : ExtractedStep) : Option (Syntax × Bool) :=
-  let stx := step.stx
-  if stx.isOfKind ``Parser.Tactic.show then some (stx[1], false)
-  else if stx.isOfKind ``Parser.Tactic.tacticSuffices_ then some (stx[1][1], !(stx[1][0].isOfKind hygieneInfoKind))
-  else if stx.isOfKind ``Lean.calcTactic then some (stx[1], false)
-  else if stx.isOfKind ``Parser.Tactic.obtain then if stx[2].isNone then none else some (stx[2][1], true)
-  else if #[``Parser.Tactic.tacticHave__, ``Parser.Tactic.tacticHaveI__].contains stx.getKind then
-    let decl := stx[2][0]
-    -- A name, or a pattern, then its binders, and then the type, if it is there
-    let type? := if decl.isOfKind ``Parser.Term.letIdDecl || decl.isOfKind ``Parser.Term.letPatDecl then decl[2].getArgs[0]? else none
-    let isNamed := !(decl.isOfKind ``Parser.Term.letIdDecl) || decl[0][0].isIdent
-    type?.map fun type => (type[1], isNamed)
+/-- What comes after the `have` or `replace` of a tactic: a name or a pattern, its binders, its type and its proof -/
+def ExtractedStep.haveDecl? (step : ExtractedStep) : Option Syntax :=
+  if #[``Parser.Tactic.tacticHave__, ``Parser.Tactic.tacticHaveI__].contains step.stx.getKind then some step.stx[2][0]
+  else if step.stx.isOfKind ``Parser.Tactic.replace then some step.stx[1][0]
   else none
+
+/-- What a tactic states before its proof, as in `have h : P := …`, `show P` and `calc a = b` -/
+def ExtractedStep.states? (step : ExtractedStep) : Option Syntax :=
+  let stx := step.stx
+  if stx.isOfKind ``Parser.Tactic.show then some stx[1]
+  else if stx.isOfKind ``Parser.Tactic.tacticSuffices_ then some stx[1][1]
+  else if stx.isOfKind ``Lean.calcTactic then some stx[1]
+  else if stx.isOfKind ``Parser.Tactic.obtain then if stx[2].isNone then none else some stx[2][1]
+  else step.haveDecl?.bind fun decl =>
+    if (decl.isOfKind ``Parser.Term.letIdDecl || decl.isOfKind ``Parser.Term.letPatDecl) && !decl[2].isNone then some decl[2][0][1] else none
 
 /-- The steps of the `by` in this step that proves `goal`. -/
 def ExtractedStep.stepsFor (step : ExtractedStep) (goal : MVarId) : Array ExtractedStep := Id.run do

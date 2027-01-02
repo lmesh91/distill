@@ -536,6 +536,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   let baseChildren := if !renderedChildren.isEmpty then renderedChildren else renderedGrouped
   let firstBranch? := pstep.details.findIdx? (isBranch ·.action)
   let details ← pstep.details.mapIdxM fun i d => renderPlannedStep declName ctx d (path ++ [97]) (isFirstBranch := firstBranch? == some i)
+  -- `have k := h.2` gives a name to what the reader has seen already.
+  let details := details.filter fun d => !d.text.isEmpty || !d.children.isEmpty
   -- A sentence with formulas of logic in it has no words for something, and then the author's own sentence says more.
   -- Why something can be supposed without loss of generality stands nowhere else, so that stays in whatever words.
   let details := if details.any (isHalfInWords ctx.env) && !(pstep.action matches .move (.wlog _)) then #[] else details
