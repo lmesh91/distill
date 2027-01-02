@@ -1,5 +1,5 @@
 import { WebSocketServer } from 'ws';
-import { startLeanServer } from './leanServer.ts';
+import { SERVER_OPTIONS, startLeanServer } from './leanServer.ts';
 
 const port = Number(process.env.LEAN_RELAY_PORT ?? 8081);
 
@@ -21,7 +21,7 @@ wss.on('connection', (ws) => {
 	const lean = startLeanServer(
 		{
 			command: 'lake',
-			args: ['serve'],
+			args: ['serve', '--', ...SERVER_OPTIONS],
 			cwd: new URL('../lean/', import.meta.url),
 			env: { ...process.env, LEAN_ABORT_ON_PANIC: process.env.LEAN_ABORT_ON_PANIC ?? '1' }
 		},

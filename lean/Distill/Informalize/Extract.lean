@@ -1283,9 +1283,6 @@ private def linesOfWords (tree : InfoTree) (fm : FileMap) (words : Array String)
       return (word, (editorPosition fm (← token.getPos? (canonicalOnly := true))).line - first)
   found.getD #[]
 
-private partial def cannotBeSaid (step : ExtractedStep) : Bool :=
-  step.recordedLeanTactics.any (·.startsWith unsaidStep) || step.children.any cannotBeSaid || step.parts.any cannotBeSaid || step.nested.any cannotBeSaid
-
 /-- Extract all declarations (`theorem`, `lemma`, `example`, `def`, `structure`, `inductive`)
 and their atomic proof steps from one command `InfoTree`. -/
 def extractTree (tree : InfoTree) (unconfirmed? : Option (IO.Ref Bool) := none) (details : Details := .ofAll) : IO (Array ExtractedDecl) := do
@@ -1296,8 +1293,8 @@ def extractTree (tree : InfoTree) (unconfirmed? : Option (IO.Ref Bool) := none) 
   let fm := ctx.fileMap
   let steps := withLaterNames (withTermProofs tree fm (← extractAtomicSteps tree fm unconfirmed? details))
   let outerOpenGoals := treeHasOpenByGoals tree
-  -- A step that the page cannot say in Lean may not be what Lean has checked, so the whole is not verified.
-  let outerCitationWarn := (← doubtIn? tree).isSome || steps.any cannotBeSaid
+  -- That a step cannot be written as Lean (`unsaidStep`) is no doubt about the proof, which Lean has checked. The Lean view says it at that step.
+  let outerCitationWarn := (← doubtIn? tree).isSome
   let declNames := findCommandDeclNames tree env
   let provenHere := steps.filterMap (·.ctx.parentDecl?)
   let distillMetas := collectDistillDeclMetas tree

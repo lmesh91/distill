@@ -258,6 +258,8 @@ export type DocumentInspection = {
 	isVerified?: boolean;
 	/** What is to read is there, and Lean still confirms it: nothing can be said about what is checked. */
 	isDraft?: boolean;
+	/** The Lean for some steps can still become another text. What is proved does not depend on it. */
+	isLeanOpen?: boolean;
 };
 
 /** The account of a document that Lean gives no account of. */
@@ -275,10 +277,8 @@ const UNANSWERED: Accounting = {
 	isVerified: false
 };
 
-/** What `Distill.confirm` says about a draft. There is an inspection only if something reads differently now. */
-type Confirmation = Pick<DocumentInspection, 'accounting' | 'isVerified'> & {
-	inspection?: DocumentInspection;
-};
+/** What `Distill.confirm` says about a draft */
+type Confirmation = Pick<DocumentInspection, 'accounting' | 'isVerified' | 'isLeanOpen'>;
 
 export type HypContext = {
 	name: string;
@@ -350,8 +350,8 @@ type Answer = Parameters<ResponseHandler>[0];
  * `Distill.inspect` for one document. Lean remembers the translation that it sent last, and
  * translates only what changed since then.
  *
- * With `onconfirmed`, the first answer is a draft with everything to read. What takes longer comes after it: whether the
- * Lean for each step does that step, and the account of what is checked.
+ * With `onconfirmed`, the first answer is a draft with everything to read. What takes longer comes after it: the account of what is checked, and then, with
+ * `onwritten`, whether the Lean for each step does that step. Nobody waits for that.
  */
 function documentInspector(
 	uri: string,
@@ -369,7 +369,8 @@ function documentInspector(
 		sessionId: string,
 		isCurrent: () => boolean,
 		onresponse: ResponseHandler,
-		onconfirmed?: ResponseHandler
+		onconfirmed?: ResponseHandler,
+		onwritten?: ResponseHandler
 	) => {
 		// References belong to a session, and are gone with it.
 		if (session?.id !== sessionId) session = { id: sessionId, unused: [], named: new Map() };
@@ -410,14 +411,29 @@ function documentInspector(
 			return id;
 		};
 		const confirm = (draft: RpcRef, retriesLeft = 1) => {
-			const id = call('Distill.confirm', draft, { draft }, (message) => {
+			const id = call('Distill.confirm', draft, { draft }, (message, judged) => {
 				// Another one has taken its place, or the session is a new one.
 				if (confirming !== id) return;
 				confirming = undefined;
 				const { error } = message;
 				if (error && error.code !== rpcNeedsReconnect && retriesLeft > 0 && isCurrent())
 					confirm(draft, retriesLeft - 1);
-				else onconfirmed?.(message);
+				else {
+					onconfirmed?.(message);
+					const { isLeanOpen } = (message.result ?? {}) as { isLeanOpen?: boolean };
+					if (isLeanOpen && judged && isCurrent()) write(judged);
+				}
+			});
+			confirming = id;
+		};
+		const write = (judged: RpcRef, retriesLeft = 1) => {
+			const id = call('Distill.writeLean', judged, { draft: judged }, (message) => {
+				if (confirming !== id) return;
+				confirming = undefined;
+				const { error } = message;
+				if (error && error.code !== rpcNeedsReconnect && retriesLeft > 0 && isCurrent())
+					write(judged, retriesLeft - 1);
+				else onwritten?.(message);
 			});
 			confirming = id;
 		};
@@ -694,6 +710,7 @@ export function connectLean(
 		if (!sessionId || checkedVersion !== version) return;
 		const requestedVersion = version;
 		let draft: DocumentInspection | undefined;
+		let confirmed: DocumentInspection | undefined;
 		const tell = (inspection: DocumentInspection) => {
 			setActiveMathSpans(
 				inspection.mathSpans ?? [],
@@ -732,14 +749,31 @@ export function connectLean(
 						return;
 					}
 					// Without an answer, nothing is verified, and nothing more comes.
-					const { accounting, isVerified, inspection } = result
+					const { accounting, isVerified, isLeanOpen } = result
 						? stripOptionKeys<Confirmation>(result)
-						: { accounting: UNANSWERED, isVerified: false, inspection: undefined };
-					if (inspection) tell(inspection);
-					else {
-						const confirmed = { ...draft, accounting, isVerified, isDraft: undefined };
-						callbacks.oninspection?.(confirmed, requestedVersion);
+						: { accounting: UNANSWERED, isVerified: false, isLeanOpen: false };
+					confirmed = {
+						...draft,
+						accounting,
+						isVerified,
+						isDraft: undefined,
+						isLeanOpen: isLeanOpen || undefined
+					};
+					callbacks.oninspection?.(confirmed, requestedVersion);
+				},
+				({ result, error }) => {
+					if (disposed || requestedVersion !== version || !confirmed) return;
+					if (error?.code === rpcNeedsReconnect) {
+						stopKeepAlive();
+						connectRpc();
+						return;
 					}
+					// Without an answer, the Lean stays as it is, and Code view checks it by itself.
+					tell(
+						result
+							? stripOptionKeys<DocumentInspection>(result)
+							: { ...confirmed, isLeanOpen: undefined }
+					);
 				}
 			);
 		} else if (callbacks.ontranslation) {

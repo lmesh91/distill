@@ -239,7 +239,8 @@
 	const isWaiting = $derived(
 		!isHeld &&
 			(/^(Connecting|Checking)/.test(leanStatus) ||
-				(/^(Done|Ready)$/.test(leanStatus) && Boolean(editor.inspection?.isDraft)))
+				(/^(Done|Ready)$/.test(leanStatus) &&
+					Boolean(editor.inspection?.isDraft || editor.inspection?.isLeanOpen)))
 	);
 	$effect(() => {
 		void editor.editSeq;
@@ -675,7 +676,7 @@
 			const name = fileName ?? fileNameOf(titleOf(hybridSource));
 			// Whoever has the file sees nothing of this page. While somebody chooses a place for it, the document can become another one, so what is
 			// said is about the text that goes into the file.
-			const note = exportNote(statusSummary.disagreements);
+			const note = exportNote(statusSummary.disagreements, leanFile.text);
 			const isWritten = await desk.export(
 				name.replace(/(\.lean)?$/, '-exported.lean'),
 				leanFile.text
@@ -843,6 +844,7 @@
 			leanEditor !== undefined &&
 			hybrid.structuredFromLean &&
 			!editor.inspection?.isDraft &&
+			!editor.inspection?.isLeanOpen &&
 			declBlocks.length > 0 &&
 			(leanStatus === 'Done' || leanStatus === 'Ready') &&
 			!declBlocks.some((d) =>
