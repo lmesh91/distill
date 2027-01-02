@@ -213,7 +213,7 @@ def check_level(page):
     """A level shows the same explanations as the editor. They come from Lean when they are opened."""
     page.goto(f"{URL}?level", wait_until="networkidle")
     passage = page.locator(".english-editor .cm-distill-passage .cm-distill-generated")
-    mark = page.locator('.english-editor .cm-distill-mark[aria-expanded="false"]:not([aria-label$="the Lean"])').last
+    mark = page.locator('.english-editor .cm-distill-mark[aria-expanded="false"]').last
     mark.wait_for(timeout=60000)
     because = page.locator(".english-editor .cm-distill-passage", has_text="Because").first
 
@@ -500,12 +500,12 @@ def check_details(page):
     load(page, (CASES / "details.lean").read_text())
     show(page, "document")
     details = page.locator(".english-editor .cm-distill-passage .cm-distill-generated")
-    closed = page.locator('.english-editor .cm-distill-mark[aria-expanded="false"]:not([aria-label$="the Lean"])')
+    closed = page.locator('.english-editor .cm-distill-mark[aria-expanded="false"]')
     assert details.count() == 0, details.all_inner_texts()
     closed.last.click()
     time.sleep(0.5)
     first = details.count()
-    inner = page.locator('.english-editor .cm-distill-passage .cm-distill-mark:not([aria-label$="the Lean"])')
+    inner = page.locator('.english-editor .cm-distill-passage .cm-distill-mark')
     assert first and inner.count(), "the step has no levels"
     assert all(b.get_attribute("aria-expanded") == "false" for b in inner.all()), "inner levels are open at once"
     inner.first.click()

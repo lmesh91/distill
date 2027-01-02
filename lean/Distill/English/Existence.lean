@@ -387,7 +387,7 @@ where
 /-! ## Saying what exists -/
 
 /-- "We claim that n = 2 works": each part of the goal holds for these values. -/
-private def eachPartHolds : TacticM (String × Phrase) := do
+private def eachPartHolds : TacticM (String × InWords) := do
   let lean := "and_intros <;> first | rfl | assumption | decide | omega"
   runWritten .missing lean
   return (lean, "Each part holds for this choice.")

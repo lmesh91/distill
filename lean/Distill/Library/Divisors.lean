@@ -171,7 +171,7 @@ open Lean Meta Elab Tactic Core in
 @[distill_reduction] partial def divideByCommonDivisor : Reduction := fun general => withMainContext do
   -- What is assumed is what the statement asks for last.
   let type ← instantiateMVars general.type
-  let (xs, isNumber, exponents, isNat) ← forallTelescope type fun args _ => do
+  let (xs, isNumber, powers, exponents, isNat) ← forallTelescope type fun args _ => do
     let types ← args.mapM fun x => do instantiateMVars (← inferType x)
     let objects ← args.filterM fun x => return !(← isProp (← inferType x))
     let some (_, gcd, one) := (types.back?.getD type).eq? | throwError "this is not about a common divisor"
@@ -193,7 +193,7 @@ open Lean Meta Elab Tactic Core in
         if let (``HPow.hPow, #[_, _, _, _, a, n]) := e.getAppFnArgs then
           if said.contains a && !exponents.contains n then exponents := exponents.push n
         if let .app f a := e then todo := todo ++ #[f, a]
-    return (← objects.mapM (·.fvarId!.getUserName), args.pop.map objects.contains, ← exponents.mapM fun n => ppExprClean n,
+    return (← objects.mapM (·.fvarId!.getUserName), args.pop.map objects.contains, exponents, ← exponents.mapM fun n => ppExprClean n,
       gcd.isAppOf ``Nat.gcd)
   let lemma_ ← match xs.size with | 2 => pure "exists_coprime" | 3 => pure "exists_coprime_three" | _ => throwError "too many numbers"
   let suffix := if isNat then "_nat" else ""
@@ -224,6 +224,8 @@ open Lean Meta Elab Tactic Core in
     if isNumber then left := left.drop 1
   last := s!"{last} {coprime}"
   let mut lean := #[first, last]
+  let original := (← xs.mapM fun x => do return (← getLCtx).findFromUserName? x).filterMap id
+  let mut (positives, divided, others) := (#[], #[], #[])
   for goal in ← g.withContext (run g last) do
     let positive := if isNat then "Nat.pow_pos" else "Int.pow_pos"
     let cancel (factor isPositive why : String) := if isNat then s!"exact Distill.eq_of_mul_eq_nat ({factor}) {isPositive} {why}"
@@ -238,7 +240,46 @@ open Lean Meta Elab Tactic Core in
         return false
       | throwError "not every fact is kept"
     lean := lean.push s!"· {way}"
+    let type ← goal.withContext do instantiateMVars (← goal.getType)
+    if way == "grind" then others := others.push (type, way)
+    else if let some n := exponents.findIdx? fun n => way == cancel s!"{d} ^ ({n})" s!"({positive} {hd})" s!"(by simp only [{if isNat then "Nat" else "Int"}.mul_pow] at *; grobner)" then
+      divided := divided.push (type, some n, way)
+    else if way == cancel (toString d) (toString hd) "(by grobner)" then divided := divided.push (type, none, way)
+    else if way != "assumption" then positives := positives.push (type, way)
   setGoals []
-  return ("\n".intercalate lean.toList, "Everything else that is known of these numbers stays true when they are divided by their greatest common divisor.")
+  let said ← g.withContext do
+    let lctx ← getLCtx
+    let some divisor := lctx.findFromUserName? d | throwError "no divisor"
+    let quotients := (names.extract 1 (xs.size + 1)).filterMap lctx.findFromUserName?
+    let some isCoprime := lctx.findFromUserName? coprime | throwError "not coprime"
+    let times (x : LocalDecl) : MetaM Expr := mkMul divisor.toExpr x.toExpr
+    let claim (e : Expr) : MetaM Phrase := do (← Formula.of e).asClaim
+    let list (ps : Array Phrase) := listPhrases ps.toList
+    -- What the numbers were, for the sentence that introduces the others. In this context, they are products already.
+    withLocalDeclsDND (← original.mapM fun x => return (x.userName, x.type)) fun before => do
+      let products ← (before.zip quotients).mapM fun (x, y) => do (← Formula.of (← mkEq x (← times y))).phrase
+      let some (_, gcd, _) := (← instantiateMVars isCoprime.type).eq? | throwError "not coprime"
+      let gcd := gcd.replaceFVars (quotients.map (·.toExpr)) before
+      let names (xs : Array Expr) : MetaM Phrase := return list (← xs.mapM fun x => do (← Formula.of x).phrase)
+      let mut said : Array (Phrase × Option String) := #[
+        (say "Let {d} be {gcd}, and write {products}." [("d", ← (← Formula.of divisor.toExpr).phrase), ("gcd", ← (← Formula.of gcd).phrase), ("products", list products)], some first),
+        (say "Then {coprime}." [("coprime", ← claim isCoprime.type)], some first)]
+      unless positives.isEmpty do
+        let words ← if positives.size == xs.size then
+            pure (say "Since {numbers} are positive, so are {others}." [("numbers", ← names (before.push divisor.toExpr)), ("others", ← names (quotients.map (·.toExpr)))])
+          else pure (say "Since {d}, we also have that {facts}." [("d", ← claim (← mkLt (← mkNumeral divisor.type 0) divisor.toExpr)), ("facts", list (← positives.mapM (claim ·.1)))])
+        said := said.push (words,
+          some ("\n".intercalate (positives.map (·.2)).toList))
+      for (type, n?, way) in divided do
+        let whole := type.replaceFVars (quotients.map (·.toExpr)) (← quotients.mapM (times ·))
+        let factor ← match n? with
+          | some n => mkAppM ``HPow.hPow #[divisor.toExpr, powers[n]!]
+          | none => pure divisor.toExpr
+        said := said.push (say "Dividing both sides of {whole} by {factor}, we have that {claim}."
+          [("whole", ← claim whole), ("factor", ← (← Formula.of factor).phrase), ("claim", ← claim type)], some way)
+      for (type, way) in others do
+        said := said.push (say "From what is known of {before}, we also have that {claim}." [("before", ← names before), ("claim", ← claim type)], some way)
+      return said.push (say "So {after} can take the place of {before}." [("after", ← names (quotients.map (·.toExpr))), ("before", ← names before)], some last)
+  return ("\n".intercalate lean.toList, { sentences := said })
 
 end Distill

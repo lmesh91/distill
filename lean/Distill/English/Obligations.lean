@@ -30,9 +30,9 @@ structure Obligation where
   reason : ResolvedReason := .none
   /-- What the move knows about proving it. This closes the main goal. It returns the Lean that does
   the same, and how it goes in words. -/
-  solver? : Option (TacticM (String × Phrase)) := none
+  solver? : Option (TacticM (String × InWords)) := none
   /-- The same, for the way that the writer describes. It is tried first. -/
-  asSaid? : Option (TacticM (String × Phrase)) := none
+  asSaid? : Option (TacticM (String × InWords)) := none
 
 /-- How an obligation was met, for writing it in Lean. -/
 inductive Evidence where
@@ -135,7 +135,7 @@ where
       return .steps
     if let some solver := o.asSaid? then
       if let some (pf, lean, how) ← solve? o.claim solver then
-        recordImplicitDetail .justification how lean
+        how.record lean
         return ← finish pf (.tactic lean)
     let saved ← saveState
     try
@@ -148,7 +148,7 @@ where
     catch _ => undo saved
     if let some solver := o.solver? then
       if let some (pf, lean, how) ← solve? o.claim solver then
-        recordImplicitDetail .justification how lean
+        how.record lean
         return ← finish pf (.tactic lean)
     -- What is needed is only known if the sentence makes sense, which has its own error.
     unless o.statement.hasSorry do logWarningAt ref (← o.ask)

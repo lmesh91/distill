@@ -67,9 +67,10 @@ export interface Part {
 export interface Said {
 	id: string;
 	text: TextPart[];
-	/** What is below it: more sentences, or else the Lean that does it. */
+	/** More sentences below it. Without any, there is nothing to open: the Lean that does it is in Code view, and never on this page. */
 	below: Said[];
-	lean?: string;
+	/** It only says what a theorem is, as "a prime that divides a power divides its base" does. */
+	isFact?: true;
 	isOpen: boolean;
 	/** "In the case where x ∈ A:" begins a line, so that the cases are below each other. */
 	isCase?: true;
@@ -341,6 +342,8 @@ const keyOf = (around: string, text: string, taken: Set<string>): string => {
 	return key;
 };
 
+const NO_WORDS = 'Distill has no words for this yet.';
+
 /** Whether there are no words for what Lean did. */
 const isOnlyLean = ({ kind, englishLines, leanLines }: StepNode): boolean =>
 	kind === 'explanation_unavailable' || (englishLines?.[0] ?? '') === (leanLines?.join('\n') ?? '');
@@ -355,26 +358,20 @@ function passageOf(
 	return details.map((detail): Said => {
 		const words = detail.englishLines?.[0] ?? '';
 		const id = keyOf(around, words, taken);
-		const lean = detail.leanLines?.join('\n') ?? '';
-		const isLean = isOnlyLean(detail);
-		// Comments only tell Distill what it did.
-		const isCode = lean.split('\n').some((l) => l.trim() && !l.trim().startsWith('--'));
 		// "We show that P." in a passage that is open at first leaves as much open as in the proof.
 		const announces = (isAnnounced || Boolean(detail.announces)) && detail.kind === 'goal';
 		const below = passageOf(detail.children, id, folds, { isAnnounced: announces, isWhole });
-		const ownLean = !isLean && isCode && below.length === 0 ? lean : undefined;
 		return {
 			id,
-			text: isLean
-				? [{ kind: 'code', text: lean }]
+			text: isOnlyLean(detail)
+				? [{ kind: 'text', text: NO_WORDS }]
 				: detail.richText?.length
 					? detail.richText
 					: [{ kind: 'text', text: words }],
 			below,
-			...(ownLean !== undefined && { lean: ownLean }),
+			...(detail.kind === 'lemma' && below.length === 0 && { isFact: true as const }),
 			...(detail.kind === 'branch' && { isCase: true as const }),
-			// What Lean did is there for one sentence at a time. All of it at once would bury the proof.
-			isOpen: folds.opened[id] ?? (announces || (isWhole && ownLean === undefined))
+			isOpen: folds.opened[id] ?? (announces || isWhole)
 		};
 	});
 }
@@ -569,6 +566,35 @@ function runOnLines(
 	return found;
 }
 
+/**
+ * The sentences of these passages whose explanation has been read above: all that is below them are theorems that a sentence before has explained already. "Open
+ * all" leaves them closed, and a reader can open each. The passages are in the order of the page.
+ */
+function readBefore(passages: Said[]): Set<string> {
+	const seen = new Set<string>();
+	const found = new Set<string>();
+	const go = (said: Said[]) => {
+		for (const { id, below } of said) {
+			const facts = below.filter((b) => b.isFact).map((b) => JSON.stringify(b.text));
+			if (facts.length > 0 && facts.length === below.length && facts.every((f) => seen.has(f)))
+				found.add(id);
+			facts.forEach((f) => seen.add(f));
+			go(below);
+		}
+	};
+	go(passages);
+	return found;
+}
+
+/** All that Distill says in a proof, in the order of the page */
+const saidIn = ({ explanations, between }: Pick<ProofTree, 'explanations' | 'between'>): Said[] =>
+	[
+		...explanations.map((e) => ({ at: e.from, said: e.passage })),
+		...between.map((b) => ({ at: b.at, said: [b.said] }))
+	]
+		.sort((a, b) => a.at.line - b.at.line || a.at.character - b.at.character)
+		.flatMap((p) => p.said);
+
 const NOTHING: Folds = { closed: [], opened: {} };
 
 /** The tree of every proof in `proj`. `problems` are the diagnostics, by lines of the view. */
@@ -595,6 +621,10 @@ export function proofTrees(
 			explained(proof, proj, sentences, doc),
 			folds.opened
 		);
+		// What Lean sends after "Open all" is open at once, too.
+		const known = readBefore(saidIn({ explanations, between }));
+		for (const s of allSaid(saidIn({ explanations, between })))
+			if (known.has(s.id) && folds.opened[s.id] === undefined) s.isOpen = false;
 		const parts = found.map((one): Part => {
 			const { id, from, hidden, closed, isUnfinished } = one;
 			const end = steps.findLast((s) => s.from <= hidden.to.line);
@@ -672,13 +702,10 @@ export function withFold(before: Folds | undefined, trees: ProofTree[], fold: Fo
 		return { ...rest, opened, closed: fold.isOpen ? open(main) : close(main) };
 	}
 	const parts = tree.parts.map((p) => p.id);
-	const said = allSaid([
-		...tree.explanations.flatMap((e) => e.passage),
-		...tree.between.map((b) => b.said)
-	]);
-	const own = [...tree.explanations, ...said].map((e) => e.id);
-	// What Lean did is there for one sentence at a time. All of it at once would bury the proof.
-	const inWords = own.filter((id) => !said.some((s) => s.id === id && s.lean !== undefined));
+	const said = saidIn(tree);
+	const own = [...tree.explanations, ...allSaid(said)].map((e) => e.id);
+	const known = readBefore(said);
+	const isNew = (id: string) => !known.has(id);
 	const others = Object.fromEntries(Object.entries(opened).filter(([id]) => !own.includes(id)));
 	const tops = tree.explanations.map((e) => e.id);
 	const whole = (before?.whole ?? []).filter((id) => !tops.includes(id));
@@ -688,7 +715,7 @@ export function withFold(before: Folds | undefined, trees: ProofTree[], fold: Fo
 		closed: fold.to === 'closed' ? close(parts) : open(parts),
 		opened:
 			fold.to === 'open'
-				? { ...others, ...Object.fromEntries(inWords.map((id) => [id, true])) }
+				? { ...others, ...Object.fromEntries(own.filter(isNew).map((id) => [id, true])) }
 				: others
 	};
 }

@@ -209,10 +209,15 @@ private def ruleOut (heading : Syntax) (fact : FVarId) (supposed : Expr) : Tacti
 
 /-- Record "Either n = 2 or n ≥ 3." for the last case, where `P` is supposed. This is what a proof by cases rests on, so it is a sentence of its own, and Lean
 reads it without what the cases before have ruled out. It is about the first of the cases, and `why`, the details that say why `P` is left, are below it. -/
-private def recordAllCases (P : Expr) (why : Array InteractiveStep) : TacticM Unit := withMainContext do
+private def recordAllCases (P : Expr) (why : Array (InteractiveStep ⊕ DetailsOnDemand)) : TacticM Unit := withMainContext do
   let isSaid ← say?
+  let below (detail : InteractiveStep) := { detail with nestingDepth := detail.nestingDepth + if isSaid then 1 else 0 }
   for detail in why do
-    pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk { detail with nestingDepth := detail.nestingDepth + if isSaid then 1 else 0 } })
+    let value ← match detail with
+      | .inl detail => pure (Dynamic.mk (below detail))
+      -- Those that are found when somebody asks go to the same place.
+      | .inr later => Dynamic.mk <$> DetailsOnDemand.of (do let found ← later.find; return { found with steps := found.steps.map below }) later.about?
+    pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value })
 where
   say? : TacticM Bool := withMainContext do
   let gt ← getGoalTracking
@@ -238,8 +243,8 @@ private def sayInOtherWords (P : Expr) : TacticM Bool := withMainContext do
     let before := (← getInfoState).trees.size
     let found ← proveClaimWithAudit P #[] .none
     let trees := (← getInfoState).trees
-    let detail? (tree : InfoTree) : Option InteractiveStep := match tree with
-      | .node (.ofCustomInfo ci) _ => ci.value.get? InteractiveStep
+    let detail? (tree : InfoTree) : Option (InteractiveStep ⊕ DetailsOnDemand) := match tree with
+      | .node (.ofCustomInfo ci) _ => (.inl <$> ci.value.get? InteractiveStep) <|> (.inr <$> ci.value.get? DetailsOnDemand)
       | _ => none
     let new := trees.toArray.extract before
     modifyInfoState fun s => { s with trees := (trees.toArray.take before ++ new.filter (fun tree => (detail? tree).isNone)).toPArray' }

@@ -215,6 +215,16 @@ def recordImplicitDetail (kind : StepKind) (summary : Phrase) (leanTactic : Stri
   unless claims.isEmpty do
     Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk ({ claims := ← claims.mapM instantiateMVars } : SaidClaims) })
 
+/-- How something goes in words, one sentence after another, each with the Lean that does it, or with all of it -/
+structure InWords where
+  sentences : Array (Phrase × Option String)
+
+instance : Coe Phrase InWords := ⟨fun said => ⟨#[(said, none)]⟩⟩
+instance : Coe String InWords := ⟨fun said => ⟨#[((said : Phrase), none)]⟩⟩
+
+def InWords.record (how : InWords) (lean : String) : TacticM Unit :=
+  for (said, own?) in how.sentences do recordImplicitDetail .justification said (own?.getD lean)
+
 /-- The proof of `goal` as it is now. What a tactic has put into lemmas of its own is in it, since these are gone when Distill goes back to where it was. -/
 def foundProof (goal : MVarId) : MetaM Expr := return readableProof (← getEnv) (← instantiateMVars (.mvar goal))
 
