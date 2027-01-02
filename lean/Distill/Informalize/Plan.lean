@@ -682,6 +682,23 @@ private def addsNoFact (step : ExtractedStep) : Bool := Id.run do
   let some after := step.goalsAfter.head?.bind step.mctxAfter.findDecl? | return true
   return after.lctx.all fun d => before.lctx.contains d.fvarId
 
+/-- Whether all that a step adds is a fact `G → P`, where `G` is the goal that the step `last` has begun with, and `P` the goal of this one, perhaps under more hypotheses: the case
+that is supposed is enough for the others. -/
+private def saysOtherCase (step last : ExtractedStep) : IO Bool := do
+  let (some before, some after) := (step.goalsBefore.head?.bind step.mctxBefore.findDecl?, step.goalsAfter.head?.bind step.mctxAfter.findDecl?) | return false
+  let some goal := last.goalsBefore.head?.bind last.mctxBefore.findDecl? | return false
+  let new := after.lctx.foldl (init := #[]) fun new d => if before.lctx.contains d.fvarId then new else new.push d
+  let #[new] := new | return false
+  ({ last.ctx with mctx := last.mctxBefore }).runMetaM after.lctx do
+    let .forallE _ general rest _ := (← instantiateMVars new.type).consumeMData | return false
+    unless !rest.hasLooseBVars && (← withReducible (isDefEq general goal.type)) do return false
+    let shown ← instantiateMVars before.type
+    let rec shows (rest : Expr) : MetaM Bool := do
+      if ← withReducible (isDefEq rest shown) then return true
+      let .forallE _ _ rest _ := rest.consumeMData | return false
+      if rest.hasLooseBVars then return false else shows rest
+    shows rest
+
 /-- "Without loss of generality, suppose that a ≤ b", if the steps from the `i`th one do that. Also returns how many steps these are. -/
 private def withoutLoss? (steps : Array ExtractedStep) (i : Nat) (plan : ExtractedStep → IO (Array PlannedStep)) : IO (Option (PlannedStep × Nat)) := do
   let some first := steps[i]? | return none
@@ -693,20 +710,20 @@ private def withoutLoss? (steps : Array ExtractedStep) (i : Nat) (plan : Extract
     let some fact ← (try newFact? first last catch _ => pure none) | return none
     let all := steps.extract i (i + n)
     let facts := all.pop.filter (!addsNoFact ·)
-    -- That the other case follows is what the steps without a fact of their own use. It is no claim for a reader, and its proof is the detail. Everything else that is
-    -- shown on the way is a claim.
-    let isWhy (step : ExtractedStep) : Bool := !addsNoFact step &&
-      let fact? := (step.goalsAfter.head?.bind step.mctxAfter.findDecl?).bind (·.lctx.lastDecl) |>.map (·.fvarId)
-      fact?.any fun fact => all.pop.any fun s => addsNoFact s && s.assignedExpr?.any fun e => (instantiateMVarsCore s.mctxAfter e).1.containsFVar fact
-    -- Something has to say why the other case follows, and any other claim that is not proved is told in its place.
-    unless facts.any isWhy && all.all fun step => !step.hasSorry || isWhy step do return none
+    -- "If P holds whenever a ≤ b, then it holds also if a > b" is no claim for a reader, and its proof is the detail. Everything else that is shown on the way is a claim, and told
+    -- as one. What is not proved of it is told in its place.
+    let whys ← facts.filterM (saysOtherCase · last)
+    let isWhy (step : ExtractedStep) := whys.any (·.idx == step.idx)
+    unless !whys.isEmpty && all.all fun step => !step.hasSorry || isWhy step do return none
     let isSmallest ← try last.ctx.runMetaM fact.lctx (saysSmallest fact) catch _ => pure false
     let why ← facts.flatMapM fun step => do
       let planned ← plan step
       if !isWhy step then return planned
       -- That there is a smallest solution, if they are bounded from below, needs no proof.
-      if isSmallest && facts.size > 1 then return #[]
-      return planned.flatMap fun step => if step.children.isEmpty then step.details else step.children
+      if isSmallest && facts.size > 1 && !step.hasSorry then return #[]
+      return planned.flatMap fun step =>
+        let inside := if step.children.isEmpty then step.details else step.children
+        if inside.isEmpty then #[step] else inside
     return some ({
       idx := first.idx, action := .move (.wlog fact), sourceMode := .lean, spans := all.map (·.span)
       source := .written ("\n".intercalate (all.toList.map (·.rawSource))), primaryStep? := some (first.andThen last)
