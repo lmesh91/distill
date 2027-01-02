@@ -414,7 +414,13 @@ where
     for e in inside.found do if e.isFVar || (← isRecursiveCall e) then add e
   /-- What `omega` does inside can be long, and only the facts that it starts from are of interest. -/
   visitMethod (inner : Expr) : StateRefT Support MetaM Unit := do
-    let facts := (collectFVars {} (withoutIdleObjects (← getEnv) (← onlyNeeded (← instantiateMVars inner)))).fvarIds
+    let parts ← IO.mkRef (#[] : Array Expr)
+    let inner ← Meta.transform (withoutIdleObjects (← getEnv) (← onlyNeeded (← instantiateMVars inner))) fun e => do
+      unless (e.isAppOfArity ``And.left 3 || e.isAppOfArity ``And.right 3) && (← isVisiblePart e) do return .continue
+      parts.modify (·.push e)
+      return .done (mkConst ``True)
+    for part in ← parts.get do add part
+    let facts := (collectFVars {} inner).fvarIds
     if ← facts.anyM fun x => return (← x.getDecl).isAuxDecl then onlyFacts (visit inner) else facts.forM (add ∘ .fvar)
   look (e : Expr) : StateRefT Support MetaM Unit := do
     match e with
@@ -436,6 +442,8 @@ where
       if let some whole := throughParts? e then return ← visit whole
       -- `(fun congr => congr … h) lemma`, where Lean made up the lemma.
       if e.isHeadBetaTarget && e.getAppArgs.any (isMadeUpCongruence (← getEnv)) then return ← visit e.headBeta
+      -- `(fun h => …) h`, which a tactic leaves that puts a fact into the goal and takes it back
+      if e.isHeadBetaTarget && e.getAppArgs.all (·.consumeMData.isFVar) then return ← visit e.headBeta
       let original ← withoutSimpCopy e
       if original != e then return ← visit original
       let fn := e.getAppFn
@@ -591,7 +599,7 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
   let isByMethod := method?.any (!·.unfolds) && !val.hasMVar && !isTacticProof val
   let method? := method? <|> methodUnderBinders? (← getEnv) val
   -- "Since x ∈ A and x ∈ B, x ∈ A" says where it is from.
-  let isPart := !val.consumeMData.isFVar && (← isVisiblePart val) && (← instantiateMVars (← inferType val)) == (← instantiateMVars claim)
+  let isPart := !val.consumeMData.isFVar && (← isVisiblePart val) && (← withReducible (isDefEq (← inferType val) claim))
   let env ← getEnv
   let support ← if isPart then pure ((collectFVars {} val).fvarIds.map .fvar) else supportOf val isByMethod
   -- Nobody writes these, so `simp` did, also if its proof is inside of something else, such as a case.

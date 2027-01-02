@@ -1363,10 +1363,20 @@ private partial def isOneOf (p claim : Expr) : Bool :=
   let sides := if claim.consumeMData.isAppOfArity ``Or 2 then claim.consumeMData.getAppArgs else #[]
   sides.any fun side => side == p || isOneOf p side
 
+/-- Show the goal from these facts, also through an "if and only if" among them. -/
+private def justifyThrough (facts : Array Expr) (reason : ResolvedReason) (g : MVarId) : TacticM Justified := do
+  let saved ← saveState
+  try justifyGoal facts reason g catch e =>
+    let more ← g.withContext (throughEquivalences facts)
+    if more.isEmpty then throw e
+    restoreState saved
+    justifyGoal (more ++ facts) reason g
+
 /-- Whether a cited fact is a right reason, although the proof does not use it. "Since b is even" is one where the proof has used that 4 divides b, and "since n ≥ 2"
-where it has used that n > 2: what is used says the same or more. So that is taken away, and the step has to fail without the cited fact and to work with it. This
+where it has used that n > 2. Such a reason is right if the step follows from what the sentence names, and not without this fact. Where the sentence leaves something
+out, what says the same or more is taken away, and the step has to fail without the cited fact and to work with it. This
 can take as long as the step itself, and is only asked before somebody is told that a reason is wrong. -/
-private partial def isRightReason (claim : Expr) (reason : ResolvedReason) (cited : Expr) (used : Array FVarId) : TacticM Bool := do
+private partial def isRightReason (claim : Expr) (reason : ResolvedReason) (cited : Expr) (others : Array Expr) (used : Array FVarId) : TacticM Bool := do
   -- "Since n is even, n is even or n is odd": this is why, also where Lean knows already that one of them holds.
   if isOneOf (← instantiateMVars cited) (← instantiateMVars claim) then return true
   let start ← saveState
@@ -1393,8 +1403,14 @@ private partial def isRightReason (claim : Expr) (reason : ResolvedReason) (cite
     let g ← if target.isArrow then (·.2) <$> g.intro ((← getLCtx).getUnusedName `cited) else pure g
     attempt <| g.withContext do
       let facts ← factsIn (← getLCtx)
-      let just ← justifyGoal (facts.reverse.map mkFVar) reason g
+      let just ← justifyThrough (facts.reverse.map mkFVar) reason g
       return some (exprFVarIds just.pf).toArray
+  -- What the sentence names is enough by itself, and is not without this.
+  let followsFrom (props : Array Expr) : TacticM Bool := do
+    let g ← goalWithout (← props.foldrM (fun p target => mkArrow p target) claim) all
+    let names ← (List.range props.size).mapM fun i => return (← getLCtx).getUnusedName (.mkSimple s!"cited{i}")
+    let (_, g) ← g.introN props.size names
+    return (← attempt <| g.withContext do return some (← justifyThrough ((← factsIn (← getLCtx)).reverse.map mkFVar) reason g)).isSome
   let rec go (gone used : Array FVarId) : TacticM Bool := do
     let more ← used.filterM fun h => return !gone.contains h && (← saysAsMuch h)
     if more.isEmpty then return false
@@ -1402,7 +1418,7 @@ private partial def isRightReason (claim : Expr) (reason : ResolvedReason) (cite
     match ← shownBy claim gone with
     | some used => go gone used
     | none => return (← shownBy (← mkArrow cited claim) gone).isSome
-  try go #[] used finally
+  try ((followsFrom (others.push cited) <&&> (not <$> followsFrom others)) <||> go #[] used) finally
     start.restore
     setGoals goals
 
@@ -1452,11 +1468,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
       justifyGoal freshExprs reason (← clearUncited curGoal freshIds)
     catch _ =>
       restoreState saved
-      try justifyGoal freshExprs reason curGoal catch e =>
-        let more ← curGoal.withContext (throughEquivalences freshExprs)
-        if more.isEmpty then throw e
-        restoreState saved
-        justifyGoal (more ++ freshExprs) reason curGoal
+      justifyThrough freshExprs reason curGoal
   let usedInner := exprFVarIds just.pf
   for i in [:facts.size] do
     let f := facts[i]!
@@ -1492,7 +1504,7 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
       j != i && f.stx.getPos?.isSome && f.stx.getPos? == g.stx.getPos? && (saysMoreOf p q || saysMoreOf q p) && (usedInner.contains freshIds[j]! || g.pf.isFVar && usedInner.contains g.pf.fvarId!)
     if (List.range facts.size).any isSameReason then continue
     let isTheorem ← if f.fvarIds.isEmpty && !f.pf.isFVar then pure (← statedInLibrary? f.prop).isSome else pure false
-    if !isTheorem && !(← isRightReason claimType reason f.prop (usedInner.toArray.filter (!freshIds.contains ·))) then
+    if !isTheorem && !(← isRightReason claimType reason f.prop ((facts.eraseIdxIfInBounds i).map (·.prop)) (usedInner.toArray.filter (!freshIds.contains ·))) then
       Elab.pushInfoLeaf (.ofCustomInfo { stx := f.stx, value := Dynamic.mk CitationWarning.mk })
       let factPp ← inWords f.prop
       let claimPp ← inWords claimType

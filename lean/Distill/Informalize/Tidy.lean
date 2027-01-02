@@ -57,6 +57,15 @@ private def withoutEcho (steps : Array PlannedStep) : Array PlannedStep := Id.ru
   let isOneTactic := before.spans.all fun a => last.spans.any fun b => b.contains a
   return steps.pop.pop.push <| if isOneTactic then { both with source := last.source, spans := last.spans } else both
 
+/-- "x ∈ A, y ∈ B, and y ∈ C. So x ∈ A and y ∈ B and y ∈ C." says the same twice, where the second one is what there was to show. -/
+private def withoutSecondList (steps : Array PlannedStep) : Array PlannedStep := Id.run do
+  let (some before, some last) := (steps[steps.size - 2]?, steps.back?) | return steps
+  let (.move (.claim claims facts reason manner false), .move (.claim #[goal] _ r _ true)) := (before.action, last.action) | return steps
+  let said := claims.flatMap fun c => c.conjuncts.map (·.consumeMData)
+  unless steps.size > 1 && claims.size > 1 && r.isNone && before.children.isEmpty && last.children.isEmpty && before.sourceMode == .lean && last.sourceMode == .lean do return steps
+  unless goal.conjuncts.all (said.contains ·.consumeMData) do return steps
+  return steps.pop.pop.push { before.mergedWith last (.claim #[goal] facts reason manner true) with details := before.details ++ last.details, trace := before.trace }
+
 /-- "We show that P" does not end with a step that says "We show that P", but with the parts of it. -/
 private def withoutSecondStart (step : PlannedStep) : Array PlannedStep := Id.run do
   let (.move (.prove goal _), some last) := (step.action, step.children.back?) | return step.children
@@ -106,13 +115,15 @@ private def withChosen (steps : Array PlannedStep) : Array PlannedStep :=
         | some (.member fact), _ => some (fact, items.pop)
         | some (.fact fact), some (.object x _) => if fact.expr.isAppOfArity ``Membership.mem 5 && fact.expr.appArg! == x.expr then some (fact, items.pop.pop) else none
         | _, _ => none
-      dbg_trace "PAIR {last?.isSome} {property.expr} {r.isNone} {(last?.map (·.1.expr)).getD default} {before.children.size} {step.children.size}"
       if let (some (fact, items), some (_, p, value), true) := (last?, property.expr.consumeMData.eq?, r.isNone) then
-        let isPair := p.consumeMData.isFVar && fact.expr.isAppOfArity ``Membership.mem 5 && fact.expr.appArg! == p.consumeMData && value.consumeMData.getAppFn.isConst
-        let pair := fact.expr.replaceFVar p value
-        if isPair && !pair.containsFVar p.consumeMData.fvarId! && (collectFVars {} pair).fvarIds.all property.lctx.contains &&
-            before.sourceMode == .lean && step.sourceMode == .lean && before.children.isEmpty && step.children.isEmpty then
-          return out.pop.push { before.mergedWith step (.introduce (items.push (.member { property with expr := pair }))) with details := before.details ++ step.details }
+        -- Taking `p` apart gives it another identity, and it keeps its name.
+        let named (f : Formula) (x : Expr) := x.consumeMData.fvarId?.bind fun x => (f.lctx.find? x).map (·.userName)
+        let thing := fact.expr.appArg!.consumeMData
+        let isPair := fact.expr.isAppOfArity ``Membership.mem 5 && thing.isFVar && (named fact thing).isSome && named fact thing == named property p && value.consumeMData.getAppFn.isConst
+        let pair := fact.expr.replaceFVar thing value
+        if isPair && !pair.containsFVar thing.fvarId! && !pair.containsFVar p.consumeMData.fvarId! && (collectFVars {} pair).fvarIds.all property.lctx.contains &&
+            before.sourceMode == .lean && step.sourceMode == .lean && step.children.isEmpty then
+          return out.pop.push { before.mergedWith step (.introduce (items.push (.member { property with expr := pair }))) with children := before.children, details := before.details ++ step.details }
     let .move (.claim #[claim] facts reason .plain false) := before.action | return out.push step
     let .move (.obtain objects properties #[] r) := step.action | return out.push step
     unless saysExactly claim objects properties && r.isNone && !properties.isEmpty && !(facts.isEmpty && reason.isNone) do return out.push step
@@ -123,7 +134,7 @@ private def withChosen (steps : Array PlannedStep) : Array PlannedStep :=
 partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : Array PlannedStep := Id.run do
   let mut out : Array PlannedStep := #[]
   let mut said : Said := { goal? }
-  for step in withChosen (withoutDetour steps) do
+  for step in withoutSecondList (withChosen (withoutDetour steps)) do
     let children := withoutEcho (withoutSecondStart step)
     let isShorter := children.size < step.children.size
     let step := { step with children }

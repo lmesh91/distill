@@ -103,12 +103,25 @@ set_option Elab.async false in
     simp only [h1] at hn
     exact hn
   omega" ["By the definition of surjective, it suffices to show that 0 ∉ Range f.", "Suppose, for contradiction, that 0 ∈ Range f.", "Since 0 ∈ Range f, we can choose n such that f n = 0.",
-    "Because f n = 0, and for every y, f y = 2 * y + 1, we have that 2 * n + 1 = 0.", "This is a contradiction by arithmetic."]
+    "Because f n = 0, and for every y, f y = 2 * y + 1, we have that 2 * n + 1 = 0.",
+    "  Because f n = 0, and for every y, f y = 2 * y + 1, we have that 2 * n + 1 = 0 by simplification.", "  Therefore, 2 * n + 1 = 0.",
+    "This is a contradiction by arithmetic."]
   explains "theorem t {A B C : Set α} (h : A ⊆ B) : Product A C ⊆ Product B C := by
   intro p hp
   obtain ⟨x, y⟩ := p
   have h1 : x ∈ A ∧ y ∈ C := hp
-  exact ⟨h x h1.left, h1.right⟩" ["Let (x, y) ∈ Product A C."]
+  exact ⟨h x h1.left, h1.right⟩" ["Let (x, y) ∈ Product A C.",
+    "Because (x, y) ∈ Product A C, we have that x ∈ A and y ∈ C by the definition of Cartesian product.",
+    "Since A ⊆ B, x ∈ A, and y ∈ C, (x, y) ∈ Product B C by the definition of Cartesian product."]
+  -- Lean says the two parts as the sentence does.
+  let doc ← Reasons.inspect "open Distill Distill.Set Distill.English
+distill theorem t
+  Let A and B be sets. Let X be a set. Suppose X ⊆ A. Suppose X ⊆ B. Then X ∈ 𝒫 A ∩ 𝒫 B.
+proof
+  By the definition of power set, it suffices to show that X ⊆ A and X ⊆ B.
+  Then X ⊆ A. Then X ⊆ B."
+  for d in doc.declarations do for s in d.steps do
+    if s.leanSource?.any fun l => (l.splitOn "cannot say").length > 1 then throwError "no Lean for a step: {s.leanSource?}"
   explains "theorem t (a b c : Int) (h1 : 0 ≤ a ∧ a < 2) (h2 : b = 2 * c + a) (h3 : a = 0) : b = 2 * c := by
   omega" ["Since b = 2 * c + a and a = 0, b = 2 * c by arithmetic."]
 

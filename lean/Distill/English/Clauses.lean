@@ -73,7 +73,11 @@ private def reduceTo (ref : Syntax) (move : Move Syntax SaidReason) (prefixReaso
       | _ => undo savedExt
     if !splitDirectly then
       let goalId ←
-        if ← isDefEq target newGoalType then g.replaceTargetDefEq newGoalType
+        if ← isDefEq target newGoalType then
+          -- The parts of what is taken apart below are then the ones that the sentence names.
+          if newGoalType.isAppOfArity ``And 2 && (← instantiateMVars target) != (← instantiateMVars newGoalType) then
+            recordLeanTactic s!"show {← ppExprOneLine newGoalType}"
+          g.replaceTargetDefEq newGoalType
         else
           let hName ← mkFreshHypName "h"
           let implTy := mkForall hName .default newGoalType target
