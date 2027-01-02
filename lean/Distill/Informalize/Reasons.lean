@@ -348,7 +348,8 @@ partial def isVisiblePart (e : Expr) : MetaM Bool := do
 /-- Which of its hypotheses `omega` needs for the statement `type`. Its proof has everything that it came across on the way, and a reader takes each of them for a reason. So
 it is asked again without one after the other, the first one first. -/
 private def neededByOmega (type : Expr) : MetaM (Array Bool) :=
-  forallTelescope type fun xs claim => withoutModifyingState do
+  -- Only what the statement says is known: what the proof around it knows must not stand in for it.
+  withLCtx {} #[] <| forallTelescope type fun xs claim => withoutModifyingState do
     let isFact ← xs.mapM fun x => do isProp (← inferType x)
     let shows (facts : Array Expr) : MetaM Bool := withoutModifyingState do
       let g ← mkFreshExprSyntheticOpaqueMVar claim

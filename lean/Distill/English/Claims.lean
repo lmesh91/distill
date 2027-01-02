@@ -241,7 +241,7 @@ private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReas
   -- "By induction, n < 2^n for every n" says what the whole proof was about.
   let gt ← getGoalTracking
   for g in gt.rootGoal?.toArray ++ gt.generalGoals do
-    if ((← getMCtx).findDecl? g).isSome && (← g.isAssigned) then
+    if ((← getMCtx).findDecl? g).isSome && (← g.isAssigned) && (← isKnownHere g) then
       if ← withReducible (isDefEq claimType (← instantiateMVars (← g.getType))) then return
       -- "By induction, 2^n > n for all n", after a statement that begins with "Let n be a natural number."
       if ← isAboutAll claimType g then return
@@ -302,9 +302,10 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
       try
         let term ← distillPropToTerm propStx
         let claim ← instantiateMVars (← Tactic.elabTermEnsuringType term (mkSort Level.zero))
-        if ← isDefEq claim (← closedG.getType) then return true
         -- What was known there is not known any more. The goal itself can be said again: "Therefore, in both cases, x ∈ A."
-        if (← getGoalTracking).isPartOver then return false
+        if ← isDefEq claim (← closedG.getType) then return (← isKnownHere closedG) || (← wasShown (← instantiateMVars claim))
+        let gt ← getGoalTracking
+        if gt.isPartOver || gt.closedIn != gt.block then return false
         let m ← mkFreshExprSyntheticOpaqueMVar claim
         let savedG ← getGoals; setGoals [m.mvarId!]
         let ok ← try

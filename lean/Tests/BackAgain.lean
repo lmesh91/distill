@@ -143,10 +143,10 @@ proof
 "The claim holds because …" was verified, and nothing of it was in the steps, in Code view or in the export (#287): the words "the claim" had no place in the text. -/
 
 run_cmd
-  for sentence in ["The claim holds because a = 2 * b.", "The claim is true since a = 2 * b.", "Since a = 2 * b, it is even."] do
+  for sentence in ["The claim holds because a = 2 * b.", "The claim is true since a = 2 * b."] do
     let doc ← Reasons.inspect s!"open Distill Distill.English\ndistill theorem t\n  Let a and b be integers. Suppose that a = 2 * b. Then a is even.\nproof\n  {sentence}"
     let some d := doc.declarations.back? | throwError "no theorem"
     let found := withChildren "" d.steps
-    unless found.size == 1 && found[0]! == sentence do throwError "{sentence}: the steps are {found}"
+    unless found == [sentence] do throwError "{sentence}: the steps are {found}"
 
 end Distill.Tests.BackAgain

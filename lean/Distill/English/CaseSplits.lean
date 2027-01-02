@@ -140,6 +140,8 @@ private def findGoalWithHyp? (goals : List MVarId) (pTy : Expr) :
 private def runCaseBranch (headerRef : Syntax) (focused : MVarId)
     (childTacs : Array Syntax) : TacticM Unit := do
   modifyGoalTracking fun gt => { gt with awaitedCases := gt.awaitedCases.erase focused }
+  -- "Step:" begins it. Two cases in it do not.
+  if (← getGoalTracking).stepsAhead.any (·.1 == focused) then beginStep focused
   setGoals [focused]
   if ← runBlockOrAdmit headerRef "This case is not finished" childTacs then
     recordGoalClosed focused

@@ -94,6 +94,9 @@ jobs:
           NOTARY_APPLE_ID: ${{ secrets.APPLE_ID }}
           NOTARY_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           NOTARY_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          # electron-builder signs nothing in a pull request, since one from a fork could take the certificate with it. GitHub gives
+          # no secrets to a fork, and without any signature, the changed app does not start on a Mac.
+          CSC_FOR_PULL_REQUEST: 'true'
         run: |
           # electron-builder takes an empty variable for a certificate, so only those that are there are set.
           case "$RUNNER_OS" in
