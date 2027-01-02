@@ -212,15 +212,18 @@ private def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats
   introduceForSentence body
   let hasIntroduced := goalBefore? != (← getGoals).head?
   if let (true, some before, some now) := (hasIntroduced, goalBefore?, (← getGoals).head?) then
-    stillAwaited before #[now]
+    modifyGoalTracking fun gt => if gt.awaitedCases.contains before then { gt with awaitedCases := (gt.awaitedCases.erase before).insert now } else gt
   modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
   let saved ← saveState
   let before ← getObjects
   let next? := (← getGoals).head?
+  let ahead? ← next?.bindM stepNotBegun?
   -- Each sentence has its own time limit, so a long proof is not cut off part way.
   try
     inOwnTime (withRef refStx (elabSentBody body))
-    if ← onlyRepeats next? then
+    if ← (match ahead?, next? with
+        | some step, some next => missesStep step next
+        | _, _ => onlyRepeats next?) then
       undo saved
       missingCase refStx
       return
@@ -256,37 +259,35 @@ where
     let begin_ : TacticM Bool := do
       modifyGoalTracking fun gt => { gt with awaitedCases := gt.awaitedCases.erase next }
       return false
-    if !(← isStepNotBegun next) && (supposesSomething (← getEnv) body || gt.afterContradiction? == some next) then return ← begin_
+    if supposesSomething (← getEnv) body || gt.afterContradiction? == some next then return ← begin_
     if ← saysWhichCase next then return ← begin_
-    if ← isAboutStep next then return ← begin_
-    -- "Thus the claim holds for every n" and "If 1 = 1, then the claim holds" speak of a claim that nobody has begun to show.
-    if (← isStepNotBegun next) && (body.find? (·.isOfKind ``goalWordTerm)).isSome then return true
     if (← getGoals).contains next then return false
     let left := (← getMVars (← instantiateMVars (.mvar next)))
     if left.isEmpty then return true
-    stillAwaited next left
+    modifyGoalTracking fun gt => { gt with awaitedCases := left.foldl (·.insert ·) (gt.awaitedCases.erase next) }
     return false
-  /-- Whether the sentence is about the step of an induction, if that is what comes next: it speaks of its `k`, or of another letter for it, or says what there is to show in it.
-  "Thus the claim holds for every n", after the base case, is about all of it, and "If 1 = 1, then the claim holds" is about nothing in it, so the step is missing. -/
-  isAboutStep (next : MVarId) : TacticM Bool := do
-    let some (_, _, objects) := (← getGoalTracking).inductionGoals.find? fun (g, isStep, _) => g == next && isStep | return false
-    next.withContext do
-      let lctx ← getLCtx
-      let names := objects.filterMap fun x => (lctx.find? x).map (·.userName)
-      let isItsLetter (stx : Syntax) : TacticM Bool := do
-        -- The author's letters, and not the ones that Distill gives to what has none
-        let .ident (.original ..) _ x _ := stx | return false
-        if names.contains x then return true
-        return supposesSomething (← getEnv) body && looksLikeVariable stx && (lctx.findFromUserName? x).isNone && (← resolveGlobalName x).isEmpty
-      for stx in body.topDown do if ← isItsLetter stx then return true
-      let some claim := claimOf? (← getEnv) (mainClause body) | return false
-      -- "The claim" is not its words.
-      if (claim.find? (·.isOfKind ``goalWordTerm)).isSome then return false
-      withoutModifyingState do
-        let here ← mkFreshExprSyntheticOpaqueMVar (← next.getType)
-        setGoals [here.mvarId!]
-        let some claim ← observing? (Term.withoutErrToSorry (elabDistillProp claim)) | return false
-        withReducible (isDefEq claim (← next.getType))
+  /-- After a base case: whether the sentence goes on as if the step were shown, where nobody has begun it. "Thus the claim holds for every n" and "If 1 = 1, then the claim
+  holds" do, and so does every sentence that finishes the step and says nothing about its number. What else it says is there to be seen: see `stepNotBegun?`. -/
+  missesStep (step next : MVarId) : TacticM Bool := do
+    -- It can have begun the step by its name, or by naming its number.
+    let some (_, objects) := (← getGoalTracking).stepsAhead.find? (·.1 == step) | return false
+    let goal ← instantiateMVars (← next.getType)
+    -- "The claim" is read as the goal, which is about the number of the step, and the sentence does not say so. One that says the goal in full as well does.
+    let mut unsaid := 0
+    for part in body.topDown do if part.isOfKind ``goalWordTerm then unsaid := unsaid + 1
+    let mut isAbout := false
+    for claim in (← getGoalTracking).claims do
+      let claim ← instantiateMVars claim
+      if unsaid > 0 && claim.getForallBody == goal then unsaid := unsaid - 1
+      else if objects.any claim.containsFVar then isAbout := true
+    -- "Applying this to k + 1 shows it" has no claim of its own, and names the number.
+    if (← getGoalTracking).claims.isEmpty then
+      let before? := (← getMCtx).findDecl? step
+      let names := objects.filterMap fun x => (before?.bind (·.lctx.find? x)).map (·.userName)
+      for part in body.topDown do if part matches .ident (.original ..) .. then if names.contains part.getId then isAbout := true
+    if isAbout then noteBegun step; return false
+    if (body.find? (·.isOfKind ``goalWordTerm)).isSome then return true
+    return (← getMVars (← instantiateMVars (.mvar next))).isEmpty
   /-- "Suppose n ≤ 0. …. Now n ≥ 1, so …" and "If n ≥ 1, then …": the claim, or its condition, is what the next case supposes, in other words. -/
   saysWhichCase (next : MVarId) : TacticM Bool := do
     let some claim := claimOf? (← getEnv) (mainClause body) | return false

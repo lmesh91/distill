@@ -24,9 +24,8 @@ def nameInductionObject (name : Name) (said : Syntax) : TacticM Bool := withMain
     replaceMainGoal [g]
     recordLeanTactic s!"rename {← ppExprOneLine (← h.getType)} => {name}"
   -- Whoever names the number has begun the step.
-  let begun ← getMainGoal
+  beginStep (← getMainGoal)
   modifyGoalTracking fun gt => { gt with
-    awaitedCases := gt.awaitedCases.erase begun
     inductionGoals := gt.inductionGoals.map fun (g, isStep, objects) => (g, isStep, objects.filter (· != h)) }
   withMainContext (noteName said name (.fvar h) (isNew := true))
   return true

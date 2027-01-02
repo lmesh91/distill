@@ -54,16 +54,53 @@ def recordSplitSubgoals (sgs : List MVarId) : TacticM Unit := do
   for sg in sgs do arr := arr.push (sg, ← sg.withContext (instantiateMVars (← sg.getType)))
   modifyGoalTracking fun st => { st with pendingSubgoals := arr }
 
-/-- What nobody has begun yet stays so when its goal becomes other ones, such as when a fact is added to it. -/
-def stillAwaited (g : MVarId) (left : Array MVarId) : TacticM Unit :=
-  modifyGoalTracking fun gt => if !gt.awaitedCases.contains g then gt else { gt with
-    awaitedCases := left.foldl (·.insert ·) (gt.awaitedCases.erase g)
-    inductionGoals := gt.inductionGoals.flatMap fun goal => if goal.1 == g then left.map fun new => (new, goal.2) else #[goal] }
+/-- Whether `g` is what is left of `whole`. What a tactic has introduced stands between them as a delayed assignment. -/
+private partial def isLeftOf (g whole : MVarId) : MetaM Bool := do
+  if g == whole then return true
+  if let some later ← getDelayedMVarAssignment? whole then return ← isLeftOf g later.mvarIdPending
+  let some value ← getExprMVarAssignment? whole | return false
+  (Expr.collectMVars {} (← instantiateMVars value)).result.anyM fun inner => if inner == whole then return false else isLeftOf g inner
 
-/-- Whether `g` is the step of an induction that no sentence has been about -/
-def isStepNotBegun (g : MVarId) : TacticM Bool := do
-  let gt ← getGoalTracking
-  return gt.awaitedCases.contains g && gt.inductionGoals.any fun (g', isStep, _) => g' == g && isStep
+/-- The step of an induction that `g` is what is left of, if nobody is known to have begun it -/
+private def stepAhead? (g : MVarId) : TacticM (Option (MVarId × Array FVarId)) := do
+  (← getGoalTracking).stepsAhead.findM? fun (step, _) => isLeftOf g step
+
+/-- Somebody has begun this step. -/
+def noteBegun (step : MVarId) : TacticM Unit :=
+  modifyGoalTracking fun gt => { gt with stepsAhead := gt.stepsAhead.filter (·.1 != step) }
+
+/-- Somebody has begun the step that `g` is what is left of. -/
+def beginStep (g : MVarId) : TacticM Unit := do
+  if let some (step, _) ← stepAhead? g then noteBegun step
+
+/-- The step of an induction that `g` is what is left of, if nothing in the proof has been about it. It is enough to look at what there is now: a fact about its objects, or something
+else to show, means that somebody has begun it, in whatever way. "1 = 1" and two cases that have nothing to do with it are no beginning. -/
+def stepNotBegun? (g : MVarId) : TacticM (Option MVarId) := do
+  let some (step, objects) ← stepAhead? g | return none
+  let some before := (← getMCtx).findDecl? step | return none
+  let now ← g.getDecl
+  withoutModifyingState <| g.withContext do
+    let goal ← instantiateMVars now.type
+    let whole ← instantiateMVars before.type
+    -- What the goal supposes by itself is introduced without anybody saying so.
+    -- A contradiction can have nothing to do with the step, either.
+    let mut given? := if goal.consumeMData.isFalse then some #[] else none
+    for n in [0 : whole.getForallArity + 1] do
+      let (xs, _, body) ← forallMetaBoundedTelescope whole n
+      if ← withReducible (isDefEq body goal) then
+        given? := some (← xs.mapM fun x => do instantiateMVars (← inferType x))
+        break
+    let some given := given? | return none
+    -- "Suppose for contradiction that 1 = 2" has the opposite of the goal behind it, which the sentence does not say.
+    let mut known := given.push (mkNot whole)
+    for d in before.lctx do known := known.push (← instantiateMVars d.type)
+    for d in now.lctx do
+      if d.isImplementationDetail || before.lctx.contains d.fvarId then continue
+      let type ← instantiateMVars d.type
+      if objects.any type.containsFVar && !known.contains type then return none
+    return some step
+
+def isStepNotBegun (g : MVarId) : TacticM Bool := return (← stepNotBegun? g).isSome
 
 def recordGoalClosed (g : MVarId) : TacticM Unit := do
   let _ ← syncGoalTrackingDecl

@@ -98,6 +98,8 @@ structure GoalTrackingState where
   /-- Cases that no sentence has begun yet, and the goal that a contradiction has left. "Hence Q" after the first case only says again what that
   has shown, and does not show the next one. After a contradiction, it can be what remains. -/
   awaitedCases : Std.HashSet MVarId := {}
+  /-- The steps of inductions, as they were when the induction began, with the objects that they are about. One that somebody has begun is not in it any more. See `stepNotBegun?`. -/
+  stepsAhead : Array (MVarId × Array FVarId) := #[]
   afterContradiction? : Option MVarId := none
   /-- What a split has ruled out in the later cases -/
   ruledOut : Array RuledOut := #[]

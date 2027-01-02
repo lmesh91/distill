@@ -20,7 +20,7 @@ proof
   Base case: 0^2 = 0. So 0^2 ≥ 0.
   Thus the claim holds for every natural number.
 
-/-- error -/
+/-- error: One case is still missing -/
 #guard_msgs (substring := true) in
 distill theorem in all cases
   Let n be a natural number. Then 4 divides 5^n - 1.
@@ -38,7 +38,7 @@ proof
   Base case: 5^0 - 1 = 0, so 4 divides 5^0 - 1.
   If 1 = 1, then the claim holds.
 
-/-- error -/
+/-- error: One case is still missing -/
 #guard_msgs (substring := true) in
 distill theorem something else is supposed
   Let n be a natural number. Then 4 divides 5^n - 1.
@@ -46,6 +46,54 @@ proof
   We use induction on n.
   Base case: 5^0 - 1 = 0, so 4 divides 5^0 - 1.
   Suppose for contradiction that 1 = 2. This is a contradiction. Therefore the claim holds.
+
+/-- error: One case is still missing -/
+#guard_msgs (substring := true) in
+distill theorem a letter of its own
+  Let n be a natural number. Then 4 divides 5^n - 1.
+proof
+  We use induction on n.
+  Base case: 5^0 - 1 = 0, so 4 divides 5^0 - 1.
+  Thus the claim holds for every natural number k.
+
+/-- error: One case is still missing -/
+#guard_msgs (substring := true) in
+distill theorem a claim about all numbers
+  Let n be a natural number. Then 4 divides 5^n - 1.
+proof
+  We use induction on n.
+  Base case: 5^0 - 1 = 0, so 4 divides 5^0 - 1.
+  For every natural number k, k ≥ 0. Therefore the claim holds.
+
+/-- error: One case is still missing -/
+#guard_msgs (substring := true) in
+distill theorem a part about something else
+  Let n be a natural number. Then 4 divides 5^n - 1.
+proof
+  We use induction on n.
+  Base case: 5^0 - 1 = 0, so 4 divides 5^0 - 1.
+  We show that 1 = 1:
+    Then 1 = 1.
+  Therefore the claim holds.
+
+/-- error: One case is still missing -/
+#guard_msgs (substring := true) in
+distill theorem lean about something else
+  Let n be a natural number. Then 4 divides 5^n - 1.
+proof
+  We use induction on n.
+  Base case: 5^0 - 1 = 0, so 4 divides 5^0 - 1.
+  have h9 : 1 = 1 := rfl
+  Therefore the claim holds.
+
+/-- error: One case is still missing -/
+#guard_msgs (substring := true) in
+distill theorem an object that is not its number
+  Let n be a natural number. Then 4 divides 5^n - 1.
+proof
+  We use induction on n.
+  Base case: 5^0 - 1 = 0, so 4 divides 5^0 - 1.
+  Let c be a natural number with c = 1. Then c = 1. Thus the claim holds for every natural number.
 
 /-! ## What begins the step -/
 
@@ -80,5 +128,21 @@ theorem the_same_letter (n : Nat) : 0 + n = n := by
   Base case: 0 + 0 = 0.
   Assume that 0 + k = k for some k.
   Then 0 + (k + 1) = (0 + k) + 1 = k + 1.
+
+#guard_msgs in
+distill theorem its claim at once
+  Let n be a natural number. Then 4 divides 5^n - 1.
+proof
+  We use induction on n.
+  Base case: 5^0 - 1 = 0, so 4 divides 5^0 - 1.
+  Then 5^(k+1) - 1 = 5 * (5^k - 1) + 4. Therefore the claim holds.
+
+#guard_msgs in
+distill theorem a calculation
+  Let n and m be natural numbers. Then m + n = n + m.
+proof
+  We use induction on n.
+  Base case: m + 0 = 0 + m.
+  Then m + (k + 1) = (m + k) + 1 = (k + m) + 1 = (k + 1) + m.
 
 end Distill.Tests.StepOfInduction
