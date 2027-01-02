@@ -386,7 +386,9 @@ mutual
 /-- The step with an explanation that is about it, or without one. `atEnd` is the state after the last step of the proof. `fromSplit` is
 what holds in the cases that an earlier step made: a variable can be replaced there, and then the case itself does not say so. -/
 partial def PlannedStep.checked (p : PlannedStep) (atEnd : MetavarContext) (fromSplit : Array Formula := #[]) : IO PlannedStep := do
-  let p := { p with children := ← checkedSteps p.children atEnd, groupedChildren := ← checkedSteps p.groupedChildren atEnd }
+  let p := { p with
+    children := ← checkedSteps p.children atEnd, groupedChildren := ← checkedSteps p.groupedChildren atEnd
+    details := ← checkedSteps p.details atEnd }
   let .move m := p.action | return p
   let some step := p.primaryStep? | return p
   if step.sourceMode == .english || m matches .omit then return p

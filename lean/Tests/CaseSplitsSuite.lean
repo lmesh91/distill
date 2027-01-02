@@ -518,4 +518,49 @@ private def hasSub (s sub : String) : Bool := (s.splitOn sub).length > 1
 
   IO.println "Case split checks passed."
 
+/-! ## Cases without a block of their own
+
+English that is written in one paragraph becomes Lean like this. The cases have to come back, and with them who `k` is. -/
+
+private def englishOf (src : String) : CommandElabM (Array String × Array RpcSpan) := do
+  let (insp, msgs) ← liftIO <| elabAndInspect (← getEnv) ("open Distill Distill.English\n" ++ src) "flat.lean"
+  if msgs.hasErrors then throwError "{← msgs.toList.mapM (·.toString)}"
+  let some d := insp.declarations[0]? | throwError "no theorem"
+  return ((((d.fullEnglish?.getD "").splitOn "\nproof\n").getD 1 "").splitOn "\n" |>.toArray.map (·.trimAscii.toString) |>.filter (!·.isEmpty), d.steps.flatMap (·.leanSpans))
+
+#eval show CommandElabM Unit from do
+  let alternatives := "theorem t (n : Nat) : 2 ∣ n * (n + 1) := by
+  induction n with
+    | zero => ?_
+    | succ k ih => ?_
+  omega
+  have h : (k + 1) * (k + 1 + 1) = k * (k + 1) + 2 * (k + 1) := by grind
+  omega"
+  let (said, spans) ← englishOf alternatives
+  unless said.extract 0 4 == #["We proceed by induction on n.", "Base case:", said[2]!, "Inductive step:"] do throwError "{said}"
+  unless said.contains "Suppose that the claim holds for k." do throwError "nobody has introduced k: {said}"
+  -- The lines of the alternatives belong to the first sentence.
+  unless spans[0]!.startLine + 2 == spans[0]!.endLine do throwError "{repr spans[0]!}"
+  let (said, _) ← englishOf "theorem t (n : Int) (h : n = 1 ∨ n = 2) : n < 3 := by
+  cases h with
+  | inl h1 => ?_
+  | inr h2 => ?_
+  omega
+  omega"
+  unless said[0]! == "Since n = 1 or n = 2, we consider two cases." do throwError "{said}"
+
+-- Every line of a proof belongs to a sentence.
+#eval show CommandElabM Unit from do
+  let (_, spans) ← englishOf "theorem t (f : Int → Int) (a b : Int) (h1 : ∀ n, f n = 2 * n + 1) (h2 : f a = f b) (h3 : a = 1 ∧ b = 1) : a = b ∧ a = 1 := by
+  have h4 :
+      2 * a + 1 = 2 * b + 1 := by
+    simp only [h1] at h2
+    exact h2
+  obtain ⟨h5, h6⟩ := h3
+  constructor
+  · omega
+  · omega"
+  for line in [2:10] do
+    unless spans.any fun s => s.startLine ≤ line && line ≤ s.endLine do throwError "nothing speaks of line {line}: {repr spans}"
+
 end Distill.Tests.CaseSplitsSuite

@@ -116,8 +116,8 @@ run_cmd do
   refine Nat.rec h0 (fun m ih => ?_) n
   exact hs m ih" ["This step is proved in Lean (by refine); no English explanation is available. Goal before: p n. Goal after: p m.succ.",
     "Since p m, and for every y, if p y then p (y + 1), p m.succ."]
-  -- All of an existence statement has to be there for it to be left out.
-  says "theorem t (p q : Nat → Prop) (r : Prop) (g : p 3 → (∃ x, p x ∧ q x) → r) (hq : q 3) (hp : p 3) (ex : ∃ x, p x ∧ q x) : r := by exact g hp ex" ["Since p 3, and if p 3, then if there exists a natural number x such that p x and q x, then r, and there exists a natural number x such that p x and q x, r."]
+  -- An existence statement gives way to what it is made of, if all of that is known.
+  says "theorem t (p q : Nat → Prop) (r : Prop) (g : p 3 → (∃ x, p x ∧ q x) → r) (hq : q 3) (hp : p 3) (ex : ∃ x, p x ∧ q x) : r := by exact g hp ex" ["Since p 3 and q 3, and if p 3, then if there exists a natural number x such that p x and q x, then r, r."]
   -- Nothing else says that i < n here, or that there is anything in α.
   says "theorem t (m i n : Nat) (h : m = 2 * i) (e : ∃ _ : i < n, m = 2 * i) : i < n := by simp_all" ["Since m = 2 * i, and there exists x : i < n such that m = 2 * i, i < n by simplification.",
     "  By Iff.of_eq, since m = 2 * i, and there exists x : i < n such that m = 2 * i, i < n."]

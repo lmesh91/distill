@@ -763,6 +763,11 @@ structure CommandTranslation where
 /-- Move a line down by `by_`, or up if it is negative. -/
 def shiftLine (by_ : Int) (line : Nat) : Nat := (line + by_).toNat
 
+def RpcSpan.contains (outer inner : RpcSpan) : Bool :=
+  let before (l c l' c' : Nat) := l < l' || (l == l' && c ≤ c')
+  before outer.startLine outer.startChar inner.startLine inner.startChar &&
+    before inner.endLine inner.endChar outer.endLine outer.endChar
+
 def RpcSpan.shift (by_ : Int) (s : RpcSpan) : RpcSpan :=
   { s with startLine := shiftLine by_ s.startLine, endLine := shiftLine by_ s.endLine }
 

@@ -133,13 +133,20 @@ private def nameObjects (ref : Syntax) (e : Existence) (claim? : Option Expr)
     let known ← if sources.isEmpty then
         pure ((← knownFacts).map fun d => (d.type, mkFVar d.fvarId))
       else pure (sources.map fun f => (f.prop, f.pf))
-    for (type, pf) in known do
-      if let some u ← unpacking? type e.names e.facts then
+    -- "Suppose, for contradiction, that there are a and b with P. Let a and b be such that P": the first of them has its name from there.
+    let there := e.names.takeWhile before.usesUserName
+    let isAbout (type : Expr) := there.all fun x => (before.findFromUserName? x).any (type.containsFVar ·.fvarId)
+    let ways := if there.isEmpty || there.size == e.names.size then #[e.names] else #[e.names, e.names.extract there.size]
+    for names in ways do for (type, pf) in known do
+      unless names.size == e.names.size || isAbout type do continue
+      if let some u ← unpacking? type names e.facts then
         -- "Let k be a natural number such that a = 2k", where the fact that `a` is even is about an integer
         if let (some said, some (``Exists, #[known, _])) := (e.type?, some u.statement.consumeMData.getAppFnArgs) then
           let fits ← withoutModifyingState (do
             try isDefEq (← Term.withoutErrToSorry (Term.elabType said)) known catch _ => pure true)
           unless fits do continue
+        if names.size < e.names.size then for x in e.objects.extract 0 there.size do
+          if let some d := before.findFromUserName? x.getId then Term.addTermInfo' x d.toExpr
         let lean ← formatCleanProofTerm pf
         unpackProof ref u pf
         let isExplicit := (← instantiateMVars type).consumeMData == u.statement

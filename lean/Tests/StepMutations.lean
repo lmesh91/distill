@@ -13,7 +13,7 @@ namespace Distill.Tests.StepMutations
 
 open Lean Meta Elab Distill Distill.Core Distill.Informalize
 
-private partial def all (p : PlannedStep) : Array PlannedStep := #[p] ++ (p.children ++ p.groupedChildren).flatMap all
+private partial def all (p : PlannedStep) : Array PlannedStep := #[p] ++ (p.children ++ p.groupedChildren ++ p.details).flatMap all
 
 /-- `f` with one change, also with another variable of the same type for one of its own. -/
 private def changesOf (f : Formula) : List (String × Formula) :=

@@ -76,3 +76,24 @@ The outline (`outline.ts`) with its button, the triangles in front of steps, the
 - **Steps nested in Lean's answer.** The blocks of the page own lines of the source, and a generated step around them would have to own none. The parts name steps instead.
 - **Finding parts in the words** ("Conversely", "Case 2"). Goals do not depend on how something is said.
 - **Summaries of a part** in new words. They could say more than the part, and nothing would check them.
+
+## What is one step
+
+English and Lean have another idea of a step. "Then x ∈ B" is one sentence, and what Distill writes for it in Lean can be five tactics. When these came back as five sentences, a proof
+got three times as long with each round. So the same rules decide for every proof in Lean, whoever wrote it, and they look at what the steps do and not at who made them:
+
+- **A claim whose proof only rearranges what is known is one sentence** (`onlyRearrange`), and its proof is the detail of that sentence. Rearranging is to take facts apart, to use a
+  definition, to look at the cases of a fact and to put the parts together. A claim of the author (`have h : P`) or a new object that the claim does not determine, such as
+  `k + m` or 42, is an idea, and then the proof is told. So are cases that are all that a proof consists of.
+- **A proof that cites a theorem is told** (`citesTheorem`), and not put into one sentence. That could leave the theorem out, give what it says for a fact that is known, or say "by T"
+  where T is the reason for one case. The laws of logic and the lemmas that Distill searches with are no theorems to cite.
+- **A conclusion is one sentence if it only puts facts together** (`onlyPutTogether`). That x ∈ A, from C ⊆ A and x ∈ C, is a step.
+- **A search at the end of a proof is one sentence** (`closingSearch?`): a tactic such as `omega`, and what is rewritten before it so that it finds the proof.
+- **"Without loss of generality" is known by what it does** (`newFact?`): after some steps everything is the same, about objects with the same names, and one fact more is known. This
+  does not depend on how the steps do it. A fact about all others is none that can be supposed so: it is the hypothesis of an induction. One of them is an exception: if it says that a number is as small as possible among
+  all objects of which the same is known, the sentence chooses a smallest solution.
+- **A fact gives way to its parts** (`partsSaidBy?`): beside "n = 2q + r", "0 ≤ r" and "r < 2" nobody is told that such q and r exist. Facts
+  are replaced one after the other, and only by what stays.
+
+The details are checked as every step is (`checkedSteps`), and nothing is left out: whoever opens the sentence finds them. `scripts/round-trip.ts` measures whole files: what comes back after English →
+Lean → English has to be as good, and not the same.

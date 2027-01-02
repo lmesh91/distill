@@ -35,6 +35,8 @@ structure ExtractedStep where
   /-- An English step as it was written, with its formulas marked. -/
   written : RichText := #[]
   stxKind : Name
+  /-- The tactic, or the sentence, as Lean has parsed it -/
+  stx : Syntax := .missing
   span : RpcSpan
   sourceMode : StepSourceMode
   ctx : ContextInfo
@@ -79,6 +81,22 @@ structure ExtractedStep where
   hasNestedTactic : Bool := false
   /-- `cases … with`: `goalsAfter` are the goals of the alternatives, which are the next steps. -/
   hasAlternatives : Bool := false
+
+/-- What comes after the `have` or `replace` of a tactic: a name or a pattern, its binders, its type and its proof -/
+def ExtractedStep.haveDecl? (step : ExtractedStep) : Option Syntax :=
+  if #[``Parser.Tactic.tacticHave__, ``Parser.Tactic.tacticHaveI__].contains step.stx.getKind then some step.stx[2][0]
+  else if step.stx.isOfKind ``Parser.Tactic.replace then some step.stx[1][0]
+  else none
+
+/-- What a tactic states before its proof, as in `have h : P := …`, `show P` and `calc a = b` -/
+def ExtractedStep.states? (step : ExtractedStep) : Option Syntax :=
+  let stx := step.stx
+  if stx.isOfKind ``Parser.Tactic.show then some stx[1]
+  else if stx.isOfKind ``Parser.Tactic.tacticSuffices_ then some stx[1][1]
+  else if stx.isOfKind ``Lean.calcTactic then some stx[1]
+  else if stx.isOfKind ``Parser.Tactic.obtain then if stx[2].isNone then none else some stx[2][1]
+  else step.haveDecl?.bind fun decl =>
+    if (decl.isOfKind ``Parser.Term.letIdDecl || decl.isOfKind ``Parser.Term.letPatDecl) && !decl[2].isNone then some decl[2][0][1] else none
 
 /-- The steps of the `by` in this step that proves `goal`. -/
 def ExtractedStep.stepsFor (step : ExtractedStep) (goal : MVarId) : Array ExtractedStep := Id.run do
@@ -499,6 +517,15 @@ where
   inside (byTactic : Std.HashMap Expr (Name × MVarId)) (e : Expr) : Expr :=
     mkAppN e.getAppFn (e.getAppArgs.map (mark byTactic))
 
+/-- Whether all that has been done for `g` is to leave it as one of the goals `left`. -/
+private partial def isLeftAs (mctx : MetavarContext) (left : List MVarId) (g : MVarId) : Bool :=
+  left.contains g || match mctx.eAssignment.find? g, mctx.dAssignment.find? g with
+    | some e, _ => match e.consumeMData.getAppFn with
+      | .mvar h => isLeftAs mctx left h
+      | _ => false
+    | none, some d => isLeftAs mctx left d.mvarIdPending
+    | none, none => false
+
 /-- Inspect `mctxAfter` for any assignment to `mvarId` expanded to the `goalsAfter` frontier. -/
 private def inspectStepAssignment (mctxAfter : MetavarContext) (mvarId : MVarId)
     (goalsAfter : List MVarId := []) (tactics : ClosedBy := {}) : Option Expr × Array Name × Bool :=
@@ -664,6 +691,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
                   idx := cur.size
                   rawSource := raw
                   stxKind := if isAltBranch then ``Lean.Parser.Tactic.case else k
+                  stx := ti.stx
                   span
                   sourceMode := .lean
                   ctx
@@ -719,12 +747,14 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
               let (alternatives, head?) :=
                 if mode == .lean then alternativesIn children else (#[], none)
               let hasAlternatives := !alternatives.isEmpty
-              let goalsAfter := alternatives.toList ++ ti.goalsAfter
+              -- `| zero => ?_` leaves its case for later, and then the hole is the case. If all of them do, they are part of this step.
+              let begun := alternatives.toList.filter (!isLeftAs ti.mctxAfter ti.goalsAfter ·)
+              let goalsAfter := begun ++ ti.goalsAfter
               let raw := match head? with
-                | some head => if hasAlternatives then syntaxSourceStringWithFile fm head else raw
+                | some head => if !begun.isEmpty then syntaxSourceStringWithFile fm head else raw
                 | none => raw
               let span := match head?.bind (syntaxRpcSpan? fm) with
-                | some s => if hasAlternatives then s else span
+                | some s => if !begun.isEmpty then s else span
                 | none => span
               let (assigned?, consts, assignSorry) :=
                 match ti.goalsBefore.head? with
@@ -801,6 +831,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
                 rawSource := raw
                 written := if mode == .english then writtenText ctx.env fm ti.stx raw else #[]
                 stxKind := k
+                stx := ti.stx
                 span
                 sourceMode := mode
                 ctx
@@ -838,11 +869,6 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
   let rootRef ← IO.mkRef (#[] : Array ExtractedStep)
   visitInto rootRef none tree
   return sortAndIndexSteps (← rootRef.get)
-
-private def RpcSpan.contains (outer inner : RpcSpan) : Bool :=
-  let before (l c l' c' : Nat) := l < l' || (l == l' && c ≤ c')
-  before outer.startLine outer.startChar inner.startLine inner.startChar &&
-    before inner.endLine inner.endChar outer.endLine outer.endChar
 
 /-- The proofs in a command that are not a single `by`, such as `⟨by omega, h⟩`, the fields after
 `where`, or one proof for each pattern. -/
