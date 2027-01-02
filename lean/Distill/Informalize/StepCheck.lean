@@ -297,12 +297,12 @@ structure Unfounded where
 
 def Unfounded.isEmpty (u : Unfounded) : Bool := u.formulas.isEmpty && u.theorems.isEmpty
 
-/-- The types of the assumptions that a step itself uses, and not what comes after it. What it has introduced, as `rintro y ⟨x, hx⟩` does before it takes that apart, stands
+/-- The types of the assumptions that a step itself uses, where they are known, and not what comes after it. What it has introduced, as `rintro y ⟨x, hx⟩` does before it takes that apart, stands
 behind a delayed assignment. -/
-private partial def usedBy (step : ExtractedStep) : Array Expr :=
+private partial def usedBy (step : ExtractedStep) : Array (LocalContext × Expr) :=
   (go step.goalsBefore.toArray {} #[])
 where
-  go (goals : Array MVarId) (seen : Std.HashSet MVarId) (out : Array Expr) : Array Expr := Id.run do
+  go (goals : Array MVarId) (seen : Std.HashSet MVarId) (out : Array (LocalContext × Expr)) : Array (LocalContext × Expr) := Id.run do
     let mctx := step.mctxAfter
     let some g := goals.back? | return out
     let goals := goals.pop
@@ -312,7 +312,7 @@ where
     let (some d, some proof) := (mctx.findDecl? g, mctx.getExprAssignmentCore? g) | return go goals seen out
     let proof := (instantiateMVarsCore mctx proof).1
     let inIt := collectFVars {} proof
-    let out := d.lctx.foldl (init := out) fun out x => if inIt.fvarSet.contains x.fvarId then out.push x.type else out
+    let out := d.lctx.foldl (init := out) fun out x => if inIt.fvarSet.contains x.fvarId then out.push (d.lctx, x.type) else out
     return go (goals ++ (Expr.collectMVars {} proof).result) seen out
 
 def unfounded (step : ExtractedStep) (atEnd : MetavarContext) (content : MoveContent) : MetaM Unfounded := do
@@ -341,9 +341,10 @@ def unfounded (step : ExtractedStep) (atEnd : MetavarContext) (content : MoveCon
         | "claim" => pools.added ++ pools.goals ++ pools.left
         | "supposed" => if content.isCase then pools.before else pools.added
         | "goal" => pools.left ++ pools.goals
-        | "source" => used
+        | "source" => #[]
         | _ => pools.before ++ pools.added
       if ← pool.anyM (saysSame known s.formula) then return true
+      if s.what == "source" && (← used.anyM fun (lctx, type) => withLCtx lctx #[] (saysSame known s.formula type)) then return true
       if s.what == "goal" && (← isLeftAfter known pools.added pools.left s.formula) then return true
       return s.role == .assumed && (← isNameFor known gone (pools.before ++ pools.goals) (pools.kept ++ pools.added ++ pools.left) s.formula)
     -- What the step leaves can be about variables that it adds.
