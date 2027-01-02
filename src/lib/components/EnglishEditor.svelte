@@ -368,6 +368,8 @@
 				keymap.of(defaultKeymap),
 				EditorView.lineWrapping,
 				EditorState.readOnly.of(readonly),
+				// `readOnly` only keeps the keyboard out. Nothing else changes the text either, but the page itself.
+				EditorState.changeFilter.of((tr) => !readonly || tr.annotation(shownAgain) === true),
 				EditorView.editable.of(!readonly),
 				leanUnicode(),
 				EditorView.clipboardInputFilter.of((text, state) => {

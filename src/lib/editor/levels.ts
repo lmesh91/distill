@@ -323,11 +323,14 @@ const isClosed = ({ entered }: TreeState, part: Part) => part.isClosed && !enter
 
 function decorate(
 	state: TreeState,
-	{ doc }: EditorState,
+	{ doc, readOnly }: EditorState,
 	fold: OnFold,
 	writeIn: (view: EditorView, id: string) => void
 ): DecorationSet {
 	const out: Range<Decoration>[] = [];
+	/** What can be written into the text, where that can be changed at all */
+	const writing = (id: string, written: string | undefined) =>
+		written === undefined || readOnly ? undefined : (view: EditorView) => writeIn(view, id);
 	const add = (pos: number, widget: WidgetType, side: number) =>
 		out.push(Decoration.widget({ widget, side }).range(pos));
 	for (const tree of state.trees) {
@@ -372,8 +375,7 @@ function decorate(
 			marked.add(at);
 			if (!e.isOpen) continue;
 			const end = posOf(doc, e.to);
-			const write = e.written === undefined ? undefined : (view: EditorView) => writeIn(view, e.id);
-			const widget = new PassageWidget(e.passage, fold, write);
+			const widget = new PassageWidget(e.passage, fold, writing(e.id, e.written));
 			// The space after the sentence would be at the start of the next row.
 			const space = doc.sliceString(end, doc.lineAt(end).to).search(/\S|$/);
 			if (space > 0) out.push(Decoration.replace({ widget }).range(end, end + space));
@@ -382,8 +384,7 @@ function decorate(
 		for (const b of between) {
 			const at = posOf(doc, b.at);
 			if (isHidden(at)) continue;
-			const write = b.written === undefined ? undefined : (view: EditorView) => writeIn(view, b.id);
-			const widget = new PassageWidget([b.said], fold, write, b.at.character);
+			const widget = new PassageWidget([b.said], fold, writing(b.id, b.written), b.at.character);
 			const { from } = doc.lineAt(at);
 			// Above a line it is one of its own. Cases can also begin within one.
 			if (doc.sliceString(from, at).trim()) add(at, widget, -1);

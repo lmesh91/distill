@@ -184,13 +184,19 @@ def check_level(page):
             mark.click()
         because.wait_for(timeout=10000)
         assert "…" not in passage.all_inner_texts(), passage.all_inner_texts()
+        # The English of a level follows its Lean, and nobody can write in it.
+        assert page.get_by_text("Add to proof").count() == 0
 
     is_explained()
     # An edit takes it away. If it is undone before Lean has seen it, Lean has nothing new to say.
-    page.locator(".english-editor .cm-line", has_text="So").last.click()
+    lean = page.locator(".cm-editor:not(.english-editor .cm-editor) .cm-line", has_text="So").last
+    written = lean.inner_text()
+    lean.click()
     page.keyboard.press("End")
-    page.keyboard.type(" ")
+    page.keyboard.type("x")
+    assert lean.inner_text() != written, "the Lean of a level cannot be edited"
     page.keyboard.press("Backspace")
+    assert lean.inner_text() == written
     time.sleep(3)
     is_explained()
     print("[PASS] a level explains its steps")
