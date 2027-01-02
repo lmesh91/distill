@@ -66,13 +66,13 @@ set_option Elab.async false in
   explains "theorem t (a b : Nat) (h : a = b) (p : Prop) (hp : p) : b = a ∧ p := ⟨by cases h; rfl, hp⟩"
     ["We show that b = a and p.", "  We show that b = a.", "    Since a = b, it suffices to show that a = a.",
       "    Therefore, a = a.", "  Therefore, b = a and p."] (readsBack := false)
-  -- Else it is shown as it is, and does not hide the rest. Lean drops the case that `zero` would be.
+  -- Else this is what it rests on, and it does not hide the rest. Lean drops the case that `zero` would be.
   explains "inductive Ev : Nat → Prop
   | zero : Ev 0
   | step (n : Nat) : Ev n → Ev (n + 2)
 theorem t (n : Nat) (h : Ev (n + 2)) (p : Prop) (hp : p) : Ev n ∧ p := ⟨by cases h; assumption, hp⟩"
     ["We show that Ev n and p.",
-      "  This step is proved in Lean (by term); no English explanation is available. Goal before: Ev n (closed).",
+      "  Since Ev (n + 2), Ev n.",
       "  Therefore, Ev n and p."] (readsBack := false)
 
 end Distill.Tests.Methods

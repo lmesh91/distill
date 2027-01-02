@@ -34,7 +34,7 @@ def isCitableConst (env : Environment) (declName c : Name) : Bool :=
     !(c.isInternal || c.isInternalDetail || c.isImplementationDetail ||
       Lean.isReservedName env c || Lean.Meta.isMatcherCore env c ||
       Lean.Meta.isInstanceCore env c || Lean.isAuxRecursor env c ||
-      Lean.isNoConfusion env c || Lean.isRecCore env c || isPropStructProj env c)
+      Lean.isNoConfusion env c || c == ``noConfusion_of_Nat || Lean.isRecCore env c || isPropStructProj env c)
 
 def stdMathConsts : Array Name := #[
   ``Eq, ``Ne, ``And, ``Or, ``Not, ``Iff, ``Exists, ``True, ``False, ``Nat, ``Int,
@@ -430,10 +430,36 @@ private def methodUnderBinders? (env : Environment) : Expr → Option Method
   | .lam _ _ body _ => methodUnderBinders? env body
   | proof => methodOfProof? env proof
 
+/-- Whether `fact` says that there is something which another of these facts is about: beside "n^2 = 4k", nobody has to be reminded that "there is an integer y with
+n^2 = 4y". Arithmetic looks at both, and so its proof has both. All that the existence says of the object has to be cited, and these facts have to say which object
+that is. `∃ _ : i < n, m = 2i` also says that i < n, and nothing else has to. -/
+private def isNamedIn (fact : Expr) (cited : Array Expr) : MetaM Bool := do
+  unless fact.consumeMData.isAppOfArity ``Exists 2 do return false
+  withoutModifyingState do
+    let mut body := fact.consumeMData
+    let mut objects := #[]
+    let mut parts := []
+    repeat
+      let (``Exists, #[T, p]) := body.getAppFnArgs | break
+      let object ← mkFreshExprMVar T
+      objects := objects.push object
+      if ← isProp T then parts := T :: parts
+      body := (mkApp p object).headBeta.consumeMData
+    -- A proof is no object, and its statement is a part.
+    parts := body :: parts
+    for _ in [0:20] do
+      let part :: rest := parts | return ← objects.allM fun object => do
+        return !(← instantiateMVars object).hasExprMVar || (← isProof object)
+      if let some (p, q) := part.and? then parts := p :: q :: rest
+      else
+        unless ← cited.anyM fun e => pure (e != fact) <&&> withReducible (isDefEq part e) do return false
+        parts := rest
+    return false
+
 /-- Read from a proof of `claim` which facts it uses and the reason to give: the method that made it,
 the theorems in it, or else the definition that it unfolds. -/
 def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : Expr)
-    (method? : Option Method := none) (inRewriting := false) : MetaM (Array Expr × Reason) := do
+    (method? : Option Method := none) (inRewriting := false) (withOpen := true) : MetaM (Array Expr × Reason) := do
   let val ← instantiateMVars val
   let val := (extractHaveProof? val).getD val
   let method? := method? <|> methodUnderBinders? (← getEnv) val
@@ -450,7 +476,7 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
       -- "Let R be a ring" is no fact that somebody has to be reminded of.
       if !d.isImplementationDetail && (← isProp d.type) && (← conceptOf? d.type [.ofType]).isNone then facts := facts.push d
     else if used.isMVar then
-      if ← isProof used then claims := claims.push (← inferType used)
+      if withOpen && (← isProof used) then claims := claims.push (← inferType used)
     else if method?.isSome then continue
     else if isRewriting && used.getAppFn.constName?.any rewritingLemmas.contains then continue
     else if let some citation ← cite? declName used claim then
@@ -460,6 +486,7 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
   let cited ← types.foldlM (init := #[]) fun out type => do
     let type ← instantiateMVars type
     return if out.contains type then out else out.push type
+  let cited ← cited.filterM fun fact => return !(← isNamedIn fact cited)
   let definition? ← if !theorems.isEmpty then pure none else
     if method?.any (!·.unfolds) || (isRewriting && !cited.isEmpty) then pure none else
     unfoldedConcept? val claim (support.filterMap (·.getAppFn.constName?)) cited
@@ -468,6 +495,25 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
     -- "x = x" needs no reason.
     return definition?.isNone && !(← readsTheSame (← inferType val) claim)
   return (cited, { theorems, definition?, method? })
+
+/-- The facts and the theorems in a proof that there are no words for. They say what the step rests on, whatever it is about. What is still open in it is the rest of the
+proof, and no fact. Nothing is said if that would leave out what the proof rests on: a theorem of the author's that nobody can cite, such as a private one, or the theorem
+itself, since without the induction that this stands for it would be circular. -/
+def usesOf (declName : Name) (lctx : LocalContext) (claim proof : Expr) : MetaM (Array Formula × Reason) := do
+  if proof.getUsedConstants.contains declName || hasSorry proof then return (#[], {})
+  let (facts, reason) ← analyzeProofTerm declName lctx claim proof (withOpen := false)
+  let env ← getEnv
+  let isUncited (used : Expr) : MetaM Bool := do
+    let some c := used.getAppFn.constName? | return false
+    if isOfLibrary env c || reason.theorems.any (·.declName == c) then return false
+    if env.find? c matches some (.ctorInfo _) | some (.recInfo _) | some (.inductInfo _) then return false
+    -- What belongs to taking an object or a fact apart, which Lean makes for every type
+    if isAuxRecursor env c || isNoConfusion env c || Meta.isMatcherCore env c then return false
+    isProof used
+  if ← (← supportOf proof).anyM isUncited then return (#[], {})
+  return (← (facts.filter (· != claim)).mapM (Formula.of ·), { reason with definition? := none })
+where
+  hasSorry (e : Expr) := e.hasSorry || e.getUsedConstants.contains ``sorryAx
 
 /-- Whether tactics inside a proof found more theorems than a reader can follow. What the author named
 does not count, nor what a method uses. -/
