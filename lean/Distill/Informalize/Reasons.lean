@@ -388,9 +388,11 @@ private def throughParts? (e : Expr) : Option Expr := do
     | some ``And.casesOn => if args.size ≥ 5 then some (args[3]!, args[4]!) else none
     | some ``And.rec => if args.size ≥ 5 then some (args[4]!, args[3]!) else none
     | _ => none
-  guard (body.getNumHeadLambdas ≥ 2)
+  -- A tactic leaves marks between the two names.
+  let .lam _ _ body _ := body.consumeMData | none
+  let .lam _ _ body _ := body.consumeMData | none
   let part (side : Name) := mkApp3 (.const side []) args[0]! args[1]! whole
-  return body.beta (#[part ``And.left, part ``And.right] ++ args.extract 5)
+  return (body.instantiate #[part ``And.right, part ``And.left]).beta (args.extract 5)
 
 /-- What a proof rests on: the facts and theorems in it, each theorem with the arguments that it is
 used with. What Lean found by instance resolution is left out, unless it was given. Of a condition that
@@ -589,7 +591,7 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
   let isByMethod := method?.any (!·.unfolds) && !val.hasMVar && !isTacticProof val
   let method? := method? <|> methodUnderBinders? (← getEnv) val
   -- "Since x ∈ A and x ∈ B, x ∈ A" says where it is from.
-  let isPart := !val.consumeMData.isFVar && (← isVisiblePart val)
+  let isPart := !val.consumeMData.isFVar && (← isVisiblePart val) && (← instantiateMVars (← inferType val)) == (← instantiateMVars claim)
   let env ← getEnv
   let support ← if isPart then pure ((collectFVars {} val).fvarIds.map .fvar) else supportOf val isByMethod
   -- Nobody writes these, so `simp` did, also if its proof is inside of something else, such as a case.

@@ -106,6 +106,7 @@ private def withChosen (steps : Array PlannedStep) : Array PlannedStep :=
         | some (.member fact), _ => some (fact, items.pop)
         | some (.fact fact), some (.object x _) => if fact.expr.isAppOfArity ``Membership.mem 5 && fact.expr.appArg! == x.expr then some (fact, items.pop.pop) else none
         | _, _ => none
+      dbg_trace "PAIR {last?.isSome} {property.expr} {r.isNone} {(last?.map (·.1.expr)).getD default} {before.children.size} {step.children.size}"
       if let (some (fact, items), some (_, p, value), true) := (last?, property.expr.consumeMData.eq?, r.isNone) then
         let isPair := p.consumeMData.isFVar && fact.expr.isAppOfArity ``Membership.mem 5 && fact.expr.appArg! == p.consumeMData && value.consumeMData.getAppFn.isConst
         let pair := fact.expr.replaceFVar p value
