@@ -61,6 +61,8 @@ structure GoalTrackingState where
   closedSubgoalTypes : Array (MVarId × Expr) := #[]
   /-- Goals about all objects, before a step introduced them. -/
   generalGoals : Array MVarId := #[]
+  /-- Goals that were divided into cases. One sentence can introduce an object and the cases for it, and "in both cases" is about what is known between the two. -/
+  divided : Array MVarId := #[]
   /-- The claims with steps of their own that these steps are in, the innermost one last: what "We claim that P" announces, until it is shown -/
   announced : Array MVarId := #[]
   /-- What the author has claimed to exist, each with the last fact that was known then: if that is known, the claim is about the same part of the proof. -/
@@ -185,6 +187,10 @@ def undo (saved : Tactic.SavedState) : TacticM Unit := saved.restore (restoreInf
 /-- Apply a pure state transformer to the current `GoalTrackingState`. -/
 def modifyGoalTracking (f : GoalTrackingState → GoalTrackingState) : TacticM Unit :=
   modifyEnv fun env => goalTrackingExt.modifyState env f
+
+/-- `whole` is divided into `cases`. Every way to do that has to say so here. -/
+def divideGoal (whole : MVarId) (cases : List MVarId) : TacticM Unit :=
+  modifyGoalTracking fun gt => { gt with divided := gt.divided.push whole, caseBranchGoals := cases.foldl (·.insert ·) gt.caseBranchGoals }
 
 /-! ## 2. InfoTree Recording (Implicit Details, Recorded Lean, Admitted Dependencies) -/
 

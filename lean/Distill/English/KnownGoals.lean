@@ -36,9 +36,9 @@ private partial def elimDisjunction (g : MVarId) (h : Expr) (tree : ConnTree)
 /-- Split the goal into the cases of `h : tree.ty`. -/
 def splitDisjunction (h : Expr) (name : Name) (tree : ConnTree) (place : TacticPlace) : TacticM Unit := do
   let rest := (← getGoals).tail
-  let branches ← elimDisjunction (← getMainGoal) h tree
-  modifyGoalTracking fun st =>
-    { st with caseBranchGoals := branches.foldl (·.insert ·.1) st.caseBranchGoals }
+  let whole ← getMainGoal
+  let branches ← elimDisjunction whole h tree
+  divideGoal whole (branches.map (·.1)).toList
   setGoals ((branches.map (·.1)).toList ++ rest)
   let pattern := tree.pattern " | " "(" ")" (branches.map (·.2))
   recordMove `cases [("fact", toString name), ("pattern", pattern)] place

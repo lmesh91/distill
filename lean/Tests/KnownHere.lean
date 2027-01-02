@@ -68,6 +68,19 @@ proof
   If n = 2, then n > 0.
   If n = 1, then n > 0.
   In both cases, n > 0."
+  isRight "one sentence introduces a number and the cases for it" "distill example
+  For every integer n, n * (n + 1) is even.
+proof
+  Every integer is even or odd, so there are two cases.
+  Case 1. Suppose n is even. Then n = 2 * k for some integer k, and n * (n + 1) = 2 * (k * (n + 1)).
+  Case 2. Suppose n is odd. Then n = 2 * k + 1 for some integer k, and n * (n + 1) = 2 * (n * (k + 1)).
+  In both cases, n * (n + 1) is even."
+  rejects "the same with what only the last case shows" "distill example
+  For every integer n, if n = 1 or n = 2, then n > 0.
+proof
+  Case 1: n = 1. Then n > 0.
+  Case 2: n = 2. Then n > 1. So n > 0.
+  In both cases, n > 1." "error"
   isRight "the last one goes on" "distill example
   Let n be an integer. Then n * n ≥ 0.
 proof

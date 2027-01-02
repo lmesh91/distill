@@ -42,7 +42,7 @@ def openCaseWhere (P : Expr) : TacticM Name := withMainContext do
   let (_, gNo) ← no.mvarId!.intro1P
   recordLeanTactic s!"by_cases {name} : {← ppExprOneLine base}"
   setGoals (gYes :: gNo :: others)
-  modifyGoalTracking fun gt => { gt with caseBranchGoals := (gt.caseBranchGoals.insert gYes).insert gNo }
+  divideGoal g [gYes, gNo]
   if isNegative then goToGoal 1
   let fact ← (← Formula.of P).asClaim
   recordImplicitDetail .split (say "Here we consider the case where {fact}." [("fact", fact)]) s!"-- {name}"
