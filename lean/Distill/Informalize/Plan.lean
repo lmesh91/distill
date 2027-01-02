@@ -693,11 +693,13 @@ private def saysOtherCase (step last : ExtractedStep) : IO Bool := do
     let .forallE _ general rest _ := (← instantiateMVars new.type).consumeMData | return false
     unless !rest.hasLooseBVars && (← withReducible (isDefEq general goal.type)) do return false
     let shown ← instantiateMVars before.type
-    let rec shows (rest : Expr) : MetaM Bool := do
-      if ← withReducible (isDefEq rest shown) then return true
-      let .forallE _ _ rest _ := rest.consumeMData | return false
-      if rest.hasLooseBVars then return false else shows rest
-    shows rest
+    let mut left := rest
+    for _ in [0 : rest.getForallArity] do
+      if ← withReducible (isDefEq left shown) then return true
+      let .forallE _ _ next _ := left.consumeMData | return false
+      if next.hasLooseBVars then return false
+      left := next
+    withReducible (isDefEq left shown)
 
 /-- "Without loss of generality, suppose that a ≤ b", if the steps from the `i`th one do that. Also returns how many steps these are. -/
 private def withoutLoss? (steps : Array ExtractedStep) (i : Nat) (plan : ExtractedStep → IO (Array PlannedStep)) : IO (Option (PlannedStep × Nat)) := do
