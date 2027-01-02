@@ -41,6 +41,8 @@ partial def findOrElimInfo? (e : Expr) :
 /-- Whether `proof` shows y = x from x = y. Nobody says that as a step. -/
 private def isTurnedAround (claim proof : Expr) : MetaM Bool := do
   let some (_, x, y) := claim.eq? | return false
+  -- A part of a proof can be about a variable of what is around it.
+  unless (collectFVars {} proof).fvarIds.all (← getLCtx).contains do return false
   -- The tactics in it can have more to say.
   let env ← getEnv
   if isOpaqueProof env proof && (methodOfProof? env proof).isNone then return false

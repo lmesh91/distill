@@ -374,8 +374,8 @@ private def neededByOmega (type : Expr) : MetaM (Array Bool) :=
   -- Variables mean something else in another step.
   if type.hasFVar || type.hasMVar then findNeeded type else cached (·.needed) type (findNeeded type)
 
-/-- `omega` puts its proof into a theorem of its own. This keeps of each use of one only the facts that it needs. The result is no proof. -/
-private def onlyNeeded (proof : Expr) : MetaM Expr := do
+/-- `omega` puts its proof into a theorem of its own. If `e` is the use of one, these are the objects in it and the facts that it needs. -/
+private def neededOf? (e : Expr) : MetaM (Option (Array Expr)) := do
   let env ← getEnv
   let isOfOmega (e : Expr) : Option ConstantVal := do
     let .const c _ := e.getAppFn | none
@@ -383,21 +383,23 @@ private def onlyNeeded (proof : Expr) : MetaM Expr := do
     let some (.thmInfo info) := env.find? c | none
     guard (info.value.getUsedConstants.any ((`Lean.Omega).isPrefixOf ·))
     return info.toConstantVal
-  Meta.transform proof fun e => do
-    -- Where the facts contradict each other, `omega` does not look at the claim. It may need none of them for that.
-    if let (some (.lam _ _ body _), some c) := (e.getAppArgs.back?, e.getAppFn.constName?) then
-      if [``Decidable.byContradiction, ``Classical.byContradiction].contains c && (isOfOmega body).isSome then
-        let args := body.getAppArgs.filter (!·.hasLooseBVars)
-        let facts ← args.filterM fun a => try isProof a catch _ => return false
-        let type ← facts.foldrM (init := ← inferType e) fun a type => do mkArrow (← instantiateMVars (← inferType a)) type
-        let needed ← neededByOmega type
-        if needed.size == facts.size then
-          return .visit (mkAppN (mkConst ``True) ((facts.zip needed).filterMap fun (a, isNeeded) => if isNeeded then some a else none))
-    let some info := isOfOmega e | return .continue
-    let args := e.getAppArgs
-    let needed ← neededByOmega (info.type.instantiateLevelParams info.levelParams e.getAppFn.constLevels!)
-    unless needed.size ≥ args.size do return .continue
-    return .visit (mkAppN (mkConst ``True) ((args.zip needed).filterMap fun (a, isNeeded) => if isNeeded then some a else none))
+  let keep (all : Array Expr) (needed : Array Bool) := (all.zip needed).filterMap fun (a, isNeeded) => if isNeeded then some a else none
+  -- Where the facts contradict each other, `omega` does not look at the claim. It may need none of them for that.
+  if let (some (.lam _ _ body _), some c) := (e.getAppArgs.back?, e.getAppFn.constName?) then
+    if [``Decidable.byContradiction, ``Classical.byContradiction].contains c && (isOfOmega body).isSome then
+      let facts ← (body.getAppArgs.filter (!·.hasLooseBVars)).filterM fun a => try isProof a catch _ => return false
+      let type ← facts.foldrM (init := ← inferType e) fun a type => do mkArrow (← instantiateMVars (← inferType a)) type
+      let needed ← neededByOmega type
+      if needed.size == facts.size then return some (keep facts needed)
+  let some info := isOfOmega e | return none
+  let needed ← neededByOmega (info.type.instantiateLevelParams info.levelParams e.getAppFn.constLevels!)
+  return if needed.size ≥ e.getAppNumArgs then some (keep e.getAppArgs needed) else none
+
+/-- Each proof by `omega` in `proof`, with only what it needs. The result is no proof. -/
+private def onlyNeeded (proof : Expr) : MetaM Expr :=
+  Meta.transform proof fun e => return match ← neededOf? e with
+    | some needed => .visit (mkAppN (mkConst ``True) needed)
+    | none => .continue
 
 /-- A fact is taken apart, and then nothing that it says is used: only what comes after that is left. This is for a proof that has lost what it does not need, so the result
 is no proof either. An object that stands in it somewhere is no fact. -/
@@ -428,7 +430,7 @@ private def throughParts? (e : Expr) : Option Expr := do
 used with. What Lean found by instance resolution is left out, unless it was given. Of a condition that
 a tactic can fill in, such as that a limit superior is bounded, only the facts are kept. -/
 partial def supportOf (e : Expr) (isByMethod := false) : MetaM (Array Expr) :=
-  return (← (if isByMethod then visitMethod e else do visit (← onlyNeeded e)).run {}).2.found
+  return (← (if isByMethod then visitMethod e else visit e).run {}).2.found
 where
   /-- Look at `e` only once, since a proof uses many parts again and again. -/
   visit (e : Expr) : StateRefT Support MetaM Unit := do
@@ -449,9 +451,12 @@ where
       unless (e.isAppOfArity ``And.left 3 || e.isAppOfArity ``And.right 3) && (← isVisiblePart e) do return .continue
       parts.modify (·.push e)
       return .done (mkConst ``True)
-    for part in ← parts.get do add part
+    -- What a method supposes on its way is its own.
+    let here ← getLCtx
+    for part in ← parts.get do if (collectFVars {} part).fvarIds.all here.contains then add part
     let facts := (collectFVars {} inner).fvarIds
-    if ← facts.anyM fun x => return (← x.getDecl).isAuxDecl then onlyFacts (visit inner) else facts.forM (add ∘ .fvar)
+    let known ← getLCtx
+    if facts.any fun x => (known.find? x).any (·.isAuxDecl) then onlyFacts (visit inner) else facts.forM (add ∘ .fvar)
   look (e : Expr) : StateRefT Support MetaM Unit := do
     match e with
     | .mdata _ inner =>
@@ -485,8 +490,7 @@ where
       if original != e then return ← visit original
       let fn := e.getAppFn
       let args := e.getAppArgs
-      -- What `onlyNeeded` has left of a proof by `omega`
-      if fn.isConstOf ``True then return ← onlyFacts (args.forM visit)
+      if let some needed ← neededOf? e then return ← onlyFacts (needed.forM visit)
       -- What a proof by recursion says about something smaller.
       if ← isRecursiveCall e then return ← add e
       -- What a method has a name for, such as "divisibility of powers", is one reason, however it is applied.
