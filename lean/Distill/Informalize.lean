@@ -199,7 +199,7 @@ private partial def isAdmitted (step : ExtractedStep) : Bool :=
 `Distill.English` source text. With `isOnlyChecked`, a theorem has nothing to read in it: only what it means, and whether it is proved. -/
 def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false) (isOnlyChecked : Bool := false)
     (extraNotations : Array NotationEntry := #[]) (before? : Option Environment := none)
-    (group? : Option Group := none) : IO InteractiveDecl := do
+    (group? : Option Group := none) (below? : Option Environment := none) : IO InteractiveDecl := do
   let attached :=
     Id.run do
       let mut out := d.attachedNotations
@@ -216,6 +216,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false) (isOnlyCheck
         d.ctx.runMetaM {} do
           renderNonProofDecl d.declName d.role d.declType d.title? attached
             d.leanText? d.declBodyText? d.ctx.currNamespace
+            (below?.map fun env => { env, operation? := attached.findSome? fun n => n.headConst?.bind fun c => if c == toString d.declName then none else some c.toName })
       catch _ =>
         pure (
           #[.text (toString d.declName)],

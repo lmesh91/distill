@@ -31,6 +31,7 @@ math spans). -/
 def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) (first? : Option Environment := none) (details : Details := .ofAll) : IO DocumentInspection := do
   let cache ← RenderCache.new
   let fileNotations := entries.flatMap (extractFileNotations ·.1)
+  let atEnd? := (entries.reverse.findSome? (commandContext? ·.1)).map (·.env)
   let mut commands := #[]
   let mut before? := first?
   let mut above : Array CommandAbove := #[]
@@ -39,12 +40,11 @@ def inspectTreesWithStatus (entries : Array (InfoTree × Bool)) (first? : Option
     environments := environments.push before?
     let known := environments
     let result ← translateCommand cache tree hasErrors (notationsFor fileNotations) (before? := before?) (above := above)
-      (environmentAbove? := fun n => known[n]?.join) (details := details)
+      (environmentAbove? := fun n => known[n]?.join) (details := details) (atEnd? := atEnd?)
     commands := commands.push (result.translation, 0)
     above := above.push { stx := (commandOf? tree).getD .missing, names := result.extracted.map (·.declName) }
     before? := (commandContext? tree).map (·.env) <|> before?
-  let env? := (entries.reverse.findSome? (commandContext? ·.1)).map (·.env)
-  return assembleInspection commands env? fileNotations
+  return assembleInspection commands atEnd? fileNotations
 
 /-- Compute the 0-based line range `[startLine, endLine]` covered by all canonical syntax nodes
 (including enclosing command nodes, not just leaves) in a command `InfoTree`. -/

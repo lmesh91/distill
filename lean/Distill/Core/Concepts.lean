@@ -601,6 +601,11 @@ def registerName (decl : Name) (phrase : String) (kind? : Option ConceptKind := 
 def conceptsFor (env : Environment) (decl : Name) : List Concept :=
   (getConcepts env).byId.toList.filterMap fun (_, c) => if c.decl? == some decl then some c else none
 
+/-- The words in `env` that a definition has, whether they are about it or written for what it is applied to -/
+def wordsGivenTo (env : Environment) (decl : Name) : Array String :=
+  let st := getConcepts env
+  (st.byHead.getD decl #[]).filterMap st.byId.get? |>.map (·.words)
+
 private def severalSlots (xs : List Name) : String :=
   " ".intercalate (xs.dropLast.map fun x => s!"\{{x}}") ++ s!" and \{{xs.getLast?.getD .anonymous}}"
 

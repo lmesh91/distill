@@ -208,6 +208,8 @@ partial def sayIntroductions (fvars : Array Expr) (inaccessible : Array FVarId) 
           let sentence := say "Let {xs} : {type}." [("xs", listPhrases xs.toList), ("type", shown)]
           -- An assumption that Lean finds by itself has a name only for Lean.
           if isUnnamed then sentence.shownAs (say "Suppose that {type}." [("type", shown)])
+          -- "Let α : Type u" is how Lean says it.
+          else if isType then sentence.shownAs (say "Let {xs} be {noun}." [("xs", listPhrases xs.toList), ("noun", if xs.size == 1 then "a type" else "types")])
           else sentence)
     let sentence := fun xs => if isForLean then { sentence xs with text := #[] } else sentence xs
     let name := toString d.userName.eraseMacroScopes

@@ -364,12 +364,12 @@ def commandOf? (tree : InfoTree) : Option Syntax :=
 
 /-- Translate the command `tree`, whose first line is `line`. `extraNotations` is the notation that
 other commands of the file give to a definition, and `before?` is Lean's environment above the command. With `isOnlyChecked`, nobody
-reads it: there are no formulas and no steps. With `isDraft`, nobody waits for what `shownLean?` has to look at. `details`
+reads it: there are no formulas and no steps. `atEnd?` is the environment at the end of the file, which has the words that commands below give to a definition. With `isDraft`, nobody waits for what `shownLean?` has to look at. `details`
 says which steps have their details. -/
 def translateCommand (cache : RenderCache) (tree : InfoTree) (hasErrors : Bool)
     (extraNotations : Name → Array NotationEntry := fun _ => #[]) (line : Nat := 0) (before? : Option Environment := none)
     (above : Array CommandAbove := #[]) (environmentAbove? : Nat → Option Environment := fun _ => none) (isOnlyChecked : Bool := false)
-    (isDraft : Bool := false) (details : Details := .ofAll) : IO CommandResult := do
+    (isDraft : Bool := false) (details : Details := .ofAll) (atEnd? : Option Environment := none) : IO CommandResult := do
   let notations := extractFileNotations tree
   let unconfirmed ← IO.mkRef false
   let tree ← cache.attach tree
@@ -378,7 +378,7 @@ def translateCommand (cache : RenderCache) (tree : InfoTree) (hasErrors : Bool)
   let (wordSpans, symbols) ← if isOnlyChecked then pure (#[], symbols) else try extractWordSpans tree symbols catch _ => pure (#[], symbols)
   let extracted ← extractTree tree (if isDraft then some unconfirmed else none) (if isOnlyChecked then .ofNone else details)
   let declarations ← extracted.filterMapM fun d => do
-    let said ← informalizeDecl d (hasErrors := hasErrors) (isOnlyChecked := isOnlyChecked) (extraNotations := extraNotations d.declName) (before? := before?)
+    let said ← informalizeDecl d (hasErrors := hasErrors) (isOnlyChecked := isOnlyChecked) (extraNotations := extraNotations d.declName) (before? := before?) (below? := atEnd?)
     -- Any other instance is Lean, as other commands are.
     let isSaid := d.role != "instance" || d.headerOrigin == .english || said.englishHeader?.any (· matches .exact ..)
     return if isSaid then some said else none
@@ -398,7 +398,7 @@ def translateCommand (cache : RenderCache) (tree : InfoTree) (hasErrors : Bool)
     let #[d] := extracted | pure none
     if hasErrors || d.headerOrigin == .english then pure none else
       let some group ← (try d.ctx.runMetaM {} (groupOf? d.declName ((commandOf? tree).getD .missing) above environmentAbove?) catch _ => pure none) | pure none
-      let said ← informalizeDecl d (extraNotations := extraNotations d.declName) (group? := some group)
+      let said ← informalizeDecl d (extraNotations := extraNotations d.declName) (group? := some group) (below? := atEnd?)
       let leanHeader? := (commandOf? tree).bind fun stx => Faithful.ofAuthors (group.written.push stx)
       pure <| if said.englishHeader?.any (· matches .exact ..) then some { above := group.written.size, whole := { said with leanHeader? }, hidden := group.operations.name } else none
   let translation : CommandTranslation :=
