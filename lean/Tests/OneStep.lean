@@ -415,5 +415,25 @@ set_option Elab.async false in
   clear other a b
   intro a b h
   exact k a b h" ["Without loss of generality, suppose that a ≤ b."]
+  saysAmongOthers "theorem t (p : Int → Prop) (k : ∀ a, 0 ≤ a → p a) (a : Int) : p a := by
+  have bad : False := by sorry
+  suffices general : ∀ (a : Int), 0 ≤ a → p a from bad.elim
+  clear bad a
+  intro a h
+  exact k a h" ["This is a contradiction.", "  Proof omitted."] ["loss of generality"]
+  saysAmongOthers "theorem t (p : Int → Prop) (k : ∀ a, 0 ≤ a → p a) (s : ∀ a, p (-a) → p a) (a : Int) : p a := by
+  have neg : ¬0 ≤ a → 0 ≤ -a := by omega
+  have other : (∀ (a : Int), 0 ≤ a → p a) → ¬0 ≤ a → p a := fun general h => s a (general _ (neg h))
+  suffices general : ∀ (a : Int), 0 ≤ a → p a from Classical.byCases (general a) (other general)
+  clear other neg a
+  intro a h
+  exact k a h" ["Without loss of generality, suppose that 0 ≤ a.", "  We have that if ¬0 ≤ a then 0 ≤ -a by arithmetic.",
+    "  Because for every y, if p (-y) then p y, and if ¬0 ≤ a then 0 ≤ -a, we have that if for every y, if 0 ≤ y then p y, then if ¬0 ≤ a then p a."]
+  saysAmongOthers "theorem t (p : Int → Int → Prop) (k : ∀ a b, a ≤ b → p a b) (a b : Int) : p a b := by
+  have other : (∀ (a b : Int), a ≤ b → p a b) → ¬a ≤ b → p a b := by sorry
+  suffices general : ∀ (a b : Int), a ≤ b → p a b from Classical.byCases (general a b) (other general)
+  clear other a b
+  intro a b h
+  exact k a b h" ["Without loss of generality, suppose that a ≤ b.", "  Proof omitted."]
 
 end Distill.Tests.OneStep
