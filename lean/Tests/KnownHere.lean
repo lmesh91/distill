@@ -61,6 +61,18 @@ proof
   If n = 2, then n > 0.
   If n = 1, then n > 0.
   In both cases, n > 0."
+  isRight "the last one goes on" "distill example
+  Let n be an integer. Then n * n ≥ 0.
+proof
+  If n ≥ 0, then n * n ≥ 0.
+  If n < 0, then -n > 0. So (-n) * (-n) ≥ 0. So n * n ≥ 0.
+  Therefore, n * n ≥ 0."
+  isRight "the last one goes on with what the statement supposes" "distill example
+  Let P, Q, R, and S be propositions. Suppose P or Q. Suppose P implies S. Suppose Q implies R. Suppose R implies S. Then S.
+proof
+  If P, then S.
+  If Q, then R. Hence S.
+  Therefore, S."
   isRight "about what only one of them has" "distill example
   Let n be an integer. Then n * n ≥ 0.
 proof

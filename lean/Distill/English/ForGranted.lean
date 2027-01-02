@@ -112,19 +112,23 @@ private def supposeAsIn (d : LocalDecl) (body : Syntax) : TacticM Bool := do
   undo before
   return false
 
-/-- Whether `d`, which says "if P, then Q", is one of several such sentences that are still open: "If P, then Q. If R, then Q. Therefore, S". What comes next is then
-about all of them, and a proof of it for the last one alone would show nothing of the others. `facts` begins with the newest. -/
+/-- Whether `d`, which says "if P, then Q", is one of several such sentences that are finished: "If P, then Q. If R, then Q. Therefore, S". What comes next is then
+about all of them, and a proof of it for the last one alone would show nothing of the others. In "If P, then Q. If R, then S. Hence Q", the last one goes on, since `S` is
+neither what is to be shown nor what the others say. `facts` begins with the newest. -/
 private def isOneOfSeveral (d : LocalDecl) (facts : Array LocalDecl) : TacticM Bool := do
   let some (P, Q) := (← instantiateMVars d.type).consumeMData.arrow? | return false
   let before? := facts[(facts.findIdx (·.fvarId == d.fvarId)) + 1]?.map (·.fvarId)
+  let showsGoal ← withReducible (isDefEq Q (← getMainTarget))
   facts.anyM fun other => do
     if other.fvarId == d.fvarId then return false
     let some (P', Q') := (← instantiateMVars other.type).consumeMData.arrow? | return false
-    unless ← isProp P' do return false
+    -- What the statement supposes can say the same as the sentence.
+    if !(← isProp P') || (← withReducible (isDefEq P' P)) then return false
     -- Its case is over, or the writer is in it.
     if ← facts.anyM fun fact => withReducible (isDefEq fact.type P' <||> isDefEq fact.type (mkNot P')) then return false
-    if before? == some other.fvarId then return true
     if ← withReducible (isDefEq Q' Q) then return true
+    unless showsGoal do return false
+    if before? == some other.fvarId then return true
     facts.anyM fun cases => do
       let type ← asCases (isDeep := true) cases.type
       isCaseOf P type <&&> isCaseOf P' type
