@@ -73,7 +73,11 @@ private def reduceTo (ref : Syntax) (move : Move Syntax SaidReason) (prefixReaso
       | _ => undo savedExt
     if !splitDirectly then
       let goalId ←
-        if ← isDefEq target newGoalType then g.replaceTargetDefEq newGoalType
+        if ← isDefEq target newGoalType then
+          -- The parts of what is taken apart below are then the ones that the sentence names.
+          if newGoalType.isAppOfArity ``And 2 && (← instantiateMVars target) != (← instantiateMVars newGoalType) then
+            recordLeanTactic s!"show {← ppExprOneLine newGoalType}"
+          g.replaceTargetDefEq newGoalType
         else
           let hName ← mkFreshHypName "h"
           let implTy := mkForall hName .default newGoalType target
@@ -103,6 +107,8 @@ private def reduceTo (ref : Syntax) (move : Move Syntax SaidReason) (prefixReaso
       if newGoalType.isAppOfArity ``And 2 then
         let sgs ← goalId.apply (← mkConstWithFreshMVarLevels ``And.intro)
         recordSplitSubgoals sgs; replaceMainGoal sgs; recordMove `split
+        -- "… Therefore, P and Q."
+        modifyGoalTracking fun gt => { gt with generalGoals := gt.generalGoals.push goalId }
       else replaceMainGoal [goalId]
   followUps.forM elabClause
 
@@ -232,7 +238,11 @@ def elabSplit : ClauseElab := onMove fun c move _ => do
     else if tgtWhnf.isAppOfArity ``And 2 then
       replaceMainGoal (← g.apply (← mkConstWithFreshMVarLevels ``And.intro))
       recordMove `split
-    else throwError "cannot split goal '{← ppExpr tgtWhnf}'"
+    else
+      -- "It suffices to show that A ⊆ B and B ⊆ C. We prove both parts." says twice that there are several.
+      let isSplit := (← getGoals).length > 1 && (← getGoalTracking).pendingSubgoals.any (·.1 == g)
+      unless (← splitIntoParts) || (← splitIntoParts (unfolds := true)) || isSplit do
+        throwError "'{← ppExpr (← instantiateMVars (← g.getType))}' has no parts to show one by one"
 
 @[distill_clause Move.apply]
 def elabApply : ClauseElab := onMove fun c move prefixReason => do

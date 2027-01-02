@@ -69,7 +69,7 @@ run_cmd do
     throwError "{step.children.map english}"
   let all := (withInside step).map english
   for sentence in ["Since a ^ 2 + b ^ 2 = c ^ 2, b ^ 2 + a ^ 2 = c ^ 2 by arithmetic.",
-      "Because d > 1 and d ∣ b and d ∣ a and d ∣ c, we have that there exists an integer y > 1 such that y ∣ a and y ∣ b and y ∣ c."] do
+      "Because d > 1, d ∣ a, d ∣ b, and d ∣ c, we have that there exists an integer y > 1 such that y ∣ a and y ∣ b and y ∣ c."] do
     unless all.contains sentence do throwError "no '{sentence}' in {all}"
   -- `h.right` of `h : P ∧ Q ∧ R` is there to be read.
   for sentence in all do

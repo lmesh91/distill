@@ -38,6 +38,17 @@ partial def findOrElimInfo? (e : Expr) :
     | .letE _ _ _ b _ => findOrElimInfo? b
     | _ => none
 
+/-- Whether `proof` shows y = x from x = y. Nobody says that as a step. -/
+private def isTurnedAround (claim proof : Expr) : MetaM Bool := do
+  let some (_, x, y) := claim.eq? | return false
+  -- The tactics in it can have more to say.
+  let env ← getEnv
+  if isOpaqueProof env proof && (methodOfProof? env proof).isNone then return false
+  let #[fact] ← (← supportOf proof true).filterM fun e => pure !e.isMVar <&&> isProof e | return false
+  unless fact.isFVar do return false
+  let some (_, a, b) := (← instantiateMVars (← inferType fact)).eq? | return false
+  return x == b && y == a
+
 mutual
 
 /-- Walk a compound proof term `Expr` and unfold nontrivial proof subterms into folded child steps
@@ -98,9 +109,8 @@ partial def planCompoundClose (env : Environment) (declName : Name)
   -- "f x = f x" goes without saying, unless it is a part of what we show.
   let proofArgs := if valClean.isAppOf ``And.intro then proofArgs else proofArgs.filter fun (_, aTy) =>
     !(aTy.eq?.any fun (_, x, y) => x == y) && !(aTy.heq?.any fun (_, x, _, y) => x == y)
-  -- A part of "P and Q" is a step where the parts are what we show, and otherwise a reader sees it in the fact.
-  let isParts := valClean.isAppOf ``And.intro
-  let steps ← proofArgs.filterM fun (a, _) => return !(← isTrivialProofArg a) && (isParts || !(← isVisiblePart a))
+  -- A reader sees a part of "P and Q" in the fact.
+  let steps ← proofArgs.filterM fun (a, aTy) => return !(← isTrivialProofArg a) && !(← isVisiblePart a) && !(← isTurnedAround aTy a)
   if steps.isEmpty then return none
   -- What is left uses the claims of these steps, which stand for their proofs.
   let claimed ← steps.mapM fun (a, aTy) => return (a, ← mkFreshExprMVar aTy)

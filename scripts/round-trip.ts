@@ -26,7 +26,7 @@ const OPENS = 'import Distill.Course\nopen Distill Distill.Set Distill.English';
 
 interface Shown {
 	text: string;
-	errors: { line: number; message: string }[];
+	errors: { line: number; isError: boolean; message: string }[];
 	verified: Set<string>;
 }
 
@@ -42,8 +42,10 @@ function shown(text: string, view: 'english' | 'lean', name: string): Shown | un
 	const lines = (run.stdout + run.stderr).split('\n');
 	const json = lines.find((line) => line.startsWith('{'));
 	const errors = lines.flatMap((line) => {
-		const found = /^[^{].*?:(\d+):\d+: error[^:]*: (.*)/.exec(line);
-		return found ? [{ line: Number(found[1]) - 1, message: found[2] }] : [];
+		const found = /^[^{].*?:(\d+):\d+: (error|warning)[^:]*: (.*)/.exec(line);
+		return found
+			? [{ line: Number(found[1]) - 1, isError: found[2] === 'error', message: found[3] }]
+			: [];
 	});
 	if (!json) return undefined;
 	const inspection = JSON.parse(json);
@@ -138,7 +140,16 @@ for (const file of process.argv.slice(2).filter((a) => !a.startsWith('--'))) {
 		if (!declaration || !lean.verified.has(key)) continue;
 		const back = after.get(key) ?? [];
 		const to = declaration.from + declaration.text.split('\n').length;
-		const errors = english.errors.filter((e) => e.line >= declaration.from && e.line < to);
+		const errors = english.errors.filter(
+			(e) => e.isError && e.line >= declaration.from && e.line < to
+		);
+		const start = english.text.split('\n').indexOf(`distill theorem ${title}`);
+		const next = english.text
+			.split('\n')
+			.findIndex((line, i) => i > start && /^distill /.test(line));
+		const refused = (again?.errors ?? []).filter(
+			(e) => start >= 0 && e.line >= start && (next < 0 || e.line < next)
+		);
 		const twice = back.filter((s, i) => back.indexOf(s) < i && s.length > 25);
 		const bad: (typeof KINDS)[number][] = [];
 		if (errors.length > 0) bad.push('error in Lean');
@@ -157,6 +168,7 @@ for (const file of process.argv.slice(2).filter((a) => !a.startsWith('--'))) {
 				[
 					`\n== ${name}: ${title} (${bad.join(', ')})`,
 					...errors.map((e) => `  ! ${e.message}`),
+					...(again?.verified.has(key) ? [] : refused.map((e) => `  ? ${e.message}`)),
 					...before.map((s) => `  - ${s}`),
 					...declaration.text
 						.split('\n')

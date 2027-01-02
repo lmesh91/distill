@@ -573,6 +573,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       englishSource? := some phrase.source, sourceText? := phrase.sourceText? : InteractiveStep }
   -- Nothing that a reader would see has changed.
   let traced := traced.filter (!·.text.isEmpty)
+  -- `h.choose` is an object that nobody has named. Without the bounds on it the others do not follow.
+  let traced := if traced.any (isHalfInWords ctx.env) then #[] else traced
   -- "Therefore, P by arithmetic" does not explain the same words. What explains them is inside.
   let telling (children : Array InteractiveStep) (phrase : Phrase) := children.flatMap fun c =>
     if c.origin == .generated && !c.admitted && c.hasExpansion == !c.children.isEmpty && joinedLatex c.text == joinedLatex phrase.text then c.children else #[c]
