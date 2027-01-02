@@ -128,6 +128,35 @@ proof
   Inductive step:
     Suppose that 4 divides 5^k - 1. Then 5^(k+1) - 1 = 5 * (5^k - 1) + 4. Hence 4 divides 5^(k+1) - 1.
 
+-- The first claim finishes the base case, and what comes after it is still about that, and not about the step.
+#guard_msgs in
+distill theorem a base case that goes on
+  Let n and m be natural numbers. Suppose m = 3. Then m + n = n + 3.
+proof
+  We use induction on n.
+  Base case:
+    m = 3. So m + 0 = 3. Hence m + 0 = 0 + 3.
+  Inductive step:
+    Suppose that m + k = k + 3. Then m + (k + 1) = (m + k) + 1. Hence m + (k + 1) = (k + 1) + 3.
+
+#guard_msgs in
+distill theorem a base case that goes on in one line
+  Let n and m be natural numbers. Suppose m = 3. Then m + n = n + 3.
+proof
+  We use induction on n.
+  Base case: m = 3. Thus m + 0 = 3 = 0 + 3.
+  Inductive step: Suppose that m + k = k + 3. Then m + (k + 1) = (m + k) + 1. Hence m + (k + 1) = (k + 1) + 3.
+
+-- It has to be true, also if nothing is left to show there.
+/-- error -/
+#guard_msgs (substring := true) in
+distill theorem a base case that goes on wrongly
+  Let n and m be natural numbers. Suppose m = 3. Then m + n = n + 3.
+proof
+  We use induction on n.
+  Base case: m = 3. So m + 0 = 4.
+  Inductive step: Suppose that m + k = k + 3. Then m + (k + 1) = (m + k) + 1. Hence m + (k + 1) = (k + 1) + 3.
+
 -- Any letter can be the one of the induction.
 #guard_msgs in
 distill theorem a Greek letter below the base case

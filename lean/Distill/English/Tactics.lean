@@ -140,12 +140,19 @@ private def inClosedPart (sentence body : Syntax) (run : TacticM Unit) : TacticM
   let isAlone ← pure goals.isEmpty <&&> (gt.rootGoal?.elim (return false) (isWholeProof · closed))
   -- After the last part, a new line can be the conclusion from all of them.
   if !isAlone && (!canStay env body || (goals.isEmpty && startsLine (← getFileMap).source sentence)) then return ← leave
-  let some g := gt.afterClosed? | return .ok false
+  -- The base case is finished, and the step of the induction begins with what is supposed in it, or with its name. A claim before that still belongs to the base case.
+  let isStepAhead := goals.head?.any fun next => gt.inductionGoals.any fun (g, isStep, objects) => g == next && isStep && !objects.isEmpty
+  if gt.afterClosed?.isNone && isStepAhead then
+    let type ← closed.getType
+    let next ← closed.withContext do mkFreshExprSyntheticOpaqueMVar type
+    let (_, next) ← (← next.mvarId!.assert (← closed.withContext <| mkPropHypName type) type (.mvar closed)).intro1P
+    modifyGoalTracking fun gt => { gt with afterClosed? := some next }
+  let some g := (← getGoalTracking).afterClosed? | return .ok false
   if ((← getMCtx).findDecl? g).isNone || (← g.isAssigned) then return .ok false
   unless isAlone do
     if let some next := goals.head? then
       let known := (← next.getDecl).lctx
-      if was.lctx.all fun d => d.isImplementationDetail || known.contains d.fvarId then return .ok false
+      if !isStepAhead && was.lctx.all fun d => d.isImplementationDetail || known.contains d.fvarId then return .ok false
     -- "Then Q", which is the next goal itself, and "Hence A = B", which is what all of this is for
     let isAboutMore (claim : Syntax) : TacticM Bool := do
       let isGoal (g : MVarId) : TacticM Bool := do
@@ -176,6 +183,8 @@ private def inClosedPart (sentence body : Syntax) (run : TacticM Unit) : TacticM
     return .ok true
   catch e =>
     saved.restore
+    -- Or the writer has begun the step without a word, and this is about it.
+    if isStepAhead then return ← leave
     return .error e
 where
   startsLine (source : String) (sentence : Syntax) : Bool := match sentence.getPos? with
