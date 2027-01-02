@@ -759,18 +759,6 @@ private def tryParseColonHeader (c : ParserContext) (s : ParserState)
 private def isOneSentence (units : Array Syntax) (input : String) (next : String.Pos.Raw) : Bool :=
   units.size == 1 && units[0]!.isOfKind ``dtSentence && (String.Pos.Raw.get input next).isLower
 
-/-- `n`, if the last thing that the proof says about an induction before `stop` is "We use induction on n." -/
-private def inductionLetter? (input : String) (stop : String.Pos.Raw) : Option String := do
-  let before := ((String.Pos.Raw.extract input 0 stop).splitOn "\nproof").getLast?.getD ""
-  -- Without the first letter, which can be a capital one
-  let after := ["nduction on ", "nduct on ", "nduction over "].filterMap fun words =>
-    let parts := before.splitOn words
-    if parts.length > 1 then parts.getLast? else none
-  let last ← after.mergeSort (·.length ≤ ·.length) |>.head?
-  let letter := (last.takeWhile fun ch => ch.isAlphanum || ch == '_' || ch == '\'').toString
-  guard !letter.isEmpty
-  return letter
-
 /-- "Case 1:" and "Base case:" alone on their line, when the first sentence below says which case it is, as in "n is even.", "Suppose that n is even." or "n = 0.". That sentence belongs to
 the heading, as it does on the same line. Returns both as one sentence, and where the steps below begin. -/
 private def tryParseHeadingAbove (c : ParserContext) (s : ParserState) (header : Syntax) (start next : String.Pos.Raw) :
@@ -783,10 +771,7 @@ private def tryParseHeadingAbove (c : ParserContext) (s : ParserState) (header :
   let isNumbered := (header.find? (·.isOfKind ``dcCaseNumber)).isSome
   let isBase := ((header.reprint.getD "").toLower.splitOn "base case").length > 1
   let isValue := match (String.Pos.Raw.extract input next dot).splitOn " " with
-    -- "m = 3." can also be the first claim of the base case, and only the letter of the induction says which case it is.
-    | name :: "=" :: value :: [] => match inductionLetter? input start with
-      | some n => name == n
-      | none => name.front.isAlpha && ["0", "1"].contains value
+    | [_, "=", _] => true
     | _ => false
   guard (isNumbered || (isBase && isValue))
   let #[joined] ← tryParseEnglishSentences c s start stop | none
@@ -888,7 +873,13 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
               if first < endPos && (c.fileMap.toPosition first).column ≥ nextCol then frameProofUnits c s first nextCol false (firstCol? := some nextCol) else (#[], first)
             else if isAbove then frameProofUnits c s next nextCol false (isUnderHeading := true)
             else (#[], next)
+          let isNumbered := (header.find? (·.isOfKind ``dcCaseNumber)).isSome
           let header := (above?.map (·.1)).getD header
+          -- "Base case: m = 3. So …" on one line can begin with a claim, and what comes after that is no proof of it. Nor is it here.
+          if above?.isSome && !isNumbered then
+            tacs := tacs.push (Syntax.node .none ``dtSentence #[header]) ++ steps
+            cur := afterSteps
+            continue
           let steps := if steps.isEmpty then #[] else #[Syntax.node .none `null steps]
           tacs := tacs.push (Syntax.node .none ``dtSentence (#[header] ++ steps))
           cur := afterSteps

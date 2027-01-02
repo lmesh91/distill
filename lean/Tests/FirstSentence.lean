@@ -73,6 +73,7 @@ proof
   We show that a + 1 = 3:
     a = 3.
 
+#guard_msgs in
 distill theorem the value below the heading
   Let n be a natural number. Then 4 divides 5^n - 1.
 proof
@@ -82,6 +83,7 @@ proof
   Inductive step:
     Suppose that 4 divides 5^k - 1. Then 5^(k+1) - 1 = 5 * (5^k - 1) + 4. Hence 4 divides 5^(k+1) - 1.
 
+#guard_msgs in
 distill theorem the cases below their headings
   Let n be an integer. Then n(n + 1) is even.
 proof
@@ -93,6 +95,7 @@ proof
     Hence n(n + 1) is even.
 
 -- "Suppose …" says by itself what it does, as before.
+#guard_msgs in
 distill theorem a supposition below the heading
   Let n be an integer. Then n(n + 1) is even.
 proof
@@ -115,6 +118,7 @@ proof
     Suppose that 4 divides 5^k - 1. Then 5^(k+1) - 1 = 5 * (5^k - 1) + 4. Hence 4 divides 5^(k+1) - 1.
 
 -- Another letter does not say which case it is, so this is the first claim of the base case.
+#guard_msgs in
 distill theorem a claim below the base case
   Let n be a natural number. Let m be a natural number. Suppose m = 3. Then 4 divides 5^n - 1.
 proof
@@ -124,7 +128,19 @@ proof
   Inductive step:
     Suppose that 4 divides 5^k - 1. Then 5^(k+1) - 1 = 5 * (5^k - 1) + 4. Hence 4 divides 5^(k+1) - 1.
 
+-- Any letter can be the one of the induction.
+#guard_msgs in
+distill theorem a Greek letter below the base case
+  Let α be a natural number. Then 4 divides 5^α - 1.
+proof
+  We use induction on α.
+  Base case:
+    α = 0. Then 5^0 - 1 = 0, so 4 divides 5^0 - 1.
+  Inductive step:
+    Suppose that 4 divides 5^k - 1. Then 5^(k+1) - 1 = 5 * (5^k - 1) + 4. Hence 4 divides 5^(k+1) - 1.
+
 -- The sentence after the condition goes on in the next line.
+#guard_msgs in
 distill theorem a wrapped sentence below the heading
   Let n be an integer. Then n(n + 1) is even.
 proof
