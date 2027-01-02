@@ -212,6 +212,11 @@ proof
     Then 0 = 0 or 0 > 0.
   Inductive step: Suppose k = 0 or k > 0.
     In both cases, k + 1 > 0. So k + 1 = 0 or k + 1 > 0."
+  rejects "the cases said again in the last one" "distill example
+  Let n be an integer. Suppose n = 2 or n = 1. Then n > 0.
+proof
+  Suppose first that n = 2. Then n > 0.
+  Suppose now that n = 1. Recall that n = 2 or n = 1. In both cases, n < 2. So n > 0." "nothing has shown"
   isRight "both cases of what was said last" "distill example
   Let n and m be integers. Suppose n = 1 or n = 2. Suppose m = 0 or m = 1. Then n + m < 4.
 proof
