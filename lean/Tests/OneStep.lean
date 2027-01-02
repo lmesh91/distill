@@ -139,7 +139,7 @@ theorem t (a b : Int) (h : 0 < a) (k : 0 < b) (p : Prop) (hp : p) : 0 < a + b �
   saysAmongOthers "theorem t (r : Prop) (g : (∃ n : Nat, n * n = 1764) → r) : r := by
   have h : ∃ n : Nat, n * n = 1764 := by
     exact ⟨42, rfl⟩
-  exact g h" ["Take n = 42."]
+  exact g h" ["  We claim that n = 42 works."]
 
 /-! ## Without loss of generality
 
@@ -188,7 +188,7 @@ set_option Elab.async false in
     "Since a is even, we can choose k such that a = 2 * k.",
     "Because a ^ 2 = 2 * b ^ 2 and a = 2 * k, we have that 4 * k ^ 2 = 2 * b ^ 2 by algebra.",
     "Because 4 * k ^ 2 = 2 * b ^ 2, we have that b ^ 2 = 2 * k ^ 2 by arithmetic.",
-    "Because a ^ 2 = 2 * b ^ 2, a ^ 2 is even, and 4 * k ^ 2 = 2 * b ^ 2, we have that b ^ 2 is even and b is even.",
+    "Because a ^ 2 = 2 * b ^ 2, a ^ 2 is even, and 4 * k ^ 2 = 2 * b ^ 2, we have that b ^ 2 is even and b is even by divisibility of powers.",
     "  We prove both parts.",
     "  First, we show that b ^ 2 is even.",
     "    Since a ^ 2 = 2 * b ^ 2, a ^ 2 and a are even, and 4 * k ^ 2 = 2 * b ^ 2, b ^ 2 is even by arithmetic.",
@@ -249,7 +249,7 @@ set_option Elab.async false in
     "Since a is even, we can choose x such that a = 2 * x.",
     "Because a ^ 3 = 2 * b ^ 3 and a = 2 * x, we have that 8 * x ^ 3 = 2 * b ^ 3 by algebra.",
     "Because 8 * x ^ 3 = 2 * b ^ 3, we have that b ^ 3 = 4 * x ^ 3 by arithmetic.",
-    "Because 8 * x ^ 3 = 2 * b ^ 3, we have that b ^ 3 is even.",
+    "Because 8 * x ^ 3 = 2 * b ^ 3, we have that b ^ 3 is even by the definition of even.",
     "  Since 8 * x ^ 3 = 2 * b ^ 3, b ^ 3 = 2 * (b ^ 3 / 2) by arithmetic.",
     "Because b ^ 3 is even, we have that b is even by divisibility of powers.",
     "Since b is even, we can choose y such that b = 2 * y.",
