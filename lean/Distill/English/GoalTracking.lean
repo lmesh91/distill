@@ -253,15 +253,16 @@ def isOfAllCases (claim : Expr) : TacticM Bool := do
   let some (_, goals) ← openLastCase? | return true
   isOneOfGoals claim goals
 
-/-- Read a sentence. In the last case, one about all cases can only say that what all of them are for is shown, in whatever way it says that: an object that is chosen
-"in both cases", or a contradiction, is there in this case alone. Every such sentence goes through here. -/
-def aboutItsCases (run : TacticM Unit) : TacticM Unit := do
+/-- Read a sentence, with the steps under it. In the last case, one about all cases can only say that what all of them are for is shown, in whatever way it says that: an
+object that is chosen "in both cases", or a contradiction, is there in this case alone. Every such sentence goes through here, and returns whether that is so. -/
+def isAboutItsCases (run : TacticM Unit) : TacticM Bool := do
   let last? ← openLastCase?
   run
-  let some (g, goals) := last? | return
+  let some (g, goals) := last? | return true
   let isShown ← g.isAssigned <&&> do return (← getMVars (← instantiateMVars (.mvar g))).isEmpty
-  unless isShown && (← isOneOfGoals (← instantiateMVars (← g.getType)) goals) do
-    throwError "only the last case is open here, so this says nothing about the others. Say it in each case, or say what all cases are for"
+  return isShown && (← isOneOfGoals (← instantiateMVars (← g.getType)) goals)
+
+def onlyLastCase : MessageData := "only the last case is open here, so this says nothing about the others. Say it in each case, or say what all cases are for"
 
 def matchesClosedSubgoal (claimType : Expr) : TacticM Bool := do
   let _ ← syncGoalTrackingDecl
