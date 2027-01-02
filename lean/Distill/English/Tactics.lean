@@ -285,12 +285,16 @@ where
     for fact in (← getGoalTracking).cited do if objects.any (← instantiateMVars fact).containsFVar then isAbout := true
     -- "Applying this to k + 1 shows it" has no claim of its own, and names the number.
     if (← getGoalTracking).claims.isEmpty then
-      let before? := (← getMCtx).findDecl? step
-      let names := objects.filterMap fun x => (before?.bind (·.lctx.find? x)).map (·.userName)
-      for part in body.topDown do if part matches .ident (.original ..) .. then if names.contains part.getId then isAbout := true
+      if ← names objects then isAbout := true
     if isAbout then noteBegun step; return false
     if (body.find? (·.isOfKind ``goalWordTerm)).isSome then return true
     return (← getMVars (← instantiateMVars (.mvar next))).isEmpty
+  /-- Whether the sentence names one of these, as Lean has read it: the `k` in `fun k => k` is another one. -/
+  names (objects : Array FVarId) : TacticM Bool := do
+    let some range := body.getRange? | return false
+    return (← getInfoTrees).any fun tree => tree.foldInfo (init := false) fun _ info found => found || match info with
+      | .ofTermInfo { stx, expr := .fvar x, isBinder := false, .. } => objects.contains x && stx.getRange?.any fun r => range.start ≤ r.start && r.stop ≤ range.stop
+      | _ => false
   /-- "For every m, if 4 divides 5^m - 1, then 4 divides 5^(m+1) - 1" is the step, said of every number. "For every m, 4 divides 5^m - 1" is not: it is the goal for m = k + 1. -/
   saysStep (next : MVarId) (claim goal : Expr) (objects : Array FVarId) : TacticM Bool := next.withContext <| withoutModifyingState do
     let (xs, _, body) ← forallMetaTelescope claim

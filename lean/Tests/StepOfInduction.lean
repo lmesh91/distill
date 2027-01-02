@@ -38,6 +38,17 @@ proof
   Base case: 5^0 - 1 = 0, so 4 divides 5^0 - 1.
   If 1 = 1, then the claim holds.
 
+-- The `k` of a function is not the number of the step, as Lean reads it.
+/-- error: One case is still missing -/
+#guard_msgs (substring := true) in
+distill theorem another k
+  Let n be a natural number. Then 4 divides 5^n - 1.
+proof
+  We use induction on n.
+  Base case: 5^0 - 1 = 0, so 4 divides 5^0 - 1.
+  Define f : Nat → Nat by f(x) = (fun k : Nat => k) x.
+  Therefore, in all cases, the claim holds.
+
 /-- error: One case is still missing -/
 #guard_msgs (substring := true) in
 distill theorem something else is supposed
