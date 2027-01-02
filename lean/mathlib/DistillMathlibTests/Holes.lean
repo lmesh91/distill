@@ -14,16 +14,10 @@ proof
   We show that if for every a : α and every b : α, b ≤ a, then for every a : α and every b : α, a = b.
     Suppose that for every y : α and every z : α, z ≤ y.
     Let a and b be elements of α.
-    We show that a = b.
-      Because z ≤ y for every y : α and every z : α, we have that a ≤ b.
-      Because z ≤ y for every y : α and every z : α, we have that b ≤ a.
-      Since a ≤ b and b ≤ a, a = b by antisymmetry.
+    Since z ≤ y for every y : α and every z : α, a = b by antisymmetry.
   It suffices to show that for every a : α and every b : α, b ≤ a.
   Let a and b be elements of α.
-  We show that b ≤ a.
-    Because for every y : α and every z : α, z ≤ y or z < y, we have that b ≤ a or b < a.
-    Because ¬z < y for every y : α and every z : α, we have that ¬b < a.
-    Since ¬b < a, and b ≤ a or b < a, b ≤ a. -/
+  Since for every y : α and every z : α, ¬z < y, and for every y : α and every z : α, z ≤ y or z < y, b ≤ a. -/
 #guard_msgs (info, drop warning) in
 explain (one_way) in
 theorem subsingleton_of_le {α : Type*} [PartialOrder α] (h : ∀ a b : α, ¬ b < a) (k : ∀ a b : α, b ≤ a ∨ b < a) :
@@ -225,16 +219,12 @@ proof
   We prove both parts.
   Let x be a real number.
   Suppose that x ∈ s.
-  We show that x ∈ t.
-    Because for every y, y ∈ s if and only if y ∈ t, we have that x ∈ s if and only if x ∈ t.
-    Since x ∈ s, and x ∈ s if and only if x ∈ t, x ∈ t.
+  Since x ∈ s, and for every y, y ∈ s if and only if y ∈ t, x ∈ t.
   Let y be a real number.
   Suppose that y ∈ t.
-  We show that y ∈ s.
-    Because for every x, x ∈ s if and only if x ∈ t, we have that y ∈ s if and only if y ∈ t.
-    Since y ∈ t, and y ∈ s if and only if y ∈ t, y ∈ s. -/
+  Since y ∈ t, and for every x, x ∈ s if and only if x ∈ t, y ∈ s. -/
 #guard_msgs (info, drop warning) in
-explain (one_way) in
+explain in
 theorem eq_of_forall {s t : Set ℝ} (h : ∀ x, x ∈ s ↔ x ∈ t) : s = t := by
   refine Set.Subset.antisymm (fun x hx => ?_) fun y hy => ?_
   exact (h x).1 hx
