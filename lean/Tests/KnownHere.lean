@@ -49,6 +49,13 @@ proof
   Then 1 = 1.
   If n ≤ 0, then n * n ≥ 0.
   Therefore, n ≤ 0. So n * n ≥ 0." "error"
+  rejects "a new line, where none of them shows the goal" "distill example
+  Let n be an integer. Suppose n = 1 or n = 2. Then n > 0.
+proof
+  If n = 2, then n > 1.
+  If n = 1, then n ≥ 1.
+  Therefore, n < 2. So n > 0.
+  Therefore, n > 0." "error"
   rejects "elements of a union" "distill example
   Let A and B be sets. Let x ∈ A ∪ B. Suppose A ⊆ C and B ⊆ C. Then x ∈ C.
 proof

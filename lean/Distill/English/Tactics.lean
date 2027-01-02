@@ -192,10 +192,6 @@ private def inClosedPart (sentence body : Syntax) (run : TacticM Unit) : TacticM
     -- Or the writer has begun the step without a word, and this is about it.
     if isStepAhead then return ← leave
     return .error e
-where
-  startsLine (source : String) (sentence : Syntax) : Bool := match sentence.getPos? with
-    | some p => ((String.Pos.Raw.extract source 0 p).splitOn "\n").getLast?.any (·.trimAscii.isEmpty)
-    | none => false
 
 /-- Remember the claims of a sentence that does nothing else: see `OnlyClaims`. -/
 private def noteClaims (body : Syntax) : TacticM Unit := do
