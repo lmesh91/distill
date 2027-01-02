@@ -138,6 +138,21 @@ proof
   explains "theorem t (a b c : Int) (h1 : 0 ≤ a ∧ a < 2) (h2 : b = 2 * c + a) (h3 : a = 0) : b = 2 * c := by
   omega" ["Since b = 2 * c + a and a = 0, b = 2 * c by arithmetic."]
 
+/-! ## What omega needs
+
+Where the facts contradict each other, `omega` shows anything from them. What the claim needs is named, and nothing else. -/
+
+run_cmd
+  let said (lean : String) : CommandElabM (List String) := do
+    let doc ← Reasons.inspect s!"open Distill\n{lean}"
+    return (doc.declarations.back?.map (withChildren "" ·.steps)).getD []
+  for (lean, sentence) in [
+      ("theorem t (a b c : Int) (h : ∃ x y, a - b = 2 * x + 1 ∧ a + b = 2 * y) : a + b + c = c + b + a := by omega", "By arithmetic, a + b + c = c + b + a."),
+      ("theorem t (a b : Int) (h : a > 3) (k : a < 2) : b = 1 := by omega", "Since a > 3 and a < 2, b = 1 by arithmetic."),
+      ("theorem t (a b : Int) (h : a = 2 * b) (k : a > 3) (hk : ¬ b > 1) : False := by omega", "Since a = 2 * b, a > 3, and ¬b > 1, we have a contradiction by arithmetic.")] do
+    let found ← said lean
+    unless found == [sentence] do throwError "{sentence}: {found}"
+
 /-! ## Every sentence is among the steps
 
 "The claim holds because …" was verified, and nothing of it was in the steps, in Code view or in the export (#287): the words "the claim" had no place in the text. -/

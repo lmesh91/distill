@@ -347,17 +347,17 @@ partial def isVisiblePart (e : Expr) : MetaM Bool := do
 
 /-- Which of its hypotheses `omega` needs for the statement `type`. Its proof has everything that it came across on the way, and a reader takes each of them for a reason. So
 it is asked again without one after the other, the first one first. -/
-private def neededByOmega (type : Expr) : MetaM (Array Bool) :=
-  -- Only what the statement says is known: what the proof around it knows must not stand in for it.
-  withLCtx {} #[] <| forallTelescope type fun xs claim => withoutModifyingState do
+private def neededByOmega (type : Expr) : MetaM (Array Bool) := do
+  let around ← getLCtx
+  forallTelescope type fun xs claim => withoutModifyingState do
     let isFact ← xs.mapM fun x => do isProp (← inferType x)
     let shows (facts : Array Expr) : MetaM Bool := withoutModifyingState do
       let g ← mkFreshExprSyntheticOpaqueMVar claim
       tryCatchRuntimeEx (withTimeLimit 3000 do
         let some g ← g.mvarId!.falseOrByContra | return true
         g.withContext do
-          -- What was supposed for the contradiction is there, too.
-          let others ← (← getLocalHyps).filterM fun h => return !xs.contains h
+          -- What was supposed for the contradiction is there, too. Nothing else is: what the proof around it knows must not stand in for a fact.
+          let others := (← getLocalHyps).filter fun h => !xs.contains h && !around.contains h.fvarId!
           Lean.Elab.Tactic.Omega.omega (facts ++ others).toList g {}
         return true) fun _ => return false
     let all := (xs.zip isFact).filterMap fun (x, isFact) => if isFact then some x else none
@@ -372,13 +372,25 @@ private def neededByOmega (type : Expr) : MetaM (Array Bool) :=
 /-- `omega` puts its proof into a theorem of its own. This keeps of each use of one only the facts that it needs. The result is no proof. -/
 private def onlyNeeded (proof : Expr) : MetaM Expr := do
   let env ← getEnv
-  Core.transform proof fun e => do
-    let .const c us := e.getAppFn | return .continue
-    unless c.isInternalDetail && e.isApp do return .continue
-    let some (.thmInfo info) := env.find? c | return .continue
-    unless info.value.getUsedConstants.any ((`Lean.Omega).isPrefixOf ·) do return .continue
+  let isOfOmega (e : Expr) : Option ConstantVal := do
+    let .const c _ := e.getAppFn | none
+    guard (c.isInternalDetail && e.isApp)
+    let some (.thmInfo info) := env.find? c | none
+    guard (info.value.getUsedConstants.any ((`Lean.Omega).isPrefixOf ·))
+    return info.toConstantVal
+  Meta.transform proof fun e => do
+    -- Where the facts contradict each other, `omega` does not look at the claim. It may need none of them for that.
+    if let (some (.lam _ _ body _), some c) := (e.getAppArgs.back?, e.getAppFn.constName?) then
+      if [``Decidable.byContradiction, ``Classical.byContradiction].contains c && (isOfOmega body).isSome then
+        let args := body.getAppArgs.filter (!·.hasLooseBVars)
+        let facts ← args.filterM fun a => try isProof a catch _ => return false
+        let type ← facts.foldrM (init := ← inferType e) fun a type => do mkArrow (← instantiateMVars (← inferType a)) type
+        let needed ← neededByOmega type
+        if needed.size == facts.size then
+          return .visit (mkAppN (mkConst ``True) ((facts.zip needed).filterMap fun (a, isNeeded) => if isNeeded then some a else none))
+    let some info := isOfOmega e | return .continue
     let args := e.getAppArgs
-    let needed ← neededByOmega (info.type.instantiateLevelParams info.levelParams us)
+    let needed ← neededByOmega (info.type.instantiateLevelParams info.levelParams e.getAppFn.constLevels!)
     unless needed.size ≥ args.size do return .continue
     return .visit (mkAppN (mkConst ``True) ((args.zip needed).filterMap fun (a, isNeeded) => if isNeeded then some a else none))
 
