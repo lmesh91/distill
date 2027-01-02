@@ -114,6 +114,8 @@ structure GoalTrackingState where
   strongObjects : Array FVarId := #[]
   /-- What the sentence that is carried out has claimed so far -/
   claims : Array Expr := #[]
+  /-- The facts that it gives as reasons -/
+  cited : Array Expr := #[]
   /-- What each induction is on, and what that is in the base cases. -/
   inductionObjects : Array (Name × Array String) := #[]
   /-- What was known before each of the last sentences that added something, the latest first. -/

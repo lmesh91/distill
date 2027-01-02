@@ -93,6 +93,7 @@ def stepNotBegun? (g : MVarId) : TacticM (Option MVarId) := do
     let some given := given? | return none
     -- "Suppose for contradiction that 1 = 2" has the opposite of the goal behind it, which the sentence does not say.
     let mut known := given.push (mkNot whole)
+    if let some opposite ← negated? whole then known := known.push opposite
     for d in before.lctx do known := known.push (← instantiateMVars d.type)
     for d in now.lctx do
       if d.isImplementationDetail || before.lctx.contains d.fvarId then continue

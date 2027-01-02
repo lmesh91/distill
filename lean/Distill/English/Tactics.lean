@@ -201,7 +201,7 @@ private def noteClaims (body : Syntax) : TacticM Unit := do
     Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk ({ claims := (← getGoalTracking).claims } : OnlyClaims) })
 
 private def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats <| forAuthor do
-  modifyGoalTracking fun gt => { gt with claims := #[] }
+  modifyGoalTracking fun gt => { gt with claims := #[], cited := #[] }
   let there ← inClosedPart refStx body do
     let before ← getObjects
     inOwnTime (withRef refStx (elabSentBody body))
@@ -280,6 +280,9 @@ where
       let claim ← instantiateMVars claim
       if unsaid > 0 && claim.getForallBody == goal then unsaid := unsaid - 1
       else if objects.any claim.containsFVar then isAbout := true
+      else if ← saysStep next claim goal objects then isAbout := true
+    -- "Since 4 divides 5^k - 1, the claim holds."
+    for fact in (← getGoalTracking).cited do if objects.any (← instantiateMVars fact).containsFVar then isAbout := true
     -- "Applying this to k + 1 shows it" has no claim of its own, and names the number.
     if (← getGoalTracking).claims.isEmpty then
       let before? := (← getMCtx).findDecl? step
@@ -288,6 +291,11 @@ where
     if isAbout then noteBegun step; return false
     if (body.find? (·.isOfKind ``goalWordTerm)).isSome then return true
     return (← getMVars (← instantiateMVars (.mvar next))).isEmpty
+  /-- "For every m, if 4 divides 5^m - 1, then 4 divides 5^(m+1) - 1" is the step, said of every number. "For every m, 4 divides 5^m - 1" is not: it is the goal for m = k + 1. -/
+  saysStep (next : MVarId) (claim goal : Expr) (objects : Array FVarId) : TacticM Bool := next.withContext <| withoutModifyingState do
+    let (xs, _, body) ← forallMetaTelescope claim
+    unless xs.size > 0 && (← observing? (withReducible (isDefEq body goal))) == some true do return false
+    xs.anyM fun x => return (← instantiateMVars x).fvarId?.any objects.contains
   /-- "Suppose n ≤ 0. …. Now n ≥ 1, so …" and "If n ≥ 1, then …": the claim, or its condition, is what the next case supposes, in other words. -/
   saysWhichCase (next : MVarId) : TacticM Bool := do
     let some claim := claimOf? (← getEnv) (mainClause body) | return false

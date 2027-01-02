@@ -95,6 +95,15 @@ proof
   Base case: 5^0 - 1 = 0, so 4 divides 5^0 - 1.
   Let c be a natural number with c = 1. Then c = 1. Thus the claim holds for every natural number.
 
+/-- error: One case is still missing -/
+#guard_msgs (substring := true) in
+distill theorem a contradiction about something else
+  Let n be a natural number. Then 4 does not divide 4n + 1.
+proof
+  We use induction on n.
+  Base case: 4 does not divide 4 * 0 + 1.
+  Suppose for contradiction that 1 = 2. This is a contradiction.
+
 /-! ## What begins the step -/
 
 #guard_msgs in
@@ -144,5 +153,21 @@ proof
   We use induction on n.
   Base case: m + 0 = 0 + m.
   Then m + (k + 1) = (m + k) + 1 = (k + m) + 1 = (k + 1) + m.
+
+#guard_msgs in
+distill theorem its hypothesis as the reason
+  Let n be a natural number. Then 4 divides 5^n - 1.
+proof
+  We use induction on n.
+  Base case: 5^0 - 1 = 0, so 4 divides 5^0 - 1.
+  Since 4 divides 5^k - 1, the claim holds.
+
+#guard_msgs in
+distill theorem the step for every number
+  Let n be a natural number. Then 4 divides 5^n - 1.
+proof
+  We use induction on n.
+  Base case: 5^0 - 1 = 0, so 4 divides 5^0 - 1.
+  For every natural number m, if 4 divides 5^m - 1, then 4 divides 5^(m+1) - 1.
 
 end Distill.Tests.StepOfInduction
