@@ -87,9 +87,11 @@
 	const trees = $derived(proofTrees(hybrid, englishProj));
 	const handleFold = (fold: Fold) =>
 		(hybrid = { ...hybrid, folds: withFold(hybrid.folds, trees, fold) });
+	/** Counts the edits. */
+	let codeVersion = 0;
 	const details = createDetailLoader({
 		ask: (declName, leanId) => leanEditor?.expandStep(declName, leanId) ?? Promise.resolve(null),
-		version: () => code,
+		version: () => codeVersion,
 		onload: (stepId, leanId, found) => (hybrid = withDetails(hybrid, stepId, leanId, found))
 	});
 
@@ -146,8 +148,8 @@
 		},
 		delayMs: 120
 	});
-	let codeVersion = 0;
-	$effect(() => {
+	// Before the editors hear of the new text, and ask about it
+	$effect.pre(() => {
 		void code;
 		untrack(() => {
 			codeVersion++;
@@ -450,7 +452,7 @@
 			{previewMeta}
 			{trees}
 			onfold={handleFold}
-			details={inspectedCode === code ? details : undefined}
+			details={inspectedCode === code && !inspection?.isDraft ? details : undefined}
 			highlightedLines={highlightedEnglishLines}
 			placeholderText="Your proof will appear here in English as you write Lean."
 			oncursor={handleEnglishCursor}
