@@ -275,11 +275,7 @@ def congruences : Array Name := #[``congrArg, ``congrFun, ``congr, ``ne_eq, ``eq
 def isLawOfLogic (env : Environment) (c : Name) : Bool :=
   let words : List Name := [``And, ``Or, ``Not, ``Iff, ``Exists, ``Eq, ``Ne, ``True, ``False]
   match env.find? c with
-<<<<<<< HEAD
   | some (.thmInfo _) | some (.axiomInfo _) => isOfLibrary env c && ((env.find? c).any fun info => info.type.getUsedConstants.all words.contains)
-=======
-  | some (.thmInfo info) => isOfLibrary env c && info.type.getUsedConstants.all words.contains
->>>>>>> feat/needed-facts
   | _ => false
 
 /-- Which arguments Lean found by instance resolution. One that is a variable was given to it. -/
