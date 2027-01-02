@@ -297,15 +297,29 @@ structure Unfounded where
 
 def Unfounded.isEmpty (u : Unfounded) : Bool := u.formulas.isEmpty && u.theorems.isEmpty
 
+/-- The types of the assumptions that a step itself uses, and not what comes after it. What it has introduced, as `rintro y ⟨x, hx⟩` does before it takes that apart, stands
+behind a delayed assignment. -/
+private partial def usedBy (step : ExtractedStep) : Array Expr :=
+  (go step.goalsBefore.toArray {} #[])
+where
+  go (goals : Array MVarId) (seen : Std.HashSet MVarId) (out : Array Expr) : Array Expr := Id.run do
+    let mctx := step.mctxAfter
+    let some g := goals.back? | return out
+    let goals := goals.pop
+    if seen.contains g then return go goals seen out
+    let seen := seen.insert g
+    if let some later := mctx.getDelayedMVarAssignmentCore? g then return go (goals.push later.mvarIdPending) seen out
+    let (some d, some proof) := (mctx.findDecl? g, mctx.getExprAssignmentCore? g) | return go goals seen out
+    let proof := (instantiateMVarsCore mctx proof).1
+    let inIt := collectFVars {} proof
+    let out := d.lctx.foldl (init := out) fun out x => if inIt.fvarSet.contains x.fvarId then out.push x.type else out
+    return go (goals ++ (Expr.collectMVars {} proof).result) seen out
+
 def unfounded (step : ExtractedStep) (atEnd : MetavarContext) (content : MoveContent) : MetaM Unfounded := do
   let some goal := step.goalsBefore.head?.bind step.mctxBefore.findDecl? | return {}
   let mut pools := poolsOf step
   -- "Since n is even, we can choose …" has to be about the assumption that the step takes apart, and not about another one.
-  let used ← step.goalsBefore.foldlM (init := #[]) fun (out : Array Expr) g => do
-    let some d := step.mctxBefore.findDecl? g | return out
-    let some proof := step.mctxAfter.getExprAssignmentCore? g | return out
-    let inIt := collectFVars {} (instantiateMVarsCore step.mctxAfter proof).1
-    return d.lctx.foldl (init := out) fun out x => if inIt.fvarSet.contains x.fvarId then out.push x.type else out
+  let used := usedBy step
   let mut known := goal.lctx.foldl (init := {}) fun (s : FVarIdSet) d => s.insert d.fvarId
   let mut new : Array LocalDecl := #[]
   for g in step.goalsAfter do
