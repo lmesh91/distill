@@ -37,6 +37,15 @@ structure GoalTrackingState where
   declName? : Option Name := none
   rootGoal? : Option MVarId := none
   lastClosedGoal? : Option MVarId := none
+  /-- The indented block that is being read: 0 is the proof itself, and each block has a number of its own -/
+  block : Nat := 0
+  /-- How many blocks there have been -/
+  blocks : Nat := 0
+  /-- The block in which `lastClosedGoal?` was closed -/
+  closedIn : Nat := 0
+  /-- All goals that were closed, in their order, and how many there were when this block began: what is known after several cases is what each of them knew. -/
+  closedGoals : Array MVarId := #[]
+  closedBefore : Nat := 0
   pendingSubgoals : Array (MVarId × Expr) := #[]
   closedSubgoalTypes : Array (MVarId × Expr) := #[]
   /-- Goals about all objects, before a step introduced them. -/
@@ -98,6 +107,8 @@ structure GoalTrackingState where
   /-- Cases that no sentence has begun yet, and the goal that a contradiction has left. "Hence Q" after the first case only says again what that
   has shown, and does not show the next one. After a contradiction, it can be what remains. -/
   awaitedCases : Std.HashSet MVarId := {}
+  /-- The steps of inductions, as they were when the induction began, with the objects that they are about. One that somebody has begun is not in it any more. See `stepNotBegun?`. -/
+  stepsAhead : Array (MVarId × Array FVarId) := #[]
   afterContradiction? : Option MVarId := none
   /-- What a split has ruled out in the later cases -/
   ruledOut : Array RuledOut := #[]
@@ -112,6 +123,8 @@ structure GoalTrackingState where
   strongObjects : Array FVarId := #[]
   /-- What the sentence that is carried out has claimed so far -/
   claims : Array Expr := #[]
+  /-- The facts that it gives as reasons -/
+  cited : Array Expr := #[]
   /-- What each induction is on, and what that is in the base cases. -/
   inductionObjects : Array (Name × Array String) := #[]
   /-- What was known before each of the last sentences that added something, the latest first. -/

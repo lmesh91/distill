@@ -1583,6 +1583,7 @@ def resolveCitedFact (stx : Syntax) : TacticM ResolvedFact := withMainContext do
   let stateBefore ← saveState
   let prop ← Term.withoutErrToSorry <| Term.elabTermEnsuringType (← distillPropToTerm stx) (some (mkSort Level.zero))
   if prop.hasSorry then return { stx, prop, pf := ← mkSorry prop true, fvarIds := #[] }
+  modifyGoalTracking fun gt => { gt with cited := gt.cited.push prop }
   let mut matched? ← findLocalMatch prop
   if matched?.isNone then
     let s ← saveState

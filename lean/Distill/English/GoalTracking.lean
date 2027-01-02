@@ -39,7 +39,9 @@ def syncGoalTrackingDecl : TacticM Bool := do
     let isSame := curDecl? == st.declName? && rootValid
     let first? := (← getGoals).head?
     setGoalTracking { declName? := curDecl?, rootGoal? := if isSame then st.rootGoal? else first?
-                      smallest := if isSame then st.smallest else [], refuting := if isSame then st.refuting else #[] }
+                      smallest := if isSame then st.smallest else [], refuting := if isSame then st.refuting else #[]
+                      block := if isSame then st.block else 0, blocks := if isSame then st.blocks else 0
+                      closedGoals := if isSame then st.closedGoals else #[], closedBefore := if isSame then st.closedBefore else 0 }
     return true
   return false
 
@@ -54,6 +56,58 @@ def recordSplitSubgoals (sgs : List MVarId) : TacticM Unit := do
   for sg in sgs do arr := arr.push (sg, ← sg.withContext (instantiateMVars (← sg.getType)))
   modifyGoalTracking fun st => { st with pendingSubgoals := arr }
 
+/-- Whether `g` is what is left of `whole`. What a tactic has introduced stands between them as a delayed assignment. -/
+private partial def isLeftOf (g whole : MVarId) : MetaM Bool := do
+  if g == whole then return true
+  if let some later ← getDelayedMVarAssignment? whole then return ← isLeftOf g later.mvarIdPending
+  let some value ← getExprMVarAssignment? whole | return false
+  (Expr.collectMVars {} (← instantiateMVars value)).result.anyM fun inner => if inner == whole then return false else isLeftOf g inner
+
+/-- The step of an induction that `g` is what is left of, if nobody is known to have begun it -/
+private def stepAhead? (g : MVarId) : TacticM (Option (MVarId × Array FVarId)) := do
+  (← getGoalTracking).stepsAhead.findM? fun (step, _) => isLeftOf g step
+
+/-- Somebody has begun this step. -/
+def noteBegun (step : MVarId) : TacticM Unit :=
+  modifyGoalTracking fun gt => { gt with stepsAhead := gt.stepsAhead.filter (·.1 != step) }
+
+/-- Somebody has begun the step that `g` is what is left of. -/
+def beginStep (g : MVarId) : TacticM Unit := do
+  if let some (step, _) ← stepAhead? g then noteBegun step
+
+/-- The step of an induction that `g` is what is left of, if nothing in the proof has been about it. It is enough to look at what there is now: a fact about its objects, or something
+else to show, means that somebody has begun it, in whatever way. "1 = 1" and two cases that have nothing to do with it are no beginning. -/
+def stepNotBegun? (g : MVarId) : TacticM (Option MVarId) := do
+  let some (step, objects) ← stepAhead? g | return none
+  let some before := (← getMCtx).findDecl? step | return none
+  let now ← g.getDecl
+  withoutModifyingState <| g.withContext do
+    let goal ← instantiateMVars now.type
+    let whole ← instantiateMVars before.type
+    -- What the goal supposes by itself is introduced without anybody saying so.
+    -- A contradiction can have nothing to do with the step, either.
+    let mut given? := if goal.consumeMData.isFalse then some #[] else none
+    for n in [0 : whole.getForallArity + 1] do
+      let (xs, _, body) ← forallMetaBoundedTelescope whole n
+      if ← withReducible (isDefEq body goal) then
+        given? := some (← xs.mapM fun x => do instantiateMVars (← inferType x))
+        break
+    let some given := given? | return none
+    -- "Suppose for contradiction that 1 = 2" has the opposite of the goal behind it, which the sentence does not say.
+    let mut known := given.push (mkNot whole)
+    if let some opposite ← negated? whole then known := known.push opposite
+    for d in before.lctx do known := known.push (← instantiateMVars d.type)
+    for d in now.lctx do
+      if d.isImplementationDetail || before.lctx.contains d.fvarId then continue
+      let type ← instantiateMVars d.type
+      if objects.any type.containsFVar && !known.contains type then return none
+    return some step
+
+/-- Whether nobody has begun what is to be shown now. If nothing is left to show, there is no step to begin. -/
+def isStepNotBegun : TacticM Bool := do
+  let some g := (← getUnsolvedGoals).head? | return false
+  return (← stepNotBegun? g).isSome
+
 def recordGoalClosed (g : MVarId) : TacticM Unit := do
   let _ ← syncGoalTrackingDecl
   let st ← getGoalTracking
@@ -65,18 +119,78 @@ def recordGoalClosed (g : MVarId) : TacticM Unit := do
   setGoalTracking {
     st with
     lastClosedGoal? := some g
+    closedIn := st.block
+    closedGoals := st.closedGoals.push g
     afterClosed? := none
     isPartOver := false
     pendingSubgoals := stillPending
     closedSubgoalTypes := closed
   }
 
+/-- What is read here stands in an indented block. What the block supposes is gone after it. -/
+def inBlock (run : TacticM Unit) : TacticM Unit := do
+  let _ ← syncGoalTrackingDecl
+  let outer ← getGoalTracking
+  modifyGoalTracking fun gt => { gt with block := gt.blocks + 1, blocks := gt.blocks + 1, closedBefore := gt.closedGoals.size }
+  try run finally modifyGoalTracking fun gt => { gt with block := outer.block, closedBefore := outer.closedBefore }
+
+/-- Whether everything that `g` supposes is known at `place`. -/
+private def isKnownAt (g place : MVarId) : TacticM Bool := do
+  let (some supposed, some known) := ((← getMCtx).findDecl? g, (← getMCtx).findDecl? place) | return false
+  let types ← known.lctx.foldlM (init := #[]) fun types d => return types.push (← instantiateMVars d.type)
+  supposed.lctx.allM fun d => do
+    if d.isImplementationDetail || known.lctx.contains d.fvarId then return true
+    unless ← g.withContext (try isProp d.type catch _ => return true) do return true
+    return types.contains (← instantiateMVars d.type)
+
+/-- Whether all that `g` supposes is known where the writer is now. Every sentence that is accepted because something has been shown before, and not with a proof of its
+own, has to ask this: what one case has shown is not known in the next one, and not after all of them.
+
+In a part of the proof that goes on, its goal says what is known. Where nothing is left to show, it is what the part that was just finished knew, as long as the writer is in its block, and
+after the blocks it is what each of them knew. -/
+def isKnownHere (g : MVarId) : TacticM Bool := do
+  let gt ← getGoalTracking
+  let isInside := gt.closedIn == gt.block
+  let wasJustFinished : TacticM Bool := do if let some last := gt.lastClosedGoal? then isKnownAt g last else return false
+  match (← getUnsolvedGoals).head? with
+  | some next =>
+    if ← isKnownAt g next then return true
+    -- Nobody has begun the next part, so this is still about the last one.
+    let isAhead := gt.awaitedCases.contains next || gt.pendingSubgoals.any (·.1 == next)
+    return isAhead && isInside && !gt.isPartOver && (← wasJustFinished)
+  | none =>
+    if isInside then wasJustFinished else
+      -- What was closed on trial is not there any more.
+      let mctx ← getMCtx
+      let inIt := (gt.closedGoals.extract gt.closedBefore gt.closedGoals.size).filter fun g => (mctx.findDecl? g).isSome
+      return !inIt.isEmpty && (← inIt.allM (isKnownAt g))
+
+/-- Whether a goal that says `claim` was shown, and all that it supposes is known here. This goes through the whole proof, and is asked where a sentence would be refused. -/
+def wasShown (claim : Expr) : TacticM Bool := do
+  let mut left := (← getGoalTracking).rootGoal?.toArray
+  let mut seen : Std.HashSet MVarId := {}
+  while !left.isEmpty do
+    let some g := left.back? | break
+    left := left.pop
+    if seen.contains g then continue
+    seen := seen.insert g
+    let mctx ← getMCtx
+    if let some later := mctx.getDelayedMVarAssignmentCore? g then left := left.push later.mvarIdPending; continue
+    let (some d, some value) := (mctx.findDecl? g, mctx.getExprAssignmentCore? g) | continue
+    left := left ++ (Expr.collectMVars {} value).result
+    unless (collectFVars {} claim).fvarIds.all d.lctx.contains do continue
+    let isIt ← g.withContext <| withoutModifyingState do try withReducible (isDefEq claim d.type) catch _ => return false
+    if isIt && (← isKnownHere g) then
+      let shown ← instantiateMVars (.mvar g)
+      if !shown.hasExprMVar && !shown.hasSorry then return true
+  return false
+
 def matchesClosedSubgoal (claimType : Expr) : TacticM Bool := do
   let _ ← syncGoalTrackingDecl
   let mctx ← getMCtx
   for (sg, ty) in (← getGoalTracking).closedSubgoalTypes.reverse do
     if (mctx.findDecl? sg).isSome && (← sg.isAssigned) then
-      if (← try isDefEq claimType ty catch _ => pure false) then return true
+      if (← try isDefEq claimType ty catch _ => pure false) && (← isKnownHere sg) then return true
   return false
 
 /-- Whether all that `g` supposes is known where the writer is now. What was shown in one case is not known in the next one. Before anybody has begun that, the writer

@@ -39,7 +39,8 @@ private def placeOf : TacticM String := do
   let gt ← getGoalTracking
   let numbers := (gt.currentStepIdx, gt.stepErrors, gt.caseNumbers, gt.leftCases.size, gt.conditionals.size, gt.caseCount?, gt.caseOpens?, gt.knownBefore.length)
   let sizes := (gt.pendingSubgoals.size, gt.closedSubgoalTypes.size, gt.generalGoals.size, gt.localLemmas.size, gt.admittedFVars.size, gt.restatedFVars.size,
-    gt.caseBranchGoals.size, gt.inductionGoals.size, gt.strongObjects.size, gt.inductionObjects.size)
+    gt.caseBranchGoals.size, gt.inductionGoals.size, gt.strongObjects.size, gt.inductionObjects.size, gt.stepsAhead.size, gt.closedGoals.size)
+  let blocks := (gt.block, gt.blocks, gt.closedIn, gt.closedBefore)
   let flags := (gt.inDetailValidation, gt.suppressTacticRecording, gt.isAtBlockEnd, gt.closedInOtherWords, gt.isPartOver, gt.captured?.isSome, gt.flatCase?.isSome,
     gt.subject?.isSome, gt.pair?.isSome)
   let goals := ((← getGoals).map (·.name), gt.lastClaim?.map (·.name), gt.rootGoal?.map (·.name), gt.afterClosed?.map (·.name))
@@ -52,7 +53,7 @@ private def placeOf : TacticM String := do
     return h
   let meant := (← gt.owed.mapM fun e => hashed (some e), ← hashed (gt.sides?.map (·.1)), ← hashed (gt.sides?.map (·.2)), ← hashed gt.goal?, ← hashed (gt.options?.map (·.1)),
     ← hashed (gt.options?.map (·.2)), gt.subject?.map toString, gt.pair?.map fun (a, b) => s!"{a} {b}")
-  return s!"{known} {meant} {core.ngen.namePrefix} {core.ngen.idx} {core.nextMacroScope} {← getCurrMacroScope} {core.messages.toList.length} {numbers} {sizes} {flags} {goals} {
+  return s!"{known} {meant} {core.ngen.namePrefix} {core.ngen.idx} {core.nextMacroScope} {← getCurrMacroScope} {core.messages.toList.length} {numbers} {sizes} {blocks} {flags} {goals} {
     (← getEnv).header.moduleNames.size} {← getFileName} {← getOptions}"
 
 /-- Carry out `step` with `run`, or take what came of it last time. -/
