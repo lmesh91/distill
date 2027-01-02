@@ -661,11 +661,6 @@ private def settleReading (env : Environment) (stx : Syntax) : Syntax :=
       | _ => body.setArgs others
   if stx[0].isOfKind ``dsSentence then stx.setArg 0 (stx[0].setArg 0 (choose stx[0][0])) else stx.setArg 0 (choose stx[0])
 
-/-- "In both cases, n > 0." -/
-private def saysAllCases (sentence : Syntax) : Bool :=
-  let text := " ".intercalate (((sentence.reprint.getD "").toLower.split Char.isWhitespace).toStringList.filter (!·.isEmpty))
-  ["in both cases", "in either case", "in all cases", "in each case", "in every case", "in any case", "in all three cases"].any fun words => (text.splitOn words).length > 1
-
 /-- Tactic elaborator for a single English sentence (or any registered indented section). -/
 @[tactic dtSentence] def elabDtSentence : Tactic := fun stx => withoutNewVariables <| withOwnTime do
   let kinds ← match ← getGoals with

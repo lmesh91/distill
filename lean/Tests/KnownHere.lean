@@ -24,6 +24,48 @@ proof
   Case 2: n = 2.
     Then n = 1.
     Then n > 0." "error"
+  rejects "either way, which is another word for both cases" "distill example
+  Let n be an integer. Suppose n = 2 or n = 1. Then n > 0.
+proof
+  Suppose first that n = 2. Then n > 0.
+  Suppose now that n = 1. It suffices to show that n < 2 and n > 0. Then n < 2. Then n > 0.
+  Either way, n < 2 and n > 0." "error"
+  rejects "in both cases, after each was said with if" "distill example
+  Let n be an integer. Suppose n = 1 or n = 2. Then n > 0.
+proof
+  If n = 2, then n > 0.
+  If n = 1, then n > 0.
+  In both cases, n < 2." "error"
+  rejects "therefore, after each was said with if" "distill example
+  Let n be an integer. Suppose n = 1 or n = 2. Then n > 0.
+proof
+  If n = 2, then n > 0.
+  If n = 1, then n > 0.
+  Therefore, n = 1. So n > 0." "error"
+  rejects "the same with a sentence in between" "distill example
+  Let n be an integer. Then n * n ≥ 0.
+proof
+  If n ≥ 1, then n * n ≥ 0.
+  Then 1 = 1.
+  If n ≤ 0, then n * n ≥ 0.
+  Therefore, n ≤ 0. So n * n ≥ 0." "error"
+  rejects "elements of a union" "distill example
+  Let A and B be sets. Let x ∈ A ∪ B. Suppose A ⊆ C and B ⊆ C. Then x ∈ C.
+proof
+  If x ∈ A, then x ∈ C.
+  If x ∈ B, then x ∈ C.
+  In both cases, x ∈ B. So x ∈ C." "error"
+  isRight "in both cases, after each was said with if" "distill example
+  Let n be an integer. Suppose n = 1 or n = 2. Then n > 0.
+proof
+  If n = 2, then n > 0.
+  If n = 1, then n > 0.
+  In both cases, n > 0."
+  isRight "about what only one of them has" "distill example
+  Let n be an integer. Then n * n ≥ 0.
+proof
+  If n ≥ 1, then n * n ≥ 0.
+  If n ≤ 0, then n = -k for some natural number k. Then n * n = k * k. Hence n * n ≥ 0."
   rejects "said after the cases" "distill example
   Let n be an integer. Suppose n = 2 or n = 1. Then n > 0.
 proof

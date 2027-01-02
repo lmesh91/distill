@@ -44,7 +44,7 @@ def splitDisjunction (h : Expr) (name : Name) (tree : ConnTree) (place : TacticP
   recordMove `cases [("fact", toString name), ("pattern", pattern)] place
 
 /-- `x ∈ A ∪ B` as `x ∈ A ∨ x ∈ B`, and with `isDeep` also `A` and `B`, if they are unions. -/
-private partial def asCases (e : Expr) (isDeep : Bool) : MetaM Expr := do
+partial def asCases (e : Expr) (isDeep : Bool) : MetaM Expr := do
   let some (p, q) := orOf? (← whnf e) | return e
   if isDeep then return mkOr (← asCases p isDeep) (← asCases q isDeep) else return mkOr p q
 where orOf? (e : Expr) : Option (Expr × Expr) := match_expr e with | Or p q => some (p, q) | _ => none
