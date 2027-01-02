@@ -200,7 +200,7 @@ private def noteClaims (body : Syntax) : TacticM Unit := do
   if onlyClaims (← getEnv) body then
     Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk ({ claims := (← getGoalTracking).claims } : OnlyClaims) })
 
-private def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats <| forAuthor do
+private partial def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats <| forAuthor do
   modifyGoalTracking fun gt => { gt with claims := #[], cited := #[] }
   let there ← inClosedPart refStx body do
     let before ← getObjects
@@ -272,29 +272,28 @@ where
     -- It can have begun the step by its name, or by naming its number.
     let some (_, objects) := (← getGoalTracking).stepsAhead.find? (·.1 == step) | return false
     let goal ← instantiateMVars (← next.getType)
-    -- "The claim" is read as the goal, which is about the number of the step, and the sentence does not say so. One that says the goal in full as well does.
-    let mut unsaid := 0
-    for part in body.topDown do if part.isOfKind ``goalWordTerm then unsaid := unsaid + 1
-    let mut isAbout := false
-    for claim in (← getGoalTracking).claims do
-      let claim ← instantiateMVars claim
-      if unsaid > 0 && claim.getForallBody == goal then unsaid := unsaid - 1
-      else if objects.any claim.containsFVar then isAbout := true
-      else if ← saysStep next claim goal objects then isAbout := true
-    -- "Since 4 divides 5^k - 1, the claim holds."
-    for fact in (← getGoalTracking).cited do if objects.any (← instantiateMVars fact).containsFVar then isAbout := true
-    -- "Applying this to k + 1 shows it" has no claim of its own, and names the number.
-    if (← getGoalTracking).claims.isEmpty then
-      if ← names objects then isAbout := true
+    -- "The claim" and "1 = 1 and the claim holds" are about the number of the step, and do not say so. So what the sentence names counts, and not what is in its claims.
+    let isAbout ← names objects <||> (← getGoalTracking).claims.anyM (fun claim => do saysStep next (← instantiateMVars claim) goal objects) <||> citesHypothesis next objects
     if isAbout then noteBegun step; return false
     if (body.find? (·.isOfKind ``goalWordTerm)).isSome then return true
     return (← getMVars (← instantiateMVars (.mvar next))).isEmpty
   /-- Whether the sentence names one of these, as Lean has read it: the `k` in `fun k => k` is another one. -/
   names (objects : Array FVarId) : TacticM Bool := do
     let some range := body.getRange? | return false
-    return (← getInfoTrees).any fun tree => tree.foldInfo (init := false) fun _ info found => found || match info with
-      | .ofTermInfo { stx, expr := .fvar x, isBinder := false, .. } => objects.contains x && stx.getRange?.any fun r => range.start ≤ r.start && r.stop ≤ range.stop
-      | _ => false
+    -- Inside a tactic, the trees do not have everything around them yet that `InfoTree.foldInfo` asks for.
+    return (← getInfoTrees).any (isIn objects range)
+  isIn (objects : Array FVarId) (range : Syntax.Range) : InfoTree → Bool
+    | .context _ tree => isIn objects range tree
+    | .node info inside => isOne objects range info || inside.any (isIn objects range)
+    | .hole _ => false
+  isOne (objects : Array FVarId) (range : Syntax.Range) : Info → Bool
+    | .ofTermInfo { stx, expr := .fvar x, isBinder := false, .. } => objects.contains x && stx.getRange?.any fun r => range.start ≤ r.start && r.stop ≤ range.stop
+    | _ => false
+  /-- "By the inductive hypothesis, the claim holds": a reason that the step has given. -/
+  citesHypothesis (next : MVarId) (objects : Array FVarId) : TacticM Bool := next.withContext do
+    let given := (← (← getLCtx).foldlM (init := #[]) fun out d => do
+      if d.isImplementationDetail then return out else return out.push (← instantiateMVars d.type)).filter fun type => objects.any type.containsFVar
+    return (← (← getGoalTracking).cited.mapM (instantiateMVars ·)).any fun fact => (conjunctsOf fact).any given.contains
   /-- "For every m, if 4 divides 5^m - 1, then 4 divides 5^(m+1) - 1" is the step, said of every number. "For every m, 4 divides 5^m - 1" is not: it is the goal for m = k + 1. -/
   saysStep (next : MVarId) (claim goal : Expr) (objects : Array FVarId) : TacticM Bool := next.withContext <| withoutModifyingState do
     let (xs, _, body) ← forallMetaTelescope claim
@@ -673,7 +672,7 @@ private def settleReading (env : Environment) (stx : Syntax) : Syntax :=
   beginSentence
   if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then
     modifyGoalTracking fun gt => { gt with isPartOver := true }
-    return ← elabSentenceWithSteps stx[0] stx[1].getArgs
+    return ← inBlock (elabSentenceWithSteps stx[0] stx[1].getArgs)
   let sent := stx[0]
   let body := if sent.isOfKind ``dsSentence then sent[0] else sent
   -- A block header with nothing under it yet (`Case P holds.`) is an unfinished block, unless the

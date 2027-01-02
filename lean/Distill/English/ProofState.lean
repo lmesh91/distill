@@ -37,6 +37,15 @@ structure GoalTrackingState where
   declName? : Option Name := none
   rootGoal? : Option MVarId := none
   lastClosedGoal? : Option MVarId := none
+  /-- The indented block that is being read: 0 is the proof itself, and each block has a number of its own -/
+  block : Nat := 0
+  /-- How many blocks there have been -/
+  blocks : Nat := 0
+  /-- The block in which `lastClosedGoal?` was closed -/
+  closedIn : Nat := 0
+  /-- All goals that were closed, in their order, and how many there were when this block began: what is known after several cases is what each of them knew. -/
+  closedGoals : Array MVarId := #[]
+  closedBefore : Nat := 0
   pendingSubgoals : Array (MVarId × Expr) := #[]
   closedSubgoalTypes : Array (MVarId × Expr) := #[]
   /-- Goals about all objects, before a step introduced them. -/

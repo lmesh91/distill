@@ -38,6 +38,25 @@ proof
   Base case: 5^0 - 1 = 0, so 4 divides 5^0 - 1.
   If 1 = 1, then the claim holds.
 
+-- "The claim" says nothing of the number, in whatever it stands.
+/-- error: One case is still missing -/
+#guard_msgs (substring := true) in
+distill theorem beside another claim
+  Let n be a natural number. Then 0 + n = n.
+proof
+  We use induction on n.
+  Base case: 0 + 0 = 0.
+  Therefore, in all cases, 1 = 1 and the claim holds.
+
+/-- error: One case is still missing -/
+#guard_msgs (substring := true) in
+distill theorem in a condition
+  Let n be a natural number. Then 0 + n = n.
+proof
+  We use induction on n.
+  Base case: 0 + 0 = 0.
+  If 1 = 1, then 2 = 2 and the claim holds.
+
 -- The `k` of a function is not the number of the step, as Lean reads it.
 /-- error: One case is still missing -/
 #guard_msgs (substring := true) in
