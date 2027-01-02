@@ -133,6 +133,8 @@ export type Fold =
 const statusOf = (step: StepNode): PartStatus => {
 	if (step.status === 'error' || step.status === 'unresolved') return 'error';
 	if (
+		// Nobody knows yet whether an edited step is right, so it is not hidden.
+		step.status === 'pending' ||
 		step.status === 'admitted' ||
 		step.kind === 'gap' ||
 		step.leanSection?.closer.some((l) => l.trim() === 'sorry')

@@ -852,3 +852,24 @@ test('What comes after "open all" is open, too, and what the reader has closed s
 	]);
 	assert.ok(treeOf(all(opened, 'written')).isAsWritten);
 });
+
+test('What was just edited is not hidden before Lean has looked at it', () => {
+	const doc = directions();
+	const { lines } = projectView(doc, 'english');
+	const n = lines.findIndex((l) => l.includes('Case 2'));
+	const after = lines.map((l, i) => (i === n ? `${l} Then False.` : l));
+	const change = {
+		fromLine: n,
+		toLineExclusive: n + 1,
+		replacementLines: [after[n]],
+		fullText: after.join('\n')
+	};
+	const edited = applyBlockOp(
+		doc,
+		mapViewChangeToOp(doc, 'english', projectView(doc, 'english'), change)!
+	);
+	// The part with the edit, and the one around it
+	const isClosed = treeOf(all(edited, 'closed')).parts.map((p) => p.isClosed);
+	assert.deepEqual(isClosed, [true, false, true, false]);
+	assert.ok(treeOf(all(doc, 'closed')).parts.every((p) => p.isClosed));
+});
