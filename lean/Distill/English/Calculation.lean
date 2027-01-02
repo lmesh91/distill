@@ -121,6 +121,7 @@ def elabCalculate : ClauseElab := onMove fun ref move prefixReason => do
 where
   assertClaim (claim pf : Expr) (lean : String) : TacticM Unit := do
     let before ← getLCtx
+    noteClaim claim
     applyOrAssertClaim claim { pf, usedFVars := exprFVarIds pf, usedDefs := #[], recordedLean := .inl lean }
     if pf.hasSorry && !(← getGoals).isEmpty then
       for d in ← withMainContext getLCtx do

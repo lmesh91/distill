@@ -241,7 +241,7 @@ private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReas
   -- "By induction, n < 2^n for every n" says what the whole proof was about.
   let gt ← getGoalTracking
   for g in gt.rootGoal?.toArray ++ gt.generalGoals do
-    if ((← getMCtx).findDecl? g).isSome && (← g.isAssigned) then
+    if ((← getMCtx).findDecl? g).isSome && (← g.isAssigned) && (← isKnownHere g) then
       if ← withReducible (isDefEq claimType (← instantiateMVars (← g.getType))) then return
       -- "By induction, 2^n > n for all n", after a statement that begins with "Let n be a natural number."
       if ← isAboutAll claimType g then return
@@ -294,6 +294,7 @@ private def isGeneralGoal (claim : Expr) : TacticM Bool := do
 
 partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
     (reason : ResolvedReason) (allowPostClose : Bool := false) : TacticM Unit := do
+  let isConclusion ← IO.mkRef false
   let tryVerifyInLastClosed : TacticM Bool := do
     if !allowPostClose then return false
     let some closedG ← (return (← getGoalTracking).lastClosedGoal?) | return false
@@ -302,9 +303,15 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
       try
         let term ← distillPropToTerm propStx
         let claim ← instantiateMVars (← Tactic.elabTermEnsuringType term (mkSort Level.zero))
-        if ← isDefEq claim (← closedG.getType) then return true
         -- What was known there is not known any more. The goal itself can be said again: "Therefore, in both cases, x ∈ A."
-        if (← getGoalTracking).isPartOver then return false
+        let claim ← instantiateMVars claim
+        let isLast ← isDefEq claim (← closedG.getType)
+        if ← pure isLast <&&> isKnownHere closedG then return true
+        if ← wasShown claim then
+          -- "Hence A = B" after both parts says more than the last of them.
+          isConclusion.set !isLast
+          return true
+        if (← getGoalTracking).isPartOver || !(← isKnownHere closedG) then return false
         let m ← mkFreshExprSyntheticOpaqueMVar claim
         let savedG ← getGoals; setGoals [m.mvarId!]
         let ok ← try
@@ -320,7 +327,7 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
   if (← getGoals).isEmpty then
     if allowPostClose && factStxs.isEmpty then
       if ← tryVerifyInLastClosed then
-        unless (← getGoalTracking).closedInOtherWords do
+        unless (← getGoalTracking).closedInOtherWords || (← isConclusion.get) do
           logWarningAt propStx "The proof is complete before this sentence, which only says it again."
         return ()
       if ← restatesGeneralGoal propStx then return ()
@@ -354,6 +361,7 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
             return ()
         throw e
     if allowPostClose && factStxs.isEmpty && (← matchesClosedSubgoal claimType) then return ()
+    unless ← isOfAllCases claimType do throwErrorAt propStx "nothing has shown '{← ppExpr claimType}' in every case. It is only shown in the last one"
     -- "So f is surjective", when `∃ x, f x = z` for any `z` is what is left of that.
     if ← isGeneralGoal claimType then
       let goal ← instantiateMVars (← getMainTarget)

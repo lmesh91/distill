@@ -37,10 +37,32 @@ structure GoalTrackingState where
   declName? : Option Name := none
   rootGoal? : Option MVarId := none
   lastClosedGoal? : Option MVarId := none
+  /-- The goals that this sentence is a part of the proof of, as far as sentences have stood at them, the outermost one first. The last one is its own goal. -/
+  above : Array MVarId := #[]
+  /-- What was `above` the sentence that has shown `lastClosedGoal?` -/
+  aboveClosed : Array MVarId := #[]
+  /-- The indented blocks around this sentence, by their numbers, the innermost one last -/
+  blocks : Array Nat := #[]
+  /-- How many blocks there have been -/
+  blockCount : Nat := 0
+  /-- In which block a sentence has stood at a goal first, for all goals outside of every block 0: after that block, what the goal supposes is gone. -/
+  blockOf : Std.HashMap MVarId Nat := {}
+  /-- Something was closed since the last sentence began. -/
+  hasClosed : Bool := false
+  /-- What was left to show when the last part was closed, and whether it was awaited then. As long as this is so, nobody has begun it. -/
+  ahead? : Option (MVarId × Bool) := none
+  /-- The cases whose block is over -/
+  casesOver : Array MVarId := #[]
+  /-- Lean's number of the goal of the case that was begun last -/
+  lastCase : Nat := 0
+  /-- This sentence is about all cases: "In both cases, n > 0." -/
+  isAboutAllCases : Bool := false
   pendingSubgoals : Array (MVarId × Expr) := #[]
   closedSubgoalTypes : Array (MVarId × Expr) := #[]
   /-- Goals about all objects, before a step introduced them. -/
   generalGoals : Array MVarId := #[]
+  /-- Goals that were divided into cases. One sentence can introduce an object and the cases for it, and "in both cases" is about what is known between the two. -/
+  divided : Array MVarId := #[]
   /-- The claims with steps of their own that these steps are in, the innermost one last: what "We claim that P" announces, until it is shown -/
   announced : Array MVarId := #[]
   /-- What the author has claimed to exist, each with the last fact that was known then: if that is known, the claim is about the same part of the proof. -/
@@ -98,6 +120,8 @@ structure GoalTrackingState where
   /-- Cases that no sentence has begun yet, and the goal that a contradiction has left. "Hence Q" after the first case only says again what that
   has shown, and does not show the next one. After a contradiction, it can be what remains. -/
   awaitedCases : Std.HashSet MVarId := {}
+  /-- The steps of inductions, as they were when the induction began, with the objects that they are about. One that somebody has begun is not in it any more. See `stepNotBegun?`. -/
+  stepsAhead : Array (MVarId × Array FVarId) := #[]
   afterContradiction? : Option MVarId := none
   /-- What a split has ruled out in the later cases -/
   ruledOut : Array RuledOut := #[]
@@ -112,6 +136,8 @@ structure GoalTrackingState where
   strongObjects : Array FVarId := #[]
   /-- What the sentence that is carried out has claimed so far -/
   claims : Array Expr := #[]
+  /-- The facts that it gives as reasons -/
+  cited : Array Expr := #[]
   /-- What each induction is on, and what that is in the base cases. -/
   inductionObjects : Array (Name × Array String) := #[]
   /-- What was known before each of the last sentences that added something, the latest first. -/
@@ -161,6 +187,10 @@ def undo (saved : Tactic.SavedState) : TacticM Unit := saved.restore (restoreInf
 /-- Apply a pure state transformer to the current `GoalTrackingState`. -/
 def modifyGoalTracking (f : GoalTrackingState → GoalTrackingState) : TacticM Unit :=
   modifyEnv fun env => goalTrackingExt.modifyState env f
+
+/-- `whole` is divided into `cases`. Every way to do that has to say so here. -/
+def divideGoal (whole : MVarId) (cases : List MVarId) : TacticM Unit :=
+  modifyGoalTracking fun gt => { gt with divided := gt.divided.push whole, caseBranchGoals := cases.foldl (·.insert ·) gt.caseBranchGoals }
 
 /-! ## 2. InfoTree Recording (Implicit Details, Recorded Lean, Admitted Dependencies) -/
 
