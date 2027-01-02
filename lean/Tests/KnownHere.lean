@@ -217,6 +217,11 @@ proof
 proof
   Suppose first that n = 2. Then n > 0.
   Suppose now that n = 1. Recall that n = 2 or n = 1. In both cases, n < 2. So n > 0." "nothing has shown"
+  rejects "the cases said again in other words" "distill example
+  Let n be an integer. Suppose n = 2 or n = 1. Then n > 0.
+proof
+  Suppose first that n = 2. Then n > 0.
+  Suppose now that n = 1. Recall that 1 = n or n = 2. In both cases, n < 2. So n > 0." "nothing has shown"
   isRight "both cases of what was said last" "distill example
   Let n and m be integers. Suppose n = 1 or n = 2. Suppose m = 0 or m = 1. Then n + m < 4.
 proof

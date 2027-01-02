@@ -225,19 +225,23 @@ def wasShown (claim : Expr) : TacticM Bool := do
   return false
 
 /-- The goal that is left in the last case, and the goals from before the cases, if this sentence is about all cases and the last one is not finished yet. After "n = 1 or
-n = 2", if neither is known here, "both cases" are these two. -/
+n = 2", if neither follows from what is known here, "both cases" are these two. -/
 def openLastCase? : TacticM (Option (MVarId × Array MVarId)) := do
   let gt ← getGoalTracking
   unless gt.isAboutAllCases && gt.lastCase > 0 do return none
   let some next := (← getUnsolvedGoals).head? | return none
   unless (← numberOf? next).any (gt.lastCase ≤ ·) do return none
   let isDivided ← next.withContext do
-    let facts ← (← getLCtx).decls.toArray.reverse.filterMap id |>.filterM fun d => pure !d.isImplementationDetail <&&> isProp d.type
-    let types ← facts.mapM fun d => instantiateMVars d.type
-    let some last := types[0]? | return true
-    let sides := (ConnTree.ofVisible ``Or (← whnfR last)).leaves
-    -- "Suppose now that n = 1. Recall that n = 1 or n = 2.": the writer is in one of the two already.
-    return sides.size < 2 || sides.any types.contains
+    let some d ← (← getLCtx).findDeclRevM? fun d => do return if d.isImplementationDetail || !(← isProp d.type) then none else some d | return true
+    let sides := (ConnTree.ofVisible ``Or (← whnfR (← instantiateMVars d.type))).leaves
+    -- "Suppose now that n = 1. Recall that 1 = n or n = 2.": the writer is in one of the two already, in whatever words.
+    let isKnown (side : Expr) : TacticM Bool := withoutModifyingState do
+      setGoals [(← mkFreshExprSyntheticOpaqueMVar side).mvarId!]
+      try
+        withCurrHeartbeats <| evalTactic (← `(tactic| first | assumption | omega | (simp_all <;> done)))
+        return (← getGoals).isEmpty
+      catch _ => return false
+    return sides.size < 2 || (← sides.anyM isKnown)
   unless isDivided do return none
   -- "It suffices to show that Q" in the last case makes a goal, too, and that one is only for this case.
   return some (next, ← gt.above.filterM fun g => return (← numberOf? g).any (· < gt.lastCase))
