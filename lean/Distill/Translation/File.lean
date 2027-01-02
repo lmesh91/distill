@@ -80,9 +80,19 @@ private def withPrivateParts (env checked : Environment) : Environment :=
       | some decl => (env.addDeclCore 0 0 decl none (doCheck := false)).toOption.getD env
       | none => env) env
 
+/-- `env` with the notation of the namespaces that are open after the command `c` -/
+private def withOpenScopes (env : Environment) (c : CheckedCommand) : BaseIO Environment := do
+  let some scope := c.state.scopes.head? | return env
+  let spaces := scope.openDecls.filterMap fun | .simple ns _ => some ns | _ => none
+  let rec inside : Name → List Name
+    | .anonymous => []
+    | ns@(.str up _) | ns@(.num up _) => ns :: inside up
+  return (← scopedEnvExtensionsRef.get).foldl (init := env) fun env ext => (inside scope.currNamespace ++ spaces).foldl (init := env) fun env ns => ext.activateScoped env ns
+
 /-- The command with `env` in place of the environment that it was checked in. -/
 private def CheckedCommand.inEnvironment (env : Environment) (c : CheckedCommand) :
     BaseIO CheckedCommand := do
+  let env ← withOpenScopes env c
   let infoState := c.state.infoState.substituteLazy.get
   let trees ← infoState.trees.mapM (treeIn env)
   return { c with state := { c.state with env, infoState := { infoState with trees } } }

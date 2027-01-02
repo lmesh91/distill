@@ -57,11 +57,13 @@ A textbook has all of that in the definition. -/
 structure Below where
   env : Environment
   operation? : Option Name := none
+  /-- The words that the commands right below it give to it, in their order. Then everything together is one definition, and its sentences are what Distill reads. -/
+  words? : Option (Array Concept) := none
 
-/-- "A is a subset of B" and "A ⊆ B" for `Set.Subset A B`, if that is how it is said and written below. `isWritten` if there is a notation for it. -/
-private def saidBelow (below : Below) (self : Expr) (explicit : Array Expr) (isWritten : Bool) : MetaM (Option Phrase × Option Phrase) := withEnv below.env do
+/-- `A ⊆ B` for `Set.Subset A B`, if an instance below makes that of it -/
+private def operationFor? (below : Below) (self : Expr) (explicit : Array Expr) : MetaM (Option Expr) := do
   -- `A ⊆ B` is the operation of the class for the arguments that are written, and of the type that this has.
-  let operation? ← below.operation?.bindM fun c => observing? do
+  below.operation?.bindM fun c => observing? do
     let f ← mkConstWithFreshMVarLevels c
     let (xs, kinds, type) ← forallMetaTelescopeReducing (← inferType f)
     let places := (xs.zip kinds).filterMap fun (x, kind) => if kind.isExplicit then some x else none
@@ -69,19 +71,50 @@ private def saidBelow (below : Below) (self : Expr) (explicit : Array Expr) (isW
     for (x, kind) in xs.zip kinds do if kind.isInstImplicit then unless ← isDefEq x (← synthInstance (← instantiateMVars (← inferType x))) do failure
     let e ← instantiateMVars (mkAppN f xs)
     if e.hasExprMVar then failure else return e
+
+/-- "A is a subset of B" and "A ⊆ B" for `Set.Subset A B`, if that is how it is said and written below. `isWritten` if there is a notation for it. -/
+private def saidBelow (below : Below) (self : Expr) (explicit : Array Expr) (isWritten : Bool) : MetaM (Option Phrase × Option Phrase) := withEnv below.env do
+  let operation? ← operationFor? below self explicit
   let forms := #[self] ++ operation?.toArray
-  let words? ← forms.findSomeM? fun e => do
+  -- The first words that the commands below give to it
+  let isClaim ← isProp self
+  let given? ← (below.words?.getD #[]).findSomeM? fun c => forms.findSomeM? fun e => do
+    let some said ← c.saidOf? e | return none
+    return some (← if isClaim then said.claim else pure ("the " ++ said.one))
+  let words? ← if given?.isSome then pure given? else forms.findSomeM? fun e => do
     if ← isProp e then
       let words ← sayProp e
       return if words.hasWords then some words else none
     return (← conceptOf? e [.value]).map ("the " ++ ·.one)
   -- A notation or a template for LaTeX does not show the name that Lean has for it.
-  let written ← formulaPhrase forms.back!
+  let written ← withOptions (·.setBool `pp.fieldNotation.generalized false) (formulaPhrase forms.back!)
   let name := (self.getAppFn.constName?.map (·.getString!)).getD ""
   let showsName := written.text.any fun
     | .math source latex? => (latex?.getD source).contains name
     | _ => false
   return (words?, if isWritten || !showsName then some written else none)
+
+private def namesIn (text : String) : List String := ((text.split fun c => !(c.isAlphanum || c == '_' || c == '\'')).toStringList).filter (!·.isEmpty)
+
+/-- "We may also say that P, that Q, or that R." and "We may also call it the product of A and B." -/
+private def otherWords? (isClaim : Bool) (said : Array Phrase) : Option Phrase := do
+  let last ← said.back?
+  let that (p : Phrase) := if isClaim then "that " ++ p else p
+  let all := said.pop.foldr (init := if said.size > 1 then "or " ++ that last else that last) fun p rest => that p ++ ", " ++ rest
+  return if isClaim then say "We may also say {all}." [("all", all)] else say "We may also call it {all}." [("all", all)]
+
+/-- "We may also say that A is a strict subset of B, or that A is strictly contained in B.", with the words that are not in the definition itself -/
+private def sayOtherWords? (below : Below) (concepts : Array Concept) (self : Expr) (explicit : Array Expr) (words? : Option Phrase) : MetaM (Option Phrase) := withEnv below.env do
+  let forms := #[self] ++ (← operationFor? below self explicit).toArray
+  let isClaim ← isProp self
+  let mut said : Array Phrase := #[]
+  for c in concepts do
+    let some one ← forms.findSomeM? fun e => c.saidOf? e | continue
+    let phrase ← if isClaim then one.claim else pure ("the " ++ one.one)
+    -- "the image of A" is short for "the image of A under f", which has been said.
+    unless ← explicit.allM fun x => return namesIn phrase.source |>.contains (← x.fvarId!.getUserName).toString do continue
+    unless (words?.toArray ++ said).any (·.source == phrase.source) do said := said.push phrase
+  return otherWords? isClaim said
 
 /-- A definition in sentences, if they say all of it. The second part is whether they also say what
 Lean calls it, as "We define sq n to be n * n." does. The third one is whether Distill reads them as the same definition. What is only known `below` it is for the reader: the text
@@ -106,14 +139,17 @@ def sayDefinition? (declName : Name) (localName : String) (value : Expr) (below?
     let applied : Phrase := (mathPhrase (" ".intercalate
       (localName :: (← explicit.toList.mapM fun x => return (← x.fvarId!.getUserName).toString))))
     let applied := { applied with text := (← formulaPhrase self).text }
+    let whole? := below?
     let (below?, written?) ← try (below?.elim (pure (none, none)) (saidBelow · self explicit isWritten)) catch _ => pure (none, none)
+    -- With all that belongs to it, this is what Distill reads. Otherwise it is what a reader sees in the place of the definition alone.
+    let inPlaceOf (sentence shown : Phrase) : Phrase := if whole?.any (·.words?.isSome) then shown else sentence.shownAs shown
     let (sentence, saysName, isRead) ← if says.isProp then
         let claim ← sayClaim body
         let words ← sayProp self
         let asBelow (sentence : Phrase) : Phrase := match below?, written? with
-          | some words, some written => sentence.shownAs (say "We say that {it}, and write {written}, if {claim}." [("it", words), ("written", written), ("claim", claim)])
-          | some words, none => sentence.shownAs (say "We say that {it} if {claim}." [("it", words), ("claim", claim)])
-          | none, some written => sentence.shownAs (say "We write {written} if {claim}." [("written", written), ("claim", claim)])
+          | some words, some written => inPlaceOf sentence (say "We say that {it}, and write {written}, if {claim}." [("it", words), ("written", written), ("claim", claim)])
+          | some words, none => inPlaceOf sentence (say "We say that {it} if {claim}." [("it", words), ("claim", claim)])
+          | none, some written => inPlaceOf sentence (say "We write {written} if {claim}." [("written", written), ("claim", claim)])
           | none, none => sentence
         if words.hasWords then pure (asBelow (say "We say that {it} if {claim}." [("it", words), ("claim", claim)]), false, true)
         else pure (asBelow (say "We define {it} to mean that {claim}." [("it", applied), ("claim", claim)]), true, true)
@@ -126,15 +162,20 @@ def sayDefinition? (declName : Name) (localName : String) (value : Expr) (below?
           | none => (applied, true)
         let sentence := say "We define {it} to be {value}." [("it", it), ("value", value)]
         let sentence := match below?, written? with
-          | some words, some written => sentence.shownAs (say "We define {it}, written {written}, to be {value}." [("it", words), ("written", written), ("value", value)])
-          | some words, none => sentence.shownAs (say "We define {it} to be {value}." [("it", words), ("value", value)])
-          | none, some written => sentence.shownAs (say "We write {written} for {value}." [("written", written), ("value", value)])
+          | some words, some written => inPlaceOf sentence (say "We define {it}, written {written}, to be {value}." [("it", words), ("written", written), ("value", value)])
+          | some words, none => inPlaceOf sentence (say "We define {it} to be {value}." [("it", words), ("value", value)])
+          | none, some written => inPlaceOf sentence (say "We write {written} for {value}." [("written", written), ("value", value)])
           | none, none => sentence
         pure (sentence, saysName, isRead)
-    return some (introductions.push sentence, saysName, isRead)
+    let others? ← match whole? with
+      | some whole => match whole.words? with
+        | some concepts => sayOtherWords? whole concepts self explicit below?
+        | none => pure none
+      | none => pure none
+    return some ((introductions.push sentence) ++ others?.toArray, saysName, isRead)
 
-/-- A concept that is not about a definition, in sentences and as a command in Lean. -/
-def sayConceptMade? (c : Concept) : MetaM (Option (Array Phrase × Option Faithful)) := do
+/-- A concept that is not about a definition, in sentences and as a command in Lean. `others` are more words for the same. -/
+def sayConceptMade? (c : Concept) (others : Array Concept := #[]) : MetaM (Option (Array Phrase × Option Faithful)) := do
   if c.sense == .type then return none
   lambdaTelescope c.value fun fvars body => withShownNames fvars fun inaccessible => do
     if ← cannotIntroduce fvars inaccessible then return none
@@ -147,6 +188,10 @@ def sayConceptMade? (c : Concept) : MetaM (Option (Array Phrase × Option Faithf
         let (it, claim) := (← said.claim, ← sayClaim body)
         let claim ← if claim.source == it.source then formulaPhrase body else pure claim
         pure (say "We say that {it} if {claim}." [("it", it), ("claim", claim)])
+    let others ← others.filterMapM fun other => do
+      let some said ← other.saidOf? body | return none
+      if c.sense == .value then return some ("the " ++ said.one) else return some (← said.claim)
+    let sentences := (introductions.push sentence) ++ (otherWords? (c.sense != .value) others).toArray
     let (keyword, form) := c.written
     let binders ← formatFVarBinders fvars (omitAutoTypes := true)
     let write (binders body : String) := s!"distill {keyword} \"{form}\"{binders} := {body}"
@@ -155,7 +200,7 @@ def sayConceptMade? (c : Concept) : MetaM (Option (Array Phrase × Option Faithf
       if lean?.isNone then
         let text := write binders (← withOptions options (ppExprClean body))
         lean? ← Faithful.words? c.value text (partsOfConcept keyword form)
-    return some (introductions.push sentence, lean?)
+    return some (sentences, lean?)
 
 private def binderNames : Expr → List Name
   | .forallE x _ b _ => x :: binderNames b

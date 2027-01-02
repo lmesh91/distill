@@ -23,7 +23,7 @@ proof steps, separated from Lean's tactic parser by an explicit **line/block fra
 namespace Distill.English
 
 open Lean Parser
-open Distill.Core (englishWord englishTitleWord englishDefTitleWord englishDefinedWord)
+open Distill.Core (englishWord englishTitleWord englishDefTitleWord englishDefinedWord writtenForm)
 
 /-! ## 1. Syntax Categories -/
 
@@ -1082,7 +1082,28 @@ end it: "the distance from x to y". -/
 scoped syntax (name := definedWord)
   (englishDefinedWord <|> atomic(&"to " notFollowedBy(&"be " <|> &"mean ")) <|> &"from " <|> &"by ") : distill_defined_word
 /-- In a list of what a word is about: "a, b, and c are pairwise coprime" -/
-syntax definedComma := ", "
+syntax definedComma := atomic(", " notFollowedBy(((&"or " <|> &"and ")? (&"write " <|> &"written " <|> &"that " <|> &"the "))))
+/-- "We say that A is a proper subset of B, and write A ⊊ B, if A ⊆ B and A ≠ B." -/
+scoped syntax (name := ddbSayAndWrite) (priority := high)
+  atomic("We " &"say " (&"that ")? (distill_defined_word <|> definedComma)+ ", " &"and " &"write ") writtenForm (", ")?
+  (atomic("if " &"and " &"only " "if ") <|> "if " <|> &"iff " <|> &"when ") distill_prop distillPeriod : distill_def_body
+/-- "We define the union of A and B, written A ∪ B, to be {x | x ∈ A ∨ x ∈ B}." -/
+scoped syntax (name := ddbDefineAndWrite) (priority := high)
+  atomic("We " &"define " distill_defined_word+ ", " &"written ") writtenForm (", ")? &"to " &"be " formulaParser distillPeriod : distill_def_body
+/-- "We write A ⊆ B if x ∈ B for every x ∈ A." -/
+scoped syntax (name := ddbWriteIf) (priority := high)
+  atomic("We " &"write " writtenForm ("if " <|> &"iff " <|> &"when ")) distill_prop distillPeriod : distill_def_body
+/-- "We write A \\ B for {x | x ∈ A ∧ x ∉ B}." -/
+scoped syntax (name := ddbWriteFor) (priority := high)
+  atomic("We " &"write " writtenForm &"for ") formulaParser distillPeriod : distill_def_body
+/-- Other words for what was just defined: "We may also say that A is a strict subset of B, or that A is strictly contained in B." -/
+scoped syntax (name := dncAlsoSay)
+  atomic("We " &"may " &"also " &"say " &"that ") sepBy1((distill_defined_word <|> definedComma)+, ", ", (atomic(", " (&"or " <|> &"and ") &"that ") <|> atomic((&"or " <|> &"and ") &"that ") <|> atomic(", " &"that ")))
+  distillPeriod : distill_notation_clause
+/-- "We may also call it the product of A and B." -/
+scoped syntax (name := dncAlsoCall)
+  atomic("We " &"may " &"also " &"call " &"it ") sepBy1((distill_defined_word <|> definedComma)+, ", ", (atomic(", " (&"or " <|> &"and ")) <|> ", "))
+  distillPeriod : distill_notation_clause
 /-- "We say that n is even if there exists k such that n = 2 * k." -/
 scoped syntax (name := ddbSay)
   "We " &"say " (&"that ")? (distill_defined_word <|> definedComma)+
@@ -1194,7 +1215,8 @@ scoped syntax (name := distillDefCmd)
 /-- Words for something that has no definition of its own: "distill phrase / Let a and b be integers. /
 We say that a and b are coprime if gcd a b = 1." -/
 scoped syntax (name := distillWordsCmd)
-  "distill " (&"noun " <|> &"adjective " <|> &"operation " <|> &"phrase ") distill_stmt_line* distill_def_body : command
+  "distill " (&"noun " <|> &"adjective " <|> &"operation " <|> &"phrase ") distill_stmt_line* distill_def_body
+  distill_notation_clause* : command
 
 scoped syntax (name := distillStructureCmd)
   "distill " ("structure " <|> "class ") distill_title_word+ bracketedBinder* distill_stmt_line*

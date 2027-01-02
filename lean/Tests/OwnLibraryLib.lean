@@ -32,6 +32,7 @@ private unsafe def problemsUnsafe (files : List String) (expected : List (String
       said := said.insert d.declName text
       if d.role == "definition" && (text.startsWith "Define " || (text.splitOn ":=").length > 1) then out := out.push s!"{d.declName} is said as Lean: {text}"
       for step in leftInLean d.steps do out := out.push s!"{d.declName}: no explanation for {step}"
+      if d.declName.startsWith "Distill.«noun proper subset" then out := out.push "what belongs to a definition is said again"
       if d.declName.endsWith "elabSetFrom" then out := out.push "a program is no definition"
   for (name, sentence) in expected do
     unless said[name]? == some sentence do out := out.push s!"{name}:\n  {said[name]?}\n  {sentence}"

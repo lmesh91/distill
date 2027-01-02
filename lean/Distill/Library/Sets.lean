@@ -54,6 +54,8 @@ def Set.unexpandMk : Lean.PrettyPrinter.Unexpander
 instance : Membership α (Set α) where
   mem A x := A.mem x
 
+/-! Below each operation is the instance for its notation. These are default instances: `A ⊆ B` is about sets, unless something says what `A` and `B` are. -/
+
 /-- We say that a set `A` is a subset of a set `B` (written `A ⊆ B`) if
 every element of `A` is also an element of `B`.
 -/
@@ -61,8 +63,6 @@ every element of `A` is also an element of `B`.
 def Set.Subset (A B : Set α) : Prop :=
   ∀ x, x ∈ A → x ∈ B
 
--- Subset notation, A ⊆ B
--- These are default instances: `A ⊆ B` is about sets, unless something says what `A` and `B` are.
 @[default_instance]
 instance : HasSubset (Set α) where
   Subset := Set.Subset
@@ -85,7 +85,6 @@ the set of all elements that belong to either `A` or `B`.
 def Set.Union (A B : Set α) : Set α where
   mem x := x ∈ A ∨ x ∈ B
 
--- Union notation, A ∪ B
 @[default_instance]
 instance : Union (Set α) where
   union := Set.Union
@@ -97,7 +96,6 @@ the set of all elements that belong to both `A` and `B`.
 def Set.Intersection (A B : Set α) : Set α where
   mem x := x ∈ A ∧ x ∈ B
 
--- Intersection notation, A ∩ B
 @[default_instance]
 instance : Inter (Set α) where
   inter := Set.Intersection
@@ -107,7 +105,6 @@ instance : Inter (Set α) where
 def Set.Empty : Set α where
   mem _ := False
 
--- Empty set notation, ∅
 @[default_instance]
 instance : EmptyCollection (Set α) where
   emptyCollection := Set.Empty
@@ -119,7 +116,6 @@ distill operation "empty set" := (∅ : Set α)
 def Set.Singleton (a : α) : Set α where
   mem x := x = a
 
--- Notation for sets that are listed, {a} and {a, b, c}
 @[default_instance]
 instance : Singleton α (Set α) where
   singleton := Set.Singleton
@@ -151,7 +147,7 @@ and do not belong to `B`.
 def Set.Diff (A B : Set α) : Set α where
   mem x := x ∈ A ∧ x ∉ B
 
--- Set difference notation, A \ B
 @[default_instance]
 instance : SDiff (Set α) where
   sdiff := Set.Diff
+distill operation "set difference of {A} and {B}" (A B : Set α) := A \ B

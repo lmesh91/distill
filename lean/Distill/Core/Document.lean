@@ -747,6 +747,8 @@ structure GroupTranslation where
   whole : InteractiveDecl
   /-- The class of operations that nothing in the text mentions. If something below it does, a reader has to see it. -/
   hidden : Name
+  /-- How many commands below it belong to it: the notation and the words for what it defines. -/
+  below : Nat := 0
   deriving Inhabited, Repr, FromJson, ToJson
 
 /-- Everything that the editor shows for one top-level command. -/

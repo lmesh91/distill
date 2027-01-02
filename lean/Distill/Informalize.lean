@@ -403,4 +403,26 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false) (isOnlyCheck
       parts
     }
 
+/-- A definition with the notation and the words that the commands below it give to it, as the one definition that a textbook has: "We say that A is a proper subset of B, and
+write A ⊊ B, if …. We may also say that A is a strict subset of B, or that A is strictly contained in B." `after` is the environment below all of them, and `words` are the words in
+their order. Distill reads the text, which has to define the same. It is only to read, since there can be more in the commands, such as how strongly a symbol binds. -/
+def sayAsOne? (d : ExtractedDecl) (said : InteractiveDecl) (before? : Option Environment) (after : Environment) (words : Array Concept) (operation? : Option Name) :
+    IO (Option InteractiveDecl) := do
+  if d.role != "definition" || d.headerOrigin == .english then return none
+  let some (.defnInfo info) := after.find? d.declName | return none
+  let ctx := { d.ctx with env := after }
+  let below : Below := { env := after, operation?, words? := words }
+  let name := (privateToUserName d.declName).replacePrefix d.ctx.currNamespace .anonymous
+  let some (sentences, _, _) ← (try ctx.runMetaM {} (sayDefinition? d.declName name.toString info.value below) catch _ => return none) | return none
+  if sentences.any (·.source.contains '\n') then return none
+  let title := said.title?.getD ((words[0]?.map (·.words)).getD name.toString)
+  let text := "\n".intercalate (s!"distill def {title}" :: sentences.toList.map ("  " ++ ·.source))
+  let (modifiers, aboves) ← linesAbove d
+  let header := match ← English.readDeclarationAgain ctx before? d.declName modifiers aboves text with
+    | .exact _ text => .same text
+    | other => other
+  return some { said with
+    title? := some title, englishHeader? := some header, fullEnglish? := some text, statement? := some (joinSentences sentences.toList).text, leanDetails? := none
+    attachedNotations := #[], members := sentences.mapIdx fun i sentence => { line := i + 1, text := sentence.text, isSentence := true } }
+
 end Distill.Informalize

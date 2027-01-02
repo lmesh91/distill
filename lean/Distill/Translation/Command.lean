@@ -306,8 +306,8 @@ def extractWordSpans (tree : InfoTree) (table : SymbolTable) : IO (Array WordSpa
   return (spans, table)
 
 /-- What a command such as `distill phrase` declares: words, with what they mean. It is shown like a
-definition. Words that sentences cannot introduce, or several at once, stay as they are written. -/
-def wordsDeclaration? (tree : InfoTree) (hasErrors : Bool) : IO (Option InteractiveDecl) := do
+definition, with `others` that mean the same right below it, in the environment after them. Words that sentences cannot introduce, or several at once, stay as they are written. -/
+def wordsDeclaration? (tree : InfoTree) (hasErrors : Bool) (after? : Option Environment := none) (others : Array Concept := #[]) : IO (Option InteractiveDecl) := do
   let some ctx := commandContext? tree | return none
   let made := tree.collectNodesBottomUp fun _ info _ acc => match info with
     | .ofCustomInfo { value, .. } => (value.get? ConceptMade).toList ++ acc
@@ -318,7 +318,7 @@ def wordsDeclaration? (tree : InfoTree) (hasErrors : Bool) : IO (Option Interact
     | .ofCommandInfo { stx, .. } => acc ++ [stx]
     | _ => acc).getLast? | return none
   let some range := stx.getRange? (canonicalOnly := true) | return none
-  let some (sentences, leanHeader?) ← try ctx.runMetaM {} (sayConceptMade? c) catch _ => pure none | return none
+  let some (sentences, leanHeader?) ← try ctx.runMetaM {} (withEnv (after?.getD ctx.env) (sayConceptMade? c others)) catch _ => pure none | return none
   let start := editorPosition ctx.fileMap range.start
   let stop := editorPosition ctx.fileMap range.stop
   let span : RpcSpan :=
@@ -330,7 +330,7 @@ def wordsDeclaration? (tree : InfoTree) (hasErrors : Bool) : IO (Option Interact
     span, headerSpan? := some span, headerOrigin := if stx.isOfKind ``conceptCmd then .lean else .english
     isTermProof := true, meaning? := meaningOf? ctx.env .anonymous c.value
     statement? := some (joinSentences sentences.toList).text
-    englishHeader? := ← if stx.isOfKind ``conceptCmd then some <$> English.readWordsAgain ctx c.value english else pure none
+    englishHeader? := ← if stx.isOfKind ``conceptCmd then some <$> English.readWordsAgain { ctx with env := after?.getD ctx.env } c.value english else pure none
     leanHeader?, fullEnglish? := some english
     verification := .fromCheck (stmtOk := !hasErrors) (proofOk := !hasErrors) (hasSorry := false)
       (hasGaps := false) (hasDisallowedAxiom := false) (disallowedAxioms := #[])
@@ -338,7 +338,7 @@ def wordsDeclaration? (tree : InfoTree) (hasErrors : Bool) : IO (Option Interact
 
 /-- A `notation` command or an instance gives a symbol to a definition, which can be anywhere else in
 the file. `true` if `target`, as written there, is the definition `declName`. -/
-private def notationIsFor (target declName : Name) : Bool :=
+def notationIsFor (target declName : Name) : Bool :=
   target == declName || s!"{declName}".endsWith s!".{target}" || s!"{target}".endsWith s!".{declName}"
 
 /-- The notation in `fileNotations` that belongs to `declName`. -/

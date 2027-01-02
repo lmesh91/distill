@@ -106,6 +106,8 @@ structure TranslatedCommand extends CheckedCommand where
   extraNotations : Array (Array NotationEntry)
   /-- What each of `declared` is given by the commands below it: see `givenBelow` -/
   words : Array (Array String) := #[]
+  /-- The commands right below it that can belong to it, and how far below they are: see `belongsTo` -/
+  below : Array (String × Nat) := #[]
   /-- The constants that are used or named, with everything that they are a part of (`foo` for
   `foo._proof_1`). `none` if that is not known. -/
   mentions? : Option NameSet
@@ -272,8 +274,84 @@ private def writtenAbove (done : Array TranslatedCommand) : Array String :=
 private def givenBelow (atEnd? : Option Environment) (instances : Array String) (name : Name) : Array String :=
   atEnd?.elim #[] fun env => wordsGivenTo env name ++ if (getUnfoldAliases env name).isEmpty then #[] else instances
 
+/-- Commands that say how something is written or what it is called -/
+private def saysHow (stx : Syntax) : Bool :=
+  [``conceptCmd, ``latexCmd, ``latexPatternCmd, ``Parser.Command.attribute, ``Parser.Command.notation, ``Parser.Command.mixfix].contains stx.getKind ||
+    stx.isOfKind ``Parser.Command.declaration && stx[1].isOfKind ``Parser.Command.instance
+
+private def isDefinition (stx : Syntax) : Bool :=
+  stx.isOfKind ``Parser.Command.declaration && [``Parser.Command.definition, ``Parser.Command.abbrev].contains stx[1].getKind
+
+/-- The commands right below `c` that say how something is written or what it is called, without a comment between them, which belongs to what comes after it -/
+private def below (c : CheckedCommand) (following : Array CheckedCommand) : Array CheckedCommand := Id.run do
+  let hasComment (stx : Syntax) := (stx.getTrailing?.map (·.toString)).any fun after => !after.all Char.isWhitespace
+  if !(isDefinition c.stx || c.stx.isOfKind ``conceptCmd) || hasComment c.stx then return #[]
+  let mut out := #[]
+  for next in following do
+    unless saysHow next.stx && !next.followsUnread && !next.hasErrors do return out
+    out := out.push next
+    if hasComment next.stx then return out
+  return out
+
+/-- The words that a command makes -/
+private def conceptsMadeBy (c : CheckedCommand) : List Name := (c.tree?.map fun tree => tree.collectNodesBottomUp fun _ info _ found => match info with
+  | .ofCustomInfo { value, .. } => ((value.get? ConceptMade).map (·.id)).toList ++ found
+  | _ => found).getD []
+
+/-- Whether `c` says how the definition `name` is written, or what it is called. `signs` are those that it has already, which `distill latex (A ⊊ B)` can mention. -/
+private def belongsTo (name : Name) (signs : Array String) (c : CheckedCommand) : Bool := Id.run do
+  let env := c.state.env
+  let isName (n : Name) := notationIsFor n.eraseMacroScopes name
+  let names := [name] ++ (getUnfoldAliases env name).toList
+  for id in conceptsMadeBy c do
+    let some concept := (getConcepts env).byId.get? id | continue
+    return concept.decl? == some name || names.contains concept.value.getLambdaBody.getAppFn.constName
+  let mentions := (c.stx.find? fun | .ident _ _ x _ => isName x | _ => false).isSome
+  return mentions || c.stx.isOfKind ``latexPatternCmd && signs.any fun sign => (c.source.splitOn sign).length > 1
+
+private def placesBelow (c : CheckedCommand) (following : Array CheckedCommand) : Array (String × Nat) :=
+  (below c following).map fun next => (next.source, next.line - c.line)
+
+/-- `whole` is about all commands from `first` to `last`. -/
+private def asOne (first last : CheckedCommand) (below : Nat) (whole : InteractiveDecl) : GroupTranslation :=
+  let lines := last.source.splitOn "\n"
+  let stop (s : RpcSpan) : RpcSpan := { s with
+    endLine := last.line - first.line + lines.length - 1, endChar := (if lines.length == 1 then last.column else 0) + lines.getLast!.length }
+  { above := 0, below, hidden := .anonymous, whole := { whole with span := stop whole.span, headerSpan? := whole.headerSpan?.map stop } }
+
+/-- The definition `d` with the commands below it that say how it is written and what it is called -/
+private def oneConcept? (c : CheckedCommand) (d : ExtractedDecl) (said : InteractiveDecl) (before? : Option Environment) (following : Array CheckedCommand) :
+    IO (Option GroupTranslation) := do
+  let mut mine := #[]
+  let mut signs := #[]
+  for next in below c following do
+    unless belongsTo d.declName signs next do break
+    mine := mine.push next
+    for (_, entry) in (next.tree?.map extractFileNotations).getD #[] do signs := signs.push entry.symbol
+  let some last := mine.back? | return none
+  let env := last.state.env
+  let made := mine.toList.flatMap conceptsMadeBy
+  -- What the definition itself has as an attribute comes first.
+  let own := (conceptsFor env d.declName).filter fun concept => !made.contains concept.id
+  let words := own.toArray ++ (made.filterMap (getConcepts env).byId.get?).toArray
+  let some whole ← sayAsOne? d said before? env words (getUnfoldAliases env d.declName)[0]? | return none
+  return some (asOne c last mine.size whole)
+
+/-- Several words for the same right below each other: "We say that x is equal to y if x = y. We may also say that x equals y." -/
+private def oneMeaning? (c : CheckedCommand) (following : Array CheckedCommand) : IO (Option GroupTranslation) := do
+  let some tree := c.tree? | return none
+  let wordsOf (c : CheckedCommand) := (conceptsMadeBy c).filterMap (getConcepts c.state.env).byId.get?
+  let [first] := wordsOf c | return none
+  let mut mine := #[]
+  for next in below c following do
+    unless next.stx.isOfKind ``conceptCmd && (wordsOf next).any (·.value == first.value) && (wordsOf next).all (·.sense == first.sense) do break
+    mine := mine.push next
+  let some last := mine.back? | return none
+  let some whole ← wordsDeclaration? tree false last.state.env (mine.flatMap fun c => (wordsOf c).toArray) | return none
+  return some (asOne c last mine.size whole)
+
 private def translateChecked (cache : RenderCache) (c : CheckedCommand)
-    (fileNotations : Array (Name × NotationEntry)) (done : Array TranslatedCommand) (first? atEnd? : Option Environment) (instances : Array String) (isOnlyChecked isOnDemand isDraft : Bool) : IO TranslatedCommand := do
+    (fileNotations : Array (Name × NotationEntry)) (done : Array TranslatedCommand) (first? atEnd? : Option Environment) (instances : Array String) (following : Array CheckedCommand) (isOnlyChecked isOnDemand isDraft : Bool) : IO TranslatedCommand := do
   let before? := done.back?.map (·.state.env) <|> first?
   let hadErrors := c.hasErrors
   let some tree := c.tree? |
@@ -283,10 +361,15 @@ private def translateChecked (cache : RenderCache) (c : CheckedCommand)
     (done.map fun c => { stx := c.stx, names := c.declared.map (·.1) }) (fun n => if n == 0 then first? else done[n - 1]?.map (·.state.env)) isOnlyChecked isDraft
     (if isOnDemand then .onDemand else .ofAll) atEnd?
   let names := result.extracted.map (·.declName)
+  let group? ← match result.extracted, result.translation.declarations with
+    | #[d], #[said] => if isOnlyChecked || hadErrors then pure none else try oneConcept? c d said before? following catch _ => pure none
+    | #[], #[_] => if isOnlyChecked || hadErrors || !c.stx.isOfKind ``conceptCmd then pure none else try oneMeaning? c following catch _ => pure none
+    | _, _ => pure none
   let used := constantsUsed c.state.env names
   return { c with
     hadErrors, isDraft := result.isDraft
-    translation := result.translation
+    translation := { result.translation with group? := result.translation.group? <|> group? }
+    below := placesBelow c following
     declared := result.extracted.map fun d => (d.declName, d.axioms?)
     notations := result.notations
     above := writtenAbove done
@@ -322,15 +405,16 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
   let isDone (old : TranslatedCommand) : Bool := isDraft || !old.isDraft
   let atEnd? := commands.back?.map (·.state.env)
   let instances := commands.filterMap fun c => if c.stx[1].isOfKind ``Parser.Command.instance then c.stx.reprint else none
+  let followingAt (i : Nat) := commands.extract (i + 1) (i + 40)
   -- What the commands below a definition say of it: see `Informalize.Below`.
-  let sameNotations (old : TranslatedCommand) : Bool :=
+  let sameNotations (old : TranslatedCommand) (c : CheckedCommand) (i : Nat) : Bool := placesBelow c (followingAt i) == old.below &&
     old.declared.map (notationsFor fileNotations ·.1) == old.extraNotations && old.declared.map (givenBelow atEnd? instances ·.1) == old.words
   let mut done := #[]
   for (old, c) in base.commands.zip commands |>.take unchanged do
     done := done.push <| ←
       -- What comes after the command is in its syntax, and can be new: `c` says where the next one has to begin.
-      if sameNotations old && isDone old && old.hadErrors == c.hasErrors then pure { old with toCheckedCommand := c, isNew := false }
-      else translateChecked cache c fileNotations done first? atEnd? instances isOnlyChecked isOnDemand isDraft
+      if sameNotations old c done.size && isDone old && old.hadErrors == c.hasErrors then pure { old with toCheckedCommand := c, isNew := false }
+      else translateChecked cache c fileNotations done first? atEnd? instances (followingAt done.size) isOnlyChecked isOnDemand isDraft
   -- The old commands that have not been compared yet.
   let mut rest := (base.commands.drop unchanged).toList
   let mut changes := Changes.nothing
@@ -348,11 +432,11 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
       if let old :: below := rest then
         if isDone old && !changes.areVisibleTo old && old.hadErrors == c.hasErrors &&
             -- What an error says can depend on names that the command does not end up using.
-            (changes.isNone || !old.hadErrors) && sameNotations old && old.above == writtenAbove done && declaresTheSame old c then
+            (changes.isNone || !old.hadErrors) && sameNotations old c done.size && old.above == writtenAbove done && declaresTheSame old c then
           done := done.push { old with toCheckedCommand := c, isNew := false }
           rest := below
           continue
-    let new ← translateChecked cache c fileNotations done first? atEnd? instances isOnlyChecked isOnDemand isDraft
+    let new ← translateChecked cache c fileNotations done first? atEnd? instances (followingAt done.size) isOnlyChecked isOnDemand isDraft
     done := done.push new
     match rest with
     | old :: below =>
@@ -402,7 +486,11 @@ def assembleInspection (commands : Array (CommandTranslation × Nat)) (env? : Op
       wordSpans := t.wordSpans.map fun w => { w with atom := numbers[w.atom]! } }
   -- One definition can be made by several commands. It begins where the first of them does.
   for i in [0:translations.size] do
-    let some { above := count, whole, hidden } := translations[i]!.group? | continue
+    let some { above := count, whole, hidden, below } := translations[i]!.group? | continue
+    if below > 0 then
+      for j in [i + 1 : min (i + 1 + below) translations.size] do translations := translations.modify j ({ · with declarations := #[], group? := none })
+      translations := translations.modify i ({ · with declarations := #[whole] })
+      continue
     if translations.any (start := i + 1) (·.named.contains hidden) then continue
     let some first := translations[i - count]?.bind (·.declarations[0]?) | continue
     if count > i then continue

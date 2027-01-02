@@ -17,4 +17,12 @@ private def withInstance (below : String) : String :=
 
 #eval check "an operation that the definition is for" (withInstance "") (withInstance "instance : Singleton Nat Bag := ⟨Bag.only⟩") ["Bag.only"]
 
+/-! ## Commands that are one definition together -/
+
+private def group (below : String) : String :=
+  s!"def Small (n : Nat) : Prop := n < 3\ndistill adjective Small \"small\"\n{below}\n{three}"
+
+#eval check "more words for the same" (group "") (group "distill adjective \"tiny\" (n : Nat) := Small n") ["Small", "«adjective tiny».1613696058", "first", "middle", "last"]
+  (back := ["Small", "first", "middle", "last"])
+
 end Distill.Tests.KeptTranslations

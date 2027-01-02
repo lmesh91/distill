@@ -292,6 +292,8 @@ private def readDefinition? (body : Syntax) (binders : Array Binder) (title : Li
   let prop ← `(Prop)
   if body.isOfKind ``ddbSay then
     return some { form? := some (none, formOf params words), binders, type? := prop, value := .inl (← proposition) }
+  if body.isOfKind ``ddbWriteIf then return some { binders, type? := prop, value := .inl (← proposition) }
+  if body.isOfKind ``ddbWriteFor then return some { binders, value := .inl (valued ⟨said⟩) }
   if body.isOfKind ``ddbMean then
     let some name := applied? params words | throwErrorAt body
       "'to mean' is for a formula such as 'Even n'. With words, write 'We say that n is even if …'"
@@ -391,15 +393,110 @@ private def withConditions (binders : Array Binder) : CommandElabM (Array Binder
     `(bracketedBinder| ($x : $type := by grind))
   return binders.filter (!isCondition ·) ++ found
 
+/-! ## How it is written, and what else it is called -/
+
+/-- "We say that A is a proper subset of B, and write A ⊊ B, if …" as "We say that A is a proper subset of B if …", and how it is written -/
+private def withoutWritten (body : Syntax) : Syntax × Option Syntax :=
+  let parts := body.getArgs
+  if body.isOfKind ``ddbSayAndWrite then
+    (mkNode ``ddbSay #[parts[0]!, parts[1]!, parts[2]!, parts[3]!, mkNullNode, mkAtom "if ", parts[10]!, parts[11]!], parts[7]!)
+  else if body.isOfKind ``ddbDefineAndWrite then
+    (mkNode ``ddbDefine #[parts[0]!, parts[1]!, parts[2]!, parts[7]!, parts[8]!, parts[9]!, parts[10]!], parts[5]!)
+  else if body.isOfKind ``ddbWriteIf || body.isOfKind ``ddbWriteFor then (body, parts[2]!)
+  else (body, none)
+
+/-- A part of something that is written: an object, or the signs between two of them -/
+private inductive WrittenPart where
+  | object (name : String)
+  | signs (text : String)
+  deriving BEq, Inhabited
+
+/-- `A ⊊ B` is `A`, ` ⊊ ` and `B`. What stands alone in round brackets, as in `𝒫(A)`, needs none for Lean. -/
+private def partsOfWritten (params : List String) (written : String) : List WrittenPart := Id.run do
+  let mut out : List WrittenPart := []
+  let mut signs := ""
+  let mut left := written.toList
+  while !left.isEmpty do
+    let word := left.takeWhile isIdRest
+    let name := String.ofList word
+    if word.isEmpty || !isIdFirst word.head! then
+      signs := signs.push left.head!; left := left.tail
+    else
+      left := left.drop word.length
+      if params.contains name then
+        if signs.endsWith "(" && left.head? == some ')' then
+          signs := (signs.dropEnd 1).toString
+          left := left.tail
+        if !signs.isEmpty then out := .signs signs :: out
+        out := .object name :: out; signs := ""
+      else signs := signs ++ name
+  if !signs.trimAscii.isEmpty then out := .signs signs :: out
+  return out.reverse
+
+/-- Say how the definition `name` is written. If the signs are those of an operation that other types have, too, such as `∪`, this one gets it, and otherwise they are
+new. Gives back the commands for that in Lean, where `shortName` is its name. -/
+private def elabWritten (stx : Syntax) (shortName name : Name) (binders : Array Binder) : CommandElabM (Array String) := withRef stx do
+  let .atom _ written := stx | return #[]
+  let params := explicitNames binders
+  let parts := partsOfWritten params written
+  let objects := parts.filterMap fun (p : WrittenPart) => match p with | .object x => some x | _ => none
+  unless objects.length == params.length && params.all objects.contains do
+    throwErrorAt stx "'{written}' has to mention {if params.length == 1 then "" else "each of "}{" and ".intercalate params}{if params.length == 1 then "" else ","} once"
+  let signs := parts.filterMap fun (p : WrittenPart) => match p with | .signs x => some x.trimAscii.toString | _ => none
+  if signs.isEmpty then throwErrorAt stx "'{written}' has no sign of its own"
+  let command (c : String) : CommandElabM Unit := elabCommandString stx c
+  let inLean (c : String) := c.replace name.toString shortName.toString
+  -- `∪` is known, and nothing says what it is for these objects.
+  if let .ok term := Parser.runParserCategory (← getEnv) `term written then
+    let operation? ← runTermElabM fun _ => Term.withAutoBoundImplicit <| Term.elabBinders binders fun xs => do
+      try
+        let applied ← instantiateMVars (← withTheReader Term.Context ({ · with ignoreTCFailures := true }) <| Term.withoutErrToSorry <| Term.elabTerm (madeAt stx term) none)
+        let some cls ← classOfOperation? applied | return none
+        unless (applied.getAppArgs.filter xs.contains) == xs.filter fun x => applied.getAppArgs.contains x do return none
+        let some head := applied.getAppFn.constName? | return none
+        let text ← ppExpr cls
+        return some (head, " ".intercalate ((text.pretty 100000).split Char.isWhitespace |>.toStringList.filter (!·.isEmpty)))
+      catch _ => return none
+    let some (head, cls) := operation? | throwErrorAt stx "'{written}' has a meaning already. Write it in another way"
+    let commands := #[s!"instance : {cls} := ⟨{name}⟩", s!"attribute [distill_unfold {head}] {name}"]
+    for c in commands do command c
+    return commands.map inLean
+  let level (sign : String) : Nat :=
+    if ["∈", "∉", "⊆", "⊂", "⊊", "≤", "≥", "∣", "<", ">", "~", "≈", "≡", "∼"].contains sign then 50 else if ["∩", "*", "×", "\\", "∘"].contains sign then 70 else 65
+  let quoted (x : String) := s!"\"{x.replace "\\" "\\\\"}\""
+  let (pattern, strength, fixity) := match parts with
+    | [.object a, .signs sign, .object b] =>
+      let n := level sign.trimAscii.toString
+      (s!"{a}:{n + 1} {quoted s!" {sign.trimAscii} "} {b}:{n + 1}", toString n, "infix")
+    | parts =>
+      let shown := parts.map fun (p : WrittenPart) => match p with | .object x => s!"{x}:max" | .signs x => quoted x
+      (" ".intercalate shown, "max", if parts.head? matches some (.signs _) then "prefix" else "postfix")
+  let c := s!"notation:{strength} {pattern} => {name} {" ".intercalate params}"
+  command c
+  if let [sign] := signs then liftCoreM (registerDistillNotation name sign none fixity ((strength.toNat?).getD 1024) (some name))
+  return #[inLean c]
+
+/-- The words in "We may also say that A is a strict subset of B, or that A is strictly contained in B." and "We may also call it the product of A and B." -/
+private def elabOtherWords (clause : Syntax) (binders : Array Binder) (register : Option WordClass → String → TermElabM Unit) : CommandElabM Unit := do
+  let isCall := clause.isOfKind ``dncAlsoCall
+  let params := explicitNames binders
+  for said in clause[5].getSepArgs do
+    let words := definedWords (mkNullNode #[said])
+    let (wordClass?, words) ← if !isCall then pure (none, words) else match words with
+      | "the" :: words => pure (some WordClass.operation, words)
+      | _ => throwErrorAt said "say 'the', as in 'We may also call it the product of A and B.'"
+    withRef said <| liftTermElabM (register wordClass? (formOf params words))
+
 def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onPaper <| forAuthor do
   -- Why there is no body has been said.
   if stx[8].isMissing || (stx[8].hasMissing && ![``ddbTerm, ``ddbWhere, ``ddbMatch].contains stx[8].getKind) then throwAbortCommand
   let title := extractTitlePhrase stx[2]
   let titleName ← declNameOfTitle title (preserveSingleCase := true)
   let rawBinders : Array Binder := stx[3].getArgs.map (⟨·⟩)
-  let (subject, body) ← withSubjectAbove stx[8]
+  let (body, written?) := withoutWritten stx[8]
+  let (subject, body) ← withSubjectAbove body
   let binders := rawBinders ++ (← plainBinders (stx[4].getArgs ++ subject) (explicitBinders := true))
-  let notationClauses := stx[5].getArgs ++ stx[7].getArgs ++ stx[9].getArgs
+  let (otherWords, notationClauses) := (stx[5].getArgs ++ stx[7].getArgs ++ stx[9].getArgs).partition fun c => c.isOfKind ``dncAlsoSay || c.isOfKind ``dncAlsoCall
   let returnType? : Option Term := if stx[6].getNumArgs >= 2 then some ⟨stx[6][1]⟩ else none
   if let some word := body.find? fun s => s.isOfKind ``definedWord && (s.reprint.getD "").trimAscii.toString.toLower == "not" then
     throwErrorAt word "a definition says what a word means, and what is not so follows from it. Leave out 'not'"
@@ -456,10 +553,12 @@ def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onP
         (let said := info.value?.getD info.type; if isClaim || defined.type?.isSome then said else .forallE definedName info.type.getForallBody said .default)
   if let some (wordClass?, form) := defined.form? then
     withRef body <| liftTermElabM (registerConceptOf wordClass? form fullName)
+  for clause in otherWords do elabOtherWords clause binders (registerConceptOf · · fullName)
   -- "even" is already its name, so `Even` is not needed as another one.
   if title != shortName.toString || (findByDecl? (← getEnv) fullName).isNone then
     liftCoreM (registerName fullName title (some .definition))
   let notLines ← elabNotationClauses shortName fullName notationClauses
+  let notLines := notLines ++ (← written?.elim (pure #[]) (elabWritten · shortName fullName binders))
   if let some fullSpan := mkRpcSpan? (← getFileMap) (preface.start?.getD stx) stx then
     let names := if title == shortName.toString && defined.form?.isSome then [] else [s!"distill_name {title}"]
     let attributes := names ++ conceptAttributes (← getEnv) fullName
@@ -485,7 +584,7 @@ pattern-matching equations, and inline notation/LaTeX clauses. -/
 def elabDistillDef : CommandElab := fun stx => elabDefinition stx {}
 
 /-- What the words of a `distill phrase` command are for. -/
-private def readWords (stx : Syntax) : CommandElabM (Option WordClass × String × Expr × List Name) := do
+private def readWords (stx : Syntax) : CommandElabM (Option WordClass × String × Expr × List Name × Array Binder) := do
   let binders ← plainBinders stx[2].getArgs (explicitBinders := true)
   let some { form? := some (wordClass?, form), binders, value := .inl value, .. } ← readDefinition? stx[3] binders []
     | throwErrorAt stx[3] "expected a sentence such as 'We say that a and b are coprime if …'"
@@ -496,13 +595,17 @@ private def readWords (stx : Syntax) : CommandElabM (Option WordClass × String 
       let xs ← Term.addAutoBoundImplicits xs none
       let value ← Term.levelMVarToParam (← instantiateMVars (← mkLambdaFVars xs (← instantiateMVars value)))
       return (value, (collectLevelParams {} value).params.toList)
-  return (wordClass?, form, value, levelParams)
+  return (wordClass?, form, value, levelParams, binders)
 
 /-- `distill phrase` and the like with a sentence: words for something that Lean can already say. -/
 @[command_elab distillWordsCmd]
 def elabDistillWords : CommandElab := fun stx => do
-  let (wordClass?, form, value, levelParams) ← readWords stx
+  let (wordClass?, form, value, levelParams, binders) ← readWords stx
   withRef stx[3] <| liftTermElabM (registerConcept wordClass? form none value levelParams)
+  for clause in stx[4].getArgs do
+    unless clause.isOfKind ``dncAlsoSay || clause.isOfKind ``dncAlsoCall do
+      throwErrorAt clause "only other words can follow here, as in 'We may also say that …'"
+    elabOtherWords clause binders (registerConcept · · none value levelParams)
 
 /-- What a `distill phrase` command says that its words mean. -/
 def valueOfWords (stx : Syntax) : CommandElabM Expr := return (← readWords stx).2.2.1

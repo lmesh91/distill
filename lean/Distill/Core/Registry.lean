@@ -563,6 +563,33 @@ open PrettyPrinter in
   combinator_formatter englishDefTitleWord, combinator_formatter englishDefinedWord]
 def englishWord.formatter : Formatter := Formatter.visitAtom Name.anonymous
 
+/-- How something is written, as in "and write A ⊊ B, if …": all signs up to a comma that is in no brackets, or to " if " and " to be ". Its signs can be new to Lean. -/
+private partial def writtenFormFn : Parser.ParserFn := fun c s => Id.run do
+  let input := c.inputString
+  let start := s.pos
+  let mut p := start
+  let mut depth := 0
+  let stops (p : String.Pos.Raw) : Bool :=
+    [" if ", " iff ", " when ", " to be ", " for "].any (fun w => (String.Pos.Raw.extract input p (p + w)) == w)
+  while p < c.endPos do
+    let ch := p.get input
+    if ch == '\n' || (depth == 0 && (ch == ',' || stops p)) || (ch == '.' && ((p.next input) ≥ c.endPos || ((p.next input).get input).isWhitespace)) then break
+    if "([{".contains ch then depth := depth + 1
+    if ")]}".contains ch then depth := depth - 1
+    p := p.next input
+  if p == start then return s.mkError "what is written, such as A ⊊ B"
+  let written := String.Pos.Raw.extract input start p
+  let s := s.setPos p
+  let s := Parser.whitespace c s
+  return s.pushSyntax (.atom (.original { str := input, startPos := start, stopPos := start } start { str := input, startPos := p, stopPos := s.pos } p) written)
+
+/-- See `writtenFormFn`. -/
+def writtenForm : Parser.Parser := { fn := writtenFormFn }
+open PrettyPrinter in
+@[combinator_parenthesizer writtenForm] def writtenForm.parenthesizer : Parenthesizer := Parenthesizer.visitToken
+open PrettyPrinter in
+@[combinator_formatter writtenForm] def writtenForm.formatter : Formatter := Formatter.visitAtom Name.anonymous
+
 /-- A word of `@[distill_name subset property of intersection]`. -/
 declare_syntax_cat distill_attr_word
 syntax ident : distill_attr_word
