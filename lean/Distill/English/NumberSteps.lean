@@ -192,6 +192,32 @@ private def found? (goal : Known) : SearchM (Option Known) := do
     if k.plain == goal.plain then return true
     (withReducible (withoutModifyingState (isDefEq k.plain goal.plain)) : MetaM Bool)
 
+/-- What "a^2 ≡ 0 (mod 3) or a^2 ≡ 1 (mod 3)" says: the modulus, the number, and its remainders, each with its fact -/
+private partial def remaindersIn? (fact : Expr) : Option (Nat × Expr × Array (Nat × Expr)) := do
+  if let (``Or, #[p, q]) := fact.consumeMData.getAppFnArgs then
+    let ((m, x, rs), (m', x', rs')) := (← remaindersIn? p, ← remaindersIn? q)
+    guard (m == m' && x == x')
+    return (m, x, rs ++ rs')
+  guard (fact.isAppOfArity `Distill.Congruent 3)
+  return (← (fact.getArg! 0).int?.map Int.toNat, fact.getArg! 1, #[(← (fact.getArg! 2).int?.map Int.toNat, fact)])
+
+/-- Why `x` leaves no remainder but 0, if `m` divides `sum`: "If a^2 ≡ 1 (mod 3), then c^2 ≡ 2 (mod 3)", and a square does not leave that. Only for sums of two terms. -/
+private def ruledOut (sum : Sum) (x : Expr) (m : Nat) (divides : Expr) (remainders : Array Known) : MetaM (Array NumberStep) := do
+  let of? (y : Expr) := remainders.findSome? fun k => do
+    let (m', z, rs) ← remaindersIn? k.said
+    guard (m' == m && z == y)
+    return (k.said, rs)
+  let #[(c, _), (d, y)] := sum.terms.filter (·.2 == x) ++ sum.terms.filter (·.2 != x) | return #[]
+  let (some (_, ofX), some (known, ofY)) := (of? x, of? y) | return #[]
+  let mut steps := #[]
+  for (r, isR) in ofX do
+    if r == 0 then continue
+    let #[s] := (Array.range m).filter fun (s : Nat) => (c * (r : Int) + d * (s : Int) + sum.rest) % (m : Int) == 0 | return #[]
+    if ofY.any (·.1 == s) then return #[]
+    let follows ← mkArrow isR (mkApp3 isR.getAppFn (isR.getArg! 0) y (toExpr (Int.ofNat s)))
+    steps := steps ++ #[{ claims := #[follows], facts := #[divides] }, { claims := #[mkNot isR], facts := #[known, follows] }]
+  return steps
+
 /-- `m ∣ c * x`, from an equation with `x` in it: "2a^n = 4c^n - 3b^n. So 4 divides 2a^n and 2 divides a^n." Returns whether it was said. -/
 private def byEquation (goal : Known) (needed : Array Known) (remainders : Array Known) : SearchM Bool := do
   let some (m : Nat) := (divisorsIn #[goal.plain])[0]? | return false
@@ -209,7 +235,7 @@ private def byEquation (goal : Known) (needed : Array Known) (remainders : Array
       let divides ← mkDvd m (← (if (rest.terms[0]?.any (·.1 < 0)) then rest.scale (-1) else rest).write)
       unless ← isClearFrom ((others.push { said := divides, plain := divides }).map (·.plain)) goal.plain do return false
       claim #[divides] #[e.said]
-      claim #[goal.said] (others.map (·.said) |>.push divides)
+      claim #[goal.said] (others.map (·.said) |>.push divides) (why := ← ruledOut rest x m divides remainders)
       return true
     let sum := if c < 0 then sum.scale (-1) else sum
     let c : Nat := c.natAbs
@@ -229,7 +255,12 @@ private def byEquation (goal : Known) (needed : Array Known) (remainders : Array
     if ← isClearFrom ((others.map (·.plain)).push moved) first <&&> isClearFrom #[first] goal.plain then
       match ← found? { said := first, plain := first } with
       | some known => claim #[goal.said] #[known.said]
-      | none => claim #[first, goal.said] facts
+      | none =>
+        -- "So 2 divides 3b^n. So b^n is even by Euclid's lemma.": that 3 is odd is an idea of its own, and that 4 divides 2a^n only has to be read.
+        if c > 1 && Nat.gcd c m == 1 && isPrime m then
+          claim #[first] facts
+          claim #[goal.said] #[first] "Euclid's lemma"
+        else claim #[first, goal.said] facts
     else claim #[goal.said] facts
     return true
   return false

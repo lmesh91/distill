@@ -333,8 +333,8 @@ test('Every sentence has one mark at its start, and its passage comes after all 
 		]
 	);
 	assert.deepEqual(
-		explanations.map((e) => e.passage.map((s) => [s.text, s.lean])),
-		[[[text('Reason of Then A, so B.'), 'omega']], [[text('Reason of So C.'), 'omega']]]
+		explanations.map((e) => e.passage.map((s) => [s.text, s.below])),
+		[[[text('Reason of Then A, so B.'), []]], [[text('Reason of So C.'), []]]]
 	);
 	// Nothing where nothing can be added
 	const bare = (s: InteractiveStep[]) =>
@@ -430,10 +430,54 @@ test('Each case of an explanation begins a line', () => {
 	);
 });
 
-test('All explanations open at once, but Lean only for one sentence', () => {
+test('All explanations open at once, and none of them is Lean', () => {
 	const { explanations } = treeOf(all(directions(), 'open'));
 	assert.ok(explanations.length > 0 && explanations.every((e) => e.isOpen));
-	assert.ok(explanations.every((e) => e.passage.every((s) => s.lean && !s.isOpen)));
+	assert.ok(!JSON.stringify(explanations).includes('omega'));
+	// What Distill has no words for says so.
+	const step = leanStep('0', 'Then P.', [1, 1], {
+		...detailOf(leanStep('u', 'have h : P := by omega', [1, 1])),
+		kind: 'explanation_unavailable'
+	});
+	const [{ passage }] = treeOf(
+		proofDocument(['theorem t : P := by', '  tac'], [step])
+	).explanations;
+	assert.deepEqual(
+		passage.map((s) => [s.text, s.below]),
+		[[text('Distill has no words for this yet.'), []]]
+	);
+});
+
+test('A theorem is explained once when all is open, and wherever a reader asks for it', () => {
+	const because = (id: string, claim: string, fact: string) =>
+		detailOf(
+			leanStep(id, claim, [1, 1], {
+				...detailOf(leanStep(`${id}.0`, fact, [1, 1])),
+				kind: 'lemma'
+			})
+		);
+	const prime = 'We use that a prime that divides a power divides its base.';
+	const step = leanStep(
+		'0',
+		'Then P.',
+		[1, 1],
+		because('a', 'So 3 divides a.', prime),
+		because('b', 'So 3 divides b.', prime),
+		because('c', 'This is a contradiction.', 'We use that no number divides both.')
+	);
+	const doc = proofDocument(['theorem t : P := by', '  tac'], [step]);
+	const isOpen = (d: BlockDocument) =>
+		treeOf(d).explanations[0].passage.map((s) => [s.isOpen, s.below.length]);
+	const open = all(doc, 'open');
+	assert.deepEqual(isOpen(open), [
+		[true, 1],
+		[false, 1],
+		[true, 1]
+	]);
+	const { id } = treeOf(open).explanations[0].passage[1];
+	assert.equal(isOpen(folded(open, { kind: 'explanation', id, isOpen: true }))[1][0], true);
+	// Also what Lean sends later
+	assert.equal(isOpen({ ...open, folds: { ...open.folds!, opened: {} } })[1][0], false);
 });
 
 test('Lines of one paragraph run on, and a part, an empty line and other text begin a new one', () => {

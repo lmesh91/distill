@@ -318,7 +318,7 @@ partial def bySolution (claim : Expr) : TacticM (Option (Expr × String)) := wit
 
 /-- "…, contradicting the minimality of a + b + c": something that is known to be a solution is smaller. Which one that is, the facts say: everything that is
 asked of a solution has to be known of it, up to arithmetic. Closes the goal, which is a contradiction. -/
-partial def byMinimality : TacticM (String × Phrase) := withMainContext do
+partial def byMinimality : TacticM (String × InWords) := withMainContext do
   let some (h, _) ← smallest? | throwError "nothing was chosen to be as small as possible"
   let known ← knownParts
   let (args, _, claim) ← forallMetaTelescope (← instantiateMVars h.type)
@@ -327,7 +327,7 @@ partial def byMinimality : TacticM (String × Phrase) := withMainContext do
   let byArithmetic? (type : Expr) : TacticM (Option Expr) := do
     let new ← mkFreshExprSyntheticOpaqueMVar type
     if ← closes new.mvarId! "omega" then return some (← instantiateMVars new) else return none
-  let rec go (left : List Expr) (leans : Array (Expr × String)) (fuel : Nat) : TacticM (Option (String × Phrase)) := do
+  let rec go (left : List Expr) (leans : Array (Expr × String)) (fuel : Nat) : TacticM (Option (String × InWords)) := do
     let left ← left.mapM fun x => return (x, ← instantiateMVars (← inferType x))
     -- First what says which numbers these are.
     let sorted := left.toArray.qsort fun a b => a.2.hasExprMVar && !b.2.hasExprMVar || (a.2.hasExprMVar == b.2.hasExprMVar && a.2.approxDepth.toNat > b.2.approxDepth.toNat)

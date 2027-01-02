@@ -59,7 +59,7 @@ private def generalized (fact : Expr) (withOthers := false) : MetaM (Array FVarI
 
 /-- A way to reduce the goal to `general`, which says the same for all objects of which one thing more is known. Closes the goal, and returns the Lean for it and
 how it goes in words. -/
-abbrev Reduction := (general : LocalDecl) → TacticM (String × Phrase)
+abbrev Reduction := (general : LocalDecl) → TacticM (String × InWords)
 
 initialize reductionExt : SimplePersistentEnvExtension Name (Array Name) ← registerSimplePersistentEnvExtension {
   addEntryFn := Array.push
@@ -147,7 +147,7 @@ private def bySymmetry : Reduction := fun general => withMainContext do
   throwError "this has no symmetry"
 
 /-- What the libraries know about reducing a goal to the statement called `general`. -/
-private def knownReductions (general : Name) : TacticM (String × Phrase) := withMainContext do
+private def knownReductions (general : Name) : TacticM (String × InWords) := withMainContext do
   let some d := (← getLCtx).findFromUserName? general | throwError "nothing to reduce this to"
   for name in reductionExt.getState (← getEnv) do
     let before ← saveState
@@ -363,7 +363,7 @@ private def chooseSmallest (ref said : Syntax) (steps : Array Syntax) : TacticM 
       let measure ← ppExprOneLine least
       let otherMeasure ← withOthers fun put _ => ppExprOneLine (put least)
       let lean := descentLean this nonneg names others hs measure otherMeasure claims s!"{binders}, " isNat
-      let descend : TacticM (String × Phrase) := do
+      let descend : TacticM (String × InWords) := do
         let .ok tactic := Parser.runParserCategory (← getEnv) `tactic (asOneTactic lean) | throwError "this cannot be read"
         withEnableInfoTree false <| withoutRecover <| evalTactic tactic
         return (lean, say "Among numbers that are not negative, there is a smallest one, so there is a solution where {m} is as small as possible." [("m", ← (← Formula.of least).phrase)])

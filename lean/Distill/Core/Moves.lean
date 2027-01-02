@@ -282,6 +282,26 @@ private def relationPhrase (symbol : String) : Phrase :=
 
 /-! ## Moves in words -/
 
+/-- What a sentence speaks of, but for what only repeats the steps around it -/
+def Move.formulas : Move φ ρ → Array φ
+  | .claim claims facts _ _ _ => claims ++ facts
+  | .apply objects said _ => objects.push said
+  | .reduce goal _ facts => facts.push goal
+  | .prove goal _ => #[goal]
+  | .split parts _ _ => parts
+  | .case facts _ => facts
+  | .obtain objects facts sources _ => objects ++ facts ++ sources
+  | .witness objects values _ facts => objects ++ values ++ facts
+  | .define objects values => objects ++ values
+  | .suppose fact | .sameCase fact | .wlog fact => #[fact]
+  | .contradiction facts _ => facts
+  | .contrapose goal => goal.toArray
+  | .cases about _ | .induct about _ => about.toArray
+  | .supposeFor object fact? => #[object] ++ fact?.toArray
+  | .calculate start links => links.foldl (init := #[start]) fun out link => out.push link.claim ++ link.facts
+  | .addUp terms => terms.flatMap fun (a, b) => a.toArray.push b
+  | .introduce _ | .inductionCase _ _ | .done | .omit | .shortened => #[]
+
 /-- The same move with other reasons. -/
 def Move.mapReason (f : ρ → ρ) : Move φ ρ → Move φ ρ
   | .claim claims facts reason manner closes => .claim claims facts (f reason) manner closes

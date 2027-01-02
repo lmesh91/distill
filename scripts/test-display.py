@@ -400,9 +400,9 @@ def press(page, name: str) -> None:
 
 
 def unfold(page) -> None:
-    """Open every explanation, one after another since each one makes room for others. What Lean did is code."""
+    """Open every explanation, one after another since each one makes room for others."""
     for _ in range(300):
-        folded = page.locator('.english-editor .cm-content .cm-distill-mark[aria-expanded="false"]:not([aria-label$="the Lean"])')
+        folded = page.locator('.english-editor .cm-content .cm-distill-mark[aria-expanded="false"]')
         if folded.count() == 0:
             # What an explanation has inside can still be on its way.
             page.wait_for_function("() => ![...document.querySelectorAll('.cm-distill-passage')].some((p) => p.textContent === '…')", timeout=20000)
@@ -709,7 +709,7 @@ def check_file(page, path: Path, is_quick: bool) -> list[str]:
     from_lean = latex_from_lean(page)
     lines = show(page, "Document", 1100, "light")
     problems = folding + check_lines(lines, from_lean)
-    stay = [l for l in lines if any(not m["isOpen"] and not m["what"].endswith("the Lean") for m in l["marks"])]
+    stay = [l for l in lines if any(not m["isOpen"] for m in l["marks"])]
     problems += [f"it stays closed\n    in: {shown(l)}" for l in stay]
     said = sentences_of(inspection)
     problems += [f"out of order\n    in: {text}" for text in out_of_order(lines, said)]

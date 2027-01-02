@@ -25,6 +25,8 @@ namespace Distill.Core
 structure FoundDetails where
   steps : Array InteractiveStep := #[]
   proofs : Array DetailProof := #[]
+  /-- What the others claim -/
+  claims : Array SaidClaims := #[]
   deriving Inhabited
 
 /-- The details of a step, which nobody has asked for yet -/

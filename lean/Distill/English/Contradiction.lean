@@ -85,7 +85,7 @@ private def knownBoth (P Q : Expr) : MetaM Phrase := do
   return say "We know that {P} and that {Q}." [("P", ← (← Formula.of P).asClaim), ("Q", ← (← Formula.of Q).asClaim)]
 
 /-- Two of the facts say opposite things: `P` and `¬P`, or what everybody knows to be so, as "n is even" and "n is odd". -/
-private def byOppositeFacts : TacticM (String × Phrase) := withMainContext do
+private def byOppositeFacts : TacticM (String × InWords) := withMainContext do
   let parts ← knownParts
   for (type, pf, refutation) in parts do
     let some P ← negated? type | continue
@@ -118,7 +118,7 @@ private def byOppositeFacts : TacticM (String × Phrase) := withMainContext do
   throwError "no two facts say opposite things"
 
 /-- A known fact says `¬P`, and `P` is also known or takes one step to show. -/
-private def byContradictingFacts : TacticM (String × Phrase) := withMainContext do
+private def byContradictingFacts : TacticM (String × InWords) := withMainContext do
   for (type, pf, refutation) in ← knownParts do
     if !(type.isAppOf ``Not || type.isAppOf ``Ne) then continue
     let some P ← negated? type | continue
@@ -137,7 +137,7 @@ private def byContradictingFacts : TacticM (String × Phrase) := withMainContext
 
 /-- "This is a contradiction, since 1 is not even": one of the facts refutes something that follows from what is known and
 from the other facts. -/
-private def byRefuting (facts : Array ResolvedFact) (reason : ResolvedReason) : TacticM (String × Phrase) := withMainContext do
+private def byRefuting (facts : Array ResolvedFact) (reason : ResolvedReason) : TacticM (String × InWords) := withMainContext do
   for fact in facts, i in [0:facts.size] do
     let some P ← negated? fact.prop | continue
     let saved ← saveState
@@ -157,7 +157,7 @@ private def byRefuting (facts : Array ResolvedFact) (reason : ResolvedReason) : 
   throwError "no fact refutes another one"
 
 /-- "Then (x, y) is a smaller solution. This is a contradiction.": whoever has just said that something is smaller than the smallest one need not name the choice. -/
-private def byOppositeFacts' : TacticM (String × Phrase) := do
+private def byOppositeFacts' : TacticM (String × InWords) := do
   let saysSmaller ← withMainContext do
     let (some (h, _), some last) := (← smallest?, (← getGoalTracking).lastClaim?) | return false
     let some last := (← getLCtx).find? last | return false

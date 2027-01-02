@@ -389,17 +389,6 @@
 	padding: 0 2px 0.45em calc(6px + (var(--indent) - 2) * 8.4px);
 }
 
-.english-editor .cm-editor .cm-distill-lean-below {
-	display: block;
-	margin: 4px 0 6px;
-	color: var(--color-text-muted);
-	font-family: var(--font-mono);
-	font-size: 0.78em;
-	line-height: 1.5;
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-}
-
 /* A closed part has the label of the worst step in it, and that of its line would say the same again. */
 .english-editor .cm-editor .cm-distill-closed ~ .cm-distill-admitted-badge {
 	display: none;
@@ -417,11 +406,13 @@
 
 /* These are only there for who points at them, or comes to them with the keyboard. On a phone, a tap on the line is that. */
 .english-editor .cm-editor .cm-distill-all {
-	position: absolute;
+	/* In the line, so that they go into the next row where there is no room after the words. */
+	position: relative;
 	z-index: 1;
 	display: inline-flex;
 	gap: 14px;
-	margin-left: 14px;
+	/* The line stays as high as it is without them. */
+	margin: -4px 0 -4px 14px;
 	white-space: nowrap;
 }
 

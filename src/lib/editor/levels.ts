@@ -133,9 +133,9 @@ abstract class TreeWidget extends WidgetType {
 	eq(other: TreeWidget): boolean {
 		return other.constructor === this.constructor && other.key === this.key;
 	}
-	/** The cards of `hoverCard.ts` have to know where the pointer is. A click is not for the editor. */
+	/** The cards of `hoverCard.ts` have to know where the pointer is, and what a finger taps. Everything else is not for the editor. */
 	ignoreEvent(event: Event): boolean {
-		return event.type !== 'mousemove';
+		return event.type !== 'mousemove' && event.type !== 'click';
 	}
 }
 
@@ -209,23 +209,18 @@ export class PassageWidget extends TreeWidget {
 		element.className = 'cm-distill-passage';
 		if (passage.length === 0) element.append('…');
 		let isOnLine = false;
-		for (const { id, text, below, lean, isOpen, isCase } of passage) {
+		for (const { id, text, below, isOpen, isCase } of passage) {
 			if (isCase && isOnLine) element.append(document.createElement('br'));
-			const what = lean === undefined ? 'the explanation' : 'the Lean';
-			if (below.length > 0 || lean !== undefined)
+			if (below.length > 0)
 				element.append(
-					mark(what, id, isOpen, () => this.fold({ kind: 'explanation', id, isOpen: !isOpen }))
+					mark('the explanation', id, isOpen, () =>
+						this.fold({ kind: 'explanation', id, isOpen: !isOpen })
+					)
 				);
 			element.append(generated(text), ' ');
 			if (isOpen && below.length > 0) element.append(this.draw(below));
-			if (isOpen && lean !== undefined) {
-				const code = document.createElement('code');
-				code.className = 'cm-distill-lean-below';
-				code.textContent = lean;
-				element.append(code);
-			}
 			// What is open below a sentence is a block of its own.
-			isOnLine = !isOpen;
+			isOnLine = !isOpen || below.length === 0;
 		}
 		return element;
 	}
