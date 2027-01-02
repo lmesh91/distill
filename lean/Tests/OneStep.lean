@@ -435,5 +435,14 @@ set_option Elab.async false in
   clear other a b
   intro a b h
   exact k a b h" ["Without loss of generality, suppose that a ≤ b.", "  Proof omitted."]
+  saysAmongOthers "theorem t (p : Int → Int → Prop) (k : ∀ a b, a ≤ b → p a b) (sym : ∀ a b, p b a → p a b) (a b : Int) : p a b := by
+  have one : (∀ (a b : Int), a ≤ b → p a b) → b < a → p a b := by
+    intro general h
+    exact sym a b (general b a (by omega))
+  have two : (∀ (a b : Int), a ≤ b → p a b) → p 7 3 := by sorry
+  suffices general : ∀ (a b : Int), a ≤ b → p a b from Classical.byCases (general a b) (fun h => one general (by omega))
+  clear one two a b
+  intro a b h
+  exact k a b h" ["We have that if for every y and z, if y ≤ z then p y z, then p 7 3.", "  Proof omitted."] ["loss of generality"]
 
 end Distill.Tests.OneStep

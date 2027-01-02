@@ -680,7 +680,8 @@ private def addsNoFact (step : ExtractedStep) : Bool := Id.run do
   let some after := step.goalsAfter.head?.bind step.mctxAfter.findDecl? | return true
   return after.lctx.all fun d => before.lctx.contains d.fvarId
 
-/-- Whether all that a step adds is a fact `G → P`, where `G` is the goal that the step `last` has begun with: the case that is supposed is enough for the others. -/
+/-- Whether all that a step adds is a fact `G → P`, where `G` is the goal that the step `last` has begun with, and `P` the goal of this one, perhaps under more hypotheses: the case
+that is supposed is enough for the others. -/
 private def saysOtherCase (step last : ExtractedStep) : IO Bool := do
   let (some before, some after) := (step.goalsBefore.head?.bind step.mctxBefore.findDecl?, step.goalsAfter.head?.bind step.mctxAfter.findDecl?) | return false
   let some goal := last.goalsBefore.head?.bind last.mctxBefore.findDecl? | return false
@@ -688,7 +689,13 @@ private def saysOtherCase (step last : ExtractedStep) : IO Bool := do
   let #[new] := new | return false
   ({ last.ctx with mctx := last.mctxBefore }).runMetaM after.lctx do
     let .forallE _ general rest _ := (← instantiateMVars new.type).consumeMData | return false
-    return !rest.hasLooseBVars && (← withReducible (isDefEq general goal.type))
+    unless !rest.hasLooseBVars && (← withReducible (isDefEq general goal.type)) do return false
+    let shown ← instantiateMVars before.type
+    let rec shows (rest : Expr) : MetaM Bool := do
+      if ← withReducible (isDefEq rest shown) then return true
+      let .forallE _ _ rest _ := rest.consumeMData | return false
+      if rest.hasLooseBVars then return false else shows rest
+    shows rest
 
 /-- "Without loss of generality, suppose that a ≤ b", if the steps from the `i`th one do that. Also returns how many steps these are. -/
 private def withoutLoss? (steps : Array ExtractedStep) (i : Nat) (plan : ExtractedStep → IO (Array PlannedStep)) : IO (Option (PlannedStep × Nat)) := do
