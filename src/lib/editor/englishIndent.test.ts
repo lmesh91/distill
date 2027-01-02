@@ -70,6 +70,16 @@ test('takes a step that has lost its spaces back into the proof', () => {
 	assert.equal(settledIndent([...proof, '```', '  x = 1'], 'Since '), null);
 });
 
+test('a sentence right under a proof without steps begins it', () => {
+	const empty = lines('distill lemma A\n  Let n be an integer.\nproof');
+	assert.equal(settledIndent(empty, 'S'), 2);
+	assert.equal(settledIndent(empty, '  S'), null);
+	assert.equal(settledIndent(empty, 'd'), null);
+	assert.equal(settledIndent([...empty, ''], 'S'), null);
+	const inside = ['distill theorem B', 'proof', '  distill lemma C', '    Then P.', '  proof'];
+	assert.equal(settledIndent(inside, '  We'), 4);
+});
+
 test('knows what the keywords are called elsewhere', () => {
 	const statement = lines('distill lemma A\n  Let n be an integer.');
 	for (const line of ['Proof.', 'Proof', '  Proof.', 'proof:'])

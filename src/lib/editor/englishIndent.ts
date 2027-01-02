@@ -93,6 +93,9 @@ export function settledIndent(above: string[], line: string): number | null {
 	if (own > 0 && text === 'proof') return to(statementAbove(above, own));
 	// Right under a step, a line without its spaces would be a comment, which nobody checks.
 	const last = above.at(-1) ?? '';
+	// Right under "Proof.", a sentence begins the proof, and a command such as `distill lemma` does not.
+	if (last.trim() === 'proof' && text && text[0] !== text[0].toLowerCase())
+		return own > indentOf(last) ? null : indentOf(last) + 2;
 	if (own === 0 && STEP_WORDS.test(text) && last.trim() && indentOf(last) > 0) {
 		const begin = opener(above, indentOf(last), (l) => ENDS_PROOF.test(l) || l.trim() === 'proof');
 		return begin?.trim() === 'proof' && !IS_TEXT.test(text) ? indentOf(last) : null;
