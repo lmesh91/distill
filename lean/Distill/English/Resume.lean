@@ -38,7 +38,7 @@ private def placeOf : TacticM String := do
   let core ← getThe Core.State
   let gt ← getGoalTracking
   let numbers := (gt.currentStepIdx, gt.stepErrors, gt.caseNumbers, gt.leftCases.size, gt.conditionals.size, gt.caseCount?, gt.caseOpens?, gt.knownBefore.length)
-  let sizes := (gt.pendingSubgoals.size, gt.closedSubgoalTypes.size, gt.generalGoals.size, gt.localLemmas.size, gt.admittedFVars.size, gt.restatedFVars.size,
+  let sizes := (gt.pendingSubgoals.size, gt.closedSubgoalTypes.size, gt.generalGoals.size, gt.divided.size, gt.localLemmas.size, gt.admittedFVars.size, gt.restatedFVars.size,
     gt.caseBranchGoals.size, gt.inductionGoals.size, gt.strongObjects.size, gt.inductionObjects.size, gt.stepsAhead.size)
   let blocks := (gt.above.map (·.name), gt.aboveClosed.map (·.name), gt.blocks, gt.blockCount, gt.blockOf.size, gt.hasClosed, gt.ahead?.map fun (g, b) => (g.name, b))
   let cases := (gt.casesOver.size, gt.lastCase)

@@ -164,12 +164,17 @@ def noteAbove (isAboutAllCases : Bool) : TacticM Unit := do
   -- The first sentence of a proof
   modifyGoalTracking fun gt => if gt.declName? == decl? || !gt.blocks.isEmpty then { gt with isAboutAllCases } else
     { gt with isAboutAllCases, above := #[], aboveClosed := #[], blockOf := {}, lastCase := 0, ahead? := none, casesOver := #[], hasClosed := false }
+  -- The last sentence can have finished its goal in a way that did not say so.
+  let last ← getGoalTracking
+  if let some g := last.above.back? then
+    if last.declName? == decl? && !last.hasClosed && (← g.isAssigned) then
+      if (← getMVars (← instantiateMVars (.mvar g))).isEmpty then modifyGoalTracking fun gt => { gt with aboveClosed := gt.above, hasClosed := true }
   let some next := (← getUnsolvedGoals).head? | return ()
   let gt ← getGoalTracking
   -- What the proof is about is only noted after its first objects are introduced, so there may be nothing yet.
   let isSame := gt.declName? == decl?
   let mut above := #[]
-  if isSame then for g in gt.rootGoal?.toArray ++ gt.above ++ gt.generalGoals do
+  if isSame then for g in gt.rootGoal?.toArray ++ gt.above ++ gt.generalGoals ++ gt.divided do
     if above.contains g || g == next || ((← getMCtx).findDecl? g).isNone || !(← g.isAssigned) then continue
     if (← getMVars (← instantiateMVars (.mvar g))).contains next then above := above.push g
   let number? ← numberOf? next
@@ -231,9 +236,11 @@ def matchesClosedSubgoal (claimType : Expr) : TacticM Bool := do
       if (← try isDefEq claimType ty catch _ => pure false) && (← isKnownHere sg) then return true
   return false
 
-/-- Whether `propStx` says what a goal said before its objects were introduced, and that goal is proved. -/
+/-- Whether `propStx` says what a goal said before its objects were introduced, or before it was divided into cases, and that goal is proved. It is read where that
+goal is, since the last part that was proved need not know the same objects. -/
 def restatesGeneralGoal (propStx : Syntax) : TacticM Bool := do
-  for g in (← getGoalTracking).generalGoals.reverse do
+  let gt ← getGoalTracking
+  for g in gt.generalGoals.reverse ++ gt.aboveClosed.reverse do
     if ((← getMCtx).findDecl? g).isNone then continue
     let pf ← instantiateMVars (.mvar g)
     if pf.hasExprMVar || pf.hasSorry || !(← isKnownHere g) then continue
