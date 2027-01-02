@@ -866,7 +866,9 @@ export function buildPreviewMeta(
 						})
 					});
 				} else {
-					const matchedNot = decl.attachedNotations?.find((n) => text.includes(`"${n.symbol}"`));
+					const matchedNot = decl.attachedNotations?.find((n) =>
+						text.includes(`"${n.symbol.replaceAll('\\', '\\\\')}"`)
+					);
 					if (matchedNot) {
 						lineRoles.set(vl, {
 							kind: 'notation_line',

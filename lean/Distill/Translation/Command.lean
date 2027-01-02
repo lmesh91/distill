@@ -325,7 +325,8 @@ def wordsDeclaration? (tree : InfoTree) (hasErrors : Bool) : IO (Option Interact
     { startLine := start.line - 1, startChar := start.column, endLine := stop.line - 1, endChar := stop.column }
   let english := "\n".intercalate ("distill phrase" :: sentences.toList.map ("  " ++ ·.source))
   return some {
-    id := makeDocumentId (toString id) [], declName := toString id, title? := some c.words, role := "definition"
+    -- "{m} and {n} have the same parity"
+    id := makeDocumentId (toString id) [], declName := toString id, title? := some (c.words.dropPrefix "and ").toString, role := "definition"
     span, headerSpan? := some span, headerOrigin := if stx.isOfKind ``conceptCmd then .lean else .english
     isTermProof := true, meaning? := meaningOf? ctx.env .anonymous c.value
     statement? := some (joinSentences sentences.toList).text
