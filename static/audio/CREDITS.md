@@ -25,25 +25,15 @@ and redistribution inside the app.
 
 ## Background music (for #175)
 
-| File                              | Original file | Creator | Source                                                                          | License |
-| --------------------------------- | ------------- | ------- | ------------------------------------------------------------------------------- | ------- |
-| `music/concentration-loop.mp3`    | `game.mp3`    | cosmac  | [8 bit concentration loop](https://opengameart.org/content/8-bit-concentration-loop) | CC0 1.0 |
+| File                | Original file | Creator    | Source               | License       |
+| ------------------- | ------------- | ---------- | -------------------- | ------------- |
+| `music/menu.mp3`    | `Menu.m4a`    | Logan Mesh | Original composition | Distill's own |
+| `music/distill.mp3` | `Distill.m4a` | Logan Mesh | Original composition | Distill's own |
 
-- **License:** CC0 1.0 (public domain), as listed on the OpenGameArt page. No attribution required;
-  credited here anyway.
-- **Why this track:** the creator made it to loop in the background of a game, and its title and
-  style fit focused proof-writing.
-- **Changes:** none.
-
-| File                  | Original file | Creator          | Source                      | License       |
-| --------------------- | ------------- | ---------------- | --------------------------- | ------------- |
-| `music/calm-loop.mp3` | (none)        | the Distill team | `scripts/make-calm-loop.py` | Distill's own |
-
-- **What it is:** a slow, soft 8-bit loop for the home page, so it isn't silent but stays calmer
-  than the game's music (#175). It's synthesized from code, with no samples or outside audio, so
-  Distill owns it outright.
-- **How to rebuild it:** `python3 scripts/make-calm-loop.py` from the repo root (needs numpy,
-  scipy and ffmpeg). The script always produces the same file.
+- **What they are:** original background music composed for Distill — "Menu" for the home page and
+  "Distill" for levels.
+- **Changes:** converted from 256 kbps AAC (`.m4a`) to 128 kbps stereo MP3 (44.1 kHz) for smaller
+  downloads and broad browser compatibility.
 
 ## Checking a new sound's license
 

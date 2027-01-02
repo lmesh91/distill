@@ -15,10 +15,10 @@ export const soundEffects = {
 export type SoundEffect = keyof typeof soundEffects;
 
 export const backgroundMusic = {
-	/** 8-bit loop for while the user works on a level */
-	concentration: '/audio/music/concentration-loop.mp3',
-	/** slower, softer loop for the home page */
-	calm: '/audio/music/calm-loop.mp3'
+	/** original track ("Distill") for while the user works on levels */
+	distill: '/audio/music/distill.mp3',
+	/** original track ("Menu") for the home page */
+	menu: '/audio/music/menu.mp3'
 } as const;
 
 export type MusicTrack = keyof typeof backgroundMusic;
