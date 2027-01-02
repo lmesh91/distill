@@ -141,6 +141,19 @@ theorem t (a : Int) (q : Prop) (hq : q) : q ∧ a = 17 := by
     have k := magic (a = 17)
     exact k
   exact ⟨hq, h⟩" [] ["We have that a = 17."]
+  -- Also if only a rewriting step uses it, which does not name it
+  saysAmongOthers "axiom ax7 : ∀ (f : Int → Int) x, f x = 7
+
+theorem t (f : Int → Int) (a : Int) (h : f a = a) : a = 7 := by
+  simp only [ax7] at h
+  omega" [] ["Since f a = 7 and"]
+  saysAmongOthers "theorem hf7 (x : Int) : x * 0 = 0 := Int.mul_zero x
+
+theorem t (a b : Int) (h : a * 0 = b) (p : Prop) (hp : p) : p ∧ b = 0 := by
+  have k : b = 0 := by
+    simp only [hf7] at h
+    exact h.symm
+  exact ⟨hp, k⟩" [] ["We have that b = 0."]
   -- The details say what each case supposes.
   saysAmongOthers "theorem t {α : Type} (A B C : Set α) (x : α) (h : x ∈ A ∨ x ∈ B) (hA : A ⊆ C) (hB : B ⊆ C) (p : Prop) (hp : p) : p ∧ x ∈ C := by
   have h1 : x ∈ C := by
@@ -327,6 +340,18 @@ set_option Elab.async false in
   have other : (∀ n, (∀ m, m < n → q m → s m) → q n → s n) → q n → s n := by
     intro h
     exact Nat.strongRecOn n h
+  refine other ?_
+  clear other n
+  intro n ih
+  exact k n ih" [] ["loss of generality"]
+  saysAmongOthers "theorem t (p : Nat → Prop) (h0 : p 0) (k : ∀ n, 0 < n ∧ (∀ m, m < n → p m) → p n) (n : Nat) : p n := by
+  have other : (∀ n, 0 < n ∧ (∀ m, m < n → p m) → p n) → p n := by
+    intro h
+    induction n using Nat.strongRecOn with
+    | _ n ih =>
+      rcases Nat.eq_zero_or_pos n with z | z
+      · subst z; exact h0
+      · exact h n ⟨z, ih⟩
   refine other ?_
   clear other n
   intro n ih

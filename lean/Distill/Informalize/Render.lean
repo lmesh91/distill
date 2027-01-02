@@ -537,7 +537,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   let firstBranch? := pstep.details.findIdx? (isBranch ·.action)
   let details ← pstep.details.mapIdxM fun i d => renderPlannedStep declName ctx d (path ++ [97]) (isFirstBranch := firstBranch? == some i)
   -- A sentence with formulas of logic in it has no words for something, and then the author's own sentence says more.
-  let details := if details.any (isHalfInWords ctx.env) then #[] else details
+  -- Why something can be supposed without loss of generality stands nowhere else, so that stays in whatever words.
+  let details := if details.any (isHalfInWords ctx.env) && !(pstep.action matches .move (.wlog _)) then #[] else details
   -- A detail that only says the sentence again gives way to them. One that names the facts has them inside.
   let words (text : String) := (onlyWordsOf text).mergeSort
   let facts ← withoutSame <$> pstep.theorems.mapM fun c => ctx.runMetaM {} (theoremAsDetail stepId c)
