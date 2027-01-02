@@ -17,6 +17,7 @@ import {
 	projectView,
 	reconcileInspection
 } from '../src/lib/document/hybridDocument.ts';
+import { programOnPath } from '../src/lib/program.ts';
 
 const LEAN = process.env.DISTILL_LEAN ?? join(import.meta.dirname, '../lean');
 const place = mkdtempSync(join(tmpdir(), 'round-trip-'));
@@ -33,7 +34,7 @@ interface Shown {
 function shown(text: string, view: 'english' | 'lean', name: string): Shown | undefined {
 	const file = join(place, name);
 	writeFileSync(file, text);
-	const run = spawnSync('lake', ['env', '.lake/build/bin/distill', '--json', file], {
+	const run = spawnSync(programOnPath('lake'), ['env', '.lake/build/bin/distill', '--json', file], {
 		cwd: LEAN,
 		encoding: 'utf8',
 		maxBuffer: 1 << 30

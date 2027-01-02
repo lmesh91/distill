@@ -39,6 +39,13 @@ set_option Elab.async false in
     exact ⟨hp, h2⟩
   exact h1" ["We show that p and a = c.",
     "  Because a = b and b = c, we have that a = c by arithmetic.", "  Therefore, p and a = c.", "Therefore, p and a = c."]
+  -- However it is written
+  explains "theorem t (a b c : Int) (h : a = b) (k : b = c) (p : Prop) (hp : p) : p ∧ a = c := by
+  have h1 : p ∧ a = c := by
+    have  h2\n      : a = c := by omega
+    exact ⟨hp, h2⟩
+  exact h1" ["We show that p and a = c.",
+    "  Because a = b and b = c, we have that a = c by arithmetic.", "  Therefore, p and a = c.", "Therefore, p and a = c."]
   -- Objects from a fact: one sentence, though Lean has two lines
   explains "theorem t (m n : Int) (hm : Odd m) (hn : Odd n) : Even (m + n) := by
   have h1 : ∃ a b, m = 2 * a + 1 ∧ n = 2 * b + 1 := by

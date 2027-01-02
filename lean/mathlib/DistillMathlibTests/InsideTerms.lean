@@ -80,7 +80,7 @@ theorem under_a_binder (a b : ℝ) : |a - b| ≤ 1 / 10 → |a - b| ≤ 1 / 5 :=
   Suppose that n ≠ 0.
   Then f n = n.
 proof
-  Observe that f n = n : Since n ≠ 0, n > 0 by arithmetic.
+  Because n ≠ 0, and for every y > 0, f y = y, we have that f n = n.
   Therefore, f n = n. -/
 #guard_msgs (info, drop warning) in
 explain (one_way) in
