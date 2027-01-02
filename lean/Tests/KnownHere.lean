@@ -177,6 +177,46 @@ proof
   Case 1: n = 2. Then n * n * n > 0.
   Case 2: n = 1. It suffices to show that n * n * n = 1.
   In both cases, n * n * n = 1." "nothing has shown"
+  rejects "an object that is chosen in both cases" "distill example
+  Let n be an integer. Suppose n = 2 or n = 1. Then n > 0.
+proof
+  Suppose first that n = 2. Then n > 0.
+  Suppose now that n = 1. In both cases, there is an integer k with n = k and k < 2. So n > 0." "only the last case is open"
+  rejects "a contradiction in both cases" "distill example
+  Let n be an integer. Suppose n = 2 or n = 1. Then n > 0.
+proof
+  Suppose first that n = 2. Then n > 0.
+  Suppose now that n = 1. Suppose, for contradiction, that n ≤ 0. In both cases, we have a contradiction." "only the last case is open"
+  rejects "a calculation in both cases" "distill example
+  Let n be an integer. Suppose n = 2 or n = 1. Then n > 0.
+proof
+  Suppose first that n = 2. Then n > 0.
+  Suppose now that n = 1. In both cases, n = 1 < 2. So n > 0." "only the last case is open"
+  rejects "it suffices in both cases" "distill example
+  Let n be an integer. Suppose n = 2 or n = 1. Then n > 0.
+proof
+  Suppose first that n = 2. Then n > 0.
+  Suppose now that n = 1. In both cases, it suffices to show that n < 2 and n > 0. Then n < 2. Then n > 0." "only the last case is open"
+  rejects "steps for both cases" "distill example
+  Let n be an integer. Suppose n = 2 or n = 1. Then n > 0.
+proof
+  Suppose first that n = 2. Then n > 0.
+  Suppose now that n = 1. In both cases, we show that n < 2.
+    Then n < 2.
+  Then n > 0." "only the last case is open"
+  isRight "both cases of what is supposed in the step of an induction" "distill example
+  Let n be a natural number. Then n = 0 or n > 0.
+proof
+  We proceed by induction on n.
+  Base case: n = 0.
+    Then 0 = 0 or 0 > 0.
+  Inductive step: Suppose k = 0 or k > 0.
+    In both cases, k + 1 > 0. So k + 1 = 0 or k + 1 > 0."
+  isRight "both cases of what was said last" "distill example
+  Let n and m be integers. Suppose n = 1 or n = 2. Suppose m = 0 or m = 1. Then n + m < 4.
+proof
+  Suppose first that m = 0. Then n + m < 4.
+  Suppose now that m = 1. We know that n = 1 or n = 2. In both cases, n + m < 4."
   rejects "a contradiction of one case" "distill example
   Let n be an integer. Suppose n = 2 or n = 1. Then n > 0.
 proof
