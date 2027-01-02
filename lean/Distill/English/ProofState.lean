@@ -37,18 +37,26 @@ structure GoalTrackingState where
   declName? : Option Name := none
   rootGoal? : Option MVarId := none
   lastClosedGoal? : Option MVarId := none
-  /-- The indented block that is being read: 0 is the proof itself, and each block has a number of its own -/
-  block : Nat := 0
-  /-- How many blocks there have been -/
-  blocks : Nat := 0
-  /-- The block in which `lastClosedGoal?` was closed -/
-  closedIn : Nat := 0
-  /-- Goals whose proof the sentence that is carried out is a part of. All that they suppose holds there, also if it was taken apart since. -/
+  /-- The goals that this sentence is a part of the proof of, as far as sentences have stood at them, the outermost one first. The last one is its own goal. -/
   above : Array MVarId := #[]
-  /-- All goals that were closed, in their order, each with what was `above` it, and how many there were when this block began: what is known after several cases is what
-  each of them knew. -/
-  closedGoals : Array (MVarId × Array MVarId) := #[]
-  closedBefore : Nat := 0
+  /-- What was `above` the sentence that has shown `lastClosedGoal?` -/
+  aboveClosed : Array MVarId := #[]
+  /-- The indented blocks around this sentence, by their numbers, the innermost one last -/
+  blocks : Array Nat := #[]
+  /-- How many blocks there have been -/
+  blockCount : Nat := 0
+  /-- In which block a sentence has stood at a goal first, for all goals outside of every block 0: after that block, what the goal supposes is gone. -/
+  blockOf : Std.HashMap MVarId Nat := {}
+  /-- Something was closed since the last sentence began. -/
+  hasClosed : Bool := false
+  /-- What was left to show when the last part was closed, and whether it was awaited then. As long as this is so, nobody has begun it. -/
+  ahead? : Option (MVarId × Bool) := none
+  /-- The cases whose block is over -/
+  casesOver : Array MVarId := #[]
+  /-- Lean's number of the goal of the case that was begun last -/
+  lastCase : Nat := 0
+  /-- This sentence is about all cases: "In both cases, n > 0." -/
+  isAboutAllCases : Bool := false
   pendingSubgoals : Array (MVarId × Expr) := #[]
   closedSubgoalTypes : Array (MVarId × Expr) := #[]
   /-- Goals about all objects, before a step introduced them. -/

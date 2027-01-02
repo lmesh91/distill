@@ -170,7 +170,7 @@ private def contradiction : AskingElab := fun ref move prefixReason steps => do
   if (← getGoals).isEmpty then
     -- `x ∈ ∅` is already a contradiction, and saying so is not a mistake.
     if let some closed := (← getGoalTracking).lastClosedGoal? then
-      if (← closed.withContext do whnfR (← closed.getType)).isConstOf ``False then return ()
+      if (← closed.withContext do whnfR (← closed.getType)).isConstOf ``False then if (← isKnownHere closed) || (← wasShown (mkConst ``False)) then return ()
     return ← logWarningAt ref "The proof is complete before this sentence."
   let isOfMinimality := facts.any fun fact => (fact.find? (·.isOfKind ``minimalityTerm)).isSome
   let (facts, reason, followUps) ← readReason facts said prefixReason

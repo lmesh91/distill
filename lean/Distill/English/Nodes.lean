@@ -120,6 +120,16 @@ def hasWord (words : Syntax) (ws : List String) : Bool :=
   -- At the beginning of a sentence, a word has a capital letter.
   (words.find? fun | .atom _ a => ws.contains a || ws.contains a.decapitalize | _ => false).isSome
 
+/-- Whether a sentence or a part of it says "in both cases" or "either way", at its beginning or later. This is the only place that decides it. -/
+def saysAllCases (words : Syntax) : Bool :=
+  (words.find? fun s => (s.isOfKind `Distill.English.dlaWord || s.isOfKind `Distill.English.daWord) &&
+    (hasWord s ["case", "cases"] || (hasWord s ["either"] && hasWord s ["way"]))).isSome
+
+/-- Whether a sentence is the first one of its line -/
+def startsLine (source : String) (sentence : Syntax) : Bool := match sentence.getPos? with
+  | some p => ((String.Pos.Raw.extract source 0 p).splitOn "\n").getLast?.any (·.trimAscii.isEmpty)
+  | none => false
+
 /-- The items of a list `[x, words, y, words, z]`. -/
 def listItems (stx : Syntax) : Array Syntax := Id.run do
   let mut items := #[]

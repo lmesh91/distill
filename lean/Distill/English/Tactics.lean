@@ -133,6 +133,8 @@ private def inClosedPart (sentence body : Syntax) (run : TacticM Unit) : TacticM
     modifyGoalTracking fun gt => { gt with isPartOver := true }
     return .ok false
   if gt.isPartOver then return .ok false
+  -- "In both cases" is not about the last one alone.
+  if gt.isAboutAllCases then return ← leave
   let env ← getEnv
   let goals ← getGoals
   -- What was supposed for a contradiction is not true.
@@ -190,10 +192,6 @@ private def inClosedPart (sentence body : Syntax) (run : TacticM Unit) : TacticM
     -- Or the writer has begun the step without a word, and this is about it.
     if isStepAhead then return ← leave
     return .error e
-where
-  startsLine (source : String) (sentence : Syntax) : Bool := match sentence.getPos? with
-    | some p => ((String.Pos.Raw.extract source 0 p).splitOn "\n").getLast?.any (·.trimAscii.isEmpty)
-    | none => false
 
 /-- Remember the claims of a sentence that does nothing else: see `OnlyClaims`. -/
 private def noteClaims (body : Syntax) : TacticM Unit := do
@@ -202,7 +200,6 @@ private def noteClaims (body : Syntax) : TacticM Unit := do
 
 private partial def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats <| forAuthor do
   modifyGoalTracking fun gt => { gt with claims := #[], cited := #[] }
-  noteAbove
   let there ← inClosedPart refStx body do
     let before ← getObjects
     inOwnTime (withRef refStx (elabSentBody body))
@@ -671,6 +668,7 @@ private def settleReading (env : Environment) (stx : Syntax) : Syntax :=
   let stx := settleReading (← getEnv) stx
   around (fun a => { a with isInProof := true, kindsInGoal := kinds.toArray, knownBefore := known }) do
   beginSentence
+  noteAbove (isAboutAllCases := saysAllCases stx[0])
   if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then
     modifyGoalTracking fun gt => { gt with isPartOver := true }
     return ← inBlock (elabSentenceWithSteps stx[0] stx[1].getArgs)
