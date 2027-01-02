@@ -95,7 +95,7 @@ set_option Elab.async false in
   have h1 : r := by
     have k := h.2
     exact g k
-  exact ⟨hs, h1⟩" ["Because p and q, and if q then r, we have that r.", "  Since q, and if q then r, r.", "Therefore, s and r."] (readsBack := false)
+  exact ⟨hs, h1⟩" ["Because q, and if q then r, we have that r.", "Therefore, s and r."] (readsBack := false)
   -- A calculation says what it shows.
   explains "theorem t (x y z a b : Int) (h5 : x - y = 3 * a) (h6 : y - z = 3 * b) : 3 ∣ x - z := by
   have h7 : x - z = 3 * (a + b) := calc
@@ -116,6 +116,24 @@ set_option Elab.async false in
   have : ¬((2 : Int) ∣ a ∧ (2 : Int) ∣ b) := Distill.not_dvd_both h3 2 (by decide)
   omega" [
     "Since a and b are even and a and b are coprime, we have a contradiction by divisibility of powers."]
+  -- "For every x ∈ A" says nothing if A is empty, so there has to be an object before a step can use it.
+  explains "theorem t {α : Type} (A : Set α) (f : α → Int) (c : Int) (h : ∃ x, x ∈ A) (k : ∀ x, f x = c) (j : ∀ x, f x > 0) : c ≥ 1 := by
+  have t : c ≥ 1 := by
+    obtain ⟨x, _⟩ := h
+    have h1 := k x
+    have h2 := j x
+    omega
+  exact t" ["Because there exists x such that x ∈ A, and for every x, f x = c, and for every x, f x > 0, we have that c ≥ 1.",
+    "  Choose x ∈ A.", "  Because f y = c for every y, we have that f x = c.", "  Because f y > 0 for every y, we have that f x > 0.",
+    "  Since f x = c and f x > 0, c ≥ 1 by arithmetic.", "Therefore, c ≥ 1."] (readsBack := false)
+  -- A calculation that needs no fact is there for the reader.
+  explains "theorem t (k : Int) : ∃ j, 2 * k + 2 = 2 * j := ⟨k + 1, by omega⟩" ["Take j = k + 1.", "By arithmetic, 2 * k + 2 = 2 * (k + 1)."]
+  -- `p` is still there, and what follows is about it. After `⟨x, y, rfl⟩` it is not.
+  explains "theorem t {A B C : Set Int} (h : A ⊆ B) : Product A C ⊆ Product B C := by
+  intro p hp
+  obtain ⟨x, y, e⟩ : ∃ x y, p = (x, y) := ⟨p.1, p.2, rfl⟩
+  exact sorry" ["Let p ∈ Product A C.",
+    "  By the definition of subset, it suffices to show that for every p ∈ Product A C, p ∈ Product B C.", "Let x and y be such that p = (x, y).", "Proof omitted."] (readsBack := false)
   -- Beside its parts, nobody has to be told that they exist. What is only in the whole is said.
   explains "theorem t (n : Int) (h : ∃ q r, n = 2 * q + r ∧ 0 ≤ r ∧ r < 2) : True := by
   obtain ⟨q, r, h1, h2⟩ := id h
@@ -124,8 +142,8 @@ set_option Elab.async false in
     omega
   trivial" [
     "Since there exist integers y and z such that n = 2 * y + z and 0 ≤ z and z < 2, we can choose q and r such that n = 2 * q + r and 0 ≤ r and r < 2.",
-    "Because n = 2 * q + r and 0 ≤ r and r < 2, we have that r = 0 or r = 1.", "  Let w and w' be such that n = 2 * w + w' and 0 ≤ w' and w' < 2.",
-    "  Since n = 2 * q + r, 0 ≤ r and r < 2, and n = 2 * w + w', r = 0 or r = 1 by arithmetic.", "Therefore, True."] (readsBack := false)
+    "Because 0 ≤ r and r < 2, we have that r = 0 or r = 1.", "  Let w and w' be such that n = 2 * w + w' and 0 ≤ w' and w' < 2.",
+    "  Since 0 ≤ r and r < 2, r = 0 or r = 1 by arithmetic.", "Therefore, True."] (readsBack := false)
 
 /-! ## What the sentence has to say
 
@@ -150,7 +168,7 @@ set_option Elab.async false in
   -- Of two facts that say the same, one stays.
   saysAmongOthers "theorem t (a b : Int) (h1 : a ≤ b ∧ b ≤ a) (h2 : b ≤ a ∧ a ≤ b) : a = b := by
   have h := Int.le_antisymm h1.1 h2.1
-  exact h" ["Because b ≤ a and a ≤ b, we have that a = b by Int.le_antisymm."]
+  exact h" ["Because a ≤ b and b ≤ a, we have that a = b by Int.le_antisymm."]
   -- A proof that cites a theorem is told, and not put into one sentence.
   saysAmongOthers "theorem big (a b : Int) (h : 0 < a) (k : 0 < b) : 0 < a + b := by omega
 
@@ -283,13 +301,13 @@ set_option Elab.async false in
     "Since a is even, we can choose k such that a = 2 * k.",
     "Because a ^ 2 = 2 * b ^ 2 and a = 2 * k, we have that 4 * k ^ 2 = 2 * b ^ 2 by algebra.",
     "Because 4 * k ^ 2 = 2 * b ^ 2, we have that b ^ 2 = 2 * k ^ 2 by arithmetic.",
-    "Because a ^ 2 = 2 * b ^ 2, a ^ 2 is even, and 4 * k ^ 2 = 2 * b ^ 2, we have that b ^ 2 is even and b is even by divisibility of powers.",
+    "Because 4 * k ^ 2 = 2 * b ^ 2, we have that b ^ 2 is even and b is even by divisibility of powers.",
     "  We prove both parts.",
     "  First, we show that b ^ 2 is even.",
-    "    Since a ^ 2 = 2 * b ^ 2, a ^ 2 and a are even, and 4 * k ^ 2 = 2 * b ^ 2, b ^ 2 is even by arithmetic.",
+    "    Since 4 * k ^ 2 = 2 * b ^ 2, b ^ 2 is even by arithmetic.",
     "  Next, we show that b is even.",
-    "    Since a ^ 2 = 2 * b ^ 2, a ^ 2 and a are even, and 4 * k ^ 2 = 2 * b ^ 2, b is even by divisibility of powers.",
-    "Since a and b are coprime, a ^ 2 and a are even, and a = 2 * k, we have a contradiction by divisibility of powers."] (readsBack := false)
+    "    Since 4 * k ^ 2 = 2 * b ^ 2, b is even by divisibility of powers.",
+    "Since a and b are coprime and a is even, we have a contradiction by divisibility of powers."] (readsBack := false)
 
 set_option Elab.async false in
 #eval show CommandElabM Unit from do
@@ -354,7 +372,7 @@ set_option Elab.async false in
     "  Since 0 < a and a = 2 * x, 0 < x by arithmetic.",
     "  Since 0 < b and b = 2 * y, 0 < y by arithmetic.",
     "  Since 0 < a, 0 < b, a = 2 * x, and b = 2 * y, x + y < a + b by arithmetic.",
-    "Since x ^ 3 = 2 * y ^ 3, a = 2 * x, and b = 2 * y, and for every a' and b', if 0 < a', then if 0 < b', then if a' ^ 3 = 2 * b' ^ 3 then a + b ≤ a' + b', we have a contradiction by arithmetic."] (readsBack := false)
+    "This contradicts the fact that for every a' and b', if 0 < a', then if 0 < b', then if a' ^ 3 = 2 * b' ^ 3 then a + b ≤ a' + b' by arithmetic."] (readsBack := false)
 
 /-! An induction, and a number that is the smallest of others, are something else. -/
 

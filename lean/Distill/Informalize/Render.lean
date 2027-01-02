@@ -468,7 +468,11 @@ private def hasDottedName (env : Environment) (sentence : String) : Bool :=
   (sentence.split (!isInName ·)).toList.any fun word =>
     let word := (word.dropSuffix ".").toString
     let parts := word.splitOn "."
-    parts.length > 1 && parts.all (·.front.isAlpha) && !isKnown word.toName
+    parts.length > 1 && parts.all (fun part => !part.isEmpty && part.front.isAlpha) && !isKnown word.toName
+
+/-- Whether something inside is about `h.choose`, an object that nobody has named -/
+private partial def isAboutNameless (step : InteractiveStep) : Bool :=
+  (String.join (step.text.toList.map (·.plain)) |>.splitOn ".choose").length > 1 || step.children.any isAboutNameless
 
 /-- Whether something inside is said with a formula of logic or with a name from Lean, since there are no words for it. -/
 private partial def isHalfInWords (env : Environment) (step : InteractiveStep) : Bool :=
@@ -573,9 +577,13 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       englishSource? := some phrase.source, sourceText? := phrase.sourceText? : InteractiveStep }
   -- Nothing that a reader would see has changed.
   let traced := traced.filter (!·.text.isEmpty)
-  -- "Therefore, P by arithmetic" does not explain the same words. What explains them is inside.
+  -- `h.choose` is an object that nobody has named. Without the bounds on it the others do not follow.
+  let traced := if traced.any isAboutNameless then #[] else traced
+  -- "Therefore, P by arithmetic" does not explain the same words. What explains them is inside. "Because P, we have that Q" is how the proof goes on, and "Since P, Q" how
+  -- it ends, and both say the same.
+  let inOneForm (text : RichText) := ((joinedLatex text).replace "Because " "Since ").replace ", we have that " ", "
   let telling (children : Array InteractiveStep) (phrase : Phrase) := children.flatMap fun c =>
-    if c.origin == .generated && !c.admitted && c.hasExpansion == !c.children.isEmpty && joinedLatex c.text == joinedLatex phrase.text then c.children else #[c]
+    if c.origin == .generated && !c.admitted && c.hasExpansion == !c.children.isEmpty && inOneForm c.text == inOneForm phrase.text then c.children else #[c]
   let mkStep (kind : StepKind) (phrase : Phrase) (leanSource? : Option String := some lean)
       (englishSource? : Option String := some phrase.source)
       (sourceMode : StepSourceMode := .lean)

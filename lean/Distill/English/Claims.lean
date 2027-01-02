@@ -338,6 +338,10 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
       verifyPostCloseRestatement propStx reason
       return ()
     else throwError "no goals to be solved"
+  -- What is done can be said again, about objects that only that part of the proof knew.
+  let isSaidAgain : TacticM Bool := do
+    if ← tryVerifyInLastClosed then return true
+    return allowPostClose && (← restatesGeneralGoal propStx)
   introLeadingAmbientBinders
   if !factStxs.isEmpty then introLeadingPropArrows
   withMainContext do
@@ -350,13 +354,13 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
         let curMsgs := (← getThe Core.State).messages
         if curMsgs.toList.length > savedMsgs.toList.length &&
            curMsgs.hasErrors && factStxs.isEmpty then
-          if ← tryVerifyInLastClosed then
+          if ← isSaidAgain then
             modifyThe Core.State fun st => { st with messages := savedMsgs }
             return ()
         pure (rf, ct)
       catch e =>
         if factStxs.isEmpty then
-          if ← tryVerifyInLastClosed then
+          if ← isSaidAgain then
             modifyThe Core.State fun st => { st with messages := savedMsgs }
             return ()
         throw e

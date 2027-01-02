@@ -48,6 +48,8 @@ structure PlannedStep where
   spans : Array RpcSpan
   source : StepSource
   primaryStep? : Option ExtractedStep := none
+  /-- The author says what the steps below it show, as in `show P` with a block under it. -/
+  isAnnounced : Bool := false
   generatedChildren : Array InteractiveStep := #[]
   children : Array PlannedStep := #[]
   groupedChildren : Array PlannedStep := #[]

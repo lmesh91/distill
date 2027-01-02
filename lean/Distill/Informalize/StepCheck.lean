@@ -27,6 +27,8 @@ structure MoveContent where
   supposed : Array Formula := #[]
   /-- They held before. -/
   facts : Array Formula := #[]
+  /-- So did these, and something is chosen from them, so the step itself has to use them. -/
+  sources : Array Formula := #[]
   /-- They are left to show. -/
   goals : Array Formula := #[]
   /-- This is about a case that an earlier step has made, so that is where its assumptions were added. -/
@@ -38,7 +40,7 @@ private def reasonContent (r : Reason) : MoveContent :=
   { theorems := r.theorems.map (·.declName), facts := r.known }
 
 private def MoveContent.with (a b : MoveContent) : MoveContent :=
-  { claims := a.claims ++ b.claims, supposed := a.supposed ++ b.supposed, facts := a.facts ++ b.facts, goals := a.goals ++ b.goals, isCase := a.isCase || b.isCase
+  { claims := a.claims ++ b.claims, supposed := a.supposed ++ b.supposed, facts := a.facts ++ b.facts, sources := a.sources ++ b.sources, goals := a.goals ++ b.goals, isCase := a.isCase || b.isCase
     theorems := a.theorems ++ b.theorems }
 
 /-- `P ∨ ¬P`, which nobody has to have said. -/
@@ -58,7 +60,7 @@ def contentOf : Move Formula Reason → MoveContent
   | .split parts _ r => ({ goals := parts } : MoveContent).with (reasonContent r)
   | .cases about _ => { facts := about.toArray.filter (!isAlwaysTrue ·) }
   | .case facts _ => { supposed := facts, isCase := true }
-  | .obtain _ facts sources r => ({ supposed := facts, facts := sources } : MoveContent).with (reasonContent r)
+  | .obtain _ facts sources r => ({ supposed := facts, sources } : MoveContent).with (reasonContent r)
   | .witness .. | .define .. => {}
   | .sameCase fact => { supposed := #[fact], isCase := true }
   | .suppose fact => { supposed := #[fact] }
@@ -295,9 +297,29 @@ structure Unfounded where
 
 def Unfounded.isEmpty (u : Unfounded) : Bool := u.formulas.isEmpty && u.theorems.isEmpty
 
+/-- The types of the assumptions that a step itself uses, where they are known, and not what comes after it. What it has introduced, as `rintro y ⟨x, hx⟩` does before it takes that apart, stands
+behind a delayed assignment. -/
+private partial def usedBy (step : ExtractedStep) : Array (LocalContext × Expr) :=
+  (go step.goalsBefore.toArray {} #[])
+where
+  go (goals : Array MVarId) (seen : Std.HashSet MVarId) (out : Array (LocalContext × Expr)) : Array (LocalContext × Expr) := Id.run do
+    let mctx := step.mctxAfter
+    let some g := goals.back? | return out
+    let goals := goals.pop
+    if seen.contains g then return go goals seen out
+    let seen := seen.insert g
+    if let some later := mctx.getDelayedMVarAssignmentCore? g then return go (goals.push later.mvarIdPending) seen out
+    let (some d, some proof) := (mctx.findDecl? g, mctx.getExprAssignmentCore? g) | return go goals seen out
+    let proof := (instantiateMVarsCore mctx proof).1
+    let inIt := collectFVars {} proof
+    let out := d.lctx.foldl (init := out) fun out x => if inIt.fvarSet.contains x.fvarId then out.push (d.lctx, x.type) else out
+    return go (goals ++ (Expr.collectMVars {} proof).result) seen out
+
 def unfounded (step : ExtractedStep) (atEnd : MetavarContext) (content : MoveContent) : MetaM Unfounded := do
   let some goal := step.goalsBefore.head?.bind step.mctxBefore.findDecl? | return {}
   let mut pools := poolsOf step
+  -- "Since n is even, we can choose …" has to be about the assumption that the step takes apart, and not about another one.
+  let used := usedBy step
   let mut known := goal.lctx.foldl (init := {}) fun (s : FVarIdSet) d => s.insert d.fvarId
   let mut new : Array LocalDecl := #[]
   for g in step.goalsAfter do
@@ -306,7 +328,7 @@ def unfounded (step : ExtractedStep) (atEnd : MetavarContext) (content : MoveCon
         known := known.insert d.fvarId
         new := new.push (d.setType (← instantiateMVars d.type))
   let as (what : String) (role : Role) (formulas : Array Formula) : Array Said := formulas.map ({ what, role, formula := · })
-  let said := as "claim" .shown content.claims ++ as "supposed" .assumed content.supposed ++ as "fact" .known content.facts ++
+  let said := as "claim" .shown content.claims ++ as "supposed" .assumed content.supposed ++ as "fact" .known content.facts ++ as "source" .known content.sources ++
     as "goal" .shown content.goals
   -- "We consider two cases for n" says something of an object.
   let gone := goal.lctx.foldl (init := {}) fun (s : FVarIdSet) d =>
@@ -319,13 +341,23 @@ def unfounded (step : ExtractedStep) (atEnd : MetavarContext) (content : MoveCon
         | "claim" => pools.added ++ pools.goals ++ pools.left
         | "supposed" => if content.isCase then pools.before else pools.added
         | "goal" => pools.left ++ pools.goals
+        | "source" => #[]
         | _ => pools.before ++ pools.added
       if ← pool.anyM (saysSame known s.formula) then return true
+      if s.what == "source" && (← used.anyM fun (lctx, type) => withLCtx lctx #[] (saysSame known s.formula type)) then return true
       if s.what == "goal" && (← isLeftAfter known pools.added pools.left s.formula) then return true
       return s.role == .assumed && (← isNameFor known gone (pools.before ++ pools.goals) (pools.kept ++ pools.added ++ pools.left) s.formula)
     -- What the step leaves can be about variables that it adds.
     let lctx := new.foldl (init := goal.lctx) fun lctx d => if lctx.contains d.fvarId then lctx else lctx.addDecl d
     let mut wanted ← withLCtx lctx goal.localInstances (said.filterM fun s => return !(← isInPools s))
+    -- What an object is chosen from is in the step itself, and not in what comes after it.
+    let (chosenFrom, others) := wanted.partition (·.what == "source")
+    let mut unused := chosenFrom
+    for g in step.goalsBefore do
+      if unused.isEmpty then break
+      if let some proof := step.mctxAfter.getExprAssignmentCore? g then
+        unused ← notIn known new (instantiateMVarsCore step.mctxAfter proof).1 unused
+    wanted := others
     let mut constants := step.usedConstants
     let proofs := step.goalsBefore.filterMap (fun g => step.mctxAfter.getExprAssignmentCore? g <|> atEnd.getExprAssignmentCore? g) ++
       step.assignedExpr?.toList
@@ -344,7 +376,7 @@ def unfounded (step : ExtractedStep) (atEnd : MetavarContext) (content : MoveCon
         if a == b then return false
         withDefault (isDefEqGuarded a b)
       return !(← withLCtx s.formula.lctx #[] (withNewMCtxDepth holds))
-    return { formulas := wanted.map fun s => (s.what, s.formula), theorems := content.theorems.filter (!constants.contains ·) }
+    return { formulas := (wanted ++ unused).map fun s => (s.what, s.formula), theorems := content.theorems.filter (!constants.contains ·) }
 
 /-- The same, for someone who works on Distill. -/
 def problemsOf (step : ExtractedStep) (atEnd : MetavarContext) (content : MoveContent) : MetaM (Array String) := do

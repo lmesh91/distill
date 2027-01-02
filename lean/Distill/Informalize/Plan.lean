@@ -633,7 +633,9 @@ private def closingSearch? (declName : Name) (steps : Array ExtractedStep) (i : 
   let rest := steps.extract i
   let (some first, some last) := (rest[0]?, rest.back?) | return none
   let getsReady (s : ExtractedStep) : Bool := s.sourceMode == .lean && s.goalsAfter.length == s.goalsBefore.length &&
-    (isSimpOnly s.stx || s.stx.isOfKind ``Parser.Tactic.tacticExfalso || isForAutomation s)
+    -- An object without a name is there for the tactic, and not for a reader.
+    let hasNameless := s.stx.isOfKind ``Parser.Tactic.obtain && (s.stx[1].find? (·.isOfKind ``Parser.Tactic.rcasesPat.ignore)).isSome
+    (isSimpOnly s.stx || s.stx.isOfKind ``Parser.Tactic.tacticExfalso || hasNameless || isForAutomation s)
   unless rest.size ≥ 2 && rest.pop.all getsReady && last.sourceMode == .lean && last.goalsAfter.length + 1 == last.goalsBefore.length do return none
   unless rest.all (!·.hasSorry) && (methodExplaining? last.ctx.env last.stxKind).isSome do return none
   let some g := first.goalsBefore.head? | return none
@@ -1423,7 +1425,7 @@ private partial def pairBranchGoals
             | some g1, some g2 => g1 == g2
             | _, _ => false
           if isShow && goalMatches && !kids.isEmpty then
-            some { prev.mergedWith ps (.prove (goal?.getD default) {}) with children := kids }
+            some { prev.mergedWith ps (.prove (goal?.getD default) {}) with children := kids, isAnnounced := true }
           else none
       match merged? with
       | some merged => out := out.set! (out.size - 1) merged

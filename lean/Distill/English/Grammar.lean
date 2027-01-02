@@ -1162,7 +1162,7 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
     -- "the statement is true" is what is to be shown.
     if let some it ← oneOf? p (["statement", "claim", "result", "formula"].map (["the", ·])) then
       if let some holds ← oneOf? it.stop [["holds"], ["is", "true"], ["is", "clear"], ["is", "trivial"], ["is", "immediate"]] then
-        found := found.push { holds with stx := mkNode dpTerm #[mkNode `Distill.English.goalWordTerm #[mkIdentFrom it.stx theGoal], noWords] }
+        found := found.push { holds with stx := mkNode dpTerm #[mkNode `Distill.English.goalWordTerm #[mkIdentFrom (canonical := true) it.stx theGoal], noWords] }
   | "either" | "both" =>
     if first.decapitalize == "both" then
       if let some both ← oneOf? p [["both", "of", "them"], ["both", "numbers"], ["both", "sets"], ["both"]] then
@@ -1206,7 +1206,7 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
     if let some it ← words? p ["it"] then
       for v in ← predicate it.stop (isPlural := false) do
         if v.cost < unknownCost then
-          found := found.push { v with stx := mkNode dpSays #[mkNullNode #[mkIdentFrom it.stx[0] theIt], v.stx] }
+          found := found.push { v with stx := mkNode dpSays #[mkNullNode #[mkIdentFrom (canonical := true) it.stx[0] theIt], v.stx] }
   | "any" => problem p "'any' can mean 'every' or 'some'. Say which one"
   | "every" | "each" | "no" | "some" | "all" =>
     if let some quantifier ← oneOf? p [["every"], ["each"], ["no"], ["some"], ["all"]] then
@@ -1334,7 +1334,7 @@ where
     let equation (words left right : Syntax) : Syntax :=
       mkNode dpTerm #[mkNode ``«term_=_» #[left, mkAtomFrom words "=", right], noWords]
     -- The words are at the start of a sentence, so they say where it is.
-    let word (words : Syntax) (x : Name) : Syntax := mkNode `Distill.English.goalWordTerm #[mkIdentFrom words x]
+    let word (words : Syntax) (x : Name) : Syntax := mkNode `Distill.English.goalWordTerm #[mkIdentFrom (canonical := true) words x]
     if let some both ← oneOf? p [["both", "sides"], ["the", "two", "sides"], ["the", "two", "sets"]] then
       let (left, right) := (word both.stx leftSide, word both.stx rightSide)
       let mut found := #[]
@@ -1785,6 +1785,9 @@ private partial def proposition (p : String.Pos.Raw) : ReadM (Array Reading) := 
   if let some known := (← get).propositions[key]? then return known
   let opened ← prefixed p
   let claims ← several (← related p)
+  let facts ← severalFacts (opened ++ claims)
+  -- There, what comes after a comma and "and" is a fact of its own, and no part of "if and only if".
+  let claims := facts ++ claims.filter fun r => !(isRelated r.stx && isList r.stx[2] && facts.any (·.stop == r.stop))
   let trailing ← flat <$> claims.mapM (forObjects (claims.map (·.stop)))
   let result := trim (opened ++ trailing ++ (← butNotBoth trailing) ++ claims)
   modify fun m => { m with propositions := m.propositions.insert key result }
@@ -1919,6 +1922,28 @@ where
             longer := longer.push (parts ++ #[separator, n.stx], { n with cost := last.cost + n.cost })
       lists := trimBy (·.2) longer
       found := found ++ lists.map fun (parts, r) => { r with stx := mkList dpAnd parts }
+    return found
+
+  /-- "since Q, and P if and only if Q, P": in a list of facts, a comma and "and" end what belongs to "if and only if" and "implies", whatever the other facts say. What is
+  said of a claim stays as it is: "Then Q, and P if and only if Q" can be read in two ways. -/
+  severalFacts (first : Array Reading) : ReadM (Array Reading) := do
+    unless (← read).areFacts && (← read).start? == some p do return #[]
+    let mut found := #[]
+    let mut lists := (first.filter fun r => r.cost < unknownCost).map fun r => (#[r.stx], r)
+    while !lists.isEmpty do
+      let mut longer := #[]
+      for (parts, last) in lists do
+        let some comma ← sign? last.stop "," | continue
+        let and? ← words? comma.stop ["and"]
+        let next := and?.elim comma.stop (·.stop)
+        for n in (← prefixed next) ++ (← related next) do
+          if isList n.stx || (isRelated n.stx && isList n.stx[2]) || n.cost ≥ unknownCost then continue
+          let separator := joined (#[comma.stx] ++ and?.toArray.map (·.stx))
+          let next := (parts ++ #[separator, n.stx], { n with cost := last.cost + n.cost })
+          -- Only the last one has "and" before it.
+          if and?.isNone then longer := longer.push next
+          else if next.1.any isRelated then found := found.push { next.2 with stx := mkList dpAnd next.1 }
+      lists := trimBy (·.2) longer
     return found
 
 /-- "P implies Q", "P if Q", or only "P". -/

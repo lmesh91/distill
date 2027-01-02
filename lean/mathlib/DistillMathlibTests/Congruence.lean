@@ -44,7 +44,7 @@ theorem congruence_leaves (f : ℝ → ℝ) (a b c : ℝ) (h : b + 0 = c) : f (a
   Suppose that c = a.
   Then f c + f c = b + b.
 proof
-  Since f a + f a = b + b, f a = b, and c = a, f c + f c = b + b. -/
+  Since f a = b and c = a, f c + f c = b + b. -/
 #guard_msgs (info, drop warning) in
 explain (one_way) in
 theorem converted (f : ℝ → ℝ) (a b : ℝ) (h : f a = b) (c : ℝ) (hc : c = a) : f c + f c = b + b := by

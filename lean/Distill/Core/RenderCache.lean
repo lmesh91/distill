@@ -33,6 +33,8 @@ structure RenderCache where
   /-- Explanations of imported definitions, with or without their signature. They are the same
   throughout a document. -/
   constants : IO.Ref (Std.HashMap (Name × Bool) AtomInfo)
+  /-- Which hypotheses of a statement a method needs, in one command. The same proof is looked at with each step that it is a part of. -/
+  needed : IO.Ref (Std.HashMap Expr (Array Bool))
 
 initialize renderCacheExt : EnvExtension (Option RenderCache) ←
   registerEnvExtension (pure none) (asyncMode := .local)
@@ -48,7 +50,7 @@ def cached {κ α : Type} [BEq κ] [Hashable κ] (part : RenderCache → IO.Ref 
 
 /-- A cache for one inspection. -/
 def RenderCache.new : BaseIO RenderCache :=
-  return { formulas := ← IO.mkRef {}, phrases := ← IO.mkRef {}, notations := ← IO.mkRef {}, constants := ← IO.mkRef {} }
+  return { formulas := ← IO.mkRef {}, phrases := ← IO.mkRef {}, notations := ← IO.mkRef {}, constants := ← IO.mkRef {}, needed := ← IO.mkRef {} }
 
 /-- Let everything rendered from `tree` use the cache. -/
 partial def RenderCache.attach (cache : RenderCache) (tree : InfoTree) : BaseIO InfoTree := do

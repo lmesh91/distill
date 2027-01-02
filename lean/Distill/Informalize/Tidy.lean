@@ -57,6 +57,17 @@ private def withoutEcho (steps : Array PlannedStep) : Array PlannedStep := Id.ru
   let isOneTactic := before.spans.all fun a => last.spans.any fun b => b.contains a
   return steps.pop.pop.push <| if isOneTactic then { both with source := last.source, spans := last.spans } else both
 
+/-- "x ∈ A, y ∈ B, and y ∈ C. So x ∈ A and y ∈ B and y ∈ C." says the same twice, where the second one is what there was to show. -/
+private def withoutSecondList (steps : Array PlannedStep) : Array PlannedStep := Id.run do
+  let (some before, some last) := (steps[steps.size - 2]?, steps.back?) | return steps
+  let (.move (.claim claims facts reason manner false), .move (.claim #[goal] _ r _ true)) := (before.action, last.action) | return steps
+  let said := claims.flatMap fun c => c.conjuncts.map (·.consumeMData)
+  unless steps.size > 1 && claims.size > 1 && r.isNone && before.children.isEmpty && last.children.isEmpty && before.sourceMode == .lean && last.sourceMode == .lean do return steps
+  -- What is not in the goal is news.
+  let goals := goal.conjuncts.map (·.consumeMData)
+  unless goals.all said.contains && said.all goals.contains do return steps
+  return steps.pop.pop.push { before.mergedWith last (.claim #[goal] facts reason manner true) with details := before.details ++ last.details, trace := before.trace }
+
 /-- "We show that P" does not end with a step that says "We show that P", but with the parts of it. -/
 private def withoutSecondStart (step : PlannedStep) : Array PlannedStep := Id.run do
   let (.move (.prove goal _), some last) := (step.action, step.children.back?) | return step.children
@@ -100,26 +111,61 @@ private def withChosen (steps : Array PlannedStep) : Array PlannedStep :=
       if saysExactly inner ys properties && r.isNone && !properties.isEmpty && before.sourceMode == .lean && step.sourceMode == .lean &&
           before.children.isEmpty && step.children.isEmpty then
         return out.pop.push { before.mergedWith step (.obtain (xs ++ ys) properties sources reason) with details := before.details ++ step.details }
+    -- "Let p ∈ A × B. Let x and y be such that p = (x, y)." is "Let (x, y) ∈ A × B."
+    if let .move (.introduce items) := before.action then if let .move (.obtain _ #[property] #[] r) := step.action then
+      let last? := match items.back?, items.pop.back? with
+        | some (.member fact), _ => some (fact, items.pop)
+        | some (.fact fact), some (.object x _) => if fact.expr.isAppOfArity ``Membership.mem 5 && fact.expr.appArg! == x.expr then some (fact, items.pop.pop) else none
+        | _, _ => none
+      if let (some (fact, items), some (_, p, value), true) := (last?, property.expr.consumeMData.eq?, r.isNone) then
+        -- Taking `p` apart gives it another identity, and it keeps its name.
+        let named (f : Formula) (x : Expr) := x.consumeMData.fvarId?.bind fun x => (f.lctx.find? x).map (·.userName)
+        let thing := fact.expr.appArg!.consumeMData
+        let isPair := fact.expr.isAppOfArity ``Membership.mem 5 && thing.isFVar && (named fact thing).isSome && named fact thing == named property p && value.consumeMData.getAppFn.isConst
+        let pair := fact.expr.replaceFVar thing value
+        -- Where `p` is still there after the step, something below can be about it.
+        let isGone := step.primaryStep?.all fun s => s.goalsAfter.all fun g => (s.mctxAfter.findDecl? g).all fun d =>
+          !d.lctx.any fun d => !d.isImplementationDetail && some d.userName == named fact thing
+        if isPair && isGone && !pair.containsFVar thing.fvarId! && !pair.containsFVar p.consumeMData.fvarId! && (collectFVars {} pair).fvarIds.all property.lctx.contains &&
+            before.sourceMode == .lean && step.sourceMode == .lean && step.children.isEmpty then
+          return out.pop.push { before.mergedWith step (.introduce (items.push (.member { property with expr := pair }))) with children := before.children, details := before.details ++ step.details }
     let .move (.claim #[claim] facts reason .plain false) := before.action | return out.push step
     let .move (.obtain objects properties #[] r) := step.action | return out.push step
     unless saysExactly claim objects properties && r.isNone && !properties.isEmpty && !(facts.isEmpty && reason.isNone) do return out.push step
     unless before.sourceMode == .lean && step.sourceMode == .lean && before.children.isEmpty && step.children.isEmpty do return out.push step
     return out.pop.push { before.mergedWith step (.obtain objects properties facts reason) with details := before.details ++ step.details, trace := before.trace ++ step.trace }
 
+/-- "We show that if P then Q. Suppose that P. Since P, Q by algebra." is "If P, then Q, by algebra", and how it is shown is the detail. -/
+private def inOneConditional (step : PlannedStep) : PlannedStep := Id.run do
+  let (.move (.prove goal _), #[begins, ends]) := (step.action, step.children) | return step
+  let (.move (.introduce #[.fact given]), .move (.claim #[claim] facts reason .plain true)) := (begins.action, ends.action) | return step
+  let .forallE _ p q _ := goal.expr.consumeMData | return step
+  -- Only one idea, and one that has a name
+  unless !q.hasLooseBVars && p == given.expr.consumeMData && q == claim.expr.consumeMData && reason.method?.isSome && reason.theorems.isEmpty do return step
+  unless step.sourceMode == .lean && begins.children.isEmpty && ends.children.isEmpty && !step.isAdmitted do return step
+  let others := facts.filter fun f => !isSame f given
+  return { step with action := .move (.claim #[goal] others reason .plain false), children := #[], details := step.children ++ step.details }
+
 /-- Leave out what was just said, in a list of steps and in the ones inside them. -/
 partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : Array PlannedStep := Id.run do
   let mut out : Array PlannedStep := #[]
   let mut said : Said := { goal? }
-  for step in withChosen (withoutDetour steps) do
+  for step in withoutSecondList (withChosen (withoutDetour steps)) do
     let children := withoutEcho (withoutSecondStart step)
-    let isShorter := children.size < step.children.size
-    let step := { step with children }
+    let saysNothing (step : PlannedStep) := step.sourceMode == .lean && step.children.isEmpty && step.details.isEmpty &&
+      match step.action with | .move m => m.saysNothing | _ => false
+    -- A name for a part of a known fact is there for Lean. It stays if more than one step is left, since each line of Lean belongs to one.
+    let telling := children.filter (!saysNothing ·)
+    let children := if telling.size == 1 then telling else children
+    let step := inOneConditional { step with children }
+    -- `show P` with a block under it is how the author has put it.
+    let isShown := step.isAnnounced || step.primaryStep?.any (·.stx.isOfKind ``Parser.Tactic.show)
     let mut new := #[step]
     match step.action with
     | .move (.prove goal _) =>
       -- A contradiction is not something to announce.
-      -- Neither is what a single step shows, if that is all that is left.
-      if goal.expr.consumeMData.isFalse || said.goal?.any (isSame goal) || isShorter && closesAlone goal children then
+      -- Neither is what a single step shows, if that is all there is.
+      if goal.expr.consumeMData.isFalse || said.goal?.any (isSame goal) || closesAlone goal children && !isShown then
         if !step.children.isEmpty then new := inPlaceOf step
     | .move (.obtain #[x] #[property] #[] r) =>
       let isValue := property.expr.eq?.any fun (_, y, value) => y.consumeMData == x.expr && !value.containsFVar x.expr.fvarId!
@@ -132,7 +178,9 @@ partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : 
     for step in new do
       let action := match step.action with
         | .move (.contradiction facts reason) =>
-          .move (.contradiction (facts.filter fun f => !said.facts.any (isSame f)) reason)
+          -- Neither are the parts of what was just said, if all of it is meant.
+          let just := (facts.filter fun f => said.facts.any (isSame f)).flatMap fun f => f.conjuncts.map (·.consumeMData)
+          .move (.contradiction (facts.filter fun f => !f.conjuncts.all fun p => just.contains p.consumeMData) reason)
         | a => a
       let inner? := match action with
         | .branch goal? => goal?

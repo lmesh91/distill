@@ -180,17 +180,13 @@ proof
       We show both directions.
       First, we show that if p n then q n.
         Suppose that p n.
-        We show that q n.
-          Because for every y, p y if and only if q y, we have that p n if and only if q n.
-          Since p n, and p n if and only if q n, q n.
+        Since p n, and for every y, p y if and only if q y, q n.
       Next, we show that if q n then p n.
         Suppose that q n.
-        We show that p n.
-          Because for every y, p y if and only if q y, we have that p n if and only if q n.
-          Since q n, and p n if and only if q n, p n.
+        Since q n, and for every y, p y if and only if q y, p n.
     Since for every n, p n if and only if q n, (∀ n, p n ↔ q n) ∧ ∀ n, p n ↔ q n. -/
 #guard_msgs (info, drop warning) in
-explain (one_way) in
+explain in
 theorem every_and_self {p q : ℕ → Prop} (h : ∀ n, p n ↔ q n) :
     (∀ n, p n ↔ q n) ∧ ∀ n, (p n ↔ q n) :=
   ⟨h, fun n => ⟨fun a => (h n).1 a, fun a => (h n).2 a⟩⟩
