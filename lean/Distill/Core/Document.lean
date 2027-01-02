@@ -423,6 +423,11 @@ structure DetailProof where
   isOfPassage := true
   deriving Inhabited, TypeName
 
+/-- `CustomInfo` marker of a detail that Distill writes itself and that nobody has read as a sentence, such as "This says that P." These are its claims. -/
+structure SaidClaims where
+  claims : Array Expr
+  deriving Inhabited, TypeName
+
 /-- `CustomInfo` marker of a sentence of the author that claims something and does nothing else: it gives no reason, and names nothing. These are its claims. -/
 structure OnlyClaims where
   claims : Array Expr

@@ -139,11 +139,9 @@ private def isRecorded (step : ExtractedStep) (claim : Expr) : MetaM Bool := do
   -- Nothing was recorded, so nothing is about another claim.
   if step.generatedChildren.isEmpty then return true
   if step.generatedProofs.isEmpty then
-    -- Nobody has read it as a sentence, so only its words say what it is about.
-    let said := (← (← Formula.of claim).asClaim).source
-    let sentence := (step.generatedChildren[0]?.bind (·.englishSource?)).getD ""
-    -- Where Lean could not read anything, `Render` says the claim from its proof.
-    return claim.isFalse || step.generatedChildren.any (·.kind == .explanationUnavailable) || [s!"that {said}.", s!"that {said} by "].any fun s => (sentence.splitOn s).length > 1
+    -- Nobody has read it as a sentence, so it says itself what it is about. Where Lean could not read anything, `Render` says the claim from its proof.
+    return claim.isFalse || step.generatedChildren.any (·.kind == .explanationUnavailable) ||
+      (← step.generatedClaims.anyM fun said => return (← instantiateMVars said).consumeMData.eqv claim.consumeMData)
   (shownProofs step).anyM fun (one : DetailProof) => do
     let some proof := provedIn? one.found | return false
     -- "This is a contradiction" is about that, whatever follows from it.
@@ -186,8 +184,8 @@ private def withDetailsIfUnsaid (declName : Name) (step : ExtractedStep) : IO Ex
     | some isMore => pure isMore
     | none => try inCheck catch _ => pure false
   if isMore then return step
-  let { steps, proofs } ← find
-  return { step with generatedChildren := steps, generatedProofs := proofs, detailsOnDemand? := none }
+  let { steps, proofs, claims } ← find
+  return { step with generatedChildren := steps, generatedProofs := proofs, generatedClaims := claims.flatMap (·.claims), detailsOnDemand? := none }
 
 /-- Without the `id` around a fact, which only tells Lean how to read its type. Around a proof it is a step: "by the definition". -/
 private partial def withoutHints (proof : Expr) : Expr :=

@@ -236,7 +236,7 @@ def settleInOtherWords (ref : Syntax) : TacticM Unit := do
       let shown ← (← Formula.of target).asClaim
       withRef ref do
         applyOrAssertClaim target found
-        recordAtEnd (say "This says that {claim}." [("claim", shown)]) "-- in other words"
+        recordAtEnd (say "This says that {claim}." [("claim", shown)]) "-- in other words" (claims := #[target])
     catch _ =>
       undo saved
       Core.setMessageLog messages

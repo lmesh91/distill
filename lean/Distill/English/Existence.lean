@@ -331,7 +331,7 @@ scoped syntax (name := dcSameFor)
     let shown ← (← Formula.of claim).asClaim
     let found ← proveClaimWithAudit claim #[] .none
     applyOrAssertClaim claim found
-    recordImplicitDetail .detail (say "This says that {claim}." [("claim", shown)]) "-- the same"
+    recordImplicitDetail .detail (say "This says that {claim}." [("claim", shown)]) "-- the same" (claims := #[claim])
 
 /-! ## Counterexamples -/
 

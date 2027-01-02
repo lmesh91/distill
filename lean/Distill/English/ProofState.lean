@@ -202,22 +202,25 @@ def noteClaim (claim : Expr) : TacticM Unit := do
     claims := gt.claims.push claim
     existences := if claim.consumeMData.isAppOf ``Exists then gt.existences.push (claim, last?) else gt.existences }
 
-/-- Append an implicit child step (unfold, projection, or justification) to the current step's trace. -/
+/-- Append an implicit child step (unfold, projection, or justification) to the current step's trace. What it claims is in `claims`, if it says one of the
+claims of the step again: nothing can be told from its words later. -/
 def recordImplicitDetail (kind : StepKind) (summary : Phrase) (leanTactic : String)
-    (depth : Nat := 0) (isRead : Bool := false) (about? : Option Syntax := none) : TacticM Unit := do
+    (depth : Nat := 0) (isRead : Bool := false) (about? : Option Syntax := none) (claims : Array Expr := #[]) : TacticM Unit := do
   let step : InteractiveStep := {
     id := "", kind, text := summary.text, leanSpans := (about?.bind (syntaxRpcSpan? (← getFileMap))).toArray, nestingDepth := depth,
     tactic? := some leanTactic, sourceMode := .english, origin := .generated, folded := true,
     englishSource? := some summary.source, leanSource? := some leanTactic, isRead
   }
   Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk step })
+  unless claims.isEmpty do
+    Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk ({ claims := ← claims.mapM instantiateMVars } : SaidClaims) })
 
 /-- The proof of `goal` as it is now. What a tactic has put into lemmas of its own is in it, since these are gone when Distill goes back to where it was. -/
 def foundProof (goal : MVarId) : MetaM Expr := return readableProof (← getEnv) (← instantiateMVars (.mvar goal))
 
 /-- What ends a proof or a case without a word of the author. It is about the last sentence, also if the next case has begun. -/
-def recordAtEnd (summary : Phrase) (leanTactic : String) : TacticM Unit := do
-  recordImplicitDetail .detail summary leanTactic (about? := (← getGoalTracking).lastSentence?)
+def recordAtEnd (summary : Phrase) (leanTactic : String) (claims : Array Expr := #[]) : TacticM Unit := do
+  recordImplicitDetail .detail summary leanTactic (claims := claims) (about? := (← getGoalTracking).lastSentence?)
 
 /-- Parse and elaborate a generated Distill English detail sentence against `stateForValidation?`.
 If validation fails and a structured `fallbackSentence?` (e.g. without an unparsed reason clause)
@@ -272,7 +275,7 @@ def sayOnDemand (say : TacticM Unit) (about? : Option (Expr × Array Expr) := no
     let found := (← getInfoTrees).toArray.filterMap fun
       | .node (.ofCustomInfo { value, .. }) _ => some value
       | _ => none
-    return { steps := found.filterMap (·.get? InteractiveStep), proofs := found.filterMap (·.get? DetailProof) }
+    return { steps := found.filterMap (·.get? InteractiveStep), proofs := found.filterMap (·.get? DetailProof), claims := found.filterMap (·.get? SaidClaims) }
   let find : IO FoundDetails := do
     let recorded := withTimeLimit (coreCtx.maxHeartbeats / 1000) recorded (isLater := true)
     try (·.1) <$> (((recorded tacticCtx).run' tactic |>.run' termCtx term).run' metaCtx «meta» |>.toIO coreCtx core)

@@ -64,6 +64,8 @@ structure ExtractedStep where
   detailsAbout : Array (Option (Expr × Array Expr)) := #[]
   /-- The proofs of those of them that Lean has read as sentences. -/
   generatedProofs : Array DetailProof := #[]
+  /-- What those claim that are no sentences for Lean -/
+  generatedClaims : Array Expr := #[]
   /-- What the sentence claims, if it does nothing else -/
   onlyClaims? : Option (Array Expr) := none
   /-- Exact Lean tactic syntax recorded during elaboration of an English step (`RecordedLeanTactic`). -/
@@ -318,6 +320,7 @@ private def collectDetails
     (trees : PersistentArray InfoTree) : Option (Array (Option (Expr × Array Expr))) × IO FoundDetails :=
   let read? (value : Dynamic) : Option (FoundDetails ⊕ DetailsOnDemand) :=
     ((fun step => .inl { steps := #[step] }) <$> value.get? InteractiveStep) <|> ((fun proof => .inl { proofs := #[proof] }) <$> value.get? DetailProof) <|>
+      ((fun said => .inl { claims := #[said] }) <$> value.get? SaidClaims) <|>
       (.inr <$> value.get? DetailsOnDemand)
   let recorded := trees.foldl (init := #[]) fun a c => collectOwnCustomInfoTree read? fm stopSpans c a
   let find := do
@@ -328,7 +331,7 @@ private def collectDetails
       let dup := a.any fun x =>
         x.kind == d.kind && x.englishSource? == d.englishSource? && x.leanSource? == d.leanSource?
       if dup then a else a.push d
-    return { steps, proofs := found.flatMap (·.proofs) }
+    return { steps, proofs := found.flatMap (·.proofs), claims := found.flatMap (·.claims) }
   -- What the page shows without being asked, such as what several cases rest on, has to be known at once, and then everything is.
   let isShown := recorded.any fun | .inl known => !known.steps.isEmpty | .inr _ => false
   let later := recorded.filterMap fun | .inr later => some later.about? | .inl _ => none
@@ -824,7 +827,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
               let isNews (detail : InteractiveStep) := onlyWords (detail.englishSource?.getD "") != onlyWords raw
               let find := (fun found => { found with steps := found.steps.filter isNews }) <$> find
               let isLater := later?.isSome && mode == .english && !details.areOf span (!nestedChildren.isEmpty)
-              let { steps := generatedChildren, proofs := generatedProofs } ← if isLater then pure {} else find
+              let { steps := generatedChildren, proofs := generatedProofs, claims } ← if isLater then pure {} else find
               let cur ← outRef.get
               outRef.set (cur.push {
                 idx := cur.size
@@ -850,6 +853,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
                 detailsOnDemand? := if isLater then some find else none
                 detailsAbout := if isLater then later?.getD #[] else #[]
                 generatedProofs
+                generatedClaims := claims.flatMap (·.claims)
                 onlyClaims? := (collectOwnCustomInfo OnlyClaims fm childSpans children).back?.map (·.claims)
                 recordedLeanTactics := recTactics
                 keepingAll?
