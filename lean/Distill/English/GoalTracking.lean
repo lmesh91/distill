@@ -185,7 +185,8 @@ def noteAbove (isAboutAllCases : Bool) : TacticM Unit := do
   let isCase ← pure (isPart gt next || isNext) <&&> match above.back? with | some whole => not <$> isKnownAt next whole | none => pure true
   modifyGoalTracking fun gt => { gt with
     above := above.push next, lastCase := if isCase then number?.getD gt.lastCase else gt.lastCase
-    blockOf := gt.blockOf.insertIfNew next (gt.blocks.back?.getD 0)
+    -- Goals that one sentence has made and left again are seen here for the first time, and are of this block, too.
+    blockOf := (above.push next).foldl (·.insertIfNew · (gt.blocks.back?.getD 0)) gt.blockOf
     hasClosed := false, ahead? := if gt.hasClosed then some (next, gt.awaitedCases.contains next) else gt.ahead? }
 
 /-- The goals that the writer is still inside of, if the last part is finished: those that it was a part of, without those of a block that is over. "In both cases"
@@ -251,7 +252,10 @@ def restatesGeneralGoal (propStx : Syntax) : TacticM Bool := do
         -- "x ∈ A implies x ∈ C" is what `A ⊆ C` means.
         isDefEq (← instantiateMVars claim) (← g.getType)
       catch _ => return false
-    if isIt then return true
+    if isIt then
+      -- What the sentence says is still there for the reader.
+      discard <| g.withContext do Tactic.elabTermEnsuringType (← distillPropToTerm propStx) (mkSort Level.zero)
+      return true
   return false
 
 end Distill.English

@@ -205,6 +205,8 @@ where resolve : TacticM Syntax := do
       let some x ← observing? (Term.withoutErrToSorry <| Tactic.elabTerm x none) | return
       recordImplicitDetail .detail (say "Here “it” is {x}." [("x", ← (← Formula.of x).phrase)]) "-- it"
   if (subject.find? isIt).isSome then throwErrorAt it "it is not clear what 'it' is here. Say its name"
+  -- The word is read, although what it stands for takes its place.
+  Elab.pushInfoLeaf (.ofFieldRedeclInfo { stx := it })
   clause.replaceM fun s => return if isIt s then some subject else none
 
 /-- "…, which is even" as a claim of its own about the last subject. The two sides of an equation are the

@@ -93,7 +93,6 @@ run_cmd do
   apply k
   rw [this]" [
     "Because w = { size := fun x => 1, mark := fun x => True }, we have that w.size = fun x => 1.",
-    "Because w.size = fun x => 1, we have that w.size = fun x => 1.",
     "Since for every x, if w.size x = 1 then w.mark x, it suffices to show that w.size 3 = 1.",
     "Since w.size = fun x => 1, w.size 3 = 1."]
   -- Arithmetic looks at every fact. That there is such a number says nothing beside the number itself.
