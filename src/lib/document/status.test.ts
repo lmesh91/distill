@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeDocumentStatus, type DocumentStatusInput } from './status.ts';
 import type { DocumentInspection } from '../lean/client.ts';
-import { exportNote } from './verification.ts';
+import { exportNote, UNSAID_STEP } from './verification.ts';
 
 function makeInspection(
 	status: 'verified' | 'partial',
@@ -241,11 +241,14 @@ test('when Lean is gone, the page says so, and not what it said of an earlier te
 });
 
 test('whoever exports the Lean hears what is not known about it', () => {
-	assert.equal(exportNote({ different: [], unknown: [] }), null);
-	assert.match(exportNote(null) ?? '', /has not compared/);
+	assert.equal(exportNote({ different: [], unknown: [] }, ''), null);
+	// A step that is missing is said first, whatever else is known.
+	const lean = `theorem t : P := by\n  ${UNSAID_STEP}Then Q.`;
+	assert.match(exportNote({ different: [], unknown: ['c'] }, lean) ?? '', /one step .* as Lean/);
+	assert.match(exportNote(null, '') ?? '', /has not compared/);
 	assert.match(
-		exportNote({ different: ['a', 'b'], unknown: ['c'] }) ?? '',
+		exportNote({ different: ['a', 'b'], unknown: ['c'] }, '') ?? '',
 		/not say the same .* a, b\./
 	);
-	assert.match(exportNote({ different: [], unknown: ['c'] }) ?? '', /does not know .* c\./);
+	assert.match(exportNote({ different: [], unknown: ['c'] }, '') ?? '', /does not know .* c\./);
 });
