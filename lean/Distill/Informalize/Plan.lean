@@ -272,6 +272,8 @@ private def proofInWords (declName : Name) (span : RpcSpan) (claim proof : Expr)
 /-- Whether a theorem only says how to reason, such as "if p is not false, then p", or that equal things can take each other's place. Nobody is told that. The first
 kind is about propositions and predicates, and nothing else. -/
 private def isAboutReasoning (c : Name) : MetaM Bool := do
+  -- What the author has stated, and perhaps not proved, is something to tell, whatever it is about.
+  unless isOfLibrary (← getEnv) c || isFromDistill (← getEnv) c do return false
   if congruences.contains c || c == ``congrFun' || [``Eq, ``HEq, ``Ne, ``Iff, ``Not, ``And, ``Or, ``Exists, ``False, `Decidable, `Classical].contains c.getPrefix then return true
   forallTelescope (← getConstInfo c).type fun xs _ => xs.allM fun x => do
     let type ← inferType x
@@ -502,13 +504,19 @@ private def namedAs : List Name → Expr → Expr
   | x :: xs, .forallE _ d b bi => .forallE x d (namedAs xs b) bi
   | _, e => e
 
-/-- Whether `value` is only what the claim itself determines: in "there is a c with n + 1 = 2c", that is a name that is there already, 0 or 1, or the quotient
-`(n + 1) / 2`. A sum such as `k + m` is an idea, and a reader has to be told. -/
-private def isDetermined (value : Expr) : Bool :=
+/-- Whether `value` is only what the `property` that it has determines: in "there is a c with n + 1 = 2c", that is a name that is there already, 0 or 1, or the quotient
+`(n + 1) / 2` of something that the property speaks of. A sum such as `k + m` is an idea, and so are 42 and the middle of a and b. A reader has to be told. -/
+private def isDetermined (env : Environment) (property value : Expr) : Bool :=
   let e := value.consumeMData
-  -- That it is 42 is something to find out.
+  let isNumber (e : Expr) := e.nat?.isSome || e.int?.isSome
   let isSmall := e.nat?.any (· ≤ 1) || e.int?.any fun n => n.natAbs ≤ 1
-  e.isFVar || e.isBVar || e.isMVar || isSmall || e.isConst || e.isAppOfArity ``HDiv.hDiv 6
+  let rec whole (e : Expr) : Nat → Expr
+    | 0 => e
+    | n + 1 => if (e.isAppOfArity ``HSub.hSub 6 || e.isAppOfArity ``HAdd.hAdd 6) && isNumber e.appArg! then whole e.appFn!.appArg! n else e
+  let isQuotient := e.isAppOfArity ``HDiv.hDiv 6 &&
+    let x := e.appFn!.appArg!
+    !isNumber x && [x, whole x 4].any fun x => (property.find? (· == x)).isSome
+  e.isFVar || e.isBVar || e.isMVar || isSmall || isQuotient || e.constName?.any (isOfLibrary env)
 
 /-- Whether a step is that `0 < 2`, or something else that is only about numbers and that Lean computes -/
 private def isComputation (step : PlannedStep) : Bool :=
@@ -521,8 +529,8 @@ private def isForAutomation (step : ExtractedStep) : Bool :=
   step.rawSource.startsWith "have :" && step.usedConstants.any (isFromDistill step.ctx.env)
 
 /-- Whether a proof has an idea in it: a new object, which the claim does not determine -/
-private def hasIdea (proof : Expr) : Bool :=
-  (proof.find? fun e => e.isAppOfArity ``Exists.intro 4 && !isDetermined (e.getArg! 2)).isSome
+private def hasIdea (env : Environment) (proof : Expr) : Bool :=
+  (proof.find? fun e => e.isAppOfArity ``Exists.intro 4 && !isDetermined env (e.getArg! 1) (e.getArg! 2)).isSome
 
 /-- Whether these steps only say in other words what is known: they take facts apart, unfold definitions, look at the cases of a fact, and put the parts together,
 and there is no idea in them, which is a claim of the author or a new object. This is what a sentence such as "Then x ∈ B" leaves out, and what Distill looks for when it reads
@@ -536,7 +544,8 @@ where
       guard (step.sourceMode == .lean && !step.isAdmitted && step.block?.isNone && !saysClaim step)
       match step.action with
       | .move (.introduce items) => guard (items.all fun | .fact _ | .member _ => true | _ => false)
-      | .move (.witness _ values _ _) => guard (values.all (isDetermined ·.expr))
+      -- What is no idea about an object is for `hasIdea`, which knows what the object is for.
+      | .move (.witness ..) => pure ()
       | .move (.claim ..) | .move (.reduce ..) | .move (.prove ..) | .move (.split ..) | .move (.cases ..) | .move (.case ..) | .move (.obtain ..)
       | .move (.suppose _) | .move (.contradiction ..) | .move .done | .branch _ => pure ()
       | _ => none
@@ -572,9 +581,10 @@ private partial def theoremsNamedIn (steps : Array PlannedStep) : Array Name :=
   steps.flatMap fun step =>
     (match step.action with | .move m => m.reasons.flatMap (·.theorems.map (·.declName)) | _ => #[]) ++ theoremsNamedIn step.children ++ theoremsNamedIn step.groupedChildren
 
-/-- Whether a sentence with this `reason` names every theorem that `steps` name, so that they can be its details. What a proof rests on is never only in the details. -/
-private def namesAllOf (reason : Reason) (steps : Array PlannedStep) : MetaM Bool :=
-  (theoremsNamedIn steps).allM fun c => pure (reason.theorems.any (·.declName == c)) <||> isAboutReasoning c
+/-- Whether these steps cite a theorem, so that they are told and not put into one sentence. Such a sentence could leave the theorem out, or give what it says for a known fact, or
+say "by T" where T is the reason for one part: each of these has happened. How to reason, and Distill's own lemmas, which are its search, are no theorems to cite. -/
+private def citesTheorem (steps : Array PlannedStep) : MetaM Bool :=
+  (theoremsNamedIn steps).anyM fun c => return !isFromDistill (← getEnv) c && !(← isAboutReasoning c)
 
 /-- Whether these steps look at the cases of something -/
 private partial def hasCases (steps : Array PlannedStep) : Bool :=
@@ -585,13 +595,14 @@ private partial def findsObjects (steps : Array PlannedStep) : Bool :=
   steps.any fun step => step.action matches .move (.obtain ..) | .move (.witness ..) || findsObjects step.children
 
 /-- Why a claim holds whose proof only rearranges what is known. That logic is used for it says nothing, and neither do Distill's own lemmas. -/
-private def reasonForAll (reason : Reason) (steps : Array PlannedStep) : MetaM Reason := do
+private def reasonForAll (reason : Reason) (steps : Array PlannedStep) (isSearch := true) : MetaM Reason := do
   let theorems ← reason.theorems.filterM fun c => return !(← isAboutReasoning c.declName)
   -- "By simplification" is about how the facts are written. Somebody who reads that looks for a `simp` that does all of it.
   let isNews (m : Method) := m.name != "simplification"
   -- Arithmetic finds no object: "by arithmetic, we can choose a such that x = 2a" would send the reader looking for something else.
   let method? := if findsObjects steps then none else reason.method?.filter isNews <|> match (methodsOf steps).filter isNews with
-    | #[one] => if theorems.isEmpty && reason.definition?.isNone then some one else none
+    -- At the end of a search, the tactic has found all of it. In a claim with several steps it is the reason of one of them.
+    | #[one] => if isSearch && theorems.isEmpty && reason.definition?.isNone then some one else none
     | _ => none
   return { reason with theorems, method? }
 
@@ -618,14 +629,17 @@ private def closingSearch? (declName : Name) (steps : Array ExtractedStep) (i : 
     if proof.hasExprMVar then return none
     let claim ← instantiateMVars goal.type
     let (facts, reason) ← analyzeProofTerm declName goal.lctx claim proof
+    if ← citesTheorem details then return none
     let reason ← reasonForAll reason details
-    unless ← namesAllOf reason details do return none
     return some (closingMove (← Formula.of claim) (← facts.mapM (Formula.of ·)) reason, claim)
   let some (move, claim) := action? | return none
+  -- That something is written out for the tactic, by a definition or a lemma that is named in full, is how Distill writes a step. That tells a reader nothing. That a fact of
+  -- the author's is used does.
+  let isNews := rest.pop.any fun s => (s.rawSource.splitOn "Distill.").length == 1
   return some {
     idx := first.idx, action := .move move, sourceMode := .lean, spans := rest.map (·.span)
     source := .written ("\n".intercalate (rest.toList.map (·.rawSource))), primaryStep? := some (first.andThen last)
-    details := asDetails details, concludes? := some claim, admittedDeps := rest.foldl (init := #[]) (mergeNatDeps · ·.admittedDeps) }
+    details := if isNews then asDetails details else #[], concludes? := some claim, admittedDeps := rest.foldl (init := #[]) (mergeNatDeps · ·.admittedDeps) }
 
 /-- The fact that is known after `last` and not before `first`, if nothing else has changed: the same goal, about objects with the same names, of which the same is known. Then
 these steps show that the fact can be supposed without loss of generality, in whatever way. -/
@@ -646,11 +660,11 @@ private def newFact? (first last : ExtractedStep) : IO (Option Formula) := do
       ys := ys.push d.toExpr
     -- It is about objects that have been exchanged, or this is only a fact.
     unless xs != ys && (← withReducible (isDefEq after.type ((← instantiateMVars before.type).replaceFVars xs ys))) do return none
-    -- "For every m < n, P m" says the goal for others. That is an induction, and its idea is another one.
-    let others ← ys.mapM fun y => do mkFreshExprMVar (← inferType y)
-    let (_, _, said) ← forallMetaTelescope (← instantiateMVars new.type)
-    if ← withReducible (isDefEq said ((← instantiateMVars after.type).replaceFVars ys others)) then return none
-    return some (← Formula.of new.type)
+    -- A fact about all others is no case that is as good as any. It is the hypothesis of an induction, or the choice of the smallest.
+    let fact ← Formula.of new.type
+    let isAboutOthers ← forallTelescope fact.expr fun xs _ => xs.anyM fun x => return !(← isProp (← inferType x))
+    if isAboutOthers && !(← saysSmallest fact) then return none
+    return some fact
 
 /-- "Without loss of generality, suppose that a ≤ b", if the steps from the `i`th one do that. Also returns how many steps these are. -/
 private def withoutLoss? (steps : Array ExtractedStep) (i : Nat) (plan : ExtractedStep → IO (Array PlannedStep)) : IO (Option (PlannedStep × Nat)) := do
@@ -939,7 +953,8 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
           let (facts, reason) ← ciAfter.runMetaM lctxBefore do
             let (facts, reason) ← analyzeProofTerm declName lctxBefore (← instantiateMVars md.type) val
             return (← facts.mapM (Formula.of ·), ← reasonForAll reason comp.children)
-          return #[{ mkStep (.move (closingMove goal facts reason)) (concludes? := goal.expr) with details := asDetails comp.children }]
+          -- These steps only name facts that the sentence names.
+          return #[mkStep (.move (closingMove goal facts reason)) (concludes? := goal.expr)]
         return #[{
           comp with
           primaryStep? := some step
@@ -1148,11 +1163,10 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
         return #[{ mkStep (.move chain) (concludes? := primary.expr) with details := asDetails kids }]
     -- If the cases are all that the whole proof is about, they are told.
     let isWholeProof := hasCases kids && goalBefore?.any (·.type.consumeMData == primary.expr.consumeMData)
-    if let (#[_], true) := (claims, !kids.isEmpty && onlyRearrange kids && !haveVal?.any hasIdea && !isWholeProof) then
-      let (reason, namesAll) ← ciAfter.runMetaM lctxBefore do
-        let reason ← reasonForAll reason kids
-        return (reason, ← namesAllOf reason kids)
-      if namesAll then return #[{ mkStep (.move (.claim claims cited reason .plain (closes := false))) (concludes? := primary.expr) with details := asDetails kids }]
+    if let (#[_], true) := (claims, !kids.isEmpty && onlyRearrange kids && !haveVal?.any (hasIdea env) && !isWholeProof) then
+      let (reason, citesTheorem) ← ciAfter.runMetaM lctxBefore do
+        return (← reasonForAll reason kids (isSearch := false), ← citesTheorem kids)
+      if !citesTheorem then return #[{ mkStep (.move (.claim claims cited reason .plain (closes := false))) (concludes? := primary.expr) with details := asDetails kids }]
     -- A proof of several steps is announced. The steps give the reason.
     if let (#[claim], true) := (claims, kids.size ≥ 2 && kids.all (·.sourceMode == .lean)) then
       return #[mkStep (.move (.prove claim {})) (children := kids) (concludes? := primary.expr)]

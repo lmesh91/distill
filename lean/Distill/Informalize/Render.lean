@@ -461,14 +461,19 @@ private def sayUnexplained (tactic : String) (goal? : Option Formula) (branches 
       else "{lean} Goal before: {goal}. Goals after: {left}.") slots
 
 /-- `h.choose` or `S.carrier`: a dot between two letters, and not after a sentence -/
-private def hasDottedName (sentence : String) : Bool :=
-  (sentence.splitOn ".").zip ((sentence.splitOn ".").drop 1) |>.any fun (before, after) =>
-    before.toList.getLast?.any (·.isAlphanum) && after.toList.head?.any (·.isAlpha)
+private def hasDottedName (env : Environment) (sentence : String) : Bool :=
+  -- `Int.le_antisymm` is a theorem, and where there are no words for it, its name is what there is. `A.mem` and `h.choose` are names of nothing.
+  let isKnown (c : Name) := env.contains c && !(`Distill).isPrefixOf c
+  let isInName (c : Char) := c.isAlphanum || c == '_' || c == '\'' || c == '.'
+  (sentence.split (!isInName ·)).toList.any fun word =>
+    let word := (word.dropSuffix ".").toString
+    let parts := word.splitOn "."
+    parts.length > 1 && parts.all (·.front.isAlpha) && !isKnown word.toName
 
 /-- Whether something inside is said with a formula of logic or with a name from Lean, since there are no words for it. -/
-private partial def isHalfInWords (step : InteractiveStep) : Bool :=
+private partial def isHalfInWords (env : Environment) (step : InteractiveStep) : Bool :=
   let said := String.join (step.text.toList.map (·.plain))
-  said.any (['∧', '∨', '∃', '∀', '¬'].contains ·) || hasDottedName said || step.children.any isHalfInWords
+  said.any (['∧', '∨', '∃', '∀', '¬'].contains ·) || hasDottedName env said || step.children.any (isHalfInWords env)
 
 /-- What a theorem says, for a reader who asks for more than its name: in the words of its library, or else its statement -/
 private def theoremAsDetail (stepId : String) (c : Name) : MetaM InteractiveStep := do
@@ -525,15 +530,14 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   let mut genChildren ← enrichGeneratedChildren stepId sp0 pstep.generatedChildren pstep.primaryStep? why?
   for (sentence, steps, theorems) in pstep.why do
     let steps ← steps.mapM fun d => renderPlannedStep declName ctx d (path ++ [96])
-    let steps := if steps.any isHalfInWords then #[] else steps
+    let steps := if steps.any (isHalfInWords ctx.env) then #[] else steps
     let facts ← withoutSame <$> theorems.mapM fun c => ctx.runMetaM {} (theoremAsDetail stepId c)
     genChildren := genChildren.map (explainedBy sentence (steps ++ facts))
   let baseChildren := if !renderedChildren.isEmpty then renderedChildren else renderedGrouped
   let firstBranch? := pstep.details.findIdx? (isBranch ·.action)
   let details ← pstep.details.mapIdxM fun i d => renderPlannedStep declName ctx d (path ++ [97]) (isFirstBranch := firstBranch? == some i)
   -- A sentence with formulas of logic in it has no words for something, and then the author's own sentence says more.
-  -- The author's own steps stay: nothing else would show them.
-  let details := if details.any isHalfInWords && !pstep.details.any (·.primaryStep?.isSome) then #[] else details
+  let details := if details.any (isHalfInWords ctx.env) then #[] else details
   -- A detail that only says the sentence again gives way to them. One that names the facts has them inside.
   let words (text : String) := (onlyWordsOf text).mergeSort
   let facts ← withoutSame <$> pstep.theorems.mapM fun c => ctx.runMetaM {} (theoremAsDetail stepId c)
@@ -664,7 +668,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
         let written := source.trimAscii.toString
         let isTactic := written.isEmpty || written.startsWith "exact " || written.startsWith "apply "
         let leanSource := if pstep.primaryStep?.isNone && !isTactic then s!"exact {written}" else source
-        return mkStep .close phrase leanSource (children := #[])
+        -- What closes a goal says it all, unless there are steps that it stands for.
+        return mkStep .close phrase leanSource (children := if pstep.details.isEmpty then #[] else allChildren)
       let inlinable := !allChildren.isEmpty && pstep.details.isEmpty && allChildren.all fun c =>
         c.kind.isInlinableChild && c.children.all (·.origin == .generated) && c.englishSource?.isSome
       if !inlinable then return mkStep .«have» phrase

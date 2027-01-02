@@ -372,6 +372,9 @@ private def smallest? (fact : Formula) : MetaM (Option (List Name × Formula)) :
     let objects ← ys.toList.filterMapM fun y => (pairs.lookup y).mapM fun x => x.fvarId!.getUserName
     return some (if objects.length == ys.size then objects else [], { fact with expr := least })
 
+/-- Whether a fact says that what is known of some objects is known of no smaller ones -/
+def saysSmallest (fact : Formula) : MetaM Bool := return (← smallest? fact).isSome
+
 /-- The words for a move. Everything that Distill writes about a proof is here, and
 `Tests.MovesRoundTrip` checks that it can read all of it back as the same move. -/
 def Move.say (move : Move Formula Reason) : MetaM Phrase := do
