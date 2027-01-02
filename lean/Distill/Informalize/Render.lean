@@ -432,6 +432,19 @@ def _root_.Distill.Core.InteractiveStep.isNews (step : InteractiveStep) (before 
   let repeats := before.back?.any fun last => joinedLatex last.text == joinedLatex step.text
   !step.text.isEmpty && !(step.children.isEmpty && repeats)
 
+/-- What a step without words of its own rests on, and what is left: "Since P and Q, R by T", or "Since P, it suffices to show that Q by T". This is true of every
+proof, whatever it is about, and a reader learns more from it than from its Lean. Nothing, if the step uses nothing that could be said, or splits the goal into cases
+with assumptions of their own. -/
+private def sayWhatItUses? (goal? : Option Formula) (facts : Array Formula) (reason : Reason) (branches : Array Branch) : MetaM (Option Phrase) := do
+  let some goal := goal? | return none
+  if facts.isEmpty && reason.isNone then return none
+  if branches.isEmpty then return some (← (Move.claim #[goal] facts reason .plain (closes := true)).say)
+  if branches.any fun b => !b.gives.facts.isEmpty || !b.gives.objects.isEmpty then return none
+  -- An object that is still to be given is nothing to show.
+  unless ← branches.allM fun b => return !b.goal.expr.hasExprMVar && (← b.goal.printing (isProp b.goal.expr)) do return none
+  if let #[one] := branches then return some (← (Move.reduce one.goal reason facts).say)
+  return some (← (Move.split (branches.map (·.goal)) .enough reason).say)
+
 /-- Say honestly that a step has no explanation, and what it does to the goal. -/
 private def sayUnexplained (tactic : String) (goal? : Option Formula) (branches : Array Branch) :
     MetaM Phrase := do
@@ -661,7 +674,7 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     let theorem_ ← ctx.runMetaM {} (leanTheoremPhrase original)
     -- English that is read cannot say this.
     return mkStep .close <| (say "This is proved in the same way as {theorem}." [("theorem", theorem_)]).writtenAs "Proof omitted."
-  | .opaque isTerm goal? =>
+  | .opaque isTerm goal? facts reason =>
     let written := source.trimAscii.toString
     let tactic := (written.takeWhile fun c => c.isAlphanum || c == '_' || c == '\'').toString
     let tactic := if isTerm then "term" else if tactic.isEmpty then "tactic" else tactic
@@ -670,6 +683,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       distillStepRenderAttr.getValues ctx.env `any
     for render in renderers do
       if let some out ← ctx.runMetaM {} (render input) then return mkStep out.kind out.phrase
+    if let some phrase ← ctx.runMetaM {} (sayWhatItUses? goal? facts reason pstep.branches) then
+      return mkStep (if pstep.branches.isEmpty then .close else .unfold) phrase
     return mkStep .opaque (← ctx.runMetaM {} (sayUnexplained tactic goal? pstep.branches))
 
 /-- "a and b are natural numbers" -/

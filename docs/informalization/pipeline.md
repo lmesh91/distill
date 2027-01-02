@@ -91,11 +91,15 @@ The last step is one `exact` in Lean. Its proof term contains a second fact wort
 
 ## Fallback
 
-A step that cannot be explained is shown as Lean, never guessed at:
+A proof about something that Distill has no words for still has a structure that it has words for: what is supposed, which cases there are, what follows from what. Each part is said by itself, so only the names stay as they are in Lean ("Because Linked w x y, we have that w.mark x by Linked.left_marked").
 
-> This step is proved in Lean (by simp_all); no English explanation is available. Goal before: q ∧ p (closed).
+If there are no words for a step itself, the facts and theorems in its proof say what it rests on, and its goals say what is left:
 
-This is what happens with automation (`simp`, `omega`, `grind`), `rfl`, induction, `obtain` outside a case split, and splits that English cannot restate. The rest of the proof is still translated.
+> By Int.subNatNat_elim, it suffices to show that P and Q.
+
+That is true of every proof, whatever tactic made it (`usesOf`). Only a step that uses nothing that could be said is shown as Lean, and one that uses the theorem itself, since it would be circular without the induction that it stands for. Nothing is ever guessed:
+
+> This step is proved in Lean (by exact); no English explanation is available. Goal before: 0 + (m + 1) = m + 1 (closed).
 
 ## Verification
 
