@@ -33,10 +33,16 @@ private def saysExists (fact : Formula) (x property : Formula) : Bool :=
   let e := fact.expr.consumeMData
   e.isAppOfArity ``Exists 2 && (mkApp e.appArg! x.expr).headBeta == property.expr.consumeMData
 
-/-- Put the steps inside `outer` in its place. The last one stands for the Lean that was written. -/
+/-- Put the steps inside `outer` in its place. The last one stands for the Lean that was written. Together they are where `outer` was, so that its first line,
+such as `have h : P := by`, belongs to one of them. -/
 private def inPlaceOf (outer : PlannedStep) : Array PlannedStep :=
   outer.children.mapIdx fun i inner =>
-    let inner := { inner with origin := outer.origin, folded := false }
+    let spans := if outer.children.size == 1 then outer.spans else if i == 0 then
+        match outer.spans[0]?, inner.spans[0]? with
+        | some whole, some first => inner.spans.set! 0 { first with startLine := whole.startLine, startChar := whole.startChar }
+        | _, _ => inner.spans
+      else inner.spans
+    let inner := { inner with origin := outer.origin, folded := false, spans }
     if i + 1 < outer.children.size then inner else
       { inner with primaryStep? := outer.primaryStep?, source := outer.source, admittedDeps := outer.admittedDeps }
 
@@ -46,8 +52,10 @@ private def withoutEcho (steps : Array PlannedStep) : Array PlannedStep := Id.ru
   let (.move (.claim #[claim] facts reason manner false), .move (.claim #[goal] #[fact] r _ true)) := (before.action, last.action)
     | return steps
   unless steps.size > 1 && r.isNone && isSame claim goal && isSame fact goal && before.children.isEmpty do return steps
-  return steps.pop.pop.push { before.mergedWith last (.claim #[goal] facts reason manner true) with
-    source := last.source, spans := last.spans, trace := before.trace }
+  let both := { before.mergedWith last (.claim #[goal] facts reason manner true) with trace := before.trace }
+  -- `rwa` is one tactic, and `simp at h` with `exact h` in the next line are two.
+  let isOneTactic := before.spans.all fun a => last.spans.any fun b => b.contains a
+  return steps.pop.pop.push <| if isOneTactic then { both with source := last.source, spans := last.spans } else both
 
 /-- "We show that P" does not end with a step that says "We show that P", but with the parts of it. -/
 private def withoutSecondStart (step : PlannedStep) : Array PlannedStep := Id.run do
@@ -69,11 +77,40 @@ private def withoutDetour (steps : Array PlannedStep) : Array PlannedStep := Id.
   unless steps.size > 1 && r.isNone && r'.isNone && isSame goal claim && !isSame goal whole do return steps
   return steps.pop.pop.push (before.mergedWith last (.claim #[whole] #[claim] {} .plain true))
 
+/-- Whether `fact` says that there are `objects` with these `properties`, and nothing else. -/
+private def saysExactly (fact : Formula) (objects properties : Array Formula) : Bool :=
+  let rec body? (e : Expr) : List Formula → Option Expr
+    | [] => some e
+    | x :: xs => match e.consumeMData.getAppFnArgs with
+      | (``Exists, #[_, p]) => body? (p.beta #[x.expr.consumeMData]) xs
+      | _ => none
+  match body? fact.expr objects.toList with
+  | none => false
+  | some body =>
+    let known := ({ fact with expr := body } : Formula).conjuncts.map (·.consumeMData)
+    let said := properties.flatMap fun p => p.conjuncts.map (·.consumeMData)
+    known.all said.contains && said.all known.contains
+
+/-- "Since a is even, there is an integer k with a = 2k. Let k be such an integer." is "Since a is even, we can choose k such that a = 2k." -/
+private def withChosen (steps : Array PlannedStep) : Array PlannedStep :=
+  steps.foldl (init := #[]) fun out step => Id.run do
+    let some before := out.back? | return out.push step
+    -- "Let a be such that there is a b with a = 2b. Let b be such that a = 2b."
+    if let .move (.obtain xs #[inner] sources reason) := before.action then if let .move (.obtain ys properties #[] r) := step.action then
+      if saysExactly inner ys properties && r.isNone && !properties.isEmpty && before.sourceMode == .lean && step.sourceMode == .lean &&
+          before.children.isEmpty && step.children.isEmpty then
+        return out.pop.push { before.mergedWith step (.obtain (xs ++ ys) properties sources reason) with details := before.details ++ step.details }
+    let .move (.claim #[claim] facts reason .plain false) := before.action | return out.push step
+    let .move (.obtain objects properties #[] r) := step.action | return out.push step
+    unless saysExactly claim objects properties && r.isNone && !properties.isEmpty && !(facts.isEmpty && reason.isNone) do return out.push step
+    unless before.sourceMode == .lean && step.sourceMode == .lean && before.children.isEmpty && step.children.isEmpty do return out.push step
+    return out.pop.push { before.mergedWith step (.obtain objects properties facts reason) with details := before.details ++ step.details, trace := before.trace ++ step.trace }
+
 /-- Leave out what was just said, in a list of steps and in the ones inside them. -/
 partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : Array PlannedStep := Id.run do
   let mut out : Array PlannedStep := #[]
   let mut said : Said := { goal? }
-  for step in withoutDetour steps do
+  for step in withChosen (withoutDetour steps) do
     let children := withoutEcho (withoutSecondStart step)
     let isShorter := children.size < step.children.size
     let step := { step with children }
@@ -85,7 +122,11 @@ partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : 
       if goal.expr.consumeMData.isFalse || said.goal?.any (isSame goal) || isShorter && closesAlone goal children then
         if !step.children.isEmpty then new := inPlaceOf step
     | .move (.obtain #[x] #[property] #[] r) =>
-      if r.isNone && said.facts.back?.any (saysExists · x property) then
+      let isValue := property.expr.eq?.any fun (_, y, value) => y.consumeMData == x.expr && !value.containsFVar x.expr.fvarId!
+      -- "Let b be such that b = 3a + 4"
+      if let (true, true, some (_, _, value)) := (r.isNone, x.expr.isFVar && isValue, property.expr.eq?) then
+        new := #[{ step with action := .move (.define #[x] #[{ property with expr := value }]) }]
+      else if r.isNone && said.facts.back?.any (saysExists · x property) then
         new := #[{ step with action := .move (.obtain #[x] #[] #[] r) }]
     | _ => pure ()
     for step in new do
@@ -96,7 +137,7 @@ partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : 
       let inner? := match action with
         | .branch goal? => goal?
         | _ => none
-      let step := { step with action, children := tidy step.children inner? }
+      let step := { step with action, children := tidy step.children inner?, details := tidy step.details }
       out := out.push step
       said := .after step
   return out

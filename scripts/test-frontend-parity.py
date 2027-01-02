@@ -257,7 +257,7 @@ theorem zero_add_peano (a : peano) : a ⊞ peano.zero = a := by
             scroller.evaluate("el => { el.scrollTop = 260; }")
             time.sleep(0.25)
             scroll_before = scroller.evaluate("el => el.scrollTop")
-            fold_btns = page.locator(".english-editor .cm-distill-fold-btn")
+            fold_btns = page.locator('.english-editor .cm-distill-mark[aria-label$="the explanation"]')
             assert fold_btns.count() > 0, "Expected fold buttons on guide steps"
             target_idx = min(2, fold_btns.count() - 1)
             fold_btns.nth(target_idx).click()
@@ -503,7 +503,7 @@ theorem zero_add_peano (a : peano) : a ⊞ peano.zero = a := by
             # Expand details and assert no "DETAIL" badge and no sorryAx
             page.locator(".english-editor .cm-scroller").evaluate("el => { el.scrollTop = 0; }")
             time.sleep(0.2)
-            fb = page.locator(".english-editor .cm-distill-fold-btn").first
+            fb = page.locator('.english-editor .cm-distill-mark[aria-label$="the explanation"]').first
             fb.click()
             time.sleep(0.35)
             expanded_dom = page.locator(".english-editor .cm-content").inner_text()
@@ -575,8 +575,8 @@ theorem zero_add_peano (a : peano) : a ⊞ peano.zero = a := by
             assert h1_cnt >= 1, "Expected Markdown heading rendered with .cm-distill-prose-h1 in Document view"
             katex_errs = page.locator(".english-editor .katex-error").count()
             assert katex_errs == 0, f"Pass 1 regression: inline $...$ prose rendered with {katex_errs} KaTeX error(s)!"
-            fold_aria = page.locator(".english-editor .cm-distill-fold-btn[aria-expanded]").count()
-            assert fold_aria >= 1 or page.locator(".english-editor .cm-distill-fold-btn").count() == 0, "Expected aria-expanded on fold buttons"
+            marks = page.locator(".english-editor .cm-distill-mark").count()
+            assert page.locator(".english-editor .cm-distill-mark[aria-expanded]").count() == marks, "Expected aria-expanded on every mark"
             print("[PASS] 13. First-class prose (Markdown+LaTeX -> Lean doc comments) & explicit Remark inside proof verified")
 
             browser.close()

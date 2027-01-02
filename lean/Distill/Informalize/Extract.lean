@@ -1,4 +1,5 @@
 import Lean
+import Distill.Core.DetailsOnDemand
 import Distill.Core.Registry
 import Distill.Core.Methods
 import Distill.Core.Document
@@ -34,6 +35,8 @@ structure ExtractedStep where
   /-- An English step as it was written, with its formulas marked. -/
   written : RichText := #[]
   stxKind : Name
+  /-- The tactic, or the sentence, as Lean has parsed it -/
+  stx : Syntax := .missing
   span : RpcSpan
   sourceMode : StepSourceMode
   ctx : ContextInfo
@@ -55,6 +58,14 @@ structure ExtractedStep where
   nested : Array ExtractedStep := #[]
   /-- Implicit automation steps recorded via `CustomInfo` inside this step's `InfoTree` subtree. -/
   generatedChildren : Array InteractiveStep := #[]
+  /-- There are some, and nobody has asked for them: see `DetailsOnDemand`. Then `generatedChildren` is empty. -/
+  detailsOnDemand? : Option (IO FoundDetails) := none
+  /-- What is known of each of them: see `DetailsOnDemand.about?`. -/
+  detailsAbout : Array (Option (Expr × Array Expr)) := #[]
+  /-- The proofs of those of them that Lean has read as sentences. -/
+  generatedProofs : Array DetailProof := #[]
+  /-- What the sentence claims, if it does nothing else -/
+  onlyClaims? : Option (Array Expr) := none
   /-- Exact Lean tactic syntax recorded during elaboration of an English step (`RecordedLeanTactic`). -/
   recordedLeanTactics : Array String := #[]
   /-- What to show instead if a later step names one of these facts: see `ShownLean`. -/
@@ -62,10 +73,30 @@ structure ExtractedStep where
   /-- The Lean around the steps of an indented English section. -/
   leanFrame? : Option SectionFrame := none
   admittedDeps : Array Nat := #[]
+  /-- The sentence says which case comes next. -/
+  isCaseHeading : Bool := false
+  /-- What the sentence supposes of the case that is left, if the split says it in another way. -/
+  caseSaidAs? : Option Expr := none
   hasTermInfo : Bool := false
   hasNestedTactic : Bool := false
   /-- `cases … with`: `goalsAfter` are the goals of the alternatives, which are the next steps. -/
   hasAlternatives : Bool := false
+
+/-- What comes after the `have` or `replace` of a tactic: a name or a pattern, its binders, its type and its proof -/
+def ExtractedStep.haveDecl? (step : ExtractedStep) : Option Syntax :=
+  if #[``Parser.Tactic.tacticHave__, ``Parser.Tactic.tacticHaveI__].contains step.stx.getKind then some step.stx[2][0]
+  else if step.stx.isOfKind ``Parser.Tactic.replace then some step.stx[1][0]
+  else none
+
+/-- What a tactic states before its proof, as in `have h : P := …`, `show P` and `calc a = b` -/
+def ExtractedStep.states? (step : ExtractedStep) : Option Syntax :=
+  let stx := step.stx
+  if stx.isOfKind ``Parser.Tactic.show then some stx[1]
+  else if stx.isOfKind ``Parser.Tactic.tacticSuffices_ then some stx[1][1]
+  else if stx.isOfKind ``Lean.calcTactic then some stx[1]
+  else if stx.isOfKind ``Parser.Tactic.obtain then if stx[2].isNone then none else some stx[2][1]
+  else step.haveDecl?.bind fun decl =>
+    if (decl.isOfKind ``Parser.Term.letIdDecl || decl.isOfKind ``Parser.Term.letPatDecl) && !decl[2].isNone then some decl[2][0][1] else none
 
 /-- The steps of the `by` in this step that proves `goal`. -/
 def ExtractedStep.stepsFor (step : ExtractedStep) (goal : MVarId) : Array ExtractedStep := Id.run do
@@ -159,19 +190,6 @@ partial def commandContext? : InfoTree → Option ContextInfo
   | .node _ cs => cs.toList.findSome? commandContext?
   | .hole _ => none
 
-/-- Convert a `Syntax` node's canonical byte range into a 0-based `RpcSpan`. -/
-def syntaxRpcSpan? (fm : FileMap) (stx : Syntax) : Option RpcSpan := do
-  let s ← stx.getPos? (canonicalOnly := true)
-  let e ← stx.getTailPos? (canonicalOnly := true)
-  let sp := editorPosition fm s
-  let ep := editorPosition fm e
-  return {
-    startLine := sp.line - 1
-    startChar := sp.column
-    endLine := ep.line - 1
-    endChar := ep.column
-  }
-
 /-- `text` without blank lines and lines of `-- …` at its beginning and end -/
 private def withoutEdges (text : String) : String :=
   let isSkip (line : String) := line.trimAscii.isEmpty || line.trimAscii.startsWith "--"
@@ -260,13 +278,13 @@ def isContainerTacticKind (k : Name) : Bool :=
 private def spanKey (sp : RpcSpan) : Nat × Nat × Nat × Nat :=
   (sp.startLine, sp.startChar, sp.endLine, sp.endChar)
 
-/-- Collect `CustomInfo` payloads of type `α` belonging to a step itself, stopping at any
+/-- Collect the `CustomInfo` that `read?` can read and that belongs to a step itself, stopping at any
 nested child step boundary whose canonical span is in `stopSpans`. -/
 private partial def collectOwnCustomInfoTree
-    (α : Type) [TypeName α] (fm : FileMap) (stopSpans : Std.HashSet (Nat × Nat × Nat × Nat))
+    {α : Type} (read? : Dynamic → Option α) (fm : FileMap) (stopSpans : Std.HashSet (Nat × Nat × Nat × Nat))
     (t : InfoTree) (acc : Array α := #[]) : Array α :=
   match t with
-  | .context _ inner => collectOwnCustomInfoTree α fm stopSpans inner acc
+  | .context _ inner => collectOwnCustomInfoTree read? fm stopSpans inner acc
   | .node info cs =>
     let isChildBoundary :=
       !stopSpans.isEmpty &&
@@ -277,31 +295,44 @@ private partial def collectOwnCustomInfoTree
     else
       let acc :=
         match info with
-        | .ofCustomInfo ci => match ci.value.get? α with | some v => acc.push v | none => acc
+        | .ofCustomInfo ci => match read? ci.value with | some v => acc.push v | none => acc
         | _ => acc
-      cs.foldl (init := acc) fun a c => collectOwnCustomInfoTree α fm stopSpans c a
+      cs.foldl (init := acc) fun a c => collectOwnCustomInfoTree read? fm stopSpans c a
   | .hole _ => acc
 
 private def collectOwnCustomInfo
     (α : Type) [TypeName α] (fm : FileMap) (stopSpans : Std.HashSet (Nat × Nat × Nat × Nat))
     (trees : PersistentArray InfoTree) : Array α :=
-  trees.foldl (init := #[]) fun a c => collectOwnCustomInfoTree α fm stopSpans c a
+  trees.foldl (init := #[]) fun a c => collectOwnCustomInfoTree (·.get? α) fm stopSpans c a
 
 private def collectCustomInfoTree (α : Type) [TypeName α] (t : InfoTree) : Array α :=
-  collectOwnCustomInfoTree α (FileMap.ofString "") {} t
+  collectOwnCustomInfoTree (·.get? α) (FileMap.ofString "") {} t
 
 private def collectCustomInfo
     (α : Type) [TypeName α] (trees : PersistentArray InfoTree) : Array α :=
   collectOwnCustomInfo α (FileMap.ofString "") {} trees
 
-/-- Collect deduplicated generated child `InteractiveStep`s recorded on this step itself. -/
-private def collectGeneratedChildren
+/-- The details recorded on this step itself, each once, and whether some of them are only found now, with what is known of each of these. -/
+private def collectDetails
     (fm : FileMap) (stopSpans : Std.HashSet (Nat × Nat × Nat × Nat))
-    (trees : PersistentArray InfoTree) : Array InteractiveStep :=
-  (collectOwnCustomInfo InteractiveStep fm stopSpans trees).foldl (init := #[]) fun a d =>
-    let dup := a.any fun x =>
-      x.kind == d.kind && x.englishSource? == d.englishSource? && x.leanSource? == d.leanSource?
-    if dup then a else a.push d
+    (trees : PersistentArray InfoTree) : Option (Array (Option (Expr × Array Expr))) × IO FoundDetails :=
+  let read? (value : Dynamic) : Option (FoundDetails ⊕ DetailsOnDemand) :=
+    ((fun step => .inl { steps := #[step] }) <$> value.get? InteractiveStep) <|> ((fun proof => .inl { proofs := #[proof] }) <$> value.get? DetailProof) <|>
+      (.inr <$> value.get? DetailsOnDemand)
+  let recorded := trees.foldl (init := #[]) fun a c => collectOwnCustomInfoTree read? fm stopSpans c a
+  let find := do
+    let found ← recorded.mapM fun
+      | .inl known => return known
+      | .inr later => later.find
+    let steps := found.flatMap (·.steps) |>.foldl (init := #[]) fun a d =>
+      let dup := a.any fun x =>
+        x.kind == d.kind && x.englishSource? == d.englishSource? && x.leanSource? == d.leanSource?
+      if dup then a else a.push d
+    return { steps, proofs := found.flatMap (·.proofs) }
+  -- What the page shows without being asked, such as what several cases rest on, has to be known at once, and then everything is.
+  let isShown := recorded.any fun | .inl known => !known.steps.isEmpty | .inr _ => false
+  let later := recorded.filterMap fun | .inr later => some later.about? | .inl _ => none
+  (if isShown || later.isEmpty then none else some later, find)
 
 /-- Collect recorded Lean tactics for this step, assembling a compound `·` or `have ... := by`
 block from its children's per-step tactics when a `RecordedSectionWrapper` is present. Also returns
@@ -486,6 +517,15 @@ where
   inside (byTactic : Std.HashMap Expr (Name × MVarId)) (e : Expr) : Expr :=
     mkAppN e.getAppFn (e.getAppArgs.map (mark byTactic))
 
+/-- Whether all that has been done for `g` is to leave it as one of the goals `left`. -/
+private partial def isLeftAs (mctx : MetavarContext) (left : List MVarId) (g : MVarId) : Bool :=
+  left.contains g || match mctx.eAssignment.find? g, mctx.dAssignment.find? g with
+    | some e, _ => match e.consumeMData.getAppFn with
+      | .mvar h => isLeftAs mctx left h
+      | _ => false
+    | none, some d => isLeftAs mctx left d.mvarIdPending
+    | none, none => false
+
 /-- Inspect `mctxAfter` for any assignment to `mvarId` expanded to the `goalsAfter` frontier. -/
 private def inspectStepAssignment (mctxAfter : MetavarContext) (mvarId : MVarId)
     (goalsAfter : List MVarId := []) (tactics : ClosedBy := {}) : Option Expr × Array Name × Bool :=
@@ -618,7 +658,7 @@ private def leanOfBlock (fm : FileMap) (block : Syntax) (steps : Array Extracted
 
 /-- Collect all atomic `ExtractedStep`s from an `InfoTree` using container recursion and
 atomic-tactic pruning so internal macro expansions are not duplicated. -/
-partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : Option (IO.Ref Bool) := none) : IO (Array ExtractedStep) := do
+partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : Option (IO.Ref Bool) := none) (details : Details := .ofAll) : IO (Array ExtractedStep) := do
   -- What is elaborated twice counts once, except in the parts of `t <;> s`: there `s` runs on every goal.
   let seenRef ← IO.mkRef ({} : Std.HashSet ((Nat × Nat × Nat × Nat) × List MVarId))
   let inPartsRef ← IO.mkRef false
@@ -651,6 +691,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
                   idx := cur.size
                   rawSource := raw
                   stxKind := if isAltBranch then ``Lean.Parser.Tactic.case else k
+                  stx := ti.stx
                   span
                   sourceMode := .lean
                   ctx
@@ -676,14 +717,16 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
         else if k == endOfProofCheckKind then
           -- What the end of a proof adds, such as why a counterexample is one, belongs to the last step.
           let more := (collectOwnCustomInfo RecordedLeanTactic fm {} children).flatMap (·.tactics)
-          let details := collectGeneratedChildren fm {} children
-          unless more.isEmpty && details.isEmpty do
+          -- Whether there are any decides what the last step is, so nobody has to ask for them.
+          let { steps := own, .. } ← (collectDetails fm {} children).2
+          unless more.isEmpty && own.isEmpty do
             outRef.modify fun steps => match steps.back? with
               | some last => steps.pop.push { last with
                   recordedLeanTactics := last.recordedLeanTactics ++ more
                   -- Code view shows the steps of a section and this around them.
                   leanFrame? := last.leanFrame?.map fun frame => { frame with closer := frame.closer ++ more.flatMap fun line => (line.splitOn "\n").toArray }
-                  generatedChildren := last.generatedChildren ++ details
+                  generatedChildren := if last.detailsOnDemand?.isSome then #[] else last.generatedChildren ++ own
+                  detailsOnDemand? := last.detailsOnDemand?.map fun find => return { ← find with steps := (← find).steps ++ own }
                   mctxAfter := ti.mctxAfter, goalsAfter := ti.goalsAfter }
               | none => steps
         else if let some span := syntaxRpcSpan? fm ti.stx then
@@ -704,12 +747,14 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
               let (alternatives, head?) :=
                 if mode == .lean then alternativesIn children else (#[], none)
               let hasAlternatives := !alternatives.isEmpty
-              let goalsAfter := alternatives.toList ++ ti.goalsAfter
+              -- `| zero => ?_` leaves its case for later, and then the hole is the case. If all of them do, they are part of this step.
+              let begun := alternatives.toList.filter (!isLeftAs ti.mctxAfter ti.goalsAfter ·)
+              let goalsAfter := begun ++ ti.goalsAfter
               let raw := match head? with
-                | some head => if hasAlternatives then syntaxSourceStringWithFile fm head else raw
+                | some head => if !begun.isEmpty then syntaxSourceStringWithFile fm head else raw
                 | none => raw
               let span := match head?.bind (syntaxRpcSpan? fm) with
-                | some s => if hasAlternatives then s else span
+                | some s => if !begun.isEmpty then s else span
                 | none => span
               let (assigned?, consts, assignSorry) :=
                 match ti.goalsBefore.head? with
@@ -770,16 +815,23 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
               let (recTactics, keepingAll?) ← if !isWhole then pure (recTactics, none) else do
                 let text := "\n".intercalate recTactics.toList
                 if (text.splitOn "sorry").length > 1 then pure (recTactics, none) else
-                  let shown? ← shownLean? ctx ti.mctxBefore ti.mctxAfter ti.goalsBefore goalsAfter text unconfirmed?
+                  let shown? ← shownLean? ctx ti.mctxBefore ti.mctxAfter ti.goalsBefore goalsAfter text unconfirmed? (isRead := !(details matches .ofNone))
                   -- Nothing is left out in silence.
                   let some shown := shown? | pure (#[s!"{unsaidStep}{" ".intercalate ((raw.split Char.isWhitespace).toStringList.filter (!·.isEmpty))}"], none)
                   pure (if shown.text == text then recTactics else #[shown.text], shown.keepingAll?.map (shown.usedUp, ·))
+              let (later?, find) := collectDetails fm childSpans children
+              -- A detail that says the sentence again explains nothing.
+              let isNews (detail : InteractiveStep) := onlyWords (detail.englishSource?.getD "") != onlyWords raw
+              let find := (fun found => { found with steps := found.steps.filter isNews }) <$> find
+              let isLater := later?.isSome && mode == .english && !details.areOf span (!nestedChildren.isEmpty)
+              let { steps := generatedChildren, proofs := generatedProofs } ← if isLater then pure {} else find
               let cur ← outRef.get
               outRef.set (cur.push {
                 idx := cur.size
                 rawSource := raw
                 written := if mode == .english then writtenText ctx.env fm ti.stx raw else #[]
                 stxKind := k
+                stx := ti.stx
                 span
                 sourceMode := mode
                 ctx
@@ -794,13 +846,17 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
                 children := nestedChildren
                 parts := if isCombined then inside else #[]
                 nested := if isCombined then #[] else inside
-                -- A detail that says the sentence again explains nothing.
-                generatedChildren := (collectGeneratedChildren fm childSpans children).filter fun detail =>
-                  onlyWords (detail.englishSource?.getD "") != onlyWords raw
+                generatedChildren
+                detailsOnDemand? := if isLater then some find else none
+                detailsAbout := if isLater then later?.getD #[] else #[]
+                generatedProofs
+                onlyClaims? := (collectOwnCustomInfo OnlyClaims fm childSpans children).back?.map (·.claims)
                 recordedLeanTactics := recTactics
                 keepingAll?
                 leanFrame?
                 admittedDeps := collectAdmittedDeps children
+                isCaseHeading := !(collectOwnCustomInfo CaseHeading fm childSpans children).isEmpty
+                caseSaidAs? := (collectOwnCustomInfo CaseInOtherWords fm childSpans children)[0]?.map (·.said)
                 hasTermInfo := hasTerm
                 hasNestedTactic := hasNestedTac
               })
@@ -813,11 +869,6 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
   let rootRef ← IO.mkRef (#[] : Array ExtractedStep)
   visitInto rootRef none tree
   return sortAndIndexSteps (← rootRef.get)
-
-private def RpcSpan.contains (outer inner : RpcSpan) : Bool :=
-  let before (l c l' c' : Nat) := l < l' || (l == l' && c ≤ c')
-  before outer.startLine outer.startChar inner.startLine inner.startChar &&
-    before inner.endLine inner.endChar outer.endLine outer.endChar
 
 /-- The proofs in a command that are not a single `by`, such as `⟨by omega, h⟩`, the fields after
 `where`, or one proof for each pattern. -/
@@ -1258,21 +1309,18 @@ private def linesOfWords (tree : InfoTree) (fm : FileMap) (words : Array String)
       return (word, (editorPosition fm (← token.getPos? (canonicalOnly := true))).line - first)
   found.getD #[]
 
-private partial def cannotBeSaid (step : ExtractedStep) : Bool :=
-  step.recordedLeanTactics.any (·.startsWith unsaidStep) || step.children.any cannotBeSaid || step.parts.any cannotBeSaid || step.nested.any cannotBeSaid
-
 /-- Extract all declarations (`theorem`, `lemma`, `example`, `def`, `structure`, `inductive`)
 and their atomic proof steps from one command `InfoTree`. -/
-def extractTree (tree : InfoTree) (unconfirmed? : Option (IO.Ref Bool) := none) : IO (Array ExtractedDecl) := do
+def extractTree (tree : InfoTree) (unconfirmed? : Option (IO.Ref Bool) := none) (details : Details := .ofAll) : IO (Array ExtractedDecl) := do
   let some ctx := commandContext? tree | return #[]
   -- Lean goes on with half a sentence, and puts something in the place of the rest. The page has the author's text then, and nothing else.
   if hasUnreadEnglish tree then return #[]
   let env := ctx.env
   let fm := ctx.fileMap
-  let steps := withLaterNames (withTermProofs tree fm (← extractAtomicSteps tree fm unconfirmed?))
+  let steps := withLaterNames (withTermProofs tree fm (← extractAtomicSteps tree fm unconfirmed? details))
   let outerOpenGoals := treeHasOpenByGoals tree
-  -- A step that the page cannot say in Lean may not be what Lean has checked, so the whole is not verified.
-  let outerCitationWarn := (← doubtIn? tree).isSome || steps.any cannotBeSaid
+  -- That a step cannot be written as Lean (`unsaidStep`) is no doubt about the proof, which Lean has checked. The Lean view says it at that step.
+  let outerCitationWarn := (← doubtIn? tree).isSome
   let declNames := findCommandDeclNames tree env
   let provenHere := steps.filterMap (·.ctx.parentDecl?)
   let distillMetas := collectDistillDeclMetas tree

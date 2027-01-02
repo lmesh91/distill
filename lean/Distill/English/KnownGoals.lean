@@ -36,15 +36,15 @@ private partial def elimDisjunction (g : MVarId) (h : Expr) (tree : ConnTree)
 /-- Split the goal into the cases of `h : tree.ty`. -/
 def splitDisjunction (h : Expr) (name : Name) (tree : ConnTree) (place : TacticPlace) : TacticM Unit := do
   let rest := (← getGoals).tail
-  let branches ← elimDisjunction (← getMainGoal) h tree
-  modifyGoalTracking fun st =>
-    { st with caseBranchGoals := branches.foldl (·.insert ·.1) st.caseBranchGoals }
+  let whole ← getMainGoal
+  let branches ← elimDisjunction whole h tree
+  divideGoal whole (branches.map (·.1)).toList
   setGoals ((branches.map (·.1)).toList ++ rest)
   let pattern := tree.pattern " | " "(" ")" (branches.map (·.2))
   recordMove `cases [("fact", toString name), ("pattern", pattern)] place
 
 /-- `x ∈ A ∪ B` as `x ∈ A ∨ x ∈ B`, and with `isDeep` also `A` and `B`, if they are unions. -/
-private partial def asCases (e : Expr) (isDeep : Bool) : MetaM Expr := do
+partial def asCases (e : Expr) (isDeep : Bool) : MetaM Expr := do
   let some (p, q) := orOf? (← whnf e) | return e
   if isDeep then return mkOr (← asCases p isDeep) (← asCases q isDeep) else return mkOr p q
 where orOf? (e : Expr) : Option (Expr × Expr) := match_expr e with | Or p q => some (p, q) | _ => none
@@ -106,6 +106,8 @@ writer goes on with something else, and does not say again what has been shown. 
 the goal that P and Q. With `asSaid`, one fact has to say the goal by itself, and what is said after it can still use what was known. -/
 partial def finishKnownGoal (byParts := false) (asSaid := false) : TacticM Unit := do
   let g ← getMainGoal
+  -- "Thus the claim holds for every n" is known then, and is not the step that is missing.
+  if ← isStepNotBegun then return ()
   if asSaid then
     let next ← g.withContext do mkFreshExprSyntheticOpaqueMVar (← g.getType)
     let some lean ← fact? g | return ()

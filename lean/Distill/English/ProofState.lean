@@ -1,4 +1,5 @@
 import Distill.Core.Context
+import Distill.Core.DetailsOnDemand
 import Distill.Core.Document
 import Distill.Core.Formula
 import Distill.Core.LeanForms
@@ -21,15 +22,51 @@ open Lean Meta Elab Tactic Distill.Core
 
 /-! ## 1. Rollback-Safe Per-Proof Tracking State -/
 
+/-- A case that is done with. In the cases after it, `fact` says that `supposed` is not so. -/
+structure RuledOut where
+  fact : FVarId
+  supposed : Expr
+  /-- How many numbered cases are around it -/
+  level : Nat
+  /-- "Case 1: n = 2." -/
+  heading : Syntax
+  deriving Inhabited
+
 /-- Per-step elaboration tracking state stored inside `GoalTrackingExt` during a `distill` block. -/
 structure GoalTrackingState where
   declName? : Option Name := none
   rootGoal? : Option MVarId := none
   lastClosedGoal? : Option MVarId := none
+  /-- The goals that this sentence is a part of the proof of, as far as sentences have stood at them, the outermost one first. The last one is its own goal. -/
+  above : Array MVarId := #[]
+  /-- What was `above` the sentence that has shown `lastClosedGoal?` -/
+  aboveClosed : Array MVarId := #[]
+  /-- The indented blocks around this sentence, by their numbers, the innermost one last -/
+  blocks : Array Nat := #[]
+  /-- How many blocks there have been -/
+  blockCount : Nat := 0
+  /-- In which block a sentence has stood at a goal first, for all goals outside of every block 0: after that block, what the goal supposes is gone. -/
+  blockOf : Std.HashMap MVarId Nat := {}
+  /-- Something was closed since the last sentence began. -/
+  hasClosed : Bool := false
+  /-- What was left to show when the last part was closed, and whether it was awaited then. As long as this is so, nobody has begun it. -/
+  ahead? : Option (MVarId × Bool) := none
+  /-- The cases whose block is over -/
+  casesOver : Array MVarId := #[]
+  /-- Lean's number of the goal of the case that was begun last -/
+  lastCase : Nat := 0
+  /-- This sentence is about all cases: "In both cases, n > 0." -/
+  isAboutAllCases : Bool := false
   pendingSubgoals : Array (MVarId × Expr) := #[]
   closedSubgoalTypes : Array (MVarId × Expr) := #[]
   /-- Goals about all objects, before a step introduced them. -/
   generalGoals : Array MVarId := #[]
+  /-- Goals that were divided into cases. One sentence can introduce an object and the cases for it, and "in both cases" is about what is known between the two. -/
+  divided : Array MVarId := #[]
+  /-- The claims with steps of their own that these steps are in, the innermost one last: what "We claim that P" announces, until it is shown -/
+  announced : Array MVarId := #[]
+  /-- What the author has claimed to exist, each with the last fact that was known then: if that is known, the claim is about the same part of the proof. -/
+  existences : Array (Expr × Option FVarId) := #[]
   /-- The goal that the claim which is being read is a step to. -/
   goalOfClaim? : Option MVarId := none
   localLemmas : Array FVarId := #[]
@@ -60,6 +97,10 @@ structure GoalTrackingState where
   pair? : Option (Syntax × Syntax) := none
   /-- What the last sentence was about, for "it". -/
   subject? : Option Syntax := none
+  /-- What says that some objects were chosen to be as small as possible, and these objects: see `Solutions.lean`. -/
+  smallest : List (FVarId × Array FVarId) := []
+  /-- Those of them that were chosen on the way to a contradiction. Only then is a solution a counterexample. -/
+  refuting : Array FVarId := #[]
   /-- Lean that is recorded in one piece, for a claim with a proof in the same sentence. -/
   captured? : Option (Array String) := none
   /-- What a counterexample has to do. The writer can leave it to the reader if it is routine. -/
@@ -79,7 +120,13 @@ structure GoalTrackingState where
   /-- Cases that no sentence has begun yet, and the goal that a contradiction has left. "Hence Q" after the first case only says again what that
   has shown, and does not show the next one. After a contradiction, it can be what remains. -/
   awaitedCases : Std.HashSet MVarId := {}
+  /-- The steps of inductions, as they were when the induction began, with the objects that they are about. One that somebody has begun is not in it any more. See `stepNotBegun?`. -/
+  stepsAhead : Array (MVarId × Array FVarId) := #[]
   afterContradiction? : Option MVarId := none
+  /-- What a split has ruled out in the later cases -/
+  ruledOut : Array RuledOut := #[]
+  /-- The last sentence that was carried out -/
+  lastSentence? : Option Syntax := none
   /-- "Suppose that n is even", where nothing says so: the other case has to come later. If it does not, the sentence only looked at a special case, and
   this is what it is told. -/
   supposedCases : Array (MVarId × Syntax × MessageData) := #[]
@@ -87,6 +134,10 @@ structure GoalTrackingState where
   conditionals : Array (FVarId × Nat × Syntax) := #[]
   /-- What a strong induction is on. The sentence after it can give that another name. -/
   strongObjects : Array FVarId := #[]
+  /-- What the sentence that is carried out has claimed so far -/
+  claims : Array Expr := #[]
+  /-- The facts that it gives as reasons -/
+  cited : Array Expr := #[]
   /-- What each induction is on, and what that is in the base cases. -/
   inductionObjects : Array (Name × Array String) := #[]
   /-- What was known before each of the last sentences that added something, the latest first. -/
@@ -106,6 +157,14 @@ initialize goalTrackingExt : EnvExtension GoalTrackingState ←
 /-- Read the current `GoalTrackingState` from the environment extension. -/
 def getGoalTracking : MetaM GoalTrackingState := do
   return goalTrackingExt.getState (← getEnv)
+
+/-- The fact that the chosen solution is the smallest one, with the objects that it consists of: the last one that was chosen, and is known in this case -/
+def smallest? : MetaM (Option (LocalDecl × Array FVarId)) := do
+  let lctx ← getLCtx
+  return (← getGoalTracking).smallest.findSome? fun (h, objects) => do
+    let d ← lctx.find? h
+    guard (objects.all lctx.contains)
+    return (d, objects)
 
 /-- Replace the current `GoalTrackingState` in the environment extension. -/
 def setGoalTracking (st : GoalTrackingState) : TacticM Unit :=
@@ -129,17 +188,36 @@ def undo (saved : Tactic.SavedState) : TacticM Unit := saved.restore (restoreInf
 def modifyGoalTracking (f : GoalTrackingState → GoalTrackingState) : TacticM Unit :=
   modifyEnv fun env => goalTrackingExt.modifyState env f
 
+/-- `whole` is divided into `cases`. Every way to do that has to say so here. -/
+def divideGoal (whole : MVarId) (cases : List MVarId) : TacticM Unit :=
+  modifyGoalTracking fun gt => { gt with divided := gt.divided.push whole, caseBranchGoals := cases.foldl (·.insert ·) gt.caseBranchGoals }
+
 /-! ## 2. InfoTree Recording (Implicit Details, Recorded Lean, Admitted Dependencies) -/
+
+/-- The sentence that is carried out claims this. See `OnlyClaims`. -/
+def noteClaim (claim : Expr) : TacticM Unit := do
+  let last? := (← getLCtx).foldl (init := none) fun last? d => if d.isImplementationDetail then last? else some d.fvarId
+  let claim ← instantiateMVars claim
+  modifyGoalTracking fun gt => { gt with
+    claims := gt.claims.push claim
+    existences := if claim.consumeMData.isAppOf ``Exists then gt.existences.push (claim, last?) else gt.existences }
 
 /-- Append an implicit child step (unfold, projection, or justification) to the current step's trace. -/
 def recordImplicitDetail (kind : StepKind) (summary : Phrase) (leanTactic : String)
-    (depth : Nat := 0) : TacticM Unit := do
+    (depth : Nat := 0) (isRead : Bool := false) (about? : Option Syntax := none) : TacticM Unit := do
   let step : InteractiveStep := {
-    id := "", kind, text := summary.text, leanSpans := #[], nestingDepth := depth,
+    id := "", kind, text := summary.text, leanSpans := (about?.bind (syntaxRpcSpan? (← getFileMap))).toArray, nestingDepth := depth,
     tactic? := some leanTactic, sourceMode := .english, origin := .generated, folded := true,
-    englishSource? := some summary.source, leanSource? := some leanTactic
+    englishSource? := some summary.source, leanSource? := some leanTactic, isRead
   }
   Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk step })
+
+/-- The proof of `goal` as it is now. What a tactic has put into lemmas of its own is in it, since these are gone when Distill goes back to where it was. -/
+def foundProof (goal : MVarId) : MetaM Expr := return readableProof (← getEnv) (← instantiateMVars (.mvar goal))
+
+/-- What ends a proof or a case without a word of the author. It is about the last sentence, also if the next case has begun. -/
+def recordAtEnd (summary : Phrase) (leanTactic : String) : TacticM Unit := do
+  recordImplicitDetail .detail summary leanTactic (about? := (← getGoalTracking).lastSentence?)
 
 /-- Parse and elaborate a generated Distill English detail sentence against `stateForValidation?`.
 If validation fails and a structured `fallbackSentence?` (e.g. without an unparsed reason clause)
@@ -153,33 +231,108 @@ def recordValidatedEnglishDetail (kind : StepKind) (engSentence : Phrase)
   let saved ← saveState
   let savedMsgs ← Core.getMessageLog
   let savedInfo ← getInfoState
-  let tryValidate (sent : String) : TacticM Bool := do
+  let proofOf (sent : String) : TacticM (Option DetailProof) := do
     match Parser.runParserCategory env `distill_sentence sent with
-    | .error _ => return false
+    | .error _ => return none
     | .ok stx =>
       try
         Elab.withEnableInfoTree false do
           if let some st := stateForValidation? then restoreState st
-          modifyGoalTracking fun gt => { gt with inDetailValidation := true }
+          modifyGoalTracking fun gt => { gt with inDetailValidation := true, claims := #[] }
           Core.setMessageLog {}
+          let goal ← getMainGoal
           evalTactic (Syntax.node .none ``dtSentence #[stx])
           let msgs ← Core.getMessageLog
-          return msgs.toList.all fun m => m.severity != .error && m.severity != .warning
-      catch _ => return false
+          if msgs.toList.any fun m => m.severity == .error || m.severity == .warning then return none
+          return some { sentence := sent, lctx := (← goal.getDecl).lctx, found := ← foundProof goal, claims := (← getGoalTracking).claims, isOfPassage := false }
+      catch _ => return none
       finally
         restoreState saved
         setInfoState savedInfo
         Core.setMessageLog savedMsgs
-  if ← tryValidate engSentence.source then
-    recordImplicitDetail kind engSentence leanTactic
-    return engSentence
-  if let some fb := fallbackSentence? then
-    if ← tryValidate fb.source then
-      recordImplicitDetail kind fb leanTactic
-      return fb
+  for sentence in #[engSentence] ++ fallbackSentence?.toArray do
+    if let some found ← proofOf sentence.source then
+      recordImplicitDetail kind sentence leanTactic (isRead := true)
+      Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk found })
+      return sentence
   recordImplicitDetail .explanationUnavailable
     s!"Explanation unavailable (Lean evidence: {leanTactic})" leanTactic
   return none
+
+/-- Keep what `say` records for the reader as a detail of the current step, and find it when somebody opens the step: see `DetailsOnDemand`. Nothing in the
+proof can depend on it. -/
+def sayOnDemand (say : TacticM Unit) (about? : Option (Expr × Array Expr) := none) : TacticM Unit := do
+  if (← getGoalTracking).inDetailValidation then return
+  let (tacticCtx, termCtx, metaCtx, coreCtx) := (← readThe Tactic.Context, ← readThe Term.Context, ← readThe Meta.Context, ← readThe Core.Context)
+  let (tactic, term, «meta», core) := (← getThe Tactic.State, ← getThe Term.State, ← getThe Meta.State, ← getThe Core.State)
+  -- The step is over by then. So what is known of it stays, and not its messages, its time, or that it was stopped.
+  let core := { core with messages := {}, infoState := { enabled := true }, snapshotTasks := #[], traceState := {} }
+  let recorded : TacticM FoundDetails := do
+    say
+    let found := (← getInfoTrees).toArray.filterMap fun
+      | .node (.ofCustomInfo { value, .. }) _ => some value
+      | _ => none
+    return { steps := found.filterMap (·.get? InteractiveStep), proofs := found.filterMap (·.get? DetailProof) }
+  let find : IO FoundDetails := do
+    let recorded := withTimeLimit (coreCtx.maxHeartbeats / 1000) recorded (isLater := true)
+    try (·.1) <$> (((recorded tacticCtx).run' tactic |>.run' termCtx term).run' metaCtx «meta» |>.toIO coreCtx core)
+    catch _ =>
+      let what := "Explanation unavailable"
+      let step : InteractiveStep := {
+        id := "", kind := .explanationUnavailable, text := #[.text what], leanSpans := #[], sourceMode := .english, origin := .generated, folded := true
+        englishSource? := some what
+      }
+      return { steps := #[step] }
+  Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk (← DetailsOnDemand.of find (← about?.mapM fun (claim, facts) => return (← instantiateMVars claim, ← facts.mapM instantiateMVars))) })
+
+/-- A sentence of a passage, with what explains it -/
+structure Explained where
+  sentence : Phrase
+  why : Array Explained := #[]
+  deriving Inhabited
+
+/-- Record these sentences as details of the current step, if Lean accepts them one after another from `start` on. Otherwise nothing is recorded: what is left
+of a passage would have a gap. Returns whether they were recorded. Each sentence is read without what is below it, since an author can take it without that. And
+what is below it is a passage in the same place, which is left out by itself if Lean does not accept it. -/
+partial def recordPassage (kind : StepKind) (sentences : Array Explained) (start : Tactic.SavedState) (depth : Nat := 0) (about? : Option Syntax := none) : TacticM Bool := do
+  if (← getGoalTracking).inDetailValidation then return false
+  let env ← getEnv
+  let saved ← saveState
+  let savedMsgs ← Core.getMessageLog
+  let savedInfo ← getInfoState
+  let read : TacticM (Option (Array (String × Tactic.SavedState × DetailProof))) := do
+    restoreState start
+    -- What is to be shown is not for these sentences to show.
+    let goal ← withMainContext (mkFreshExprSyntheticOpaqueMVar (mkConst ``False))
+    setGoals [goal.mvarId!]
+    modifyGoalTracking fun gt => { gt with goalOfClaim? := none }
+    let mut lean := #[]
+    for sentence in sentences do
+      let .ok stx := Parser.runParserCategory env `distill_sentence sentence.sentence.source | return none
+      let place ← saveState
+      modifyGoalTracking fun gt => { gt with inDetailValidation := true, captured? := some #[], claims := #[] }
+      Core.setMessageLog {}
+      let goal ← getMainGoal
+      evalTactic (Syntax.node .none ``dtSentence #[stx])
+      if (← Core.getMessageLog).toList.any fun m => m.severity == .error || m.severity == .warning then return none
+      lean := lean.push ("\n".intercalate ((← getGoalTracking).captured?.getD #[]).toList, place,
+        ({ sentence := sentence.sentence.source, lctx := (← goal.getDecl).lctx, found := ← foundProof goal, claims := (← getGoalTracking).claims } : DetailProof))
+    return lean
+  let lean? ← try Elab.withEnableInfoTree false read catch _ => pure none
+  restoreState saved
+  setInfoState savedInfo
+  Core.setMessageLog savedMsgs
+  let some lean := lean? | return false
+  for { sentence, why } in sentences, (text, place, found) in lean do
+    recordImplicitDetail kind sentence text depth (isRead := true) about?
+    Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk found })
+    if !why.isEmpty then
+      place.restore
+      modifyGoalTracking fun gt => { gt with inDetailValidation := false }
+      let here ← saveState
+      restoreState saved
+      discard <| recordPassage kind why here (depth + 1) about?
+  return true
 
 /-- Mark the current step as depending on an admitted hypothesis if `pf` references any admitted fvar. -/
 def recordAdmittedDependency (pf : Expr) : TacticM Unit := do

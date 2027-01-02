@@ -8,12 +8,11 @@ export {
 	type FallbackDeclFrame
 } from './serialize.ts';
 export { reconcileInspection, sanitizeEnglishText } from './reconcile.ts';
+export { leanFileOf, placeInFile, rangeInView } from './leanFile.ts';
 export {
 	makeAuthoredStep,
 	projectView,
 	applyBlockOp,
 	mapViewChangeToOp,
-	toggleStepExpanded,
-	toggleDetailExpanded,
-	setStepExpansionDetails
+	withDetails
 } from './project.ts';

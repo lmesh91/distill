@@ -246,8 +246,7 @@ private def isAboutCase (clause : Syntax) : TacticM Bool := do
 /-- Whether a sentence begins with "In both cases". -/
 private def saysInAllCases (body : Syntax) : Bool :=
   let b := unwrapChoice body (some ``dsbPrefixed)
-  b.isOfKind ``dsbPrefixed && b[0].getArgs.any fun d => (unwrapChoice d).isOfKind ``ddAdverb &&
-    hasWord d ["case", "cases", "way"]
+  b.isOfKind ``dsbPrefixed && saysAllCases b[0]
 
 /-- "In both cases, P" finishes every case that is still open. -/
 private def finishCases (clause : Syntax) (reason : ResolvedReason) : TacticM Bool := do
@@ -356,6 +355,7 @@ where
     withRef b[2] (elabClause (mkNode ``dcSuppose #[mkAtom "", b[2]]))
     return ← run (mkNode ``dsbPlain #[b[5], b[6]])
   rememberGoal
+  if !(← getGoals).isEmpty then showSides body
   let (mainClause, linkedPairs, reason) ←
     if b.isOfKind ``dsbPrefixed then
       let mut r : ResolvedReason := .none
@@ -386,6 +386,12 @@ where
     if ← underAssumption mainClause linkedPairs reason then return ()
   -- After "x ∈ B or x ∈ C", what "If x ∈ B, then P, so Q" says of `Q` is only about that case.
   if ← isAboutCase mainClause then if ← underAssumption mainClause linkedPairs reason then return ()
+  -- "P, so if Q were false, then R, which is impossible": `P`, and then a sentence of its own about what is false.
+  if reason matches .none then if linkedPairs.back?.any fun pair => readMove? env (clauseOf env pair[1]) matches some (.contradiction ..) then
+    let isConditional (pair : Syntax) := (claimOf? env pair[1]).any fun claim => (mainReading claim).isOfKind dpIf
+    if let some i := linkedPairs.findIdx? isConditional then if i + 1 < linkedPairs.size then
+      run (mkNode ``dsbPlain #[mainClause, mkNullNode (linkedPairs.extract 0 i)])
+      return ← run (mkNode ``dsbPlain #[linkedPairs[i]![1], mkNullNode (linkedPairs.extract (i + 1) linkedPairs.size)])
   let before ← saveState
   let beforeGoals ← getGoals
   try

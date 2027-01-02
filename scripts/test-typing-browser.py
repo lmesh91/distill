@@ -620,6 +620,213 @@ def run_from_the_head(page):
     assert "form a even sum" in line.inner_text().replace("\n", " "), line.inner_text()
 
 
+TWO_CASES = """distill theorem two cases
+  Let n be an integer with n ≥ 2. Then n ^ 2 ≥ 4 and 3 divides n ^ 3 - n.
+proof
+  We have that 3 divides n ^ 3 - n by looking at all remainders. We have that n ^ 2 ≥ 4 or n < 2.
+  Case 1: n = 2. Then n ^ 2 ≥ 4. Therefore, n ^ 2 ≥ 4 and 3 divides n ^ 3 - n.
+  Case 2: n ≥ 3. Then n ^ 2 ≥ 4. Therefore, n ^ 2 ≥ 4 and 3 divides n ^ 3 - n."""
+
+CARET = """() => {
+    const el = document.querySelector('.english-editor .cm-content');
+    const { view } = el.cmTile ?? el.cmView;
+    const { head, assoc } = view.state.selection.main;
+    const at = view.coordsAtPos(head, assoc || 1);
+    const box = view.scrollDOM.getBoundingClientRect();
+    return { text: view.state.doc.toString(), head, y: at.top, row: at.top + view.scrollDOM.scrollTop, top: box.top, bottom: box.bottom };
+}"""
+
+
+def run_small_parts(page):
+    """A proof is written in small parts: a few words, a pause, a slip, the next line. What Distill adds to it never moves the line under the cursor."""
+    page.set_viewport_size({"width": 1000, "height": 420})
+    page.evaluate("(code) => window.__distill.loadSource(code)", "import Distill.Course\nopen Distill Distill.English\n\n")
+    page.get_by_role("button", name="Document", exact=True).click()
+    wait_answer(page)
+    put_cursor(page, "document", len(editor_state(page, "document")["lines"]) - 1)
+    count = 0
+    for i, line in enumerate(TWO_CASES.split("\n")):
+        if i:
+            page.keyboard.press("Enter")
+        for j, ch in enumerate(line.strip()):
+            count += 1
+            if count % 41 == 0:
+                page.keyboard.type("x")
+                page.keyboard.press("Backspace")
+            type_text(page, ch)
+            if not (ch in ".," or count % 29 == 0):
+                continue
+            before = page.evaluate(CARET)
+            wait_answer(page) if ch == "." else time.sleep(0.8)
+            after = page.evaluate(CARET)
+            where = f"after {line.strip()[: j + 1]!r}"
+            assert (after["text"], after["head"]) == (before["text"], before["head"]), f"{where}: the text or the cursor changed"
+            assert after["text"][after["head"] - 1] == ch, f"{where}: the cursor is somewhere else"
+            assert after["top"] - 2 <= after["y"] < after["bottom"], f"{where}: the cursor is not on the screen"
+            # A new mark can move a word to the next row, and nothing else may move.
+            assert abs(after["y"] - before["y"]) < 32, f"{where}: the line moved by {after['y'] - before['y']}"
+    wait_answer(page)
+    source = source_of(page)
+    assert source[source.index("distill theorem") :].strip() == TWO_CASES, source
+    assert page.locator(".english-editor .cm-distill-between").count() == 1, "the cases rest on something that is not said"
+    # An edit in one sentence leaves the marks of the others where they are, before Lean has answered.
+    marks = page.locator(".english-editor .cm-distill-mark")
+    shown = marks.count()
+    page.keyboard.type(" T")
+    assert marks.count() == shown, f"{shown} marks became {marks.count()} with one letter"
+    page.keyboard.press("Backspace")
+    page.keyboard.press("Backspace")
+
+
+def run_after_a_heading(page):
+    """Who goes on after the heading of a closed part, or changes the heading, writes there and nowhere else, and the line stays in its place."""
+    page.set_viewport_size({"width": 1000, "height": 1000})
+    source = """import Distill.Course
+open Distill Distill.English
+
+distill theorem two cases
+  Let n be an integer with n ≥ 2. Then n ≥ 1.
+proof
+  Case 1: n ≤ 5. Then n ≥ 1.
+  Case 2: n ≥ 6. Then n ≥ 1.
+"""
+    page.evaluate("(code) => window.__distill.loadSource(code)", source)
+    wait_answer(page)
+    page.get_by_role("button", name="Document", exact=True).click()
+    place = """(n) => {
+        const el = document.querySelector('.english-editor .cm-content');
+        const { view } = el.cmTile ?? el.cmView;
+        view.focus();
+        view.dispatch({ selection: { anchor: view.state.doc.toString().indexOf(n) + n.length } });
+    }"""
+    for heading, other in (("Case 1: n ≤ 5.", "Case 2: n ≥ 6."), ("Case 2: n ≥ 6.", "Case 1: n ≤ 5.")):
+        page.locator(".english-editor .cm-line:has(.cm-distill-all)").first.hover()
+        page.locator(".cm-distill-all-btn", has_text="Close all").first.click()
+        time.sleep(0.3)
+        page.evaluate(place, heading)
+        type_text(page, " So n ≤ 6.")
+        wanted = source.replace(heading, heading + " So n ≤ 6.")
+        assert source_of(page).strip() == wanted.strip(), source_of(page)
+        page.evaluate("(code) => window.__distill.loadSource(code)", source)
+        wait_answer(page)
+        # Lean has to answer before it is known what the changed case rests on, and nothing moves in the meantime.
+        page.evaluate(place, heading[:-1])
+        before = page.evaluate(CARET)
+        page.keyboard.press("Backspace")
+        time.sleep(0.15)
+        during = page.evaluate(CARET)
+        assert abs(during["y"] - before["y"]) < 2, f"{heading}: the line moved by {during['y'] - before['y']}"
+        assert other in during["text"]
+        page.evaluate("(code) => window.__distill.loadSource(code)", source)
+        wait_answer(page)
+    # A closed part opens when something in it breaks. Whoever goes in to repair it stays in it: it does not close around the cursor.
+    broken = source.replace("n ≤ 5. Then", "n ≤ 5. Then n ≥ 2. Then")
+    page.evaluate("(code) => window.__distill.loadSource(code)", broken)
+    wait_answer(page)
+    page.locator(".english-editor .cm-line:has(.cm-distill-all)").first.hover()
+    page.locator(".cm-distill-all-btn", has_text="Close all").first.click()
+    page.evaluate(place, "integer with n ≥ 2")
+    page.keyboard.press("Backspace")
+    type_text(page, "1")
+    wait_answer(page)
+    page.evaluate(place, "5. Then n ≥ 2")
+    page.keyboard.press("Backspace")
+    type_text(page, "1")
+    repaired = broken.replace("with n ≥ 2", "with n ≥ 1").replace("5. Then n ≥ 2", "5. Then n ≥ 1")
+    assert source_of(page).strip() == repaired.strip(), source_of(page)
+    wait_answer(page)
+    type_text(page, " ab")
+    assert source_of(page).strip() == repaired.replace("5. Then n ≥ 1", "5. Then n ≥ 1 ab").strip(), source_of(page)
+    page.evaluate("(code) => window.__distill.loadSource(code)", source)
+    wait_answer(page)
+    # The focus stays on a mark that was used with the keyboard.
+    mark = page.locator('.english-editor .cm-distill-mark[aria-label="Close this part"]').first
+    mark.focus()
+    page.keyboard.press("Enter")
+    time.sleep(0.3)
+    assert page.evaluate("() => document.activeElement?.getAttribute('aria-label')") == "Open this part"
+
+
+def run_arrow_keys(page):
+    """The arrow keys go through a proof letter by letter and row by row, whatever is open or closed in it."""
+    page.set_viewport_size({"width": 1000, "height": 900})
+    page.evaluate("(code) => window.__distill.loadSource(code)", f"import Distill.Course\nopen Distill Distill.English\n\n{TWO_CASES}\n")
+    wait_answer(page)
+    page.get_by_role("button", name="Document", exact=True).click()
+    lines = editor_state(page, "document")["lines"]
+    first = next(i for i, l in enumerate(lines) if l.strip() == "proof")
+
+    def go(key: str, sign: int, by: str):
+        at, steps = page.evaluate(CARET), 0
+        while True:
+            page.keyboard.press(key)
+            # The page scrolls with the next frames, and a letter seldom leads to another row.
+            if by == "row":
+                page.evaluate("() => new Promise((done) => { let n = 8; const next = () => (n-- ? requestAnimationFrame(next) : done()); next(); })")
+            now = page.evaluate(CARET)
+            if now["head"] == at["head"]:
+                return at, steps
+            assert (now["head"] - at["head"]) * sign > 0, f"{state}, {key}: from {at['head']} back to {now['head']}"
+            if by == "row":
+                assert (now["row"] - at["row"]) * sign > 2, f"{state}, {key}: from {at['head']} to {now['head']}, and not to another row"
+            assert now["top"] - 4 <= now["y"] <= now["bottom"] + 4, f"{state}, {key}: the cursor left the screen"
+            at, steps = now, steps + 1
+
+    for state in ("As written", "Open all", "Close all"):
+        for key, back, by in (("ArrowDown", "ArrowUp", "row"), ("ArrowRight", "ArrowLeft", "letter")):
+            page.locator(".english-editor .cm-line:has(.cm-distill-all)").first.hover()
+            button = page.locator(".cm-distill-all-btn", has_text=state).first
+            if button.is_enabled():
+                button.click()
+            time.sleep(0.3)
+            put_cursor(page, "document", first)
+            end, there = go(key, 1, by)
+            assert end["head"] >= len(end["text"].rstrip()), f"{state}, {key} stops at {end['head']}"
+            start, here = go(back, -1, by)
+            assert start["head"] == 0 and here >= there, f"{state}, {back} stops at {start['head']}"
+
+
+# Rows of formulas that wrap in many places
+LONG = """distill theorem long
+  Let a, b, and c be integers. Suppose a = b. Suppose b = c. Then a ^ 2 + b ^ 2 + c ^ 2 = 3 * a ^ 2 and a + b + c = 3 * a and a = c and c = a and b = a and a ^ 2 = b ^ 2 and b ^ 2 = c ^ 2 and a ^ 3 = c ^ 3.
+proof
+  Then a = c. Then a + b = b + c and b + c = a + c and a + c = 2 * a and a ^ 2 = b ^ 2 and b ^ 2 = c ^ 2 and a ^ 3 = b ^ 3 and a ^ 4 = b ^ 4 and a ^ 5 = b ^ 5 and a ^ 6 = b ^ 6.
+  Since a = b, a ^ 2 = b ^ 2, so a ^ 3 = b ^ 3, so a ^ 4 = b ^ 4, so a ^ 5 = b ^ 5, so a ^ 6 = b ^ 6, so a ^ 7 = b ^ 7, so a ^ 8 = b ^ 8, so a ^ 9 = b ^ 9.
+  Hence the claim follows."""
+
+
+def run_narrow_rows(page):
+    """Wherever the rows wrap, each press of the down key goes on until the end of the text, and the up key back."""
+    settle = lambda: page.evaluate("() => new Promise((done) => { let n = 8; const next = () => (n-- ? requestAnimationFrame(next) : done()); next(); })")
+    page.set_viewport_size({"width": 1000, "height": 900})
+    page.evaluate("(code) => window.__distill.loadSource(code)", f"import Distill.Course\nopen Distill Distill.English\n\n{LONG}\n")
+    wait_answer(page)
+    page.get_by_role("button", name="Document", exact=True).click()
+    for width in (580, 600, 620, 700):
+        page.set_viewport_size({"width": width, "height": 900})
+        time.sleep(0.5)
+        for column in (0, 3):
+            settle()
+            page.evaluate(
+                """(at) => { const el = document.querySelector('.english-editor .cm-content'); const { view } = el.cmTile ?? el.cmView;
+                    view.focus(); view.dispatch({ selection: { anchor: at } }); }""",
+                column,
+            )
+            settle()
+            for key in ("ArrowDown", "ArrowUp"):
+                at = page.evaluate(CARET)
+                for _ in range(60):
+                    page.keyboard.press(key)
+                    # A formula changes its width when the cursor is beside it, and then the rows wrap in other places.
+                    settle()
+                    before, at = at, page.evaluate(CARET)
+                    if (before["head"], before["row"]) == (at["head"], at["row"]):
+                        break
+                end = len(at["text"].rstrip()) if key == "ArrowDown" else len(at["text"].split("\n")[0])
+                is_there = at["head"] >= end if key == "ArrowDown" else at["head"] <= end
+                assert is_there, f"{width} pixels, {key} does nothing at {at['head']}: {at['text'][at['head'] - 20:at['head'] + 20]!r}"
+
+
 def run_context_edge(page):
     """The proof context opens and closes by dragging its edge, in one movement or in two."""
     page.get_by_role("button", name="Document", exact=True).click()
@@ -662,7 +869,12 @@ def run_tests(only: str):
             jobs.append(("pasted LaTeX", lambda: run_pasted_latex(page)))
             jobs.append(("hover words", lambda: run_hover_words(page)))
             jobs.append(("from the head", lambda: run_from_the_head(page)))
-            jobs.append(("context edge", lambda: run_context_edge(page)))
+            jobs.append(("small parts", lambda: run_small_parts(page)))
+            jobs.append(("after a heading", lambda: run_after_a_heading(page)))
+            jobs.append(("arrow keys", lambda: run_arrow_keys(page)))
+            jobs.append(("narrow rows", lambda: run_narrow_rows(page)))
+            page_size = page.viewport_size
+            jobs.append(("context edge", lambda: (page.set_viewport_size(page_size), run_context_edge(page))))
             for name, job in jobs:
                 if only not in name:
                     continue

@@ -102,8 +102,13 @@ def hover_glyph(page, line_text: str, glyph: str, nth: int = 0) -> str:
         """([lineText, glyph, nth]) => {
             for (const line of document.querySelectorAll('.english-editor .cm-line')) {
                 if (!line.textContent.includes(lineText)) continue;
+                // Other sentences of the paragraph can have the same words.
+                const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+                let start = texts.nextNode();
+                while (start && !start.nodeValue.includes(lineText)) start = texts.nextNode();
+                const isAfter = (e) => !start || e === start || Boolean(start.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING);
                 const hits = [...line.querySelectorAll('.katex-html *')]
-                    .filter((e) => e.children.length === 0 && e.textContent.trim() === glyph);
+                    .filter((e) => isAfter(e) && e.children.length === 0 && e.textContent.trim() === glyph);
                 if (!hits[nth]) continue;
                 const r = hits[nth].getBoundingClientRect();
                 return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
@@ -129,10 +134,15 @@ def hover_words(page, line_text: str, words: str) -> str:
         """([lineText, words]) => {
             for (const line of document.querySelectorAll('.english-editor .cm-line')) {
                 if (!line.textContent.includes(lineText)) continue;
+                // Other sentences of the paragraph can have the same words.
+                const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+                let start = texts.nextNode();
+                while (start && !start.nodeValue.includes(lineText)) start = texts.nextNode();
+                const isAfter = (e) => !start || e === start || Boolean(start.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING);
                 const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
                 for (let node; (node = walk.nextNode()); ) {
                     const at = node.nodeValue.indexOf(words);
-                    if (at < 0) continue;
+                    if (at < 0 || !isAfter(node)) continue;
                     const range = document.createRange();
                     range.setStart(node, at);
                     range.setEnd(node, at + words.length);
@@ -169,11 +179,30 @@ def press_realistic(page, key: str, count: int = 1):
 
 def goto_line_end(page, editor_sel: str, line_index_0: int):
     """Focus the editor and move the caret to the end of 0-based `line_index_0`."""
-    page.locator(f"{editor_sel} .cm-content").click()
-    page.keyboard.press("Control+Home")
-    for _ in range(line_index_0):
-        page.keyboard.press("ArrowDown")
-    page.keyboard.press("End")
+    # A row of the page is no line of the source: the lines of a paragraph run on.
+    page.locator(f"{editor_sel} .cm-content").evaluate(
+        """(content, [n, isWhole]) => {
+            const { view } = content.cmTile ?? content.cmView;
+            const line = view.state.doc.line(n + 1);
+            view.focus();
+            view.dispatch({ selection: { anchor: isWhole ? line.from : line.to, head: line.to }, scrollIntoView: true });
+        }""",
+        [line_index_0, False],
+    )
+    time.sleep(0.08)
+
+
+def select_line(page, editor_sel: str, line_index_0: int):
+    """Select the words of the 0-based line, without its indentation and newline."""
+    page.locator(f"{editor_sel} .cm-content").evaluate(
+        """(content, n) => {
+            const { view } = content.cmTile ?? content.cmView;
+            const { from, to, text } = view.state.doc.line(n + 1);
+            view.focus();
+            view.dispatch({ selection: { anchor: from + text.search(/\\S|$/), head: to }, scrollIntoView: true });
+        }""",
+        line_index_0,
+    )
     time.sleep(0.08)
 
 
@@ -327,37 +356,72 @@ def run_tests():
             assert_undo_redo_exact(page, base_src, after_rem, "Remark (Document)")
             print("[PASS] 5. Remark realistic typing (Document view): untouched blocks byte-identical + exact undo/redo")
 
-            # ── 6. Promoting a generated detail (Document view) ──
-            # Wait for fold button to be present and expand the first expandable step
+            # ── 6. An explanation is not in the text of the author (Document view) ──
             wait_settled(page)
-            fold_btn = page.locator(".english-editor .cm-distill-fold-btn").first
-            fold_btn.wait_for(state="visible", timeout=10000)
-            fold_btn.click()
-            time.sleep(0.45)
-            eng_with_detail = page.evaluate("() => window.__distill.getEnglishText()")
-            assert "-- [detail]" not in eng_with_detail, "Legacy -- [detail] prefix leaked into Document view!"
-            detail_el = page.locator(".english-editor .cm-distill-implicit-detail").first
-            detail_el.wait_for(state="visible", timeout=5000)
-            # Find the expanded detail line index in projected English text
-            detail_lines = eng_with_detail.split("\n")
-            base_eng_lines = page.evaluate("() => window.__distill.getEnglishText().split('\\n')")
-            # Locate the line corresponding to the detail DOM element's text
-            det_dom_text = detail_el.inner_text().strip()
-            det_ln = next(
-                (i for i, l in enumerate(detail_lines) if det_dom_text and det_dom_text[:15] in l),
-                None,
-            )
-            assert det_ln is not None, f"Could not find expanded detail line for {det_dom_text!r}"
+            before_open = page.evaluate("() => [window.__distill.getHybridSource(), window.__distill.getEnglishText()]")
+            page.locator('.english-editor .cm-distill-mark[aria-label$="the explanation"]').first.click()
+            passage = page.locator(".english-editor .cm-distill-passage").first
+            passage.wait_for(state="visible", timeout=5000)
+            assert passage.inner_text().strip(), "an explanation without words"
+            assert passage.evaluate("el => !el.isContentEditable"), "the words of Distill can be edited"
+            passage.click()
+            after_open = page.evaluate("() => [window.__distill.getHybridSource(), window.__distill.getEnglishText()]")
+            assert after_open == before_open, "opening an explanation changed the text"
+            assert passage.count(), "a click into the explanation closes it"
+            print("[PASS] 6. An explanation opens below its sentence, cannot be edited, and is not in the text")
+
+            # ── 6b. Writing an explanation into the proof (Document view) ──
+            before_all = after_open[0]
+            before_promote = before_all.rstrip("\n") + """
+
+distill theorem chain
+  Let A, B, and C be sets with A ⊆ B and B ⊆ C. Then A ⊆ C.
+proof
+  Let x ∈ A.
+  So x ∈ C.
+"""
+            page.evaluate("(s) => window.__distill.loadSource(s)", before_promote)
+            wait_settled(page)
             before_promote = page.evaluate("() => window.__distill.getHybridSource()")
-            goto_line_end(page, ".english-editor", det_ln)
-            type_realistic(page, " ")
+            page.locator('.english-editor .cm-distill-mark[aria-label="Open the explanation"]').last.click()
+            passage = page.locator(".english-editor .cm-distill-passage:not(.cm-distill-between)").first
+            passage.hover()
+            passage.locator(".cm-distill-write").click()
             time.sleep(0.35)
             after_promote = page.evaluate("() => window.__distill.getHybridSource()")
-            assert after_promote != before_promote, "Editing expanded detail did not promote it into hybrid source!"
-            assert UNTOUCHED_PROSE in after_promote, "Prose mutated when promoting detail!"
-            assert UNTOUCHED_DECL_2 in after_promote, "Decl 2 mutated when promoting detail!"
-            assert_undo_redo_exact(page, before_promote, after_promote, "Promote detail (Document)")
-            print("[PASS] 6. Promoting generated detail with realistic typing: untouched blocks byte-identical + exact undo/redo")
+            assert after_promote != before_promote, "the explanation was not written into the source"
+            assert UNTOUCHED_PROSE in after_promote, "Prose mutated when writing an explanation!"
+            assert UNTOUCHED_DECL_2 in after_promote, "Decl 2 mutated when writing an explanation!"
+            assert_undo_redo_exact(page, before_promote, after_promote, "Write an explanation (Document)")
+            page.evaluate("(s) => window.__distill.loadSource(s)", before_all)
+            wait_settled(page)
+            # What two cases rest on is above the first of them until the author says it.
+            page.evaluate("(s) => window.__distill.loadSource(s)", before_all.rstrip("\n") + """
+
+distill theorem two cases
+  Let n be an integer with n ≥ 2. Then n ^ 2 ≥ 4.
+proof
+  Case 1: n = 2. Then n ^ 2 ≥ 4.
+  Case 2: n ≥ 3. Then n ^ 2 ≥ 4.
+""")
+            wait_settled(page)
+            before_cases = page.evaluate("() => window.__distill.getHybridSource()")
+            between = page.locator(".english-editor .cm-distill-between").last
+            between.scroll_into_view_if_needed()
+            between.hover()
+            between.locator(".cm-distill-write").click()
+            time.sleep(0.35)
+            after_cases = page.evaluate("() => window.__distill.getHybridSource()")
+            first = "  Case 1: n = 2. Then n ^ 2 ≥ 4."
+            assert after_cases == before_cases.replace(first, "  Either n = 2 or n ≥ 3.\n" + first), after_cases
+            assert_undo_redo_exact(page, before_cases, after_cases, "Add what the cases rest on (Document)")
+            press_to_change(page, "Control+y")
+            wait_settled(page)
+            said = page.locator(".english-editor .cm-distill-between").all_inner_texts()
+            assert not any("3" in s for s in said), f"it is said twice: {said}"
+            page.evaluate("(s) => window.__distill.loadSource(s)", before_all)
+            wait_settled(page)
+            print("[PASS] 6b. An explanation is written into the proof: untouched blocks byte-identical + exact undo/redo")
 
             # ── Helper for multi-line realistic typing ──
             def type_multiline_realistic(lines_to_type):
@@ -431,9 +495,8 @@ def run_tests():
             wait_settled(page)
             before_paste_doc = page.evaluate("() => window.__distill.getHybridSource()")
             # Click the last step of Decl 1 in Live Preview, then ArrowDown once onto the blank line between Decl 1 and Decl 2
-            last_step_el = page.locator(".english-editor .cm-line", has_text="definition of intersection").first
-            last_step_el.click()
-            page.keyboard.press("End")
+            english = page.evaluate("() => window.__distill.getEnglishText()").split("\n")
+            goto_line_end(page, ".english-editor", next(i for i, l in enumerate(english) if "definition of intersection" in l))
             page.keyboard.press("ArrowDown")
             time.sleep(0.08)
             paste_doc_payload = (
@@ -648,9 +711,9 @@ theorem mixed_second {α : Type} {A B : Set α} (h : A ⊆ B) : A ⊆ B := by
 
             # 11a-i: Document view cross-decl cut
             show_view(page, "Document")
-            last_mixed_el = page.locator(".english-editor .cm-line", has_text="definition of intersection").first
-            last_mixed_el.click()
-            page.keyboard.press("Home")
+            english = page.evaluate("() => window.__distill.getEnglishText()").split("\n")
+            select_line(page, ".english-editor", next(i for i, l in enumerate(english) if "definition of intersection" in l))
+            page.keyboard.press("ArrowLeft")
             for _ in range(3):
                 page.keyboard.press("Shift+ArrowDown")
             press_to_change(page, "Control+x")
@@ -1010,10 +1073,8 @@ proof
             # 16b. Edit Case P branch and confirm sibling Case Q source is byte-for-byte unchanged
             eng_lines_16 = page.evaluate("() => window.__distill.getEnglishText()").splitlines()
             branch_p_idx = next(i for i, l in enumerate(eng_lines_16) if "Since P, Q ∨ P." in l)
-            page.locator(".english-editor .cm-line").nth(branch_p_idx).click()
-            page.keyboard.press("Home")
-            page.keyboard.press("Shift+End")
-            page.keyboard.insert_text("    Therefore, Q ∨ P.")
+            select_line(page, ".english-editor", branch_p_idx)
+            page.keyboard.insert_text("Therefore, Q ∨ P.")
             time.sleep(0.3)
             wait_settled(page)
             page.wait_for_function(
@@ -1031,10 +1092,8 @@ proof
             # 16c. Leave Case Q unfinished: one warning on the Case Q line, no errors
             eng_lines_16c = page.evaluate("() => window.__distill.getEnglishText()").splitlines()
             branch_q_idx = next(i for i, l in enumerate(eng_lines_16c) if "Since Q, Q ∨ P." in l)
-            page.locator(".english-editor .cm-line").nth(branch_q_idx).click()
-            page.keyboard.press("Home")
-            page.keyboard.press("Shift+End")
-            page.keyboard.insert_text("    Remark: still working.")
+            select_line(page, ".english-editor", branch_q_idx)
+            page.keyboard.insert_text("Remark: still working.")
             page.wait_for_function(
                 "() => window.__distill.getDiagnostics().some(d => (d.message || '').includes('This case is not finished:'))",
                 timeout=30000,

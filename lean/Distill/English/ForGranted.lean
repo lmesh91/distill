@@ -39,6 +39,8 @@ private def takeApart (type : Expr) (lean : String) (ref : Syntax) : TacticM Uni
   let fact ← withMainContext do (← Formula.of type).asFact (allInWords := true)
   withEnableInfoTree false <| withoutRecover <| evalTactic stx
   recordLeanTactic tactic
+  -- After "Suppose that there are integers a and b with …", a sentence about them leaves nothing to the reader.
+  if type.consumeMData.isAppOfArity ``Exists 2 && !lean.contains ' ' then return
   recordImplicitDetail .unpack (say "Here we use that {fact}." [("fact", fact)]) tactic
 
 /-- If the goal is about all objects, and a sentence mentions some of them by their names, introduce them. -/
@@ -110,8 +112,29 @@ private def supposeAsIn (d : LocalDecl) (body : Syntax) : TacticM Bool := do
   undo before
   return false
 
+/-- Whether `d`, which says "if P, then Q", is one of several such sentences, and `next` is about all of them: "If P, then Q. If R, then Q. Therefore, S". A proof of `S` for the
+last one alone would show nothing of the others. In "If P, then Q. If R, then S. Hence Q", the last one goes on, since `S` is neither what is to be shown nor what the others
+say. Then `next` has to be in the same line: a new one is about everything above it. `facts` begins with the newest. -/
+private def isOneOfSeveral (d : LocalDecl) (facts : Array LocalDecl) (next : Syntax) : TacticM Bool := do
+  let some (P, Q) := (← instantiateMVars d.type).consumeMData.arrow? | return false
+  let before? := facts[(facts.findIdx (·.fvarId == d.fvarId)) + 1]?.map (·.fvarId)
+  let isOver ← pure (startsLine (← getFileMap).source next) <||> withReducible (isDefEq Q (← getMainTarget))
+  facts.anyM fun other => do
+    if other.fvarId == d.fvarId then return false
+    let some (P', Q') := (← instantiateMVars other.type).consumeMData.arrow? | return false
+    -- What the statement supposes can say the same as the sentence.
+    if !(← isProp P') || (← withReducible (isDefEq P' P)) then return false
+    -- Its case is over, or the writer is in it.
+    if ← facts.anyM fun fact => withReducible (isDefEq fact.type P' <||> isDefEq fact.type (mkNot P')) then return false
+    if ← withReducible (isDefEq Q' Q) then return true
+    unless isOver do return false
+    if before? == some other.fvarId then return true
+    facts.anyM fun cases => do
+      let type ← asCases (isDeep := true) cases.type
+      isCaseOf P type <&&> isCaseOf P' type
+
 /-- Choose what a sentence mentions, or go to the case that it is about. Returns whether there was any. -/
-private def takeForGranted (body : Syntax) : TacticM Bool := do
+def takeForGranted (body : Syntax) : TacticM Bool := do
   if (← getGoals).isEmpty then return false
   let names ← unknownWords body
   if ← introduceNamed names then return true
@@ -123,6 +146,8 @@ private def takeForGranted (body : Syntax) : TacticM Bool := do
       if namesOneOf type names then
         takeApart type (toString d.userName) body
         return true
+    -- "In both cases, P" is never about one of them.
+    if (← getGoalTracking).isAboutAllCases then return false
     -- The last sentence can have begun the proof.
     if let some d := facts[0]? then
       if (← getGoalTracking).lastClaim? == some d.fvarId then if ← supposeAsIn d body then return true
@@ -137,6 +162,7 @@ private def takeForGranted (body : Syntax) : TacticM Bool := do
         unless ← isCaseOf P cases.type do return false
         facts.anyM fun fact => do return fact.fvarId != cases.fvarId && (← isCaseOf fact.type cases.type)
       if isInOther then continue
+      if !namesOneOf Q.consumeMData names && (← isOneOfSeveral d facts body) then continue
       unless ← openCases P do continue
       for g in ← getGoals, i in [0:(← getGoals).length] do
         let some h ← g.withContext do (← getLCtx).findDeclRevM? fun h => do
@@ -156,6 +182,7 @@ private def takeForGranted (body : Syntax) : TacticM Bool := do
       -- "If n ≥ 3, then 8 divides a^n. Hence …", right after it
       unless namesOneOf Q.consumeMData names || (last? == some d.fvarId && (← isProp P)) do continue
       if ← facts.anyM fun fact => withReducible (isDefEq fact.type P) then continue
+      if !namesOneOf Q.consumeMData names && (← isOneOfSeveral d facts body) then continue
       let h ← openCaseWhere P
       takeApart Q s!"{d.userName} {h}" body
       return true
@@ -168,17 +195,20 @@ def inOwnTime (x : TacticM α) : TacticM α := do
     IO.setNumHeartbeats start
     if e.isRuntime then throwError "this takes too long to see. Add a step before it, or say with 'since' which facts it follows from" else throw e
 
-/-- Run `x` again, after what `body` takes for granted. Returns whether that worked. -/
-partial def againForGranted (body : Syntax) (x : TacticM Unit) : TacticM Bool := do
+/-- Run `x` again, which has failed with `e`, after what `body` takes for granted. If that does not help, this is what is wrong: after "there are a and b with …",
+"Then a > b" is a sentence about these two that cannot be seen, and not one where nobody knows what `b` is. -/
+partial def againForGranted (body : Syntax) (x : TacticM Unit) (e : Exception) : TacticM (Option Exception) := do
   let saved ← saveState
   let known ← try inOwnTime (takeForGranted body) catch _ => pure false
+  let mut e := e
   if known then
     try
       inOwnTime x
-      return true
-    catch _ =>
-      if ← againForGranted body x then return true
+      return none
+    catch later =>
+      let some last ← againForGranted body x later | return none
+      e := last
   undo saved
-  return false
+  return some e
 
 end Distill.English

@@ -40,6 +40,12 @@ inductive Manner where
   | known
   /-- It is a part of a fact that we already have. -/
   | inParticular
+  /-- It is only stated, as in the outline of a proof: "If P, then Q." -/
+  | stated
+  /-- It is stated after its converse. -/
+  | conversely
+  /-- It follows from what was just said: "So P." -/
+  | next
   deriving Inhabited, BEq
 
 /-- What a goal is split into. -/
@@ -333,6 +339,42 @@ private def givenValues (objects values : Array Formula) : MetaM (List Phrase) :
     -- If the name is taken, it means something else to the reader.
     return if x.source == v.source || isRenamed x' x.source then both.shownAs v else both
 
+/-- The objects and `m`, if this says that m is as small as possible: "for all a' and b', if they are a solution, then a + b ≤ a' + b'". A solution is what the objects
+themselves are known to be: "a ≤ x for every x ∈ S" says so only if a ∈ S, and if that is all that is said of a. -/
+private def smallest? (fact : Formula) : MetaM (Option (List Name × Formula)) := withLCtx fact.lctx #[] do
+  forallTelescope fact.expr fun xs body => do
+    let (``LE.le, #[_, _, least, other]) := body.consumeMData.getAppFnArgs | return none
+    let ys ← xs.filterM fun x => return !(← isProp (← inferType x))
+    -- Something has to be known of a solution, or this says only that a number is the smallest one of all.
+    if ys.isEmpty || ys.size == xs.size then return none
+    let rec go (a b : Expr) (found : List (Expr × Expr)) : Option (List (Expr × Expr)) :=
+      if ys.contains b then if found.any fun (y, x) => y == b && x != a then none else if a.isFVar then some ((b, a) :: found) else none
+      else match a, b with
+        | .app f x, .app g y => (go f g found).bind (go x y)
+        | .mdata _ a, b | a, .mdata _ b => go a b found
+        | a, b => if a == b then some found else none
+    let some pairs := go least other [] | return none
+    if pairs.isEmpty then return none
+    let isSolution ← withoutModifyingState do
+      let values ← ys.mapM fun y => do match pairs.lookup y with
+        | some x => return x
+        | none => mkFreshExprMVar (← inferType y)
+      let conditions ← (xs.filter (!ys.contains ·)).flatMapM fun h => do return conjunctsOf ((← inferType h).replaceFVars ys values)
+      let mut known := #[]
+      for d in fact.lctx do
+        let type ← instantiateMVars d.type
+        if !d.isImplementationDetail && type != fact.expr && (← isProp type) then known := known ++ conjunctsOf type
+      let isMet ← conditions.allM fun p => known.anyM fun q => withReducible (isDefEq p q)
+      let conditions ← conditions.mapM (instantiateMVars ·)
+      let objects := pairs.map (·.2)
+      return isMet && known.all fun q => conditions.contains q || !objects.any fun x => (q.find? (· == x)).isSome
+    unless isSolution do return none
+    let objects ← ys.toList.filterMapM fun y => (pairs.lookup y).mapM fun x => x.fvarId!.getUserName
+    return some (if objects.length == ys.size then objects else [], { fact with expr := least })
+
+/-- Whether a fact says that what is known of some objects is known of no smaller ones -/
+def saysSmallest (fact : Formula) : MetaM Bool := return (← smallest? fact).isSome
+
 /-- The words for a move. Everything that Distill writes about a proof is here, and
 `Tests.MovesRoundTrip` checks that it can read all of it back as the same move. -/
 def Move.say (move : Move Formula Reason) : MetaM Phrase := do
@@ -397,11 +439,16 @@ where go : Move Formula Reason → MetaM Phrase
     let facts := if claims.size == 1 && facts.size > 1 &&
       facts.all (claims[0]!.conjuncts.contains ·.expr) && claims[0]!.conjuncts.all fun p => facts.any (·.expr == p) then #[] else facts
     if let #[said] := claims then if ← said.isFalse then
+      if manner == .stated then return "This leads to a contradiction."
       let slots := [("facts", ← sayFacts facts), ("by", r.after)]
       if (followsWord? facts).isSome then
         return (Core.say "Since {facts}, we have a contradiction{by}." slots).shownAs (Core.say "This is a contradiction{by}." slots)
       return Core.say (if facts.isEmpty then "This is a contradiction{by}."
         else "Since {facts}, we have a contradiction{by}.") slots
+    if manner == .next && facts.isEmpty then return Core.say "So {claims}{by}." [("claims", ← sayClaims claims), ("by", r.after)]
+    if manner matches .stated | .conversely then
+      let said := (← sayClaims claims) ++ r.after ++ "."
+      return if manner == .conversely then "Conversely, " ++ said else said
     let factsFirst := facts.isEmpty || r.statements.isEmpty
     let slots := [("claims", ← sayClaims claims),
       ("facts", ← sayFacts facts (before := if factsFirst then [] else r.statements)),
@@ -566,6 +613,9 @@ where go : Move Formula Reason → MetaM Phrase
   | .supposeFor object _ => do
     return Core.say "Suppose that the claim holds for {object}." [("object", ← object.phrase)]
   | .wlog fact => do
+    if let some (objects, measure) ← smallest? fact then
+      let solution : Phrase := if objects.isEmpty then "" else Core.say " ({all})" [("all", mathPhrase (", ".intercalate (objects.map toString)))]
+      return Core.say "Choose a solution{objects} with {measure} minimal." [("objects", solution), ("measure", ← measure.phrase)]
     return Core.say "Without loss of generality, suppose that {fact}." [("fact", ← fact.asClaim)]
   | .done => return "We are done."
   | .omit => return ("Proof omitted (gap)." : Phrase).writtenAs "Proof omitted."
@@ -608,5 +658,11 @@ where go : Move Formula Reason → MetaM Phrase
     return Core.say (if terms.length == 1 then "This contradicts {terms}."
       else "Adding {terms} gives a contradiction.") [("terms", listPhrases terms)]
   | .shortened => return "The rest is long and is not shown."
+
+/-- Whether there is something to say that `sentence` does not: "Since P, we have that P" has no words, and "Since P, we have that Q" says "We have that P, so Q" again.
+Only whoever says it knows that, so a plan asks here. -/
+def Move.saysMoreThan (move : Move Formula Reason) (sentence : String) : MetaM Bool := do
+  let said ← move.say
+  return !said.text.isEmpty && onlyWords said.source != onlyWords sentence
 
 end Distill.Core

@@ -118,6 +118,8 @@ structure TranslatedCommand extends CheckedCommand where
 structure TranslatedDocument where
   /-- Nobody reads this translation: it says what each theorem means, and whether it is proved. -/
   isOnlyChecked : Bool := false
+  /-- The details of a step come when the reader opens it. -/
+  isOnDemand : Bool := false
   /-- Lean got to the end of the document. -/
   isFinished : Bool := true
   /-- What is still to do takes time, and a reader need not wait for it: see `confirm`. Until then, there is no account of what is checked, so nothing is verified. -/
@@ -265,7 +267,7 @@ private def writtenAbove (done : Array TranslatedCommand) : Array String :=
   | none => #[]
 
 private def translateChecked (cache : RenderCache) (c : CheckedCommand)
-    (fileNotations : Array (Name × NotationEntry)) (done : Array TranslatedCommand) (first? : Option Environment) (isOnlyChecked isDraft : Bool) : IO TranslatedCommand := do
+    (fileNotations : Array (Name × NotationEntry)) (done : Array TranslatedCommand) (first? : Option Environment) (isOnlyChecked isOnDemand isDraft : Bool) : IO TranslatedCommand := do
   let before? := done.back?.map (·.state.env) <|> first?
   let hadErrors := c.hasErrors
   let some tree := c.tree? |
@@ -273,6 +275,7 @@ private def translateChecked (cache : RenderCache) (c : CheckedCommand)
                     extraNotations := #[], mentions? := none }
   let result ← translateCommand cache tree hadErrors (notationsFor fileNotations) c.line before?
     (done.map fun c => { stx := c.stx, names := c.declared.map (·.1) }) (fun n => if n == 0 then first? else done[n - 1]?.map (·.state.env)) isOnlyChecked isDraft
+    (if isOnDemand then .onDemand else .ofAll)
   let names := result.extracted.map (·.declName)
   let used := constantsUsed c.state.env names
   return { c with
@@ -291,8 +294,8 @@ private def translateChecked (cache : RenderCache) (c : CheckedCommand)
 reader need not wait for, and `confirm` does the rest. -/
 def TranslatedDocument.update (base : TranslatedDocument) (commands : Array CheckedCommand)
     (isFinished : Bool := true) (start? : Option String.Pos.Raw := none) (first? : Option Environment := none) (base? : Option Environment := first?)
-    (isOnlyChecked := false) (isDraft := false) : IO TranslatedDocument := do
-  let base := if base.isOnlyChecked == isOnlyChecked then base else {}
+    (isOnlyChecked := false) (isOnDemand := false) (isDraft := false) : IO TranslatedDocument := do
+  let base := if base.isOnlyChecked == isOnlyChecked && base.isOnDemand == isOnDemand then base else {}
   let commands := CheckedCommand.withUnread commands start?
   let cache ← RenderCache.new
   let mut unchanged := 0
@@ -317,7 +320,7 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
     done := done.push <| ←
       -- What comes after the command is in its syntax, and can be new: `c` says where the next one has to begin.
       if sameNotations old && isDone old && old.hadErrors == c.hasErrors then pure { old with toCheckedCommand := c, isNew := false }
-      else translateChecked cache c fileNotations done first? isOnlyChecked isDraft
+      else translateChecked cache c fileNotations done first? isOnlyChecked isOnDemand isDraft
   -- The old commands that have not been compared yet.
   let mut rest := (base.commands.drop unchanged).toList
   let mut changes := Changes.nothing
@@ -339,7 +342,7 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
           done := done.push { old with toCheckedCommand := c, isNew := false }
           rest := below
           continue
-    let new ← translateChecked cache c fileNotations done first? isOnlyChecked isDraft
+    let new ← translateChecked cache c fileNotations done first? isOnlyChecked isOnDemand isDraft
     done := done.push new
     match rest with
     | old :: below =>
@@ -350,11 +353,19 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
         unless isBelow && changes.isNone do changes ← changes.replace old new
       else unless new.leavesNoTrace do changes := .anything
     | [] => pure ()
-  return { isOnlyChecked, isFinished, isDraft, commands := done, facts, accounting }
+  return { isOnlyChecked, isOnDemand, isFinished, isDraft, commands := done, facts, accounting }
 
-/-- What a draft did not wait for: Lean confirms the text that is shown for each step, and the kernel checks everything once more. -/
+/-- What a draft did not wait for: Lean confirms the text that is shown for each step, and the kernel checks everything once more, unless it has done so. -/
 def TranslatedDocument.confirm (draft : TranslatedDocument) (first? : Option Environment := none) (base? : Option Environment := first?) : IO TranslatedDocument :=
-  draft.update (draft.commands.map (·.toCheckedCommand)) draft.isFinished none first? base? draft.isOnlyChecked
+  draft.update (draft.commands.map (·.toCheckedCommand)) draft.isFinished none first? base? draft.isOnlyChecked draft.isOnDemand
+
+/-- The verdict on a draft: the kernel checks everything once more. What there is to read stays a draft, and `confirm` does the rest, which changes nothing in the verdict:
+"verified" says that the theorem and every step of it are proved, and not that every step can be written as Lean. -/
+def TranslatedDocument.judge (draft : TranslatedDocument) (base? : Option Environment := none) : IO TranslatedDocument := do
+  let toCount := draft.commands.map fun c => { state := c.state, stx := c.stx, line := c.line, hasErrors := c.hasErrors }
+  let facts ← draft.facts.update draft.facts.commands.size toCount base?
+  let (accounting, facts) := facts.account toCount.back? draft.isFinished
+  return { draft with isDraft := false, facts, accounting }
 
 /-! ## The whole document -/
 

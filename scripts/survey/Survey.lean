@@ -9,7 +9,7 @@ import Survey.Sentences
     lake exe survey sentences [topic …]   how much ordinary English is read
     lake exe survey library [file …]      how much of Lean's own library is explained
     lake exe survey proofread [file …]    mistakes that a reader would see, all listed (`--check` fails if there are any)
-    lake exe survey --write               both, written to `docs/scaling/coverage.md`
+    lake exe survey --write               both, written to `scripts/survey/coverage.md`
     lake exe survey --check               both, and fails if a number in that file has got worse, if something that
                                           worked does not, if the gallery has a mistake, or if anything is misread
 
@@ -170,10 +170,10 @@ unsafe def surveyGallery (env : Environment) (files : List String) (list : Bool)
     table ["Mistake", "Times"] (kinds.map fun (k, c) => [k, toString c.all])
   return { text, numbers := [("gallery sentences without a mistake", count - wrong)], isClean := findings.isEmpty }
 
-def coverageFile : System.FilePath := "../docs/scaling/coverage.md"
+def coverageFile : System.FilePath := "../scripts/survey/coverage.md"
 
 /-- Everything that is known not to work, one in each line. What is not in it has to work. -/
-def gapsFile : System.FilePath := "../docs/scaling/gaps.txt"
+def gapsFile : System.FilePath := "../scripts/survey/gaps.txt"
 
 /-- The numbers are in the report itself, so that there is one place to look at and to change. -/
 def numbersLine (numbers : List (String × Nat)) : String :=

@@ -140,6 +140,8 @@ private def findGoalWithHyp? (goals : List MVarId) (pTy : Expr) :
 private def runCaseBranch (headerRef : Syntax) (focused : MVarId)
     (childTacs : Array Syntax) : TacticM Unit := do
   modifyGoalTracking fun gt => { gt with awaitedCases := gt.awaitedCases.erase focused }
+  -- "Step:" begins it. Two cases in it do not.
+  if (← getGoalTracking).stepsAhead.any (·.1 == focused) then beginStep focused
   setGoals [focused]
   if ← runBlockOrAdmit headerRef "This case is not finished" childTacs then
     recordGoalClosed focused
@@ -172,7 +174,8 @@ private def findGoalWithFacts? (goals : List MVarId) (facts : Array Syntax) (obj
 
 /-- "Case 2" that is indented as if it were a part of "Case 1". People begin the next case while the first one is not finished, and an editor goes on with the
 indentation of the line before. -/
-private def checkCaseNumber (ref : Syntax) : TacticM Unit := do
+private def beginCase (ref : Syntax) : TacticM Unit := do
+  pushInfoLeaf (.ofCustomInfo { stx := ref, value := Dynamic.mk CaseHeading.mk })
   if ← syncGoalTrackingDecl then introLeadingBindersAndArrows
   let source := (← getFileMap).source
   let map ← getFileMap
@@ -190,7 +193,9 @@ private def checkCaseNumber (ref : Syntax) : TacticM Unit := do
   if let here :: around :: _ := level then
     if here == 0 && number > 1 && around + 1 == number then
       throwErrorAt ref "this is written as a part of Case {around}. Move it out to where \"Case {around}\" begins (Shift+Tab)"
-  modifyGoalTracking fun gt => { gt with caseNumbers := number :: gt.caseNumbers.drop 1 }
+  modifyGoalTracking fun gt => { gt with
+    caseNumbers := number :: gt.caseNumbers.drop 1
+    ruledOut := if number == 1 then gt.ruledOut.filter (·.level < level.length) else gt.ruledOut }
 
 /-- "P and Q" as one sentence. -/
 private def allOf (facts : Array Syntax) : Syntax :=
@@ -199,12 +204,48 @@ private def allOf (facts : Array Syntax) : Syntax :=
       let fact := if isGrammarNode fact then fact else mkNode dpTerm #[fact, mkNullNode]
       if items.isEmpty then #[fact] else items ++ #[mkNullNode, fact])]
 
+private def ruleOut (heading : Syntax) (fact : FVarId) (supposed : Expr) : TacticM Unit :=
+  modifyGoalTracking fun gt => { gt with ruledOut := gt.ruledOut.push { fact, supposed, level := gt.caseNumbers.length, heading } }
+
+/-- Record "Either n = 2 or n ≥ 3." for the last case, where `P` is supposed. This is what a proof by cases rests on, so it is a sentence of its own, and Lean
+reads it without what the cases before have ruled out. It is about the first of the cases, and `why`, the details that say why `P` is left, are below it. -/
+private def recordAllCases (P : Expr) (why : Array InteractiveStep) : TacticM Unit := withMainContext do
+  let isSaid ← say?
+  for detail in why do
+    pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk { detail with nestingDepth := detail.nestingDepth + if isSaid then 1 else 0 } })
+where
+  say? : TacticM Bool := withMainContext do
+  let gt ← getGoalTracking
+  let known ← getLCtx
+  let before := gt.ruledOut.filter fun case => known.contains case.fact && case.level == gt.caseNumbers.length
+  if before.isEmpty then return false
+  let cases ← (before.map (·.supposed) |>.push P).mapM fun c => do (← Formula.of c).asClaim
+  let listed := match cases.toList.reverse with
+    | [last, first] => joinSentences [first, last] " or "
+    | last :: others => joinSentences [joinSentences others.reverse ", ", last] ", or "
+    | [] => {}
+  let saved ← saveState
+  let start ← try
+      setGoals [← (← getMainGoal).tryClearMany (before.map (·.fact))]
+      saveState
+    finally saved.restore (restoreInfo := true)
+  recordPassage .cases #[{ sentence := say "Either {cases}." [("cases", listed)] }] start (about? := before[0]?.map (·.heading))
+
 /-- Conclude `P` from what is known in this case: after "Case 1: n is even", the other one can be "n is odd". -/
 private def sayInOtherWords (P : Expr) : TacticM Bool := withMainContext do
   let saved ← saveState
   try
+    let before := (← getInfoState).trees.size
     let found ← proveClaimWithAudit P #[] .none
+    let trees := (← getInfoState).trees
+    let detail? (tree : InfoTree) : Option InteractiveStep := match tree with
+      | .node (.ofCustomInfo ci) _ => ci.value.get? InteractiveStep
+      | _ => none
+    let new := trees.toArray.extract before
+    modifyInfoState fun s => { s with trees := (trees.toArray.take before ++ new.filter (fun tree => (detail? tree).isNone)).toPArray' }
+    recordAllCases P (new.filterMap detail?)
     applyOrAssertClaim P found
+    pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk (CaseInOtherWords.mk (← instantiateMVars P)) })
     return true
   catch _ =>
     saved.restore
@@ -273,13 +314,13 @@ private def elabCaseHolds (headerRef propStx : Syntax) (childTacs : Array Syntax
     let mNeg ← g0.withContext (mkFreshExprSyntheticOpaqueMVar negTy)
     let pf ← g0.withContext (mkAppM ``Classical.byCases #[mPos, mNeg])
     g0.assign pf
-    let (_, gPos) ← mPos.mvarId!.intro1P
-    let (_, gNeg) ← mNeg.mvarId!.intro1P
-    let (focused, sibling) := if negFirst then (gNeg, gPos) else (gPos, gNeg)
-    modifyGoalTracking fun st =>
-      { st with caseBranchGoals := st.caseBranchGoals.insert sibling }
+    let (hPos, gPos) ← mPos.mvarId!.intro1P
+    let (hNeg, gNeg) ← mNeg.mvarId!.intro1P
+    let (focused, sibling, other) := if negFirst then (gNeg, gPos, hPos) else (gPos, gNeg, hNeg)
+    divideGoal g0 [sibling]
     runCaseBranch headerRef focused childTacs
     setGoals (sibling :: rest)
+    ruleOut headerRef other pTy
     let dir := if negFirst then "neg" else "pos"
     withRef headerRef (recordSectionWrapper (.custom `by_cases_branch #[toString hName, pStr, dir]))
 
@@ -327,7 +368,7 @@ private def elabCaseWithParts (headerRef : Syntax) (facts : Array Syntax) (objec
 "Case 1: n is even. Then …" goes on until the next case, or until the goal is shown. -/
 
 @[distill_clause dcCaseNumber] def elabCaseNumber : ClauseElab := fun ref _ => do
-  checkCaseNumber ref
+  beginCase ref
   modifyGoalTracking fun gt => { gt with caseOpens? := some gt.currentStepIdx }
 
 /-- Begin the case where `fact` holds. The steps after it are about this case. -/
@@ -355,15 +396,16 @@ private def elabCaseWithParts (headerRef : Syntax) (facts : Array Syntax) (objec
     let h ← g.withContext (mkPropHypName Q)
     let said ← g.withContext (ppExprOneLine Q)
     let goals := (← getGoals).tail
-    let (yes, no) ← g.withContext do
+    let ((hYes, yes), (hNo, no)) ← g.withContext do
       let goal ← g.getType
       let yes ← mkFreshExprSyntheticOpaqueMVar (mkForall h .default Q goal)
       let no ← mkFreshExprSyntheticOpaqueMVar (mkForall h .default (mkNot Q) goal)
       g.assign (← mkAppM ``Classical.byCases #[yes, no])
-      return ((← yes.mvarId!.intro1P).2, (← no.mvarId!.intro1P).2)
+      return (← yes.mvarId!.intro1P, ← no.mvarId!.intro1P)
     setGoals (yes :: no :: goals)
-    modifyGoalTracking fun gt => { gt with caseBranchGoals := (gt.caseBranchGoals.insert yes).insert no }
+    divideGoal g [yes, no]
     recordLeanTactic s!"by_cases {h} : {said}"
+    ruleOut (← getRef) (if isNegative then hYes else hNo) P
     if isNegative then goToGoal 1
   remember (← getRef)
 where
@@ -377,7 +419,7 @@ where
 
 @[distill_clause Move.case] def elabFlatCase : ClauseElab := onMove fun ref move _ => do
   let .case facts objects := move | throwUnsupportedSyntax
-  checkCaseNumber ref
+  beginCase ref
   if objects.isEmpty then
     withRef ref (elabClause (mkNode ``dcOpenCase #[mkAtom "", allOf facts]))
   else
@@ -392,7 +434,7 @@ where
 
 @[distill_indented_section Move.case]
 def elabCase : IndentedBlockElab := fun headerRef childTacs => do
-  checkCaseNumber headerRef
+  beginCase headerRef
   leaveFlatCase
   let some (facts, objects) := readHeader? (← getEnv) headerRef (fun
     | .case facts objects => some (facts, objects)

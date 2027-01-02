@@ -1,4 +1,5 @@
 import Lean
+import Distill.Core.Letters
 
 /-!
 # What a sentence says
@@ -118,6 +119,16 @@ def dcNamed : SyntaxNodeKind := `Distill.English.dcNamed
 def hasWord (words : Syntax) (ws : List String) : Bool :=
   -- At the beginning of a sentence, a word has a capital letter.
   (words.find? fun | .atom _ a => ws.contains a || ws.contains a.decapitalize | _ => false).isSome
+
+/-- Whether a sentence or a part of it says "in both cases" or "either way", at its beginning or later. This is the only place that decides it. -/
+def saysAllCases (words : Syntax) : Bool :=
+  (words.find? fun s => (s.isOfKind `Distill.English.dlaWord || s.isOfKind `Distill.English.daWord) &&
+    (hasWord s ["case", "cases"] || (hasWord s ["either"] && hasWord s ["way"]))).isSome
+
+/-- Whether a sentence is the first one of its line -/
+def startsLine (source : String) (sentence : Syntax) : Bool := match sentence.getPos? with
+  | some p => ((String.Pos.Raw.extract source 0 p).splitOn "\n").getLast?.any (·.trimAscii.isEmpty)
+  | none => false
 
 /-- The items of a list `[x, words, y, words, z]`. -/
 def listItems (stx : Syntax) : Array Syntax := Id.run do
@@ -305,5 +316,41 @@ def Claim.objects : Claim → Array Syntax
   | .forEvery objects _ | .thereIs _ objects _ => objects
   | .says _ object _ => #[object]
   | _ => #[]
+
+
+/-! ## Powers of what stands side by side -/
+
+/-- Each of these can be a product of numbers that is written without a sign: `n(k + 1)`, `(a + b)(c + d)`, `f⁻¹(x)`, `ka_{n + 1}`. Only the types say whether it is. -/
+def sideBySide : List SyntaxNodeKind :=
+  [`Distill.English.fnAppNoSpace, `Distill.English.juxtaposed, `Distill.English.inverseAt, `Distill.English.parenInverseAt, `Distill.English.valueAt]
+
+/-- Whether an exponent after `s` would not belong to all of it, or `s`, as an exponent, has more than one factor: `2 x`, `2 y^2` and `-2 y`. In Lean, `f x` is a
+function with its argument. `isNumber` says for which `f` that cannot be meant. -/
+partial def beginsSideBySide (isNumber : Syntax → Bool) (s : Syntax) : Bool :=
+  if s.isOfKind ``Parser.Term.app then isNumber s[0]
+  else if s.isOfKind `«term_^_» || s.isOfKind `Distill.English.paperPower then beginsSideBySide isNumber s[0]
+  else if s.isOfKind `«term-_» then beginsSideBySide isNumber s[1]
+  else sideBySide.contains s.getKind
+
+/-- `2 x` and `(n + 1) x`: nobody writes a function like that. -/
+def isSurelyNumber (s : Syntax) : Bool := s.isNatLit?.isSome || s.isOfKind ``Parser.Term.paren
+
+/-- `base ^ exponent` as on paper, where the exponent belongs to the last factor: `ak^2` is `a * k^2`, and `(a + b)(a + b)^2` is a third power. Whoever makes a power
+from what somebody has written goes through here. For Lean, the exponent would belong to all of the product. -/
+def powerOnPaper (info : SourceInfo) (base sign exponent : Syntax) : Syntax :=
+  let isLong : Bool := match base.getId with
+    | .str .anonymous s => base.isIdent && (Core.lettersOf s).any (·.size ≥ 2)
+    | _ => false
+  .node info (if isLong || beginsSideBySide (fun _ => true) base || beginsSideBySide (fun _ => true) exponent then `Distill.English.paperPower else `«term_^_») #[base, sign, exponent]
+
+/-- All powers in something that somebody has written in a sentence. The reader of sentences calls this, and so whatever Lean's parser has read in one is read as on paper,
+and Lean below it is not. -/
+partial def powersOnPaper (stx : Syntax) : Syntax := match stx with
+  | .node info kind args =>
+    let args := args.map powersOnPaper
+    match kind, args with
+    | `«term_^_», #[base, sign, exponent] => powerOnPaper info base sign exponent
+    | _, _ => .node info kind args
+  | _ => stx
 
 end Distill.English

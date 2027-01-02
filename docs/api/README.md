@@ -269,6 +269,8 @@ deployment. The app must run as that same user and have access to its session bu
 Before processing source, each worker checks the actual cgroup limits and tmpfs
 capacity; missing controllers, failed namespaces, or missing systemd return 503.
 
+Run `lake build` on the machine that checks submissions before a new version of the app is deployed there.
+
 `npm run dev`, `npm run build`, and `npm run test:submissions` build the worker using
 `worker/tsconfig.json`. Deploy `dist/lean-worker/` alongside the app and the prebuilt
 Lean project, and start the app from the repository root. Rebuild with

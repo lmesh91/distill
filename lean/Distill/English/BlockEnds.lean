@@ -118,7 +118,7 @@ private def finishByLogic (headerRef : Syntax) : TacticM Unit := do
     let lean := if found.lean.startsWith ".in" then s!"Or{found.lean}" else found.lean
     withRef headerRef do
       recordLeanTactic s!"exact {lean}" (place := .last)
-      recordImplicitDetail .detail (say "This holds because {part}." [("part", shown)]) s!"exact {lean}"
+      recordAtEnd (say "This holds because {part}." [("part", shown)]) s!"exact {lean}"
 where
   /-- "Hence if not Q, then not P", where not Q has been supposed -/
   forWhatIsKnown? (claim : LocalDecl) (target : Expr) : MetaM (Option Logic.Proof) := do
@@ -158,7 +158,7 @@ def finishFromParts (headerRef : Syntax) (before : LocalContext) : TacticM Unit 
       else say "This was shown one part at a time: {parts}." [("parts", parts)]
     withRef headerRef do
       recordLeanTactic s!"exact {term}" (place := .last)
-      recordImplicitDetail .detail summary s!"exact {term}"
+      recordAtEnd summary s!"exact {term}"
 
 /-- At the end of a proof that `A = B`, or that P if and only if Q: when the last two claims say one direction each, the
 whole is left to the reader. Both have to be used, and nothing else is. -/
@@ -191,7 +191,7 @@ where
       let claim ← (← Formula.of target).asClaim
       withRef ref do
         applyOrAssertClaim target found
-        recordImplicitDetail .detail (say "Since {parts}, {claim}." [("parts", listPhrases shown.toList), ("claim", claim)]) "-- both directions"
+        recordAtEnd (say "Since {parts}, {claim}." [("parts", listPhrases shown.toList), ("claim", claim)]) "-- both directions"
     catch _ =>
       saved.restore (restoreInfo := true)
       Core.setMessageLog messages
@@ -216,7 +216,7 @@ def settleInOtherWords (ref : Syntax) : TacticM Unit := do
         let shown ← (← Formula.of target).asClaim
         return ← withRef ref do
           applyOrAssertClaim target found
-          recordImplicitDetail .detail (say "So {claim}." [("claim", shown)]) "-- arithmetic"
+          recordAtEnd (say "So {claim}." [("claim", shown)]) "-- arithmetic"
       -- Two sentences about different objects do not say the same, and somebody who types a proof has such a last sentence most of the time.
       let objects (e : Expr) : MetaM (Array FVarId) := (collectFVars {} e).fvarIds.filterM fun x => return !(← isProp (← x.getType))
       let (about, aboutGoal) := (← objects claim, ← objects target)
@@ -236,7 +236,7 @@ def settleInOtherWords (ref : Syntax) : TacticM Unit := do
       let shown ← (← Formula.of target).asClaim
       withRef ref do
         applyOrAssertClaim target found
-        recordImplicitDetail .detail (say "This says that {claim}." [("claim", shown)]) "-- in other words"
+        recordAtEnd (say "This says that {claim}." [("claim", shown)]) "-- in other words"
     catch _ =>
       undo saved
       Core.setMessageLog messages

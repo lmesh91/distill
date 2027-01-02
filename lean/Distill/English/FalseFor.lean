@@ -1,3 +1,4 @@
+import Distill.Core.Attempts
 import Distill.Core.Sentences
 
 /-!
@@ -25,6 +26,20 @@ private partial def isTrue? (left : IO.Ref Nat) (p : Expr) (fuel : Nat := 2) : M
       pure (if value.isConstOf ``true then some true else if value.isConstOf ``false then some false else none)
     catch _ => pure none
   if decided?.isSome then return decided?
+  -- "x ≡ 1 or x ≡ 2 (mod 3)": Lean decides none of these until its words are unfolded.
+  match p.consumeMData.getAppFnArgs with
+  | (``Or, #[a, b]) =>
+    let a? ← isTrue? left a fuel
+    if a? == some true then return a?
+    let b? ← isTrue? left b fuel
+    return if b? == some true || a? == some false then b? else none
+  | (``And, #[a, b]) =>
+    let a? ← isTrue? left a fuel
+    if a? == some false then return a?
+    let b? ← isTrue? left b fuel
+    return if b? == some false || a? == some true then b? else none
+  | (``Not, #[a]) => return (← isTrue? left a fuel).map (!·)
+  | _ => pure ()
   if fuel == 0 then return none
   -- "n is even" says that there is some `k`.
   let some q ← unfolded? p | return none
@@ -45,13 +60,7 @@ where
   numeral (type : Expr) (value : Int) : MetaM Expr := do
     if type.isConstOf ``Nat then mkNumeral type value.natAbs
     else if value < 0 then mkAppM ``Neg.neg #[← mkNumeral type value.natAbs] else mkNumeral type value.natAbs
-  cannotBe (p : Expr) : MetaM Bool := withoutModifyingState do
-    try
-      let goal ← mkFreshExprSyntheticOpaqueMVar (mkNot p)
-      let goals ← Term.TermElabM.run' <| Term.withoutErrToSorry <| Tactic.run goal.mvarId! do
-        evalTactic (← `(tactic| (intro ⟨k, h⟩; omega)))
-      return goals.isEmpty
-    catch _ => return false
+  cannotBe (p : Expr) : MetaM Bool := do provesHere (mkNot p) (← `(tactic| (intro ⟨k, h⟩; omega)))
 
 /-- The value of an expression without variables, as a number. -/
 private def value? (e : Expr) : MetaM (Option String) := do

@@ -16,15 +16,14 @@
 	import { exportNote } from '$lib/document/verification';
 	import {
 		anyAuthoredStep,
-		findStepNode,
 		flattenAuthoredSteps,
 		getDeclBlocks,
+		leanFileOf,
+		placeInFile,
+		rangeInView,
 		projectView,
 		serializeBlocks,
-		setStepExpansionDetails,
-		toggleDetailExpanded,
-		toggleStepExpanded,
-		type StepNode,
+		withDetails,
 		type ViewChange
 	} from '$lib/document/hybridDocument';
 	import {
@@ -46,7 +45,8 @@
 	import { reportAbout, type Report } from '$lib/report';
 	import { createShownTexts } from '$lib/editor/viewText';
 	import { deduplicateDiagnostics, mapDiagnosticsToView } from '$lib/editor/diagnosticsInView';
-	import { outlinesOf } from '$lib/editor/outline';
+	import { proofTrees, withFold, type Fold } from '$lib/document/levels';
+	import { createDetailLoader } from '$lib/document/detailLoader';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
 	import {
 		getPlatform,
@@ -118,11 +118,17 @@
 	const hybridSource = $derived(serializeBlocks(hybrid));
 	const englishProj = $derived(projectView(hybrid, 'english'));
 	const leanProj = $derived(projectView(hybrid, 'lean'));
+	/** The same Lean for Lean, and for a file. An answer is about its columns. */
+	const leanFile = $derived(leanFileOf(hybrid, leanProj));
 
 	const leanStatus = $derived(editor.leanStatus);
 	const leanDiagnostics = $derived(editor.diagnostics);
 	let leanViewStatus = $state<LeanViewStatus>('idle');
-	let leanViewDiagnostics = $state<Diagnostic[]>([]);
+	/** What Lean says about its text. The author can move a line without changing that text. */
+	let leanFileDiagnostics = $state.raw<Diagnostic[]>([]);
+	const leanViewDiagnostics = $derived(
+		leanFileDiagnostics.map((d) => ({ ...d, range: rangeInView(leanFile, d.range) }))
+	);
 	let leanViewInspection = $state.raw<DocumentInspection | null>(null);
 	const inspection = $derived(editor.inspection);
 	let goalAt = $state<GoalAtResult | null>(null);
@@ -188,13 +194,7 @@
 
 	// Build always-on preview metadata (per-step fold buttons and hover) for Distill view
 	const previewMeta = $derived.by((): LivePreviewMeta =>
-		buildPreviewMeta(
-			hybrid,
-			englishProj,
-			handleToggleExpand,
-			handleToggleDetailExpand,
-			handleResolveAtom
-		)
+		buildPreviewMeta(hybrid, englishProj, handleResolveAtom)
 	);
 
 	// Bidirectional hover (or cursor in Split mode) highlight spans
@@ -239,7 +239,8 @@
 	const isWaiting = $derived(
 		!isHeld &&
 			(/^(Connecting|Checking)/.test(leanStatus) ||
-				(/^(Done|Ready)$/.test(leanStatus) && Boolean(editor.inspection?.isDraft)))
+				(/^(Done|Ready)$/.test(leanStatus) &&
+					Boolean(editor.inspection?.isDraft || editor.inspection?.isLeanOpen)))
 	);
 	$effect(() => {
 		void editor.editSeq;
@@ -342,111 +343,28 @@
 		syncToLean(editor.lastSentSource);
 	}
 
-	function mapExpandedStepsToDetails(
-		steps: import('$lib/lean/client').InteractiveStep[],
-		prefix: string
-	): StepNode[] {
-		return steps.map((s, idx) => ({
-			id: s.id || `${prefix}_exp_${idx}`,
-			origin: 'generated',
-			kind: s.kind,
-			language: 'english',
-			status: 'verified',
-			rawLines: [],
-			indent: '  ',
-			nestingDepth: 1,
-			englishLines: [(s.englishSource ?? '').trim() || s.leanSource || ''],
-			leanLines: s.leanSource ? [s.leanSource] : null,
-			children: [],
-			hasExpansion: Boolean(s.hasExpansion),
-			expanded: false,
-			richText: s.text
-		}));
-	}
-
 	/** Whether the text is still the same, for an answer that Lean gives later. */
 	function sameText(): () => boolean {
 		const asked = editor.editSeq;
 		return () => editor.editSeq === asked;
 	}
 
-	function handleToggleExpand(stepId: string, line = 0) {
-		let targetDeclName = '';
-		let targetStep: StepNode | undefined;
-		for (const d of getDeclBlocks(history.present)) {
-			const found = findStepNode(d.steps, stepId);
-			if (found) {
-				targetDeclName = d.declName;
-				targetStep = found;
-				break;
-			}
-		}
-		if (
-			targetStep &&
-			!targetStep.expanded &&
-			targetStep.hasExpansion &&
-			targetStep.children.length === 0 &&
-			targetStep.leanStepId &&
-			leanEditor
-		) {
-			const declName = targetDeclName;
-			const leanStepId = targetStep.leanStepId;
-			const isStillThis = sameText();
-			void leanEditor.expandStep(declName, leanStepId).then((expandedSteps) => {
-				if (isStillThis() && expandedSteps.length > 0) {
-					dispatch({
-						type: 'docMutatedLocally',
-						nextDoc: setStepExpansionDetails(
-							editor.history.present,
-							stepId,
-							mapExpandedStepsToDetails(expandedSteps, stepId)
-						)
-					});
-				}
-			});
-		}
-		const nextPresent = toggleStepExpanded(editor.history.present, stepId, line);
-		dispatch({ type: 'docMutatedLocally', nextDoc: nextPresent });
-		englishEditor?.setDisplayedCode(projectView(nextPresent, 'english').text);
-	}
+	const details = createDetailLoader({
+		ask: (declName, leanId) => leanEditor?.expandStep(declName, leanId) ?? Promise.resolve(null),
+		version: () => editor.editSeq,
+		onload: (stepId, leanId, found) =>
+			dispatch({
+				type: 'docMutatedLocally',
+				nextDoc: withDetails(editor.history.present, stepId, leanId, found)
+			})
+	});
+	onDestroy(() => details.dispose());
 
-	function handleToggleDetailExpand(stepId: string, detailId: string) {
-		let targetDeclName = '';
-		let targetDet: StepNode | undefined;
-		for (const d of getDeclBlocks(history.present)) {
-			const st = findStepNode(d.steps, stepId);
-			if (st) {
-				targetDeclName = d.declName;
-				targetDet = findStepNode(st.children, detailId);
-				break;
-			}
-		}
-		if (
-			targetDet &&
-			!targetDet.expanded &&
-			targetDet.hasExpansion &&
-			targetDet.children.length === 0 &&
-			leanEditor
-		) {
-			const declName = targetDeclName;
-			const isStillThis = sameText();
-			void leanEditor.expandStep(declName, detailId).then((expandedSteps) => {
-				if (isStillThis() && expandedSteps.length > 0) {
-					dispatch({
-						type: 'docMutatedLocally',
-						nextDoc: setStepExpansionDetails(
-							editor.history.present,
-							stepId,
-							mapExpandedStepsToDetails(expandedSteps, detailId),
-							detailId
-						)
-					});
-				}
-			});
-		}
-		const nextPresent = toggleDetailExpanded(editor.history.present, stepId, detailId);
-		dispatch({ type: 'docMutatedLocally', nextDoc: nextPresent });
-		englishEditor?.setDisplayedCode(projectView(nextPresent, 'english').text);
+	/** The reader opens or closes something. The text stays the same. */
+	function handleFold(fold: Fold) {
+		const present = editor.history.present;
+		const folds = withFold(present.folds, trees, fold);
+		dispatch({ type: 'docMutatedLocally', nextDoc: { ...present, folds } });
 	}
 
 	async function handleResolveAtom(atom: AtomInfo): Promise<AtomInfo | null> {
@@ -540,7 +458,11 @@
 		cursorView = pos;
 		// A problem can be opened in Lean that is not on the screen.
 		if (viewMode === 'document') goalTracker.moved(cursorPos);
-		else goalTracker.moved({ ...cursorPos, inLean: { ...pos, text: leanProj.text } });
+		else
+			goalTracker.moved({
+				...cursorPos,
+				inLean: { ...placeInFile(leanFile, pos), text: leanFile.text }
+			});
 	}
 
 	// An undo with the button, or a translation while the author is in another window, moves the lines around a cursor that nobody has touched.
@@ -734,10 +656,10 @@
 			const name = fileName ?? fileNameOf(titleOf(hybridSource));
 			// Whoever has the file sees nothing of this page. While somebody chooses a place for it, the document can become another one, so what is
 			// said is about the text that goes into the file.
-			const note = exportNote(statusSummary.disagreements);
+			const note = exportNote(statusSummary.disagreements, leanFile.text);
 			const isWritten = await desk.export(
 				name.replace(/(\.lean)?$/, '-exported.lean'),
-				leanProj.text
+				leanFile.text
 			);
 			if (isWritten && note) fileNote = note;
 		});
@@ -875,14 +797,18 @@
 		});
 	});
 
-	const outlines = $derived(outlinesOf(hybrid, englishProj, mappedEnglishDiagnostics));
+	/** Lean has looked at the text as it is now. */
+	const isAnswered = $derived(
+		editor.inspectedVersion >= editor.docVersion && !editor.inspection?.isDraft
+	);
+	const trees = $derived(proofTrees(hybrid, englishProj, mappedEnglishDiagnostics));
 
 	const leanViewCheck = createLeanViewCheck({
 		verify: (leanText) => leanEditor?.verifyLeanView(leanText),
 		setStatus(status) {
 			leanViewStatus = status;
 			leanViewInspection = null;
-			if (status === 'idle') leanViewDiagnostics = [];
+			if (status === 'idle') leanFileDiagnostics = [];
 		}
 	});
 
@@ -893,11 +819,12 @@
 
 	// Check the Lean of Code view by itself whenever it settles.
 	$effect(() => {
-		const leanText = leanProj.text;
+		const leanText = leanFile.text;
 		const isReady =
 			leanEditor !== undefined &&
 			hybrid.structuredFromLean &&
 			!editor.inspection?.isDraft &&
+			!editor.inspection?.isLeanOpen &&
 			declBlocks.length > 0 &&
 			(leanStatus === 'Done' || leanStatus === 'Ready') &&
 			!declBlocks.some((d) =>
@@ -922,17 +849,17 @@
 						rawLines: s.rawLines,
 						nestingDepth: s.nestingDepth,
 						unresolved: s.status === 'error' || s.status === 'unresolved',
-						detailsCount: s.children.filter((c) => c.origin === 'generated').length,
-						expanded: s.expanded
+						detailsCount: s.children.filter((c) => c.origin === 'generated').length
 					}))
 				),
 			isStructuredFromLean: () => hybrid.structuredFromLean,
 			/** Whether what the page shows is about the text as it is now. Lean can still be confirming it. */
 			isRead: () => editor.inspectedVersion >= editor.docVersion,
 			/** Whether Lean has said everything about the text as it is now. */
-			isCurrent: () => editor.inspectedVersion >= editor.docVersion && !editor.inspection?.isDraft,
+			isCurrent: () => isAnswered,
 			getEnglishText: () => englishProj.text,
 			getLeanText: () => leanProj.text,
+			getLeanFile: () => leanFile.text,
 			getStatus: () => leanStatus,
 			getToolbarStatus: () => toolbarStatus,
 			getLeanViewStatus: () => leanViewStatus,
@@ -1164,14 +1091,14 @@
 					ondiagnostics={handleDiagnostics}
 					onleanviewstatus={(s, source) => {
 						// An answer about Lean that Code view does not show any more says nothing.
-						if (source === undefined || source === leanProj.text) leanViewStatus = s;
+						if (source === undefined || source === leanFile.text) leanViewStatus = s;
 					}}
 					onleanviewinspection={(i, source) => {
-						if (source === undefined || source === leanProj.text) leanViewInspection = i;
+						if (source === undefined || source === leanFile.text) leanViewInspection = i;
 					}}
 					leanViewDisagreements={statusSummary.disagreements}
 					onleanviewdiagnostics={(d, source) => {
-						if (source === undefined || source === leanProj.text) leanViewDiagnostics = d;
+						if (source === undefined || source === leanFile.text) leanFileDiagnostics = d;
 					}}
 					oninspection={handleInspection}
 					oncursor={handleLeanCursor}
@@ -1227,7 +1154,9 @@
 						{previewMeta}
 						highlightedLines={highlightedEnglishLines}
 						diagnostics={mappedEnglishDiagnostics}
-						{outlines}
+						{trees}
+						onfold={handleFold}
+						details={isAnswered ? details : undefined}
 						{suggestionsFor}
 						onuseredit={handleEnglishUserEdit}
 						onlocked={() => (isLockedShown = true)}

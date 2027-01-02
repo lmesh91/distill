@@ -1,3 +1,4 @@
+import Distill.Core.TimeLimit
 import Distill.Core.Letters
 import Distill.Core.Context
 import Distill.Core.RenderCache
@@ -19,7 +20,7 @@ open Lean Meta
 /-- Limit how long `act` may take, to about a tenth of what Lean allows a declaration. Most formulas
 need a thousandth of this. -/
 def withPrintingLimit (act : MetaM α) (heartbeats := 20000) : MetaM α :=
-  withCurrHeartbeats <| withTheReader Core.Context (fun c => { c with maxHeartbeats := heartbeats * 1000 }) act
+  withTimeLimit heartbeats act
 
 /-- Do `act`, or give `otherwise` if it fails or takes too long. -/
 def withinLimit (otherwise : α) (act : MetaM α) (heartbeats := 20000) : MetaM α :=

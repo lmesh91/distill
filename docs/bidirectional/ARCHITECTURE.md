@@ -136,7 +136,7 @@ See [the informalizer docs](../informalization/README.md).
 
 Answers about an earlier version of the text are thrown away.
 
-Lean keeps the last translation for the editor and translates only what an edit changed: see [large files](../scaling/DESIGN.md#6-large-files). `lake exe distill` prints the same translation [on the command line](../command-line.md).
+Lean keeps the last translation for the editor and translates only what an edit changed: see [large files](DESIGN.md#6-large-files). `lake exe distill` prints the same translation [on the command line](../command-line.md).
 
 ## In the browser
 
@@ -146,6 +146,10 @@ Lean keeps the last translation for the editor and translates only what an edit 
 | `src/lib/editor/`   | `editorState.ts` tracks loading, edits and undo. `livePreview.ts` draws the Document view. `hoverCard.ts` owns the hover card                                                                   |
 | `src/lib/math/`     | LaTeX and the meaning of each symbol, as reported by Lean                                                                                                                                       |
 | `src/lib/lean/`     | The language server client, diagnostics, highlighting and Unicode input                                                                                                                         |
+
+### Levels of detail
+
+Document view shows a proof as it was written, with marks that close a part of it or add an explanation. See [LEVELS.md](LEVELS.md).
 
 ### Pieces of text
 

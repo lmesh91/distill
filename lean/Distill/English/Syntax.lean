@@ -206,6 +206,16 @@ def operandParser : Parser where
   fn := formulaUpToFn ["to ", "from ", "on ", "gives ", "yields ", "we ", "and "]
   info := { firstTokens := .unknown }
 
+/-- What is as small as possible: `a + b + c` in "with a + b + c minimal" and "such that a + b + c is as small as possible". -/
+def measureParser : Parser where
+  fn := formulaUpToFn ["minimal", "smallest", "least", "as small ", "is "]
+  info := { firstTokens := .unknown }
+
+@[combinator_parenthesizer measureParser]
+def measureParser.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
+@[combinator_formatter measureParser]
+def measureParser.formatter : PrettyPrinter.Formatter := PrettyPrinter.Formatter.visitAtom Name.anonymous
+
 @[combinator_parenthesizer operandParser]
 def operandParser.parenthesizer : PrettyPrinter.Parenthesizer := PrettyPrinter.Parenthesizer.visitToken
 @[combinator_formatter operandParser]
@@ -329,8 +339,8 @@ scoped syntax (name := ddLetting)
   sepBy1(atomic(ident " = " formulaParser), ", ", (atomic(", " &"and ") <|> ", " <|> " and ")) (", ")? : distill_discourse
 /-- "Modulo 3, 2a^2 = c^2" and "Modulo 3 we get …": equations after it are congruences. -/
 scoped syntax (name := ddModulo)
-  atomic((atomic((&"Working " <|> &"Reducing " <|> &"working " <|> &"reducing " <|> &"Taken " <|> &"Looking " &"at " &"this ") (&"modulo " <|> &"mod ")) <|> &"Modulo " <|> &"modulo " <|> &"Mod ")
-    formulaParser) (", ")? : distill_discourse
+  atomic((atomic((&"Working " <|> (&"Reducing " (&"the " &"equation ")?) <|> &"working " <|> &"reducing " <|> &"Taken " <|> (&"Looking " &"at " &"this ")) (&"modulo " <|> &"mod ")) <|> &"Modulo " <|> &"modulo " <|> &"Mod ")
+    formulaParser) (", ")? (atomic((&"gives " <|> &"yields " <|> &"implies " <|> &"shows ") (&"that ")?))? : distill_discourse
 scoped syntax (name := ddCaseHeader) distill_case_header : distill_discourse
 /-- "Otherwise, …" and "If not, …" after "If P, then …" -/
 scoped syntax (name := ddOtherwise)
@@ -419,10 +429,13 @@ scoped syntax (name := dsbPrefixed)
   distill_discourse+ distill_subclause (distill_link distill_subclause)* : distill_sent_body
 scoped syntax (name := dsbPlain)
   distill_clause (distill_link distill_subclause)* : distill_sent_body
-/-- "If n is even, write n = 2k": suppose `P`, and then do something. "If P, then Q" is a claim. -/
+/-- "If n is even, write n = 2k" and "For n = 1 we may take …": suppose `P`, and then do something. "If P, then Q" is a claim. -/
 scoped syntax (name := dsbIfThen)
-  distill_discourse* (&"If " <|> &"if ") conditionParser ", " (&"then ")? distill_clause (distill_link distill_subclause)* : distill_sent_body
+  distill_discourse* (&"If " <|> &"if " <|> atomic(&"For " lookahead(ident " = "))) conditionParser (", ")? (&"then ")? distill_clause (distill_link distill_subclause)* : distill_sent_body
 scoped syntax (name := dsbError) str : distill_sent_body
+/-- "5^0 - 1 = 0, so 4 divides 5^0 - 1", right below "Base case:". Everywhere else a sentence does not begin with a formula. -/
+declare_syntax_cat distill_under_heading
+scoped syntax (name := underHeading) distill_subclause (distill_link distill_subclause)* : distill_under_heading
 scoped syntax (name := dsSentence) distill_sent_body distillPeriod : distill_sentence
 
 -- Internal proof-step node kinds (NEVER registered in Lean's `tactic` category)
@@ -574,11 +587,12 @@ private def isClosingMark (input : String) (pos endPos : String.Pos.Raw) : Bool 
 
 /-- Frame a single logical proof unit starting at `unitStart` (already past whitespace/comments),
 returning `unitEnd` (byte offset right after the unit's last non-newline character). -/
-private def frameOneUnit (c : ParserContext) (unitStart : String.Pos.Raw) (inlineMode : Bool) :
+private def frameOneUnit (c : ParserContext) (unitStart : String.Pos.Raw) (inlineMode : Bool) (unitCol? : Option Nat := none) :
     String.Pos.Raw × Bool := Id.run do
   let input := c.inputString
   let endPos := c.endPos
-  let unitCol := (c.fileMap.toPosition unitStart).column
+  -- A unit can begin in the middle of a line, after what the heading above it has taken.
+  let unitCol := unitCol?.getD (c.fileMap.toPosition unitStart).column
   let (lineEnd0, depth0, hitStop) := scanLine input unitStart endPos 0 inlineMode
   if hitStop || isRemarkLine input unitStart lineEnd0 then
     return (lineEnd0, hitStop)
@@ -677,7 +691,7 @@ private def explainWithin (c : ParserContext) (s : ParserState) (start stop : St
 Returns `some #[dtSentence, ...]` when the entire slice parses as English sentences (with per-sentence
 `dsbError` recovery if at least one sentence period `.` is present and another fails). -/
 private def tryParseEnglishSentences (c : ParserContext) (s : ParserState)
-    (unitStart unitEnd : String.Pos.Raw) : Option (Array Syntax) := Id.run do
+    (unitStart unitEnd : String.Pos.Raw) (isUnderHeading := false) : Option (Array Syntax) := Id.run do
   let input := c.inputString
   let mut cur := skipWsAndComments input unitStart unitEnd
   if cur ≥ unitEnd then return none
@@ -697,18 +711,23 @@ private def tryParseEnglishSentences (c : ParserContext) (s : ParserState)
       out := out.push (Syntax.node .none ``dtUnparseableLine #[errNode])
       break
     let dotEnd := String.Pos.Raw.next input dotPos
-    let parsed? : Option Syntax :=
+    let parsed? : Option Syntax := do
       if h : dotPos ≤ c.endPos then
-        let s1 := runWithin c s (categoryParser `distill_sent_body 0).fn cur dotPos h
-        if !s1.hasError && reachedEndOfSlice input s1.pos dotPos && s1.stxStack.size == 1 then
-          let body := s1.stxStack.back
-          let afterWs := skipWsAndComments input dotEnd unitEnd
-          let trail := Substring.Raw.mk input dotEnd afterWs
-          let dotAtom := Syntax.atom (.original "".toRawSubstring dotPos trail dotEnd) "."
-          let sentNode := Syntax.node .none ``dsSentence #[body, dotAtom]
-          some (Syntax.node .none ``dtSentence #[sentNode])
-        else none
-      else none
+        let read (category : Name) : Option Syntax :=
+          let s1 := runWithin c s (categoryParser category 0).fn cur dotPos h
+          if !s1.hasError && reachedEndOfSlice input s1.pos dotPos && s1.stxStack.size == 1 then some (powersOnPaper s1.stxStack.back) else none
+        -- The heading is done with its own line, so this is the first claim under it. One word, such as "Trivial", is no claim.
+        let bare? := do
+          guard (isUnderHeading && out.isEmpty && (String.Pos.Raw.extract input cur dotPos).any Char.isWhitespace && String.Pos.Raw.get input cur != '∎')
+          let claim ← read `distill_under_heading
+          return .node .none ``dsbPrefixed (#[mkNullNode] ++ claim.getArgs)
+        let body ← read `distill_sent_body <|> bare?
+        let afterWs := skipWsAndComments input dotEnd unitEnd
+        let trail := Substring.Raw.mk input dotEnd afterWs
+        let dotAtom := Syntax.atom (.original "".toRawSubstring dotPos trail dotEnd) "."
+        let sentNode := Syntax.node .none ``dsSentence #[body, dotAtom]
+        return Syntax.node .none ``dtSentence #[sentNode]
+      none
     match parsed? with
     | some dtNode => out := out.push dtNode
     | none =>
@@ -731,7 +750,7 @@ private def tryParseColonHeader (c : ParserContext) (s : ParserState)
       let colonEnd := String.Pos.Raw.next input colon
       let trail := Substring.Raw.mk input colonEnd next
       let atom := Syntax.atom (.original "".toRawSubstring colon trail colonEnd) ":"
-      some (Syntax.node .none ``dsSentence #[s1.stxStack.back, atom])
+      some (Syntax.node .none ``dsSentence #[powersOnPaper s1.stxStack.back, atom])
     else none
   else none
 
@@ -739,6 +758,25 @@ private def tryParseColonHeader (c : ParserContext) (s : ParserState)
 `Observe that P : let x ∈ X; then Q.` It then goes on in lower case, unlike the steps of a proof. -/
 private def isOneSentence (units : Array Syntax) (input : String) (next : String.Pos.Raw) : Bool :=
   units.size == 1 && units[0]!.isOfKind ``dtSentence && (String.Pos.Raw.get input next).isLower
+
+/-- "Case 1:" and "Base case:" alone on their line, when the first sentence below says which case it is, as in "n is even.", "Suppose that n is even." or "n = 0.". That sentence belongs to
+the heading, as it does on the same line. Returns both as one sentence, and where the steps below begin. -/
+private def tryParseHeadingAbove (c : ParserContext) (s : ParserState) (header : Syntax) (start next : String.Pos.Raw) :
+    Option (Syntax × String.Pos.Raw) := do
+  let input := c.inputString
+  let (lineEnd, _, _) := scanLine input next c.endPos 0 false
+  let dot := findSentenceDotPos input next lineEnd
+  guard (dot < lineEnd)
+  let stop := String.Pos.Raw.next input dot
+  let isNumbered := (header.find? (·.isOfKind ``dcCaseNumber)).isSome
+  let isBase := ((header.reprint.getD "").toLower.splitOn "base case").length > 1
+  let isValue := match (String.Pos.Raw.extract input next dot).splitOn " " with
+    | [_, "=", _] => true
+    | _ => false
+  guard (isNumbered || (isBase && isValue))
+  let #[joined] ← tryParseEnglishSentences c s start stop | none
+  guard (joined.isOfKind ``dtSentence)
+  return (joined[0], skipWsAndComments input stop c.endPos)
 
 /-- Build a `Lean.Parser.Tactic.tacticSeq` node from an array of tactic/proof-step syntax nodes. -/
 private def mkTacticSeqNode (tacs : Array Syntax) (after : Array Syntax := #[]) : Syntax := Id.run do
@@ -752,7 +790,7 @@ private def mkTacticSeqNode (tacs : Array Syntax) (after : Array Syntax := #[]) 
 
 /-- Recursively frame and dispatch all proof units in `[startPos, c.endPos)` with offside column `baseCol`. -/
 private partial def frameProofUnits (c : ParserContext) (s : ParserState)
-    (startPos : String.Pos.Raw) (baseCol : Nat) (inlineMode : Bool) :
+    (startPos : String.Pos.Raw) (baseCol : Nat) (inlineMode : Bool) (isUnderHeading := false) (firstCol? : Option Nat := none) :
     Array Syntax × String.Pos.Raw := Id.run do
   let input := c.inputString
   let endPos := c.endPos
@@ -767,8 +805,8 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
     let pos := c.fileMap.toPosition cur
     if pos.column < baseCol then break
     if pos.column == 0 && isTopLevelCommandStart input cur endPos then break
-    let unitCol := pos.column
-    let (unitEnd, hitInlineStop) := frameOneUnit c cur (inlineMode && isFirst)
+    let unitCol := (if isFirst then firstCol? else none).getD pos.column
+    let (unitEnd, hitInlineStop) := frameOneUnit c cur (inlineMode && isFirst) unitCol
     isFirst := false
     if unitEnd ≤ cur then break
     let nextCur := skipWsAndComments input unitEnd endPos
@@ -818,7 +856,7 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
         let endsTerm := stop < unitEnd && closesMore input stop unitEnd
         if endsTerm || (inlineMode && tacs.isEmpty) then return (tacs ++ leanTacs, stop)
     -- 4. Try Distill's English sentence parser on the bounded slice `[cur, unitEnd]`
-    let sentences? := tryParseEnglishSentences c s cur unitEnd
+    let sentences? := tryParseEnglishSentences c s cur unitEnd (isUnderHeading && tacs.all (·.isOfKind ``dtRemark))
     -- A line that ends with ":" opens a section with the steps that are indented under it.
     let lineEnd := (scanLine input cur unitEnd 0 false).1
     let line := stripTrailingLineComment (String.Pos.Raw.extract input cur lineEnd)
@@ -828,9 +866,20 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
       if !(sentences?.any (isOneSentence · input next)) then
         if let some header := tryParseColonHeader c s cur colon next then
           let nextCol := (c.fileMap.toPosition next).column
+          let isAbove := next < endPos && nextCol > unitCol
+          let above? := if isAbove then tryParseHeadingAbove c s header cur next else none
           let (steps, afterSteps) :=
-            if next < endPos && nextCol > unitCol then frameProofUnits c s next nextCol false
+            if let some (_, first) := above? then
+              if first < endPos && (c.fileMap.toPosition first).column ≥ nextCol then frameProofUnits c s first nextCol false (firstCol? := some nextCol) else (#[], first)
+            else if isAbove then frameProofUnits c s next nextCol false (isUnderHeading := true)
             else (#[], next)
+          let isNumbered := (header.find? (·.isOfKind ``dcCaseNumber)).isSome
+          let header := (above?.map (·.1)).getD header
+          -- "Base case: m = 3. So …" on one line can begin with a claim, and what comes after that is no proof of it. Nor is it here.
+          if above?.isSome && !isNumbered then
+            tacs := tacs.push (Syntax.node .none ``dtSentence #[header]) ++ steps
+            cur := afterSteps
+            continue
           let steps := if steps.isEmpty then #[] else #[Syntax.node .none `null steps]
           tacs := tacs.push (Syntax.node .none ``dtSentence (#[header] ++ steps))
           cur := afterSteps

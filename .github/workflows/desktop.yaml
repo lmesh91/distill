@@ -2,18 +2,28 @@ name: Desktop packages
 
 # Makes the packages of the desktop app on each system, and tests the packed app there. A package is only kept with the
 # run if its tests have run on its own system and passed. Nothing is published.
-# The job `desktop` in `ci.yaml` tests the app on every push.
+# The job `desktop` in `ci.yaml` tests the app in every pull request. This runs for what goes from `dev` to `main`, for a
+# branch `desktop/…`, and by hand.
 on:
   workflow_dispatch:
   push:
     tags:
       - 'desktop-v*'
     branches:
-      - 'ci/desktop*'
+      - 'desktop/**'
+  pull_request:
+    branches:
+      - main
+
+# Of a pull request, only the last push matters.
+concurrency:
+  group: desktop-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # The sandbox for Windows by itself. It takes a minute, and the packages take an hour.
   confine:
+    if: github.event_name != 'pull_request' || github.head_ref == 'dev'
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -25,7 +35,7 @@ jobs:
         working-directory: desktop
 
   package:
-    if: "!startsWith(github.ref_name, 'ci/desktop-confine')"
+    if: github.event_name != 'pull_request' || github.head_ref == 'dev'
     strategy:
       fail-fast: false
       matrix:
@@ -84,6 +94,9 @@ jobs:
           NOTARY_APPLE_ID: ${{ secrets.APPLE_ID }}
           NOTARY_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           NOTARY_TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          # electron-builder signs nothing in a pull request, since one from a fork could take the certificate with it. GitHub gives
+          # no secrets to a fork, and without any signature, the changed app does not start on a Mac.
+          CSC_FOR_PULL_REQUEST: 'true'
         run: |
           # electron-builder takes an empty variable for a certificate, so only those that are there are set.
           case "$RUNNER_OS" in

@@ -16,8 +16,10 @@ For teachers, and for everyone who wants to know how far to trust Distill.
 
 - The Lean beside the English says exactly what was proved. It is worth a look for a theorem that matters.
 - Where a sentence can be read in two ways that both make sense, Distill does not choose. It says so, and asks for another sentence.
-- A letter that nobody has introduced is taken for any object of the kind that the sentence needs. If the sentence does not decide the kind, Distill asks. There is one exception: inside of "there is", such a letter can become an integer without a question, which is described in the [known issues](../KNOWN_ISSUES.md). An unknown word is an error.
-- Each change to how sentences are read is attacked by a reviewer who looks for false theorems before it is used. [What they found](scaling/REVIEWS.md) is public, and so are the [known issues](../KNOWN_ISSUES.md).
+- A letter that nobody has introduced is taken for any object of the kind that the sentence needs. If the sentence does not decide the kind, Distill asks. There is one exception: inside of "there is", such a letter can become an integer without a question, which is described in [an issue](https://github.com/lmesh91/distill/issues/223). An unknown word is an error.
+- Each change to how sentences are read is attacked by a reviewer who looks for false theorems before it is used. [What they found](REVIEWS.md) is public, and so are the [known limits](https://github.com/lmesh91/distill/issues?q=is%3Aissue+is%3Aopen+label%3A%22known+limit%22).
+- **Examples beside programs:** everything that a document adds to Lean is checked by Lean's kernel once more, so a program in the document cannot put a wrong theorem there. An `example` adds nothing. A document with a program that is made to hide Lean's messages can hide an error in an example. Count theorems, not examples, if you check what somebody else has written.
+- **Files with programs:** `distill verify` does not check a file that could run a program (`#eval`, `macro`, new attributes) unless you say `--trust`. The app keeps programs away from your files, or asks first.
 
 **"Verified" is no grade.** A verified proof can be clumsy, skip more than you would allow in class, or use a fact that you wanted to be shown. Small steps are filled in, such as arithmetic, or that `x ∈ A` follows from `x ∈ A ∩ B`. A larger one is refused, with a message that asks for the step between. What is filled in can be seen under the step.
 

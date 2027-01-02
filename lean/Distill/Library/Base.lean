@@ -205,4 +205,4 @@ proof_method (cite_only) (priority := 100) "automation" := grind
 
 end Distill.Library
 
-tactic_internals Lean.Omega Lean.Grind Int.Linear Nat.Linear
+tactic_internals Lean.Omega Lean.Grind Int.Linear Nat.Linear Int.emod_pos_of_not_dvd Nat.emod_pos_of_not_dvd

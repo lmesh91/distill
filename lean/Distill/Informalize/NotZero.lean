@@ -1,3 +1,4 @@
+import Distill.Core.Attempts
 import Distill.Core.WholeNumbers
 import Lean.Elab.Tactic.Omega
 
@@ -53,11 +54,7 @@ where
 private def followsForFractions (claim : Expr) : MetaM Bool := withoutModifyingState do
   for d in ← getLCtx do
     if !d.isImplementationDetail && (← instantiateMVars d.type) == claim then return true
-  orFalse do
-    let goal ← mkFreshExprMVar claim
-    let left ← withTheReader Core.Context ({ · with maxHeartbeats := 20000 * 1000 }) <| withCurrHeartbeats <|
-      (Lean.Elab.Tactic.run goal.mvarId! (do Lean.Elab.Tactic.evalTactic (← `(tactic| grind)))).run'
-    return left.isEmpty
+  provesHere claim (← `(tactic| grind))
 
 /-- `n` in `(n : ℚ)`, and everything else as it is -/
 private partial def withoutCast (e : Expr) : Expr :=

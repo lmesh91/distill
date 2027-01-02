@@ -133,6 +133,8 @@ private def inClosedPart (sentence body : Syntax) (run : TacticM Unit) : TacticM
     modifyGoalTracking fun gt => { gt with isPartOver := true }
     return .ok false
   if gt.isPartOver then return .ok false
+  -- "In both cases" is not about the last one alone.
+  if gt.isAboutAllCases then return ← leave
   let env ← getEnv
   let goals ← getGoals
   -- What was supposed for a contradiction is not true.
@@ -140,12 +142,23 @@ private def inClosedPart (sentence body : Syntax) (run : TacticM Unit) : TacticM
   let isAlone ← pure goals.isEmpty <&&> (gt.rootGoal?.elim (return false) (isWholeProof · closed))
   -- After the last part, a new line can be the conclusion from all of them.
   if !isAlone && (!canStay env body || (goals.isEmpty && startsLine (← getFileMap).source sentence)) then return ← leave
-  let some g := gt.afterClosed? | return .ok false
+  -- The base case is finished, and the step of the induction begins with what is supposed in it, or with its name. A claim before that still belongs to the base case.
+  let isStepAhead := goals.head?.any fun next => gt.inductionGoals.any fun (g, isStep, objects) => g == next && isStep && !objects.isEmpty
+  -- That is so after any number of claims, also if they have shown the base case again.
+  let isOver ← match gt.afterClosed? with
+    | none => pure true
+    | some g => pure ((← getMCtx).findDecl? g).isNone <||> g.isAssigned
+  if isOver && isStepAhead then
+    let type ← closed.getType
+    let next ← closed.withContext do mkFreshExprSyntheticOpaqueMVar type
+    let (_, next) ← (← next.mvarId!.assert (← closed.withContext <| mkPropHypName type) type (.mvar closed)).intro1P
+    modifyGoalTracking fun gt => { gt with afterClosed? := some next }
+  let some g := (← getGoalTracking).afterClosed? | return .ok false
   if ((← getMCtx).findDecl? g).isNone || (← g.isAssigned) then return .ok false
   unless isAlone do
     if let some next := goals.head? then
       let known := (← next.getDecl).lctx
-      if was.lctx.all fun d => d.isImplementationDetail || known.contains d.fvarId then return .ok false
+      if !isStepAhead && was.lctx.all fun d => d.isImplementationDetail || known.contains d.fvarId then return .ok false
     -- "Then Q", which is the next goal itself, and "Hence A = B", which is what all of this is for
     let isAboutMore (claim : Syntax) : TacticM Bool := do
       let isGoal (g : MVarId) : TacticM Bool := do
@@ -176,34 +189,45 @@ private def inClosedPart (sentence body : Syntax) (run : TacticM Unit) : TacticM
     return .ok true
   catch e =>
     saved.restore
+    -- Or the writer has begun the step without a word, and this is about it.
+    if isStepAhead then return ← leave
     return .error e
-where
-  startsLine (source : String) (sentence : Syntax) : Bool := match sentence.getPos? with
-    | some p => ((String.Pos.Raw.extract source 0 p).splitOn "\n").getLast?.any (·.trimAscii.isEmpty)
-    | none => false
 
-private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats <| forAuthor do
+/-- Remember the claims of a sentence that does nothing else: see `OnlyClaims`. -/
+private def noteClaims (body : Syntax) : TacticM Unit := do
+  if onlyClaims (← getEnv) body then
+    Elab.pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value := Dynamic.mk ({ claims := (← getGoalTracking).claims } : OnlyClaims) })
+
+private partial def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats <| forAuthor do
+  modifyGoalTracking fun gt => { gt with claims := #[], cited := #[] }
   let there ← inClosedPart refStx body do
     let before ← getObjects
     inOwnTime (withRef refStx (elabSentBody body))
     noteNewObjects before
   if there matches .ok true then return
+  let read : TacticM Unit := do unless ← isAboutItsCases (elabSentBody body) do throwError onlyLastCase
   let untouched ← saveState
   let goalBefore? := (← getGoals).head?
   introduceForSentence body
   let hasIntroduced := goalBefore? != (← getGoals).head?
+  if let (true, some before, some now) := (hasIntroduced, goalBefore?, (← getGoals).head?) then
+    modifyGoalTracking fun gt => if gt.awaitedCases.contains before then { gt with awaitedCases := (gt.awaitedCases.erase before).insert now } else gt
   modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
   let saved ← saveState
   let before ← getObjects
   let next? := (← getGoals).head?
+  let ahead? ← next?.bindM stepNotBegun?
   -- Each sentence has its own time limit, so a long proof is not cut off part way.
   try
-    inOwnTime (withRef refStx (elabSentBody body))
-    if ← onlyRepeats next? then
+    inOwnTime (withRef refStx read)
+    if ← (match ahead?, next? with
+        | some step, some next => missesStep step next
+        | _, _ => onlyRepeats next?) then
       undo saved
       missingCase refStx
       return
     noteNewObjects before
+    noteClaims body
   catch e =>
     restoreState saved
     -- Distill has introduced what the goal is about, and the author does it here.
@@ -214,11 +238,11 @@ private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := withCu
       try
         introduceOnlyForGranted body
         modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
-        inOwnTime (withRef refStx (elabSentBody body))
+        inOwnTime (withRef refStx read)
         noteNewObjects before
         return
       catch _ => failed.restore (restoreInfo := true)
-    if e matches .error .. then if ← withRef refStx (againForGranted body (elabSentBody body)) then return
+    let some e ← if e matches .error .. then withRef refStx (againForGranted body read e) else pure (some e) | return
     let e := if let .error there := there then there else e
     let isAfterEnd := (← e.toMessageData.toString).toLower.startsWith "no goals"
     let e := if isAfterEnd then .error refStx "the proof is complete before this sentence" else e
@@ -241,6 +265,39 @@ where
     if left.isEmpty then return true
     modifyGoalTracking fun gt => { gt with awaitedCases := left.foldl (·.insert ·) (gt.awaitedCases.erase next) }
     return false
+  /-- After a base case: whether the sentence goes on as if the step were shown, where nobody has begun it. "Thus the claim holds for every n" and "If 1 = 1, then the claim
+  holds" do, and so does every sentence that finishes the step and says nothing about its number. What else it says is there to be seen: see `stepNotBegun?`. -/
+  missesStep (step next : MVarId) : TacticM Bool := do
+    -- It can have begun the step by its name, or by naming its number.
+    let some (_, objects) := (← getGoalTracking).stepsAhead.find? (·.1 == step) | return false
+    let goal ← instantiateMVars (← next.getType)
+    -- "The claim" and "1 = 1 and the claim holds" are about the number of the step, and do not say so. So what the sentence names counts, and not what is in its claims.
+    let isAbout ← names objects <||> (← getGoalTracking).claims.anyM (fun claim => do saysStep next (← instantiateMVars claim) goal objects) <||> citesHypothesis next objects
+    if isAbout then noteBegun step; return false
+    if (body.find? (·.isOfKind ``goalWordTerm)).isSome then return true
+    return (← getMVars (← instantiateMVars (.mvar next))).isEmpty
+  /-- Whether the sentence names one of these, as Lean has read it: the `k` in `fun k => k` is another one. -/
+  names (objects : Array FVarId) : TacticM Bool := do
+    let some range := body.getRange? | return false
+    -- Inside a tactic, the trees do not have everything around them yet that `InfoTree.foldInfo` asks for.
+    return (← getInfoTrees).any (isIn objects range)
+  isIn (objects : Array FVarId) (range : Syntax.Range) : InfoTree → Bool
+    | .context _ tree => isIn objects range tree
+    | .node info inside => isOne objects range info || inside.any (isIn objects range)
+    | .hole _ => false
+  isOne (objects : Array FVarId) (range : Syntax.Range) : Info → Bool
+    | .ofTermInfo { stx, expr := .fvar x, isBinder := false, .. } => objects.contains x && stx.getRange?.any fun r => range.start ≤ r.start && r.stop ≤ range.stop
+    | _ => false
+  /-- "By the inductive hypothesis, the claim holds": a reason that the step has given. -/
+  citesHypothesis (next : MVarId) (objects : Array FVarId) : TacticM Bool := next.withContext do
+    let given := (← (← getLCtx).foldlM (init := #[]) fun out d => do
+      if d.isImplementationDetail then return out else return out.push (← instantiateMVars d.type)).filter fun type => objects.any type.containsFVar
+    return (← (← getGoalTracking).cited.mapM (instantiateMVars ·)).any fun fact => (conjunctsOf fact).any given.contains
+  /-- "For every m, if 4 divides 5^m - 1, then 4 divides 5^(m+1) - 1" is the step, said of every number. "For every m, 4 divides 5^m - 1" is not: it is the goal for m = k + 1. -/
+  saysStep (next : MVarId) (claim goal : Expr) (objects : Array FVarId) : TacticM Bool := next.withContext <| withoutModifyingState do
+    let (xs, _, body) ← forallMetaTelescope claim
+    unless xs.size > 0 && (← observing? (withReducible (isDefEq body goal))) == some true do return false
+    xs.anyM fun x => return (← instantiateMVars x).fvarId?.any objects.contains
   /-- "Suppose n ≤ 0. …. Now n ≥ 1, so …" and "If n ≥ 1, then …": the claim, or its condition, is what the next case supposes, in other words. -/
   saysWhichCase (next : MVarId) : TacticM Bool := do
     let some claim := claimOf? (← getEnv) (mainClause body) | return false
@@ -288,6 +345,10 @@ where
       for d in ← getLCtx do
         if d.isImplementationDetail || (before.find? d.fvarId).any (·.userName == d.userName) then continue
         noteName body d.userName d.toExpr (isNew := true)
+
+private def elabSentWithRecovery (refStx body : Syntax) : TacticM Unit := do
+  carryOut refStx body
+  modifyGoalTracking fun gt => { gt with lastSentence? := some refStx }
 
 /-- At the end of a proof: what a counterexample has to do, or that an object is the only one, is left to the
 reader if it is routine, and shown as a detail. -/
@@ -357,13 +418,14 @@ where
       admitLeftCases
     settleOpenCases headerRef
     if (← getGoals).isEmpty then return true
-    finishFromParts headerRef before
-    if ← endsWithClaim then withRef headerRef finishKnownGoal
-    if (← getGoals).isEmpty then return true
-    settleOwed headerRef
-    settleBothDirections headerRef before
-    settleInOtherWords headerRef
-    if (← getGoals).isEmpty then return true
+    unless ← isStepNotBegun do
+      finishFromParts headerRef before
+      if ← endsWithClaim then withRef headerRef finishKnownGoal
+      if (← getGoals).isEmpty then return true
+      settleOwed headerRef
+      settleBothDirections headerRef before
+      settleInOtherWords headerRef
+      if (← getGoals).isEmpty then return true
     for _ in ← getGoals do
       withRef headerRef (recordLeanTactic "sorry" (place := .last))
     admitUnfinishedGoals headerRef prefixMsg errorsBefore
@@ -390,7 +452,11 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
     let focused := goals[idx]!
     let rest := goals.take idx ++ goals.drop (idx + 1)
     setGoals [focused]
-    if ← runBlock then recordGoalClosed focused
+    let announced := (← getGoalTracking).announced
+    modifyGoalTracking fun gt => { gt with announced := gt.announced.push focused }
+    let isDone ← runBlock
+    modifyGoalTracking fun gt => { gt with announced }
+    if isDone then recordGoalClosed focused
     setGoals rest
     withRef headerRef (recordSectionWrapper .cdot)
   | none =>
@@ -400,7 +466,10 @@ def elabIndentedSection (headerRef propStx : Syntax) (childTacs : Array Syntax) 
     let gOuter ← getMainGoal
     let subMVar ← gOuter.withContext (mkFreshExprSyntheticOpaqueMVar pTy)
     setGoals [subMVar.mvarId!]
+    let announced := (← getGoalTracking).announced
+    modifyGoalTracking fun gt => { gt with announced := gt.announced.push subMVar.mvarId! }
     let _ ← runBlock
+    modifyGoalTracking fun gt => { gt with announced }
     let pf ← instantiateMVars subMVar
     setGoals goals
     let hypName ← gOuter.withContext (mkPropHypName pTy "h")
@@ -435,13 +504,15 @@ English on its last step instead of leaking `unsolved goals` onto the theorem he
         withRef stx (recordLeanTactic "rotate_left")
         left := left ++ [g]
     setGoals left
-  if ← endsWithClaim then withRef stx finishKnownGoal
-  if (← getGoals).isEmpty then return ()
-  settleOwed stx
-  if ← endsWithClaim then settleBothDirections stx {}
-  settleInOtherWords stx
-  if ← endsWithClaim then finishFromParts stx (← withMainContext getLCtx)
-  if (← getGoals).isEmpty then return ()
+  -- What is known does not finish the step of an induction, if no sentence is about it.
+  unless ← isStepNotBegun do
+    if ← endsWithClaim then withRef stx finishKnownGoal
+    if (← getGoals).isEmpty then return ()
+    settleOwed stx
+    if ← endsWithClaim then settleBothDirections stx {}
+    settleInOtherWords stx
+    if ← endsWithClaim then finishFromParts stx (← withMainContext getLCtx)
+    if (← getGoals).isEmpty then return ()
   admitUnfinishedGoals stx "This proof is not finished" (errorsBefore := 0)
 
 @[distill_indented_section Move.prove]
@@ -529,7 +600,7 @@ private def runSectionHandler (headerSent : Syntax) (handler : IndentedBlockElab
   let failure? ← withTacticInfoContext headerSent do
     try run; return none catch e =>
       restoreState saved
-      return if ← withRef headerSent (againForGranted headerSent[0] run) then none else some e
+      return ← withRef headerSent (againForGranted headerSent[0] run e)
   if let some e := failure? then logStepErrorAt headerSent e.toMessageData
 
 /-- What comes after the first clause of a sentence, and the sentence without it. -/
@@ -598,9 +669,11 @@ private def settleReading (env : Environment) (stx : Syntax) : Syntax :=
   let stx := settleReading (← getEnv) stx
   around (fun a => { a with isInProof := true, kindsInGoal := kinds.toArray, knownBefore := known }) do
   beginSentence
+  noteAbove (isAboutAllCases := saysAllCases stx[0])
   if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then
     modifyGoalTracking fun gt => { gt with isPartOver := true }
-    return ← elabSentenceWithSteps stx[0] stx[1].getArgs
+    unless ← isAboutItsCases (inBlock (elabSentenceWithSteps stx[0] stx[1].getArgs)) do logStepErrorAt stx[0] onlyLastCase
+    return
   let sent := stx[0]
   let body := if sent.isOfKind ``dsSentence then sent[0] else sent
   -- A block header with nothing under it yet (`Case P holds.`) is an unfinished block, unless the

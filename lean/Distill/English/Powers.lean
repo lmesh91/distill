@@ -39,6 +39,10 @@ theorem pow_dvd_pow (p : Int) (b : Int) (k n : Nat) (hk : k ≤ n) (h : p ∣ b)
   obtain ⟨m, rfl⟩ := Nat.le.dest hk
   exact ⟨p ^ m * c ^ (k + m), by rw [Int.mul_pow, Int.pow_add]; grobner⟩
 
+theorem pow_add_eq (b : Int) (k m n : Nat) (h : n = m + k) : b ^ n = b ^ k * b ^ m := by rw [h, Int.pow_add, Int.mul_comm]
+
+theorem pow_add_eq_nat (b k m n : Nat) (h : n = m + k) : b ^ n = b ^ k * b ^ m := by rw [h, Nat.pow_add, Nat.mul_comm]
+
 theorem not_dvd_both {a b : Int} (h : Int.gcd a b = 1) (p : Nat) (hp : 2 ≤ p) : ¬((p : Int) ∣ a ∧ (p : Int) ∣ b) := fun ⟨ha, hb⟩ => by
   have := Int.le_of_dvd (by rw [h]; decide) (Int.dvd_coe_gcd ha hb)
   rw [h] at this; omega

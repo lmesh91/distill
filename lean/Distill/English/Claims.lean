@@ -1,4 +1,5 @@
 import Distill.English.Automation
+import Distill.English.Solutions
 import Distill.English.Splitting
 
 /-!
@@ -185,15 +186,62 @@ private def isAboutAll (claim : Expr) (g : MVarId) : TacticM Bool := g.withConte
     claim := (claim.bindingBody!.instantiate1 d.toExpr).consumeMData
   return left.isEmpty && (← withReducible (isDefEq claim (← instantiateMVars (← g.getType))))
 
+/-- "Hence there is no solution when n ≥ 2", at the end: it follows from what the whole proof has shown. Nothing of it is recorded, since the proof has ended. -/
+private def followsFromWhole (propStx : Syntax) (reason : ResolvedReason) : TacticM Bool := do
+  unless reason matches .none do return false
+  let some root := (← getGoalTracking).rootGoal? | return false
+  if ((← getMCtx).findDecl? root).isNone || !(← root.isAssigned) then return false
+  let saved ← saveState
+  try
+    root.withContext do
+      let claim ← instantiateMVars (← Term.withoutErrToSorry <| Tactic.elabTermEnsuringType (← distillPropToTerm propStx) (mkSort .zero))
+      let here ← mkFreshExprSyntheticOpaqueMVar claim
+      let (_, g) ← (← here.mvarId!.assert (← mkFreshHypName "shown") (← instantiateMVars (← root.getType)) (.mvar root)).intro1P
+      let (_, g) ← g.intros
+      -- "There is no solution": suppose that there is one.
+      let g ← if (← instantiateMVars (← g.getType)).consumeMData.isAppOf ``Not then pure (← g.intro1).2 else pure g
+      let g ← g.withContext do forward g (← instantiateMVars (← root.getType)) (.mvar root)
+      modifyGoalTracking fun gt => { gt with suppressTacticRecording := true }
+      setGoals [g]
+      withMainContext do discard <| proveClaimWithAudit (← getMainTarget) #[] .none
+    -- What the sentence says is still there for the reader.
+    let messages ← Core.getMessageLog
+    saved.restore
+    Core.setMessageLog messages
+    discard <| root.withContext do Tactic.elabTermEnsuringType (← distillPropToTerm propStx) (mkSort .zero)
+    return true
+  catch _ =>
+    undo saved
+    return false
+where
+  /-- With `Q`, if the theorem says "P if and only if Q" or "if P, then Q", and `P` is known -/
+  forward (g : MVarId) (type pf : Expr) : TacticM MVarId := do
+    let ways ← match type.iff? with
+      | some (P, Q) => do pure [(P, Q, ← mkAppM ``Iff.mp #[pf]), (Q, P, ← mkAppM ``Iff.mpr #[pf])]
+      | none => pure <| match type.arrow? with
+        | some (P, Q) => [(P, Q, pf)]
+        | none => []
+    for (P, Q, use) in ways do
+      let some h ← (← getLCtx).findDeclRevM? fun d => do
+          return if !d.isImplementationDetail && (← withReducible (isDefEq d.type P)) then some d.toExpr else none
+        | continue
+      return (← (← g.assert (← mkFreshHypName) Q (mkApp use h)).intro1P).2
+    return g
+
 private def verifyPostCloseRestatement (propStx : Syntax) (reason : ResolvedReason) :
     TacticM Unit := do
+  if ← followsFromWhole propStx reason then return
   let term ← distillPropToTerm propStx
   let claimType ← instantiateMVars (← Tactic.elabTermEnsuringType term (mkSort Level.zero))
-  if claimType.hasSorry then throwErrorAt propStx "the proof is complete before this sentence"
+  if claimType.hasSorry then
+    -- "For a solution here, …" is a reason of its own. That `x` is not known any more is because the proof is complete.
+    try discard <| Term.withoutErrToSorry <| Tactic.elabTermEnsuringType term (mkSort Level.zero) catch e =>
+      unless (← e.toMessageData.toString).startsWith "nothing above says what" do throw e
+    throwErrorAt propStx "the proof is complete before this sentence"
   -- "By induction, n < 2^n for every n" says what the whole proof was about.
   let gt ← getGoalTracking
   for g in gt.rootGoal?.toArray ++ gt.generalGoals do
-    if ((← getMCtx).findDecl? g).isSome && (← g.isAssigned) then
+    if ((← getMCtx).findDecl? g).isSome && (← g.isAssigned) && (← isKnownHere g) then
       if ← withReducible (isDefEq claimType (← instantiateMVars (← g.getType))) then return
       -- "By induction, 2^n > n for all n", after a statement that begins with "Let n be a natural number."
       if ← isAboutAll claimType g then return
@@ -246,6 +294,7 @@ private def isGeneralGoal (claim : Expr) : TacticM Bool := do
 
 partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
     (reason : ResolvedReason) (allowPostClose : Bool := false) : TacticM Unit := do
+  let isConclusion ← IO.mkRef false
   let tryVerifyInLastClosed : TacticM Bool := do
     if !allowPostClose then return false
     let some closedG ← (return (← getGoalTracking).lastClosedGoal?) | return false
@@ -254,9 +303,15 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
       try
         let term ← distillPropToTerm propStx
         let claim ← instantiateMVars (← Tactic.elabTermEnsuringType term (mkSort Level.zero))
-        if ← isDefEq claim (← closedG.getType) then return true
         -- What was known there is not known any more. The goal itself can be said again: "Therefore, in both cases, x ∈ A."
-        if (← getGoalTracking).isPartOver then return false
+        let claim ← instantiateMVars claim
+        let isLast ← isDefEq claim (← closedG.getType)
+        if ← pure isLast <&&> isKnownHere closedG then return true
+        if ← wasShown claim then
+          -- "Hence A = B" after both parts says more than the last of them.
+          isConclusion.set !isLast
+          return true
+        if (← getGoalTracking).isPartOver || !(← isKnownHere closedG) then return false
         let m ← mkFreshExprSyntheticOpaqueMVar claim
         let savedG ← getGoals; setGoals [m.mvarId!]
         let ok ← try
@@ -272,7 +327,7 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
   if (← getGoals).isEmpty then
     if allowPostClose && factStxs.isEmpty then
       if ← tryVerifyInLastClosed then
-        unless (← getGoalTracking).closedInOtherWords do
+        unless (← getGoalTracking).closedInOtherWords || (← isConclusion.get) do
           logWarningAt propStx "The proof is complete before this sentence, which only says it again."
         return ()
       if ← restatesGeneralGoal propStx then return ()
@@ -291,6 +346,7 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
       try
         let rf ← (← chooseFacts factStxs).mapM resolveCitedFact
         let ct ← elabDistillProp propStx
+        noteClaim ct
         let curMsgs := (← getThe Core.State).messages
         if curMsgs.toList.length > savedMsgs.toList.length &&
            curMsgs.hasErrors && factStxs.isEmpty then
@@ -305,6 +361,7 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
             return ()
         throw e
     if allowPostClose && factStxs.isEmpty && (← matchesClosedSubgoal claimType) then return ()
+    unless ← isOfAllCases claimType do throwErrorAt propStx "nothing has shown '{← ppExpr claimType}' in every case. It is only shown in the last one"
     -- "So f is surjective", when `∃ x, f x = z` for any `z` is what is left of that.
     if ← isGeneralGoal claimType then
       let goal ← instantiateMVars (← getMainTarget)
@@ -312,6 +369,10 @@ partial def elabForwardStep (factStxs : Array Syntax) (propStx : Syntax)
     let saved ← saveState
     let goal ← getMainGoal
     modifyGoalTracking fun gt => { gt with goalOfClaim? := some goal }
+    -- "(x, y, z) is a solution" says several things, and each has its own reason.
+    if factStxs.isEmpty && reason matches .none && (propStx.find? (·.isOfKind ``solutionTerm)).isSome then
+      if let some (pf, lean) ← bySolution claimType then
+        return ← applyOrAssertClaim claimType { pf, usedFVars := exprFVarIds pf, usedDefs := #[], recordedLean := .inl lean }
     let res ← try withOptions (distill.numberFacts.set · "free") (proveClaimWithAudit claimType resolvedFacts reason) catch e =>
       -- "Hence A = B", when both inclusions are shown and another part of the proof is left.
       undo saved

@@ -155,8 +155,13 @@ const answer = (app: ElectronApplication, path: string, button = 1) =>
 	app.evaluate(
 		({ dialog }, [filePath, response]) => {
 			const asked: string[] = [];
-			(globalThis as { asked?: string[] }).asked = asked;
-			dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
+			const told = globalThis as { asked?: string[]; isChosen?: boolean };
+			told.asked = asked;
+			told.isChosen = false;
+			dialog.showOpenDialog = async () => {
+				told.isChosen = true;
+				return { canceled: false, filePaths: [filePath] };
+			};
 			dialog.showSaveDialog = async () => ({ canceled: false, filePath });
 			// With a window before the options, or without.
 			dialog.showMessageBox = (async (...values: { message: string }[]) => {
@@ -296,6 +301,10 @@ const protectionOf = (page: Page, title: string) =>
 async function openFile(app: ElectronApplication, page: Page, path: string, button = 0) {
 	await answer(app, path, button);
 	await choose(app, 'Open…');
+	// Otherwise the next answer could be taken for this question.
+	await until('a file is chosen', () =>
+		app.evaluate(() => (globalThis as { isChosen?: boolean }).isChosen === true)
+	);
 	const text = await readFile(path, 'utf8');
 	await until('the file is open', async () => (await sourceOf(page)) === text);
 }
@@ -678,6 +687,8 @@ test('opening a file does not hide what the author has changed in it, and does n
 	const { app, page, close } = await start(t, 'mine');
 	const drafts = async () => {
 		await page.getByRole('button', { name: 'File ▾' }).click();
+		// The menu is only there once its list is.
+		await page.getByRole('button', { name: 'Save as…' }).waitFor();
 		const names = await page.locator('.draft').allInnerTexts();
 		await page.keyboard.press('Escape');
 		return names.filter((name) => name.includes('mine.lean')).length;
@@ -686,8 +697,16 @@ test('opening a file does not hide what the author has changed in it, and does n
 		page.locator('.file-state', { hasText: new RegExp(`^${text}$`) }).waitFor({ timeout: 5000 });
 	await settle(page);
 	for (let i = 0; i < 3; i++) await openFile(app, page, path);
+	// Nothing on the page says when the same text has been opened once more, so another file comes after it. An answer that
+	// is still on its way would replace what is begun next.
+	const another = join(folder, 'another.lean');
+	await writeFile(another, 'import Distill\n\n-- exercises\n');
+	await openFile(app, page, another);
+	await openFile(app, page, path);
 	assert.equal(await drafts(), 0);
 	await write(page, ['-- something else']);
+	// It is kept a moment after the last key, and only once.
+	await until('the draft is kept', async () => (await drafts()) > 0);
 	assert.equal(await drafts(), 1);
 	// From the list it is what it is in its file.
 	await page.getByRole('button', { name: 'File ▾' }).click();

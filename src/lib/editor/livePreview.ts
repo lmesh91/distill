@@ -25,11 +25,8 @@ import { typeset } from '../math/typeset.ts';
 export { findMathSpans, unicodeToLatex };
 import type { AtomInfo, TextPart } from '../lean/client.ts';
 import {
-	findStepNode,
 	getStepAtPath,
-	isOpenAt,
 	leadingWhitespace,
-	lineOfDetail,
 	type BlockDocument,
 	type DeclBlock,
 	type ProjectedView
@@ -53,17 +50,11 @@ import { renderSegments } from '../richText/render.ts';
  * - Renders `distill theorem <title>` blocks as styled callouts, preamble as muted comments,
  *   and `proof` as an italic `Proof.` divider.
  * - Inline KaTeX math with cursor-reveal (editing any formula reveals raw Unicode).
- * - Always-on per-step fold/expand disclosure (`▸` / `▾`) for automatic details (folded by default).
  * - Bidirectional line hover highlighting (used in Split mode and Levels).
  */
 
 export interface StepMeta {
 	stepId: string;
-	/** Which line of the step it is, from 0. */
-	line: number;
-	hasDetails: boolean;
-	detailCount: number;
-	expanded: boolean;
 	unresolved: boolean;
 	admitted?: boolean;
 	verifiedGivenAdmitted?: number[];
@@ -97,15 +88,6 @@ export type LineRole =
 	| { kind: 'proof_divider' }
 	| { kind: 'step_english' }
 	| { kind: 'step_lean' }
-	| {
-			kind: 'detail';
-			stepId?: string;
-			detailId?: string;
-			depth?: number;
-			hasExpansion?: boolean;
-			expanded?: boolean;
-			isUnavailable?: boolean;
-	  }
 	| { kind: 'unresolved' };
 
 export interface LivePreviewMeta {
@@ -121,10 +103,6 @@ export interface LivePreviewMeta {
 	lineRichText?: Map<number, TextPart[]>;
 	/** Statements that can only be changed in Lean: the 0-based lines of each, below that of its title. */
 	lockedLines?: [title: number, last: number][];
-	/** Callback when user clicks a step's fold/expand disclosure button. */
-	onToggleExpand?: (stepId: string, line: number) => void;
-	/** Callback when user clicks a nested detail's fold/expand button. */
-	onToggleDetailExpand?: (stepId: string, detailId: string) => void;
 	/** Block line ranges (0-based hybrid lines) that symbol hovers may take meanings from. */
 	blockLines?: Map<number, [first: number, last: number]>;
 	/** Optional live `Distill.resolveAtom` RPC callback for enriching hover tooltips. */
@@ -463,86 +441,6 @@ class AdmittedBadgeWidget extends WidgetType {
 	}
 }
 
-class DetailPrefixWidget extends WidgetType {
-	private readonly unavailable: boolean;
-	constructor(unavailable = false) {
-		super();
-		this.unavailable = unavailable;
-	}
-	eq(other: DetailPrefixWidget): boolean {
-		return other.unavailable === this.unavailable;
-	}
-	toDOM(): HTMLElement {
-		const span = document.createElement('span');
-		if (this.unavailable) {
-			span.className = 'cm-distill-implicit-badge cm-distill-unavail-badge';
-			span.textContent = 'explanation unavailable';
-			span.title = 'Automatic English detail could not be validated; showing raw Lean evidence.';
-		} else {
-			span.className = 'cm-distill-implicit-marker';
-		}
-		return span;
-	}
-	ignoreEvent(): boolean {
-		return false;
-	}
-}
-
-class StepFoldWidget extends WidgetType {
-	readonly stepId: string;
-	readonly expanded: boolean;
-	readonly count: number;
-	readonly onToggle?: (stepId: string) => void;
-	constructor(
-		stepId: string,
-		expanded: boolean,
-		count: number,
-		onToggle?: (stepId: string) => void
-	) {
-		super();
-		this.stepId = stepId;
-		this.expanded = expanded;
-		this.count = count;
-		this.onToggle = onToggle;
-	}
-	eq(other: StepFoldWidget): boolean {
-		return (
-			other.stepId === this.stepId && other.expanded === this.expanded && other.count === this.count
-		);
-	}
-	toDOM(): HTMLElement {
-		const btn = document.createElement('button');
-		btn.type = 'button';
-		btn.className = 'cm-distill-fold-btn';
-		btn.setAttribute('aria-expanded', String(this.expanded));
-		btn.setAttribute('data-step-id', this.stepId);
-		btn.title = this.expanded
-			? 'Fold step details'
-			: `Expand ${this.count} detail${this.count === 1 ? '' : 's'}`;
-		btn.textContent = this.expanded ? '▾' : '▸';
-		let handledDown = false;
-		btn.addEventListener('mousedown', (e) => {
-			e.preventDefault();
-			e.stopPropagation();
-			handledDown = true;
-			this.onToggle?.(this.stepId);
-		});
-		btn.addEventListener('click', (e) => {
-			e.preventDefault();
-			e.stopPropagation();
-			if (handledDown) {
-				handledDown = false;
-				return;
-			}
-			this.onToggle?.(this.stepId);
-		});
-		return btn;
-	}
-	ignoreEvent(): boolean {
-		return true;
-	}
-}
-
 function cursorInRange(view: EditorView, from: number, to: number): boolean {
 	if (!view.hasFocus) return false;
 	for (const range of view.state.selection.ranges) {
@@ -593,8 +491,7 @@ function addInlineMath(
 
 /**
  * A line with its class. Its indentation gets a width that does not depend on the font, and the rows
- * that the line wraps to start a little right of its text (see `.cm-distill-hang`). `depth` is how far a
- * detail is inside the others.
+ * that the line wraps to start a little right of its text (see `.cm-distill-hang`).
  */
 function addHangingLine(
 	builder: RangeSetBuilder<Decoration>,
@@ -633,13 +530,9 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 		const stepMeta = meta.lineSteps.get(zeroLine);
 		if (trimmed === '') {
 			// The next step will begin here, so the cursor waits where its text is going to be.
-			const isInProof = [
-				'proof_divider',
-				'step_english',
-				'step_lean',
-				'detail',
-				'unresolved'
-			].includes(lastKind ?? '');
+			const isInProof = ['proof_divider', 'step_english', 'step_lean', 'unresolved'].includes(
+				lastKind ?? ''
+			);
 			if (text && isInProof) addHangingLine(builder, line, 'cm-distill-next-step');
 			continue;
 		}
@@ -797,46 +690,6 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 					meta.lineRichText?.get(zeroLine)
 				);
 				break;
-			case 'detail': {
-				const indentLen = text.length - text.trimStart().length;
-				const isUnavail = Boolean(role.isUnavailable);
-				const detailCls = isUnavail
-					? 'cm-distill-implicit-detail cm-distill-implicit-detail-unavail'
-					: 'cm-distill-implicit-detail';
-				addHangingLine(builder, line, `${detailCls}${hlClass}`, { depth: role.depth ?? 1 });
-				const prefixStart = line.from + indentLen;
-				if (role.hasExpansion && role.stepId && role.detailId) {
-					const sid = role.stepId;
-					const did = role.detailId;
-					builder.add(
-						prefixStart,
-						prefixStart,
-						Decoration.widget({
-							widget: new StepFoldWidget(did, Boolean(role.expanded), 1, () =>
-								meta.onToggleDetailExpand?.(sid, did)
-							),
-							side: -1
-						})
-					);
-				}
-				builder.add(
-					prefixStart,
-					prefixStart,
-					Decoration.widget({ widget: new DetailPrefixWidget(isUnavail), side: -1 })
-				);
-				if (isUnavail) break;
-				// Lean says how a sentence of its own is typeset, so nothing has to be found again in the source of it.
-				const parts = meta.lineRichText?.get(zeroLine);
-				if (
-					parts?.length &&
-					isStill &&
-					prefixStart < line.to &&
-					!cursorInRange(view, prefixStart, line.to)
-				)
-					builder.add(prefixStart, line.to, Decoration.replace({ widget: new SaidWidget(parts) }));
-				else addInlineMath(builder, view, line, prefixStart, undefined, parts);
-				break;
-			}
 			case 'step_english':
 			case 'step_lean': {
 				const isComment = trimmed.startsWith('--');
@@ -849,22 +702,6 @@ function buildLivePreviewDecorations(view: EditorView): DecorationSet {
 					(stepMeta?.unresolved ? ' cm-distill-step-unresolved' : '') +
 					(stepMeta?.admitted ? ' cm-distill-step-admitted' : '');
 				addHangingLine(builder, line, baseCls + extra + hlClass);
-				if (stepMeta?.hasDetails) {
-					const widgetPos = line.from + (text.length - text.trimStart().length);
-					builder.add(
-						widgetPos,
-						widgetPos,
-						Decoration.widget({
-							widget: new StepFoldWidget(
-								stepMeta.stepId,
-								stepMeta.expanded,
-								stepMeta.detailCount,
-								(id) => meta.onToggleExpand?.(id, stepMeta.line)
-							),
-							side: -1
-						})
-					);
-				}
 				if (role.kind === 'step_english')
 					addInlineMath(
 						builder,
@@ -933,8 +770,6 @@ const headerLinesOf = (decl: DeclBlock): string[] =>
 export function buildPreviewMeta(
 	doc: BlockDocument,
 	proj: ProjectedView,
-	onToggleExpand?: (stepId: string, line: number) => void,
-	onToggleDetailExpand?: (stepId: string, detailId: string) => void,
 	onResolveAtom?: (atom: AtomInfo) => Promise<AtomInfo | null>
 ): LivePreviewMeta {
 	const lineRoles = new Map<number, LineRole>();
@@ -992,26 +827,6 @@ export function buildPreviewMeta(
 		}
 		if (block.kind !== 'declaration') continue;
 		const decl = block;
-
-		if (owner.kind === 'detail') {
-			const st = owner.stepPath ? getStepAtPath(decl.steps, owner.stepPath) : undefined;
-			const detNode = st && owner.detailId ? findStepNode(st.children, owner.detailId) : undefined;
-			if (detNode?.richText) {
-				lineRichText.set(vl, detNode.richText);
-			}
-			lineRoles.set(vl, {
-				kind: 'detail',
-				stepId: owner.stepId,
-				detailId: owner.detailId,
-				depth: owner.detailDepth ?? 1,
-				hasExpansion: Boolean(
-					detNode?.hasExpansion || (detNode?.children && detNode.children.length > 0)
-				),
-				expanded: Boolean(detNode?.expanded),
-				isUnavailable: owner.detailKind === 'explanation_unavailable'
-			});
-			continue;
-		}
 
 		if (owner.kind === 'header') {
 			if (decl.statementRichText) {
@@ -1075,19 +890,8 @@ export function buildPreviewMeta(
 		if ((owner.kind === 'step' || owner.kind === 'remark') && owner.stepPath) {
 			const st = getStepAtPath(decl.steps, owner.stepPath);
 			if (!st) continue;
-			const line = owner.lineOffset;
-			const details = st.children.filter(
-				(c) => c.origin === 'generated' && lineOfDetail(st, c) === line
-			);
 			lineSteps.set(vl, {
 				stepId: st.id,
-				line,
-				// Steps that are on the page already are nothing to unfold.
-				hasDetails:
-					details.length > 0 ||
-					(line === 0 && Boolean(st.hasExpansion) && st.children.length === 0),
-				detailCount: Math.max(details.length, st.hasExpansion ? 1 : 0),
-				expanded: isOpenAt(st, line),
 				unresolved: st.status === 'error' || st.status === 'unresolved',
 				admitted: st.status === 'admitted',
 				verifiedGivenAdmitted: st.verifiedGivenAdmitted,
@@ -1123,8 +927,6 @@ export function buildPreviewMeta(
 		lineRichText,
 		lockedLines,
 		blockLines: new Map(proj.owners.map((o, vl) => [vl, rangeOfBlock.get(o.blockIdx)!])),
-		onToggleExpand,
-		onToggleDetailExpand,
 		onResolveAtom
 	};
 }

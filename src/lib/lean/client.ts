@@ -161,6 +161,10 @@ export type InteractiveStep = {
 	leanFrame?: { opener: string[]; bullet: boolean; closer: string[] };
 	children: InteractiveStep[];
 	hasExpansion: boolean;
+	/** For a detail: Lean has read its English in the place of the sentence. */
+	isRead?: boolean;
+	/** For a detail: the explanation that it is in says all that the sentence of the author does, so that can take its place. */
+	isCovering?: boolean;
 	admitted?: boolean;
 	verifiedGivenAdmitted?: number[];
 };
@@ -207,6 +211,24 @@ export type InteractiveDecl = {
 	members?: MemberLine[];
 	verification: VerificationSummary;
 	steps: InteractiveStep[];
+	/** The directions and cases that `steps` go through, if the author has not indented them. */
+	parts?: ProofPart[];
+};
+
+/** Steps next to each other that show one of several goals, such as a direction or a case. */
+export type ProofPart = {
+	/** The ids of its steps, in order, with those of `children`. */
+	steps: string[];
+	/** The first step says what the part is about, and `shown` and `announced` only what follows. */
+	hasHeading: boolean;
+	/** What the parts have been made by, on the first of them: "We show both directions." */
+	lead: TextPart[];
+	/** What the part has shown. Only one without anything open can say this. */
+	shown: TextPart[];
+	/** What it is there to show, which is true in any case. */
+	announced: TextPart[];
+	isFinished: boolean;
+	children: ProofPart[];
 };
 
 export type EnglishDoubt = 'use' | 'meaning';
@@ -236,6 +258,8 @@ export type DocumentInspection = {
 	isVerified?: boolean;
 	/** What is to read is there, and Lean still confirms it: nothing can be said about what is checked. */
 	isDraft?: boolean;
+	/** The Lean for some steps can still become another text. What is proved does not depend on it. */
+	isLeanOpen?: boolean;
 };
 
 /** The account of a document that Lean gives no account of. */
@@ -253,10 +277,8 @@ const UNANSWERED: Accounting = {
 	isVerified: false
 };
 
-/** What `Distill.confirm` says about a draft. There is an inspection only if something reads differently now. */
-type Confirmation = Pick<DocumentInspection, 'accounting' | 'isVerified'> & {
-	inspection?: DocumentInspection;
-};
+/** What `Distill.confirm` says about a draft */
+type Confirmation = Pick<DocumentInspection, 'accounting' | 'isVerified' | 'isLeanOpen'>;
 
 export type HypContext = {
 	name: string;
@@ -328,8 +350,8 @@ type Answer = Parameters<ResponseHandler>[0];
  * `Distill.inspect` for one document. Lean remembers the translation that it sent last, and
  * translates only what changed since then.
  *
- * With `onconfirmed`, the first answer is a draft with everything to read. What takes longer comes after it: whether the
- * Lean for each step does that step, and the account of what is checked.
+ * With `onconfirmed`, the first answer is a draft with everything to read. What takes longer comes after it: the account of what is checked, and then, with
+ * `onwritten`, whether the Lean for each step does that step. Nobody waits for that.
  */
 function documentInspector(
 	uri: string,
@@ -347,7 +369,8 @@ function documentInspector(
 		sessionId: string,
 		isCurrent: () => boolean,
 		onresponse: ResponseHandler,
-		onconfirmed?: ResponseHandler
+		onconfirmed?: ResponseHandler,
+		onwritten?: ResponseHandler
 	) => {
 		// References belong to a session, and are gone with it.
 		if (session?.id !== sessionId) session = { id: sessionId, unused: [], named: new Map() };
@@ -388,14 +411,29 @@ function documentInspector(
 			return id;
 		};
 		const confirm = (draft: RpcRef, retriesLeft = 1) => {
-			const id = call('Distill.confirm', draft, { draft }, (message) => {
+			const id = call('Distill.confirm', draft, { draft }, (message, judged) => {
 				// Another one has taken its place, or the session is a new one.
 				if (confirming !== id) return;
 				confirming = undefined;
 				const { error } = message;
 				if (error && error.code !== rpcNeedsReconnect && retriesLeft > 0 && isCurrent())
 					confirm(draft, retriesLeft - 1);
-				else onconfirmed?.(message);
+				else {
+					onconfirmed?.(message);
+					const { isLeanOpen } = (message.result ?? {}) as { isLeanOpen?: boolean };
+					if (isLeanOpen && judged && isCurrent()) write(judged);
+				}
+			});
+			confirming = id;
+		};
+		const write = (judged: RpcRef, retriesLeft = 1) => {
+			const id = call('Distill.writeLean', judged, { draft: judged }, (message) => {
+				if (confirming !== id) return;
+				confirming = undefined;
+				const { error } = message;
+				if (error && error.code !== rpcNeedsReconnect && retriesLeft > 0 && isCurrent())
+					write(judged, retriesLeft - 1);
+				else onwritten?.(message);
 			});
 			confirming = id;
 		};
@@ -545,6 +583,9 @@ export function connectLean(
 		}
 	}
 
+	/** Whoever waits for an answer is told when there will be none. */
+	const waiting = new Set<() => void>();
+
 	function rpcCall<M extends keyof DistillRpcContract>(
 		method: M,
 		params: DistillRpcContract[M]['params'],
@@ -553,11 +594,17 @@ export function connectLean(
 	): Promise<DistillRpcContract[M]['result'] | null> {
 		const session = isAboutLeanView ? leanViewSessionId : sessionId;
 		const versionNow = () => (isAboutLeanView ? leanViewVersion : version);
-		return new Promise((resolve) => {
+		return new Promise((answer) => {
 			if (disposed || !session || socket.readyState !== WebSocket.OPEN) {
-				resolve(null);
+				answer(null);
 				return;
 			}
+			const resolve = (result: DistillRpcContract[M]['result'] | null) => {
+				waiting.delete(giveUp);
+				answer(result);
+			};
+			const giveUp = () => resolve(null);
+			waiting.add(giveUp);
 			const requestedVersion = versionNow();
 			request(
 				'$/lean/rpc/call',
@@ -663,6 +710,7 @@ export function connectLean(
 		if (!sessionId || checkedVersion !== version) return;
 		const requestedVersion = version;
 		let draft: DocumentInspection | undefined;
+		let confirmed: DocumentInspection | undefined;
 		const tell = (inspection: DocumentInspection) => {
 			setActiveMathSpans(
 				inspection.mathSpans ?? [],
@@ -701,14 +749,31 @@ export function connectLean(
 						return;
 					}
 					// Without an answer, nothing is verified, and nothing more comes.
-					const { accounting, isVerified, inspection } = result
+					const { accounting, isVerified, isLeanOpen } = result
 						? stripOptionKeys<Confirmation>(result)
-						: { accounting: UNANSWERED, isVerified: false, inspection: undefined };
-					if (inspection) tell(inspection);
-					else {
-						const confirmed = { ...draft, accounting, isVerified, isDraft: undefined };
-						callbacks.oninspection?.(confirmed, requestedVersion);
+						: { accounting: UNANSWERED, isVerified: false, isLeanOpen: false };
+					confirmed = {
+						...draft,
+						accounting,
+						isVerified,
+						isDraft: undefined,
+						isLeanOpen: isLeanOpen || undefined
+					};
+					callbacks.oninspection?.(confirmed, requestedVersion);
+				},
+				({ result, error }) => {
+					if (disposed || requestedVersion !== version || !confirmed) return;
+					if (error?.code === rpcNeedsReconnect) {
+						stopKeepAlive();
+						connectRpc();
+						return;
 					}
+					// Without an answer, the Lean stays as it is, and Code view checks it by itself.
+					tell(
+						result
+							? stripOptionKeys<DocumentInspection>(result)
+							: { ...confirmed, isLeanOpen: undefined }
+					);
 				}
 			);
 		} else if (callbacks.ontranslation) {
@@ -741,6 +806,7 @@ export function connectLean(
 		leanViewOpened = false;
 		stopKeepAlive();
 		pending.clear();
+		for (const giveUp of [...waiting]) giveUp();
 		callbacks.onstatus(disconnected(event.reason, callbacks.noConnection));
 		callbacks.onleanviewstatus?.('idle');
 	};
@@ -902,13 +968,13 @@ export function connectLean(
 				);
 			});
 		},
-		/** On-demand proof step expansion for steps with `hasExpansion = true` (cached per version). */
-		async expandStep(decl: string, stepId: string): Promise<InteractiveStep[]> {
+		/** The details of a step with `hasExpansion`, kept for this version of the text. `null` if Lean has not answered, which is not the same as none. */
+		async expandStep(decl: string, stepId: string): Promise<InteractiveStep[] | null> {
 			const key = `${version}:${decl}:${stepId}`;
 			const cached = expansionCache.get(key);
 			if (cached) return cached;
 			const steps = await rpcCall('Distill.expandStep', { decl, stepId });
-			if (!Array.isArray(steps)) return [];
+			if (!Array.isArray(steps)) return null;
 			expansionCache.set(key, steps);
 			return steps;
 		},
@@ -926,6 +992,7 @@ export function connectLean(
 			clearTimeout(endedTimer);
 			stopKeepAlive();
 			pending.clear();
+			for (const giveUp of [...waiting]) giveUp();
 			atomCache.clear();
 			expansionCache.clear();
 			if (opened) {
