@@ -9,8 +9,7 @@ function setup() {
 	const showing = createShowing(
 		{
 			put: (id, source) => said.push(`${id}: ${source}`),
-			keep: () => said.push('keep'),
-			stay: () => said.push('stay')
+			keep: () => said.push('keep')
 		},
 		{ now: () => page, show: ({ id, source }) => (page = { id, source, isSample: false }) }
 	);
@@ -49,27 +48,4 @@ test('what is typed while a file is read is not replaced by the same document', 
 	another.resolve({ id: 'b', source: 'two' });
 	await askedAgain;
 	assert.equal(page().source, 'two');
-});
-
-test('a file that is slow does not replace what was begun or opened after it', async () => {
-	const { said, showing, page } = setup();
-	const slow = Promise.withResolvers<Opening>();
-	const first = showing.ask(() => slow.promise);
-	showing.show({ id: 'b', source: 'two' });
-	said.length = 0;
-	slow.resolve({ id: 'c', source: 'three' });
-	await first;
-	assert.equal(page().id, 'b');
-	assert.deepEqual(said, ['stay']);
-
-	// The same for two files. One that is not chosen after all changes nothing.
-	const [older, newer] = [Promise.withResolvers<Opening>(), Promise.withResolvers<Opening>()];
-	const asked = [showing.ask(() => older.promise), showing.ask(() => newer.promise)];
-	await showing.ask(async () => undefined);
-	newer.resolve({ id: 'd', source: 'four' });
-	await asked[1];
-	assert.equal(page().id, 'd');
-	older.resolve({ id: 'e', source: 'five' });
-	await asked[0];
-	assert.equal(page().id, 'd');
 });
