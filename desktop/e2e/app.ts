@@ -688,6 +688,12 @@ test('opening a file does not hide what the author has changed in it, and does n
 		page.locator('.file-state', { hasText: new RegExp(`^${text}$`) }).waitFor({ timeout: 5000 });
 	await settle(page);
 	for (let i = 0; i < 3; i++) await openFile(app, page, path);
+	// Nothing on the page says when the same text has been opened once more, so another file comes after it. An answer that
+	// is still on its way would replace what is begun next.
+	const another = join(folder, 'another.lean');
+	await writeFile(another, 'import Distill\n\n-- exercises\n');
+	await openFile(app, page, another);
+	await openFile(app, page, path);
 	assert.equal(await drafts(), 0);
 	await write(page, ['-- something else']);
 	// It is kept a moment after the last key, and only once.
