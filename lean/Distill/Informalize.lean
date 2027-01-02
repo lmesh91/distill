@@ -211,12 +211,16 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false) (isOnlyCheck
     d.role == "definition" || d.role == "structure" || d.role == "inductive" ||
     d.role == "axiom" || d.role == "opaque" || d.role == "instance"
   if isNonProof then
+    -- "We may also say that …" is in the definition itself, and so are its words in their order.
+    let words? := if d.headerOrigin != .english then none else
+      let own := (getConcepts d.ctx.env).byHead.getD d.declName #[] |>.filterMap (getConcepts d.ctx.env).byId.get? |>.filter (·.decl? == some d.declName)
+      if own.size > 1 then some own else none
     let (stmtUi, engSource, leanSource?, sentenceLines) ←
       try
         d.ctx.runMetaM {} do
           renderNonProofDecl d.declName d.role d.declType d.title? attached
             d.leanText? d.declBodyText? d.ctx.currNamespace
-            (below?.map fun env => { env, operation? := (Core.getUnfoldAliases env d.declName)[0]? <|> attached.findSome? fun n => n.headConst?.bind fun c => if c == toString d.declName then none else some c.toName })
+            (below?.map fun env => { env, words?, operation? := (Core.getUnfoldAliases env d.declName)[0]? <|> attached.findSome? fun n => n.headConst?.bind fun c => if c == toString d.declName then none else some c.toName })
       catch _ =>
         pure (
           #[.text (toString d.declName)],
@@ -315,7 +319,10 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false) (isOnlyCheck
       leanHeader? := leanSource?
       leanDetails? := withComments comments <| englishHeader?.bind (·.above?) <|> inFull?.bind fun (_, _, computed) => if computed.isEmpty then none else
         some s!"-- Lean also has {" and ".intercalate (computed.toList.map toString)}, which the text determines."
-      fullEnglish? := some engSource
+      fullEnglish? := some <| if d.headerOrigin != .english then engSource else
+        -- What the author has written
+        let lines := d.ctx.fileMap.source.splitOn "\n"
+        ("\n".intercalate (lines.extract d.span.startLine (d.span.endLine + 1))).trimAscii.toString
       attachedNotations := attached
       verification
       members

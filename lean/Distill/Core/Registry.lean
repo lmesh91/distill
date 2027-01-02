@@ -713,7 +713,7 @@ private def operatorOf : Std.HashMap String (String × Nat) := .ofList [
   ("HMul.hMul", "\\cdot", 70), ("Mul.mul", "\\cdot", 70), ("HDiv.hDiv", "/", 70), ("Div.div", "/", 70),
   ("HMod.hMod", "\\bmod", 70), ("LE.le", "\\le", 50), ("LT.lt", "<", 50), ("GE.ge", "\\ge", 50),
   ("GT.gt", ">", 50), ("Dvd.dvd", "\\mid", 50), ("HasSubset.Subset", "\\subseteq", 50),
-  ("HasSSubset.SSubset", "\\subset", 50), ("Inter.inter", "\\cap", 70), ("Union.union", "\\cup", 65),
+  ("HasSSubset.SSubset", "\\subset", 50), ("HasEquiv.Equiv", "\\approx", 50), ("Inter.inter", "\\cap", 70), ("Union.union", "\\cup", 65),
   ("SDiff.sdiff", "\\setminus", 70), ("Prod", "\\times", 35), ("HAppend.hAppend", "\\mathbin{+\\!\\!+}", 65),
   ("Function.comp", "\\circ", 75), ("List.cons", "::", 67)]
 
