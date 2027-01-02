@@ -1,4 +1,4 @@
-import Distill
+import Distill.Course
 
 /-!
 # Every part of a sentence in a proof is carried out
@@ -29,6 +29,29 @@ def accepts (source : String) : CommandElabM Unit := do
 
 def refuses (source : String) : CommandElabM Unit := do
   if (← errorsOf source).isEmpty then throwError "This is wrong, and nobody says so:\n{source}"
+
+/-! ## Parts that are announced -/
+
+#eval show CommandElabM Unit from do
+  let relation := fun (announcement : String) => "distill theorem t
+  Let R be a relation on ℤ. Suppose R is reflexive. Suppose R is symmetric. Suppose R is transitive. Then R is an equivalence relation.
+proof
+  " ++ announcement ++ "
+  Then R is reflexive.
+  Then R is symmetric.
+  Then R is transitive.
+"
+  accepts (relation "We prove all parts.")
+  refuses (relation "We prove both parts.")
+  let twice := fun (announcement : String) => "distill theorem t
+  Let A, B, and C be sets. Suppose A ⊆ B. Suppose B ⊆ A. Then A ⊆ B and B ⊆ A ∪ C.
+proof
+  It suffices to show that A ⊆ B and B ⊆ A ∪ C.
+" ++ announcement ++ "  Then A ⊆ B.
+  Let x ∈ B. Then x ∈ A ∪ C.
+"
+  accepts (twice "  We prove both parts.\n")
+  refuses (twice "  We prove both parts.\n  We prove both parts.\n")
 
 /-! ## Induction -/
 

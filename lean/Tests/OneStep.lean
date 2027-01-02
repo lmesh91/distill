@@ -116,6 +116,24 @@ set_option Elab.async false in
   have : ¬((2 : Int) ∣ a ∧ (2 : Int) ∣ b) := Distill.not_dvd_both h3 2 (by decide)
   omega" [
     "Since a and b are even and a and b are coprime, we have a contradiction by divisibility of powers."]
+  -- "For every x ∈ A" says nothing if A is empty, so there has to be an object before a step can use it.
+  explains "theorem t {α : Type} (A : Set α) (f : α → Int) (c : Int) (h : ∃ x, x ∈ A) (k : ∀ x, f x = c) (j : ∀ x, f x > 0) : c ≥ 1 := by
+  have t : c ≥ 1 := by
+    obtain ⟨x, _⟩ := h
+    have h1 := k x
+    have h2 := j x
+    omega
+  exact t" ["Because there exists x such that x ∈ A, and for every x, f x = c, and for every x, f x > 0, we have that c ≥ 1.",
+    "  Choose x ∈ A.", "  Because f y = c for every y, we have that f x = c.", "  Because f y > 0 for every y, we have that f x > 0.",
+    "  Since f x = c and f x > 0, c ≥ 1 by arithmetic.", "Therefore, c ≥ 1."] (readsBack := false)
+  -- A calculation that needs no fact is there for the reader.
+  explains "theorem t (k : Int) : ∃ j, 2 * k + 2 = 2 * j := ⟨k + 1, by omega⟩" ["Take j = k + 1.", "By arithmetic, 2 * k + 2 = 2 * (k + 1)."]
+  -- `p` is still there, and what follows is about it. After `⟨x, y, rfl⟩` it is not.
+  explains "theorem t {A B C : Set Int} (h : A ⊆ B) : Product A C ⊆ Product B C := by
+  intro p hp
+  obtain ⟨x, y, e⟩ : ∃ x y, p = (x, y) := ⟨p.1, p.2, rfl⟩
+  exact sorry" ["Let p ∈ Product A C.",
+    "  By the definition of subset, it suffices to show that for every p ∈ Product A C, p ∈ Product B C.", "Let x and y be such that p = (x, y).", "Proof omitted."] (readsBack := false)
   -- Beside its parts, nobody has to be told that they exist. What is only in the whole is said.
   explains "theorem t (n : Int) (h : ∃ q r, n = 2 * q + r ∧ 0 ≤ r ∧ r < 2) : True := by
   obtain ⟨q, r, h1, h2⟩ := id h

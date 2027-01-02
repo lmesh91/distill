@@ -226,6 +226,7 @@ def elabSplit : ClauseElab := onMove fun c move _ => do
   if into == .directions then introForDirections
   withMainContext do
     let g ← getMainGoal
+    let before := (← getGoals).length
     let tgtWhnf ← whnf (← g.getType)
     if into == .directions &&
        !(tgtWhnf.isAppOfArity ``Eq 3 || tgtWhnf.isAppOfArity ``Iff 2) then
@@ -240,9 +241,15 @@ def elabSplit : ClauseElab := onMove fun c move _ => do
       recordMove `split
     else
       -- "It suffices to show that A ⊆ B and B ⊆ C. We prove both parts." says twice that there are several.
-      let isSplit := (← getGoals).length > 1 && (← getGoalTracking).pendingSubgoals.any (·.1 == g)
+      let gt ← getGoalTracking
+      let isSplit := before > 1 && gt.pendingSubgoals.any (·.1 == g) && gt.firstPart? != some g
       unless (← splitIntoParts) || (← splitIntoParts (unfolds := true)) || isSplit do
         throwError "'{← ppExpr (← instantiateMVars (← g.getType))}' has no parts to show one by one"
+      let after ← getGoals
+      let count := if after.head? == some g then before else after.length + 1 - before
+      if count != 2 && (c.find? fun s => s.isToken "both").isSome then throwErrorAt c "There are {count} parts to show, and not two"
+    let first ← getMainGoal
+    modifyGoalTracking fun gt => { gt with firstPart? := some first }
 
 @[distill_clause Move.apply]
 def elabApply : ClauseElab := onMove fun c move prefixReason => do

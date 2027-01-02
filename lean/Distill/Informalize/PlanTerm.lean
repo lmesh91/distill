@@ -333,7 +333,7 @@ partial def planWitness (env : Environment) (declName : Name) (span : RpcSpan)
   let goal := (mkApp property value).headBeta
   -- If nothing else is used, there is nothing more to say.
   let isClear := (methodOfProof? env proof).isSome || reflProofs.any proof.consumeMData.isAppOf
-  let works := isClear && (← supportOf proof).all fun e => !e.isFVar
+  let works := isClear && !goal.hasFVar && (← supportOf proof).all fun e => !e.isFVar
   let witness ← witnessMove property value works
   let source := StepSource.term (← Formula.of value)
   let step := mkLeanStep startIdx (.move witness) span source (concludes? := none)

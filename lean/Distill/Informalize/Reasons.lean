@@ -363,10 +363,16 @@ private def findNeeded (type : Expr) : MetaM (Array Bool) := do
     let all := (xs.zip isFact).filterMap fun (x, isFact) => if isFact then some x else none
     if all.isEmpty || all.size > 12 then return xs.map fun _ => true
     unless ← shows all do return xs.map fun _ => true
-    let mut needed := all
-    for h in all do
-      let rest := needed.filter (· != h)
-      if ← shows rest then needed := rest
+    -- Several at once, and only one by one what does not go together. What goes alone goes with the others, so the result is the same as one after the other.
+    let rec without (needed some_ : Array Expr) (fuel : Nat) : MetaM (Array Expr) := do
+      let rest := needed.filter (!some_.contains ·)
+      if ← shows rest then return rest
+      let fuel + 1 := fuel | return needed
+      if some_.size < 2 then return needed
+      let half := some_.size / 2
+      without (← without needed (some_.extract 0 half) fuel) (some_.extract half) fuel
+    -- All together are not enough, except for a claim that needs none.
+    let needed ← without all all 5
     return (xs.zip isFact).map fun (x, isFact) => !isFact || needed.contains x
 
 @[inherit_doc findNeeded]
@@ -401,16 +407,19 @@ private def onlyNeeded (proof : Expr) : MetaM Expr :=
     | some needed => .visit (mkAppN (mkConst ``True) needed)
     | none => .continue
 
+/-- There is an object of this type anyway. Of any other, a fact has to say that there is one before a step can use it: what holds "for every x ∈ A" says nothing if A is empty. -/
+private def hasObjects (type : Expr) : Bool := type.consumeMData.isConstOf ``Nat || type.consumeMData.isConstOf ``Int
+
 /-- A fact is taken apart, and then nothing that it says is used: only what comes after that is left. This is for a proof that has lost what it does not need, so the result
-is no proof either. An object that stands in it somewhere is no fact. -/
+is no proof either. -/
 private partial def withoutIdleParts (proof : Expr) : Expr :=
   proof.replace fun e => do
     let body ← match e.getAppFnArgs with
       | (``Exists.casesOn, #[_, _, _, _, body]) | (``And.casesOn, #[_, _, _, _, body]) => some body.consumeMData
       | _ => none
-    let .lam _ _ (.lam _ _ inner _) _ := body | none
+    let .lam _ type (.lam _ _ inner _) _ := body | none
     let inner := withoutIdleParts inner
-    guard (!inner.hasLooseBVar 0 && (e.isAppOf ``Exists.casesOn || !inner.hasLooseBVar 1))
+    guard (!inner.hasLooseBVar 0 && (!inner.hasLooseBVar 1 || (e.isAppOf ``Exists.casesOn && hasObjects type)))
     return inner.instantiate #[mkConst ``True, mkConst ``True]
 
 /-- A proof that takes "P and Q" apart, with `h.1` and `h.2` for the names that it gives to the parts -/
@@ -477,7 +486,8 @@ where
       if let (``Exists.casesOn, #[_, _, _, _, body]) := e.getAppFnArgs then
         let idle? ← lambdaTelescope body fun xs inner => do
           let (_, inside) ← (visit inner).run { visited := (← get).visited }
-          let isAboutIt ← inside.found.anyM fun e => pure (e.hasAnyFVar (xs.contains <| .fvar ·)) <&&> isProof e
+          let isObjectFree ← xs[0]?.elim (pure true) fun x => return hasObjects (← inferType x)
+          let isAboutIt ← inside.found.anyM fun e => pure (e.hasAnyFVar (xs.contains <| .fvar ·)) <&&> (pure !isObjectFree <||> isProof e)
           return if isAboutIt then none else some (inside.found.filter (!·.hasAnyFVar (xs.contains <| .fvar ·)))
         if let some found := idle? then return ← found.forM add
       -- `obtain ⟨_, h⟩ := k`: what it goes on with are the parts of `k`.

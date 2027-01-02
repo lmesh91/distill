@@ -123,7 +123,10 @@ private def withChosen (steps : Array PlannedStep) : Array PlannedStep :=
         let thing := fact.expr.appArg!.consumeMData
         let isPair := fact.expr.isAppOfArity ``Membership.mem 5 && thing.isFVar && (named fact thing).isSome && named fact thing == named property p && value.consumeMData.getAppFn.isConst
         let pair := fact.expr.replaceFVar thing value
-        if isPair && !pair.containsFVar thing.fvarId! && !pair.containsFVar p.consumeMData.fvarId! && (collectFVars {} pair).fvarIds.all property.lctx.contains &&
+        -- Where `p` is still there after the step, something below can be about it.
+        let isGone := step.primaryStep?.all fun s => s.goalsAfter.all fun g => (s.mctxAfter.findDecl? g).all fun d =>
+          !d.lctx.any fun d => !d.isImplementationDetail && some d.userName == named fact thing
+        if isPair && isGone && !pair.containsFVar thing.fvarId! && !pair.containsFVar p.consumeMData.fvarId! && (collectFVars {} pair).fvarIds.all property.lctx.contains &&
             before.sourceMode == .lean && step.sourceMode == .lean && step.children.isEmpty then
           return out.pop.push { before.mergedWith step (.introduce (items.push (.member { property with expr := pair }))) with children := before.children, details := before.details ++ step.details }
     let .move (.claim #[claim] facts reason .plain false) := before.action | return out.push step

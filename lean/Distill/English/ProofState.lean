@@ -58,6 +58,8 @@ structure GoalTrackingState where
   /-- This sentence is about all cases: "In both cases, n > 0." -/
   isAboutAllCases : Bool := false
   pendingSubgoals : Array (MVarId × Expr) := #[]
+  /-- "We prove both parts" has been said, and this is the first of them. Nobody says it again about that. -/
+  firstPart? : Option MVarId := none
   closedSubgoalTypes : Array (MVarId × Expr) := #[]
   /-- Goals about all objects, before a step introduced them. -/
   generalGoals : Array MVarId := #[]
