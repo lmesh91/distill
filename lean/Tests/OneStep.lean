@@ -63,6 +63,29 @@ set_option Elab.async false in
     "We show that m + n is even.",
     "  Because m = 2 * a + 1 and n = 2 * b + 1, we have that m + n = 2 * (a + b + 1) by arithmetic.",
     "  Since m + n = 2 * (a + b + 1), m + n is even by the definition of even."]
+  -- `have` without a type gives a name to what is known, and is no claim.
+  explains "theorem t (R : Int → Int → Prop) (h1 : ∀ a b, R a b ↔ 3 ∣ a - b) (x y : Int) (h2 : R x y) : ∃ a, x - y = 3 * a := by
+  have h4 : ∃ a, x - y = 3 * a := by
+    have h := (h1 _ _).1 h2
+    have ⟨c, h5⟩ := h
+    exact ⟨c, h5⟩
+  exact h4" [
+    "Because R x y, and for every a and b, R a b if and only if 3 ∣ a - b, we have that there exists an integer a such that x - y = 3 * a.",
+    "  Because R x y, and for every a and b, R a b if and only if 3 ∣ a - b, we have that 3 ∣ x - y.",
+    "  Since 3 ∣ x - y, we can choose c such that x - y = 3 * c.", "  Take a = c.", "  Therefore, x - y = 3 * c.",
+    "Therefore, there exists an integer a such that x - y = 3 * a."]
+  explains "theorem t (p q r s : Prop) (h : p) (f : p → q) (g : q → r) (hs : s) : s ∧ r := by
+  have h1 : r := by
+    have a := f h
+    exact g a
+  exact ⟨hs, h1⟩" ["Because p, and if p then q, and if q then r, we have that r.", "  Because p, and if p then q, we have that q.",
+    "  Since q, and if q then r, r.", "Therefore, s and r."]
+  -- A name for a part of what the reader has just seen is no detail. (That only q is needed is #279.)
+  explains "theorem t (p q r s : Prop) (h : p ∧ q) (g : q → r) (hs : s) : s ∧ r := by
+  have h1 : r := by
+    have k := h.2
+    exact g k
+  exact ⟨hs, h1⟩" ["Because p and q, and if q then r, we have that r.", "  Since q, and if q then r, r.", "Therefore, s and r."] (readsBack := false)
   -- A calculation says what it shows.
   explains "theorem t (x y z a b : Int) (h5 : x - y = 3 * a) (h6 : y - z = 3 * b) : 3 ∣ x - z := by
   have h7 : x - z = 3 * (a + b) := calc
