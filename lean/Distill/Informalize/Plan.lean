@@ -674,6 +674,12 @@ private def newFact? (first last : ExtractedStep) : IO (Option Formula) := do
     if (isAboutOthers || saysGoal) && !(← saysSmallest fact) then return none
     return some fact
 
+/-- Whether a step adds no fact. What it does otherwise is for the steps after it. -/
+private def addsNoFact (step : ExtractedStep) : Bool := Id.run do
+  let some before := step.goalsBefore.head?.bind step.mctxBefore.findDecl? | return true
+  let some after := step.goalsAfter.head?.bind step.mctxAfter.findDecl? | return true
+  return after.lctx.all fun d => before.lctx.contains d.fvarId
+
 /-- "Without loss of generality, suppose that a ≤ b", if the steps from the `i`th one do that. Also returns how many steps these are. -/
 private def withoutLoss? (steps : Array ExtractedStep) (i : Nat) (plan : ExtractedStep → IO (Array PlannedStep)) : IO (Option (PlannedStep × Nat)) := do
   let some first := steps[i]? | return none
@@ -684,7 +690,21 @@ private def withoutLoss? (steps : Array ExtractedStep) (i : Nat) (plan : Extract
     unless last.sourceMode == .lean && last.stx.isOfKind ``Parser.Tactic.intro do continue
     let some fact ← (try newFact? first last catch _ => pure none) | return none
     let all := steps.extract i (i + n)
-    let why := (← plan first).flatMap fun step => if step.children.isEmpty then step.details else step.children
+    let facts := all.pop.filter (!addsNoFact ·)
+    -- That the other case follows is what the steps without a fact of their own use. It is no claim for a reader, and its proof is the detail. Everything else that is
+    -- shown on the way is a claim.
+    let isWhy (step : ExtractedStep) : Bool := !addsNoFact step &&
+      let fact? := (step.goalsAfter.head?.bind step.mctxAfter.findDecl?).bind (·.lctx.lastDecl) |>.map (·.fvarId)
+      fact?.any fun fact => all.pop.any fun s => addsNoFact s && s.assignedExpr?.any fun e => (instantiateMVarsCore s.mctxAfter e).1.containsFVar fact
+    -- Something has to say why the other case follows, and any other claim that is not proved is told in its place.
+    unless facts.any isWhy && all.all fun step => !step.hasSorry || isWhy step do return none
+    let isSmallest ← try last.ctx.runMetaM fact.lctx (saysSmallest fact) catch _ => pure false
+    let why ← facts.flatMapM fun step => do
+      let planned ← plan step
+      if !isWhy step then return planned
+      -- That there is a smallest solution, if they are bounded from below, needs no proof.
+      if isSmallest && facts.size > 1 then return #[]
+      return planned.flatMap fun step => if step.children.isEmpty then step.details else step.children
     return some ({
       idx := first.idx, action := .move (.wlog fact), sourceMode := .lean, spans := all.map (·.span)
       source := .written ("\n".intercalate (all.toList.map (·.rawSource))), primaryStep? := some (first.andThen last)
