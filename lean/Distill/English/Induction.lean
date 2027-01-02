@@ -99,6 +99,8 @@ private def induct : AskingElab := fun ref move _ steps => do
     let bases := bases.map fun c => if type == ``Nat then "0" else if c.contains ' ' then c else s!"{type}.{c}"
     modifyGoalTracking fun gt => { gt with
       inductionGoals := goals ++ gt.inductionGoals
+      -- The step is for a sentence that is about it, as another case is.
+      awaitedCases := goals.foldl (init := gt.awaitedCases) fun found (g, isStep, objects) => if isStep && !objects.isEmpty then found.insert g else found
       inductionObjects := gt.inductionObjects.push (object.getId.eraseMacroScopes, bases) }
   if steps.isEmpty then beginCase ref else runCases steps
 
@@ -117,6 +119,7 @@ private def inductionCase : AskingElab := fun ref move _ steps => do
   if i > 0 then recordLeanTactic s!"rotate_left {i}" .above
   let rest := goals.drop (i + 1) ++ goals.take i
   setGoals (goals[i]! :: rest)
+  modifyGoalTracking fun gt => { gt with awaitedCases := gt.awaitedCases.erase goals[i]! }
   if closes || !steps.isEmpty then
     let claim ← goals[i]!.getType
     { claim : Obligation }.closeGoal ref steps
@@ -160,6 +163,8 @@ def supposeClaimFor (ref object : Syntax) : TacticM Unit := do
     if !(← isStep g) && (← others.anyM isStep) then
       leaveFlatCase
       if let some i := (← (← getGoals).mapM isStep).idxOf? true then goToGoal i
+  let begun ← getMainGoal
+  modifyGoalTracking fun gt => { gt with awaitedCases := gt.awaitedCases.erase begun }
   if ← nameInductionObject object.getId object then return ()
   -- The goal can also say it: `∀ k, P k → P (k + 1)`.
   let name := object.getId

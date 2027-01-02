@@ -106,6 +106,8 @@ writer goes on with something else, and does not say again what has been shown. 
 the goal that P and Q. With `asSaid`, one fact has to say the goal by itself, and what is said after it can still use what was known. -/
 partial def finishKnownGoal (byParts := false) (asSaid := false) : TacticM Unit := do
   let g ← getMainGoal
+  -- "Thus the claim holds for every n" is known then, and is not the step that is missing.
+  if ← isStepNotBegun g then return ()
   if asSaid then
     let next ← g.withContext do mkFreshExprSyntheticOpaqueMVar (← g.getType)
     let some lean ← fact? g | return ()

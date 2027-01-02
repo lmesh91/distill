@@ -390,7 +390,7 @@ private def name? (p : String.Pos.Raw) : ReadM (Option Reading) := do
   return some r
 
 /-- `x`, `k₁` or `x'`: a name that cannot be a word with a mistake in it. -/
-private def looksLikeVariable (stx : Syntax) : Bool := isOneLetter stx.getId.toString
+def looksLikeVariable (stx : Syntax) : Bool := isOneLetter stx.getId.toString
 
 /-- "x", "x and y" or "x, y, and z", ending as late as possible, with the names before that. -/
 private partial def names (p : String.Pos.Raw) : ReadM (Array Reading) := do

@@ -54,6 +54,17 @@ def recordSplitSubgoals (sgs : List MVarId) : TacticM Unit := do
   for sg in sgs do arr := arr.push (sg, ← sg.withContext (instantiateMVars (← sg.getType)))
   modifyGoalTracking fun st => { st with pendingSubgoals := arr }
 
+/-- What nobody has begun yet stays so when its goal becomes other ones, such as when a fact is added to it. -/
+def stillAwaited (g : MVarId) (left : Array MVarId) : TacticM Unit :=
+  modifyGoalTracking fun gt => if !gt.awaitedCases.contains g then gt else { gt with
+    awaitedCases := left.foldl (·.insert ·) (gt.awaitedCases.erase g)
+    inductionGoals := gt.inductionGoals.flatMap fun goal => if goal.1 == g then left.map fun new => (new, goal.2) else #[goal] }
+
+/-- Whether `g` is the step of an induction that no sentence has been about -/
+def isStepNotBegun (g : MVarId) : TacticM Bool := do
+  let gt ← getGoalTracking
+  return gt.awaitedCases.contains g && gt.inductionGoals.any fun (g', isStep, _) => g' == g && isStep
+
 def recordGoalClosed (g : MVarId) : TacticM Unit := do
   let _ ← syncGoalTrackingDecl
   let st ← getGoalTracking

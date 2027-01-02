@@ -211,6 +211,8 @@ private def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats
   let goalBefore? := (← getGoals).head?
   introduceForSentence body
   let hasIntroduced := goalBefore? != (← getGoals).head?
+  if let (true, some before, some now) := (hasIntroduced, goalBefore?, (← getGoals).head?) then
+    stillAwaited before #[now]
   modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
   let saved ← saveState
   let before ← getObjects
@@ -254,13 +256,37 @@ where
     let begin_ : TacticM Bool := do
       modifyGoalTracking fun gt => { gt with awaitedCases := gt.awaitedCases.erase next }
       return false
-    if supposesSomething (← getEnv) body || gt.afterContradiction? == some next then return ← begin_
+    if !(← isStepNotBegun next) && (supposesSomething (← getEnv) body || gt.afterContradiction? == some next) then return ← begin_
     if ← saysWhichCase next then return ← begin_
+    if ← isAboutStep next then return ← begin_
+    -- "Thus the claim holds for every n" and "If 1 = 1, then the claim holds" speak of a claim that nobody has begun to show.
+    if (← isStepNotBegun next) && (body.find? (·.isOfKind ``goalWordTerm)).isSome then return true
     if (← getGoals).contains next then return false
     let left := (← getMVars (← instantiateMVars (.mvar next)))
     if left.isEmpty then return true
-    modifyGoalTracking fun gt => { gt with awaitedCases := left.foldl (·.insert ·) (gt.awaitedCases.erase next) }
+    stillAwaited next left
     return false
+  /-- Whether the sentence is about the step of an induction, if that is what comes next: it speaks of its `k`, or of another letter for it, or says what there is to show in it.
+  "Thus the claim holds for every n", after the base case, is about all of it, and "If 1 = 1, then the claim holds" is about nothing in it, so the step is missing. -/
+  isAboutStep (next : MVarId) : TacticM Bool := do
+    let some (_, _, objects) := (← getGoalTracking).inductionGoals.find? fun (g, isStep, _) => g == next && isStep | return false
+    next.withContext do
+      let lctx ← getLCtx
+      let names := objects.filterMap fun x => (lctx.find? x).map (·.userName)
+      let isItsLetter (stx : Syntax) : TacticM Bool := do
+        -- The author's letters, and not the ones that Distill gives to what has none
+        let .ident (.original ..) _ x _ := stx | return false
+        if names.contains x then return true
+        return supposesSomething (← getEnv) body && looksLikeVariable stx && (lctx.findFromUserName? x).isNone && (← resolveGlobalName x).isEmpty
+      for stx in body.topDown do if ← isItsLetter stx then return true
+      let some claim := claimOf? (← getEnv) (mainClause body) | return false
+      -- "The claim" is not its words.
+      if (claim.find? (·.isOfKind ``goalWordTerm)).isSome then return false
+      withoutModifyingState do
+        let here ← mkFreshExprSyntheticOpaqueMVar (← next.getType)
+        setGoals [here.mvarId!]
+        let some claim ← observing? (Term.withoutErrToSorry (elabDistillProp claim)) | return false
+        withReducible (isDefEq claim (← next.getType))
   /-- "Suppose n ≤ 0. …. Now n ≥ 1, so …" and "If n ≥ 1, then …": the claim, or its condition, is what the next case supposes, in other words. -/
   saysWhichCase (next : MVarId) : TacticM Bool := do
     let some claim := claimOf? (← getEnv) (mainClause body) | return false
@@ -381,13 +407,14 @@ where
       admitLeftCases
     settleOpenCases headerRef
     if (← getGoals).isEmpty then return true
-    finishFromParts headerRef before
-    if ← endsWithClaim then withRef headerRef finishKnownGoal
-    if (← getGoals).isEmpty then return true
-    settleOwed headerRef
-    settleBothDirections headerRef before
-    settleInOtherWords headerRef
-    if (← getGoals).isEmpty then return true
+    unless ← isStepNotBegun (← getMainGoal) do
+      finishFromParts headerRef before
+      if ← endsWithClaim then withRef headerRef finishKnownGoal
+      if (← getGoals).isEmpty then return true
+      settleOwed headerRef
+      settleBothDirections headerRef before
+      settleInOtherWords headerRef
+      if (← getGoals).isEmpty then return true
     for _ in ← getGoals do
       withRef headerRef (recordLeanTactic "sorry" (place := .last))
     admitUnfinishedGoals headerRef prefixMsg errorsBefore
@@ -466,13 +493,15 @@ English on its last step instead of leaking `unsolved goals` onto the theorem he
         withRef stx (recordLeanTactic "rotate_left")
         left := left ++ [g]
     setGoals left
-  if ← endsWithClaim then withRef stx finishKnownGoal
-  if (← getGoals).isEmpty then return ()
-  settleOwed stx
-  if ← endsWithClaim then settleBothDirections stx {}
-  settleInOtherWords stx
-  if ← endsWithClaim then finishFromParts stx (← withMainContext getLCtx)
-  if (← getGoals).isEmpty then return ()
+  -- What is known does not finish the step of an induction, if no sentence is about it.
+  unless ← isStepNotBegun (← getMainGoal) do
+    if ← endsWithClaim then withRef stx finishKnownGoal
+    if (← getGoals).isEmpty then return ()
+    settleOwed stx
+    if ← endsWithClaim then settleBothDirections stx {}
+    settleInOtherWords stx
+    if ← endsWithClaim then finishFromParts stx (← withMainContext getLCtx)
+    if (← getGoals).isEmpty then return ()
   admitUnfinishedGoals stx "This proof is not finished" (errorsBefore := 0)
 
 @[distill_indented_section Move.prove]
