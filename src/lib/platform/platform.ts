@@ -88,6 +88,8 @@ export interface Desk {
 	put(id: string, source: string, isSample: boolean): void;
 	/** Do not wait for a pause to write down what was put last. */
 	keep(): void;
+	/** Something was opened, and the page does not show it: what was put last is still what the author sees. */
+	stay?(): void;
 
 	/** What there is besides the open document, the newest first. */
 	list(): Promise<DraftEntry[]> | DraftEntry[];

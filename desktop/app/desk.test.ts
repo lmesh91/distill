@@ -447,3 +447,23 @@ test('a file menu without an answer still has what was not sent', async () => {
 	wire.isLost = () => false;
 	await again();
 });
+
+test('a file that is slow to open does not take the place of what was begun meanwhile', async () => {
+	const { wire, file, desk, ask, begin, state, now, drafts } = await setup();
+	await writeFile(file, 'in the file');
+	wire.delay = (what) => (what === 'open' ? 50 : 1);
+	const asked = ask(desk.open);
+	const mine = begin('begun');
+	await asked;
+	await pause(50);
+	assert.equal(now.id, mine);
+	assert.equal(state().id, mine);
+	assert.equal(state().label, 'Draft');
+	// The file is in the list, and what the author has begun is kept.
+	assert.deepEqual(
+		(await desk.list()).map(({ fileName }) => fileName),
+		['paper.lean']
+	);
+	await drafts.settle();
+	assert.equal(drafts.textOf(mine), 'begun');
+});

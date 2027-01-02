@@ -101,6 +101,8 @@ export function createAppDesk(bridge: Pick<Bridge, 'desk' | 'onClosing'>): Desk 
 			tell();
 		},
 		keep: steady.now,
+		// Whatever the page asks says what it shows, and so does this, which has nothing else to say.
+		stay: () => void outbox.ask(desk.put).catch(console.error),
 
 		async list() {
 			try {
