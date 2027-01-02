@@ -34,6 +34,8 @@ def allowedMutableRefs : Array (Name × String) := #[
     "A field, not a global: each inspection creates its own cache and drops it when it is done."),
   (``Distill.Core.RenderCache.notations,
     "A field, not a global: each inspection creates its own cache and drops it when it is done."),
+  (``Distill.Core.RenderCache.needed,
+    "A field, not a global: each inspection creates its own cache and drops it when it is done."),
   (``Distill.Core.RenderCache.constants,
     "A field, not a global: each inspection creates its own cache and drops it when it is done.")
 ]

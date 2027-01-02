@@ -369,16 +369,10 @@ private def findNeeded (type : Expr) : MetaM (Array Bool) := do
       if ← shows rest then needed := rest
     return (xs.zip isFact).map fun (x, isFact) => !isFact || needed.contains x
 
-/-- What `findNeeded` has found, by the statement. The same proof is looked at with each step that it is a part of. -/
-private initialize neededRef : IO.Ref (Std.HashMap Expr (Array Bool)) ← IO.mkRef {}
-
 @[inherit_doc findNeeded]
-private def neededByOmega (type : Expr) : MetaM (Array Bool) := do
-  let canKeep := !type.hasFVar && !type.hasMVar
-  if canKeep then if let some known := (← neededRef.get)[type]? then return known
-  let needed ← findNeeded type
-  if canKeep then neededRef.modify fun known => (if known.size < 2000 then known else {}).insert type needed
-  return needed
+private def neededByOmega (type : Expr) : MetaM (Array Bool) :=
+  -- Variables mean something else in another step.
+  if type.hasFVar || type.hasMVar then findNeeded type else cached (·.needed) type (findNeeded type)
 
 /-- `omega` puts its proof into a theorem of its own. This keeps of each use of one only the facts that it needs. The result is no proof. -/
 private def onlyNeeded (proof : Expr) : MetaM Expr := do

@@ -89,13 +89,13 @@ set_option Elab.async false in
     have a := f h
     exact g a
   exact ⟨hs, h1⟩" ["Because p, and if p then q, and if q then r, we have that r.", "  Because p, and if p then q, we have that q.",
-    "Therefore, s and r."]
+    "  Since q, and if q then r, r.", "Therefore, s and r."]
   -- A name for a part of what the reader has just seen is no detail. (That only q is needed is #279.)
   explains "theorem t (p q r s : Prop) (h : p ∧ q) (g : q → r) (hs : s) : s ∧ r := by
   have h1 : r := by
     have k := h.2
     exact g k
-  exact ⟨hs, h1⟩" ["Because q, and if q then r, we have that r.", "  Since q, and if q then r, r.", "Therefore, s and r."] (readsBack := false)
+  exact ⟨hs, h1⟩" ["Because q, and if q then r, we have that r.", "Therefore, s and r."] (readsBack := false)
   -- A calculation says what it shows.
   explains "theorem t (x y z a b : Int) (h5 : x - y = 3 * a) (h6 : y - z = 3 * b) : 3 ∣ x - z := by
   have h7 : x - z = 3 * (a + b) := calc
