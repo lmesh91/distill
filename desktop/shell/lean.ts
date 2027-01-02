@@ -4,6 +4,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import {
+	SERVER_OPTIONS,
 	startLeanServer,
 	type LeanCommand,
 	type LeanServer,
@@ -268,7 +269,12 @@ export async function startLean(
 ): Promise<LeanServer | undefined> {
 	const scratch = await mkdtemp(join(await realpath(install.work), 'server-'));
 	const args = (packages: string) =>
-		['--server', limits ? memoryOption(limits) : [], `--plugin=${join(packages, PLUGIN)}`].flat();
+		[
+			'--server',
+			SERVER_OPTIONS,
+			limits ? memoryOption(limits) : [],
+			`--plugin=${join(packages, PLUGIN)}`
+		].flat();
 	const command = confinement
 		? confinement(install, scratch, args, limits)
 		: {

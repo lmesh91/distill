@@ -327,8 +327,9 @@ set_option Elab.async false in
     "Suppose, for contradiction, that there exist integers a and b such that 0 < a and 0 < b and a ^ 3 = 2 * b ^ 3.",
     "Let a and b be such that 0 < a, 0 < b, and a ^ 3 = 2 * b ^ 3.",
     "Choose a solution (a, b) with a + b minimal.",
-    "  Let a' and b' be integers.\nSuppose that 0 < a'.\nSuppose that 0 < b'.\nSuppose that a' ^ 3 = 2 * b' ^ 3.",
-    "  Since 0 < a' and 0 < b', 0 ≤ a' + b' by arithmetic.",
+    "  We show that for all integers a' and b', if 0 < a', then if 0 < b', then if a' ^ 3 = 2 * b' ^ 3 then 0 ≤ a' + b'.",
+    "    Let a' and b' be integers.\nSuppose that 0 < a'.\nSuppose that 0 < b'.\nSuppose that a' ^ 3 = 2 * b' ^ 3.",
+    "    Since 0 < a' and 0 < b', 0 ≤ a' + b' by arithmetic.",
     "Because a ^ 3 = 2 * b ^ 3, we have that a ^ 3 is even by the definition of even.",
     "Because a ^ 3 is even, we have that a is even by divisibility of powers.",
     "Since a is even, we can choose x such that a = 2 * x.",
@@ -394,5 +395,25 @@ set_option Elab.async false in
   clear other a h k
   intro a h k
   exact g a h k" [] ["Choose a solution"]
+
+  -- What the author claims on the way is told, and above all what is not proved.
+  saysAmongOthers "theorem t (p : Int → Int → Prop) (sym : ∀ a b, p b a → p a b) (k : ∀ a b, a ≤ b → p a b) (a b : Int) : p a b := by
+  have other : (∀ (a b : Int), a ≤ b → p a b) → ¬a ≤ b → p a b := by
+    intro general h
+    exact sym a b (general b a (by omega))
+  have bad : False := by sorry
+  clear bad
+  suffices general : ∀ (a b : Int), a ≤ b → p a b from Classical.byCases (general a b) (other general)
+  clear other a b
+  intro a b h
+  exact k a b h" ["This is a contradiction.", "  Proof omitted."] ["loss of generality"]
+  saysAmongOthers "theorem t (p : Int → Int → Prop) (sym : ∀ a b, p b a → p a b) (k : ∀ a b, a ≤ b → p a b) (a b : Int) : p a b := by
+  have other : (∀ (a b : Int), a ≤ b → p a b) → ¬a ≤ b → p a b := by
+    intro general h
+    exact sym a b (general b a (by omega))
+  suffices general : ∀ (a b : Int), a ≤ b → p a b from Classical.byCases (general a b) (other general)
+  clear other a b
+  intro a b h
+  exact k a b h" ["Without loss of generality, suppose that a ≤ b."]
 
 end Distill.Tests.OneStep

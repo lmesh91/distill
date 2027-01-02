@@ -575,6 +575,9 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   let traced := traced.filter (!·.text.isEmpty)
   -- `h.choose` is an object that nobody has named. Without the bounds on it the others do not follow.
   let traced := if traced.any (isHalfInWords ctx.env) then #[] else traced
+  -- "Therefore, P by arithmetic" does not explain the same words. What explains them is inside.
+  let telling (children : Array InteractiveStep) (phrase : Phrase) := children.flatMap fun c =>
+    if c.origin == .generated && !c.admitted && joinedLatex c.text == joinedLatex phrase.text then c.children else #[c]
   let mkStep (kind : StepKind) (phrase : Phrase) (leanSource? : Option String := some lean)
       (englishSource? : Option String := some phrase.source)
       (sourceMode : StepSourceMode := .lean)
@@ -588,8 +591,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
     sourceMode, origin := pstep.origin, folded := pstep.folded, englishSource?, leanSource?
     sourceText? := phrase.sourceText?
     -- Who opens it asks for all that is under it.
-    children := if hasDetailsOnDemand then #[] else children ++ traced
-    hasExpansion := hasDetailsOnDemand || !(children ++ traced).isEmpty, verifiedGivenAdmitted := pstep.admittedDeps
+    children := if hasDetailsOnDemand then #[] else telling children phrase ++ traced
+    hasExpansion := hasDetailsOnDemand || !(telling children phrase ++ traced).isEmpty, verifiedGivenAdmitted := pstep.admittedDeps
     admitted := pstep.isAdmitted || children.any (·.admitted)
   }
   match pstep.action with
