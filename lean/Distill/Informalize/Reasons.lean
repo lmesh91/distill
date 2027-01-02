@@ -275,7 +275,7 @@ def congruences : Array Name := #[``congrArg, ``congrFun, ``congr, ``ne_eq, ``eq
 def isLawOfLogic (env : Environment) (c : Name) : Bool :=
   let words : List Name := [``And, ``Or, ``Not, ``Iff, ``Exists, ``Eq, ``Ne, ``True, ``False]
   match env.find? c with
-  | some (.thmInfo info) => isOfLibrary env c && info.type.getUsedConstants.all words.contains
+  | some (.thmInfo _) | some (.axiomInfo _) => isOfLibrary env c && ((env.find? c).any fun info => info.type.getUsedConstants.all words.contains)
   | _ => false
 
 /-- Which arguments Lean found by instance resolution. One that is a variable was given to it. -/
@@ -638,6 +638,9 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
     if !m.unfolds then return true
     -- "x = x" needs no reason.
     return definition?.isNone && !(← readsTheSame (← inferType val) claim)
+  -- "By Or.symm and even_or_odd, n is odd or even": a reader turns "or" around without hearing about it.
+  let isLaw (c : Citation) := isLawOfLogic env c.declName && c.name matches .leanName
+  unless cited.isEmpty && theorems.all isLaw do theorems := theorems.filter (!isLaw ·)
   return (cited, { theorems, definition?, method? })
 
 /-- The facts and the theorems in a proof that there are no words for. They say what the step rests on, whatever it is about. What is still open in it is the rest of the

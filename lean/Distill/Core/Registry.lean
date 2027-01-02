@@ -832,6 +832,45 @@ private def infix? (e : Expr) : Option (String × Expr × Expr × Nat × Bool) :
   guard (args.size ≥ 2)
   return (symbol, args[args.size - 2]!, args[args.size - 1]!, precedence, precedence == 50)
 
+/-- `{y | ∃ x, x ∈ A ∧ f x = y}` as `{f(x) | x ∈ A}`, which says at once what is in it. `claim` is what is said of `y`, and `go` typesets a formula. -/
+private partial def valuesOf? (go : Expr → Nat → MetaM String) (y claim : Expr) (xs : Array Expr := #[]) : MetaM (Option String) := do
+  if let (``Exists, #[type, .lam n _ body _]) := claim.consumeMData.getAppFnArgs then
+    return ← withLocalDeclD n type fun x => valuesOf? go y (body.instantiate1 x) (xs.push x)
+  let rec parts (e : Expr) : Array Expr := match e.consumeMData.and? with
+    | some (p, q) => parts p ++ parts q
+    | none => #[e.consumeMData]
+  let all := parts claim
+  let value? (e : Expr) : Option Expr := do
+    let (_, a, b) ← e.eq?
+    let value ← if b.consumeMData == y then some a else if a.consumeMData == y then some b else none
+    guard (!value.containsFVar y.fvarId! && !value.consumeMData.isFVar && xs.all (value.containsFVar ·.fvarId!))
+    return value
+  let some i := all.findIdx? fun e => (value? e).isSome | return none
+  let some value := value? all[i]! | return none
+  let others := all.eraseIdxIfInBounds i
+  if xs.isEmpty || others.any (·.containsFVar y.fvarId!) then return none
+  -- What nothing else is said of is any object of its kind.
+  let free ← (xs.filter fun x => !others.any (·.containsFVar x.fvarId!)).mapM fun x => do
+    return s!"{← go x 0} \\in {← go (← inferType x) 51}"
+  let said := free ++ (← others.mapM (go · 0))
+  return s!"\\\{{← go value 0} \\mid {", ".intercalate said.toList}\\}"
+
+/-- `{p | p.1 ∈ A ∧ p.2 ∈ B}` as `{(x, y) | x ∈ A ∧ y ∈ B}` -/
+private def pairsOf? (go : Expr → Nat → MetaM String) (p claim : Expr) : MetaM (Option String) := do
+  let (``Prod, #[left, right]) := (← whnfR (← inferType p)).getAppFnArgs | return none
+  let name (wanted : Name) : MetaM Name := do
+    let lctx ← getLCtx
+    return if lctx.usesUserName wanted then lctx.getUnusedName wanted else wanted
+  withLocalDeclD (← name `x) left fun x => do withLocalDeclD (← name `y) right fun y => do
+    let claim := claim.replace fun e =>
+      if e.isAppOfArity ``Prod.fst 3 && e.appArg!.consumeMData == p then some x
+      else if e.isAppOfArity ``Prod.snd 3 && e.appArg!.consumeMData == p then some y
+      else match e with
+        | .proj ``Prod i inner => if inner.consumeMData == p then some (if i == 0 then x else y) else none
+        | _ => none
+    if claim.containsFVar p.fvarId! then return none
+    return some s!"\\\{({← go x 0}, {← go y 0}) \\mid {← go claim 0}\\}"
+
 /-- Render an elaborated Lean `Expr` directly to LaTeX using the active notation registry
 (including `#1`/`#2` templates, infix/prefix/postfix/constant notations, and built-in connectives). -/
 partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
@@ -1019,7 +1058,12 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           return s!"{← go args[2]! 90}_\{{if c == ``Prod.fst then 1 else 2}}"
         let isCtor := (definedAs? env c |>.map (fun ci => ci matches .ctorInfo _) |>.getD false)
         if args.size >= 2 && isCtor then
-          if let .lam n ty body _ := args[args.size - 1]!.consumeMData then
+          -- `{x | p x}` for `Set.mk p`
+          let says := args[args.size - 1]!.consumeMData
+          let says ← if says.isLambda then pure says else match ← whnfR (← inferType says) with
+            | .forallE _ ty _ _ => pure (.lam `x ty (.app says (.bvar 0)) .default)
+            | _ => pure says
+          if let .lam n ty body _ := says then
             let hasMem ←
               try
                 let memApp ← mkAppOptM ``Membership #[some ty, some (← inferType e)]
@@ -1029,7 +1073,10 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
             if hasMem then
               let vName := escapeLatexIdent (toString n.eraseMacroScopes)
               return ← withLocalDeclD n ty fun fv => do
-                let b ← go (body.instantiate1 fv) 0
+                let claim := (body.instantiate1 fv).headBeta
+                if let some values ← valuesOf? go fv claim then return values
+                if let some pairs ← pairsOf? go fv claim then return pairs
+                let b ← go claim 0
                 return s!"\\\{{vName} \\mid {b}\\}"
         -- `Point(1, 2)`: Lean writes `{ x := 1, y := 2 }`, and what kind of object this is has to be seen.
         if let some (.ctorInfo info) := definedAs? env c then
@@ -1152,6 +1199,10 @@ partial def exprToLatex (e : Expr) (outerPrec : Nat := 0) : MetaM String := do
           if let #[a, b] ← (try explicitArgsOf body.getAppFn body.getAppArgs catch _ => pure #[]) then
             if let (some f, some g) := (function? a, function? b) then
               return wrapPrec s!"{← go f prec} {op} {← go g (prec + 1)}" prec outerPrec
+        -- "(a, b) ↦ a + b", and not "a ↦ b ↦ a + b"
+        if body.isLambda then
+          return ← lambdaTelescope e fun xs body => do
+            return wrapPrec s!"({", ".intercalate (← xs.mapM (go · 0)).toList}) \\mapsto {← go body 0}" 5 outerPrec
         return wrapPrec s!"{escapeLatexIdent (toString n.eraseMacroScopes)} \\mapsto {← go (body.instantiate1 x) 0}" 5 outerPrec
     | _ => notationToLatex (← withParentheses (← PrettyPrinter.delab e) outerPrec)
   -- The `0` at the end of a calculation in a ring `R` that was introduced is the one of `R`.

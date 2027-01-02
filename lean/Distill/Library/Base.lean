@@ -112,6 +112,11 @@ distill noun "equivalence relation on {α}" (α : Type u) (R : α → α → Pro
 distill phrase "{p} is equivalent to {q}" (p q : Prop) := p ↔ q
 distill phrase "{p} and {q} are equivalent" (p q : Prop) := p ↔ q
 
+/-- It does not matter how three objects are bracketed. -/
+distill adjective "associative" (f : α → α → α) := Std.Associative f
+/-- It does not matter which of two objects comes first. -/
+distill adjective "commutative" (f : α → α → α) := Std.Commutative f
+
 /-! ## Laws
 
 Lean's name for a law says which numbers it is about, and a reader sees that from the formula. -/

@@ -75,7 +75,13 @@ private def saidBelow (below : Below) (self : Expr) (explicit : Array Expr) (isW
       let words ← sayProp e
       return if words.hasWords then some words else none
     return (← conceptOf? e [.value]).map ("the " ++ ·.one)
-  return (words?, ← if isWritten then some <$> formulaPhrase forms.back! else pure none)
+  -- A notation or a template for LaTeX does not show the name that Lean has for it.
+  let written ← formulaPhrase forms.back!
+  let name := (self.getAppFn.constName?.map (·.getString!)).getD ""
+  let showsName := written.text.any fun
+    | .math source latex? => (latex?.getD source).contains name
+    | _ => false
+  return (words?, if isWritten || !showsName then some written else none)
 
 /-- A definition in sentences, if they say all of it. The second part is whether they also say what
 Lean calls it, as "We define sq n to be n * n." does. The third one is whether Distill reads them as the same definition. What is only known `below` it is for the reader: the text

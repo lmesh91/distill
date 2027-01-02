@@ -49,6 +49,10 @@ distill phrase "{a} and {b} are congruent modulo {n}" (n a b : Int) := Congruent
 @[distill_fact] theorem even_of_not_odd {n : Int} : ¬Odd n → Even n := (even_or_odd n).resolve_right
 @[distill_fact] theorem odd_of_not_even {n : Int} : ¬Even n → Odd n := (even_or_odd n).resolve_left
 
+distill fact even_or_odd odd_or_even "every integer is even or odd"
+distill fact not_odd_of_even not_even_of_odd "no integer is both even and odd"
+distill fact even_of_not_odd odd_of_not_even "every integer is even or odd"
+
 /-! ## Sets and functions -/
 
 /-- The set of all subsets of `A` -/
