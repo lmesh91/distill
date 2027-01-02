@@ -93,7 +93,6 @@ run_cmd do
   apply k
   rw [this]" [
     "Because w = { size := fun x => 1, mark := fun x => True }, we have that w.size = fun x => 1.",
-    "Because w.size = fun x => 1, we have that w.size = fun x => 1.",
     "Since for every x, if w.size x = 1 then w.mark x, it suffices to show that w.size 3 = 1.",
     "Since w.size = fun x => 1, w.size 3 = 1."]
   -- Arithmetic looks at every fact. That there is such a number says nothing beside the number itself.
@@ -119,8 +118,7 @@ run_cmd do
   -- An existence statement gives way to what it is made of, if all of that is known.
   says "theorem t (p q : Nat → Prop) (r : Prop) (g : p 3 → (∃ x, p x ∧ q x) → r) (hq : q 3) (hp : p 3) (ex : ∃ x, p x ∧ q x) : r := by exact g hp ex" ["Since p 3 and q 3, and if p 3, then if there exists a natural number x such that p x and q x, then r, r."]
   -- Nothing else says that i < n here, or that there is anything in α.
-  says "theorem t (m i n : Nat) (h : m = 2 * i) (e : ∃ _ : i < n, m = 2 * i) : i < n := by simp_all" ["Since m = 2 * i, and there exists x : i < n such that m = 2 * i, i < n by simplification.",
-    "  By Iff.of_eq, since m = 2 * i, and there exists x : i < n such that m = 2 * i, i < n."]
+  says "theorem t (m i n : Nat) (h : m = 2 * i) (e : ∃ _ : i < n, m = 2 * i) : i < n := by simp_all" ["Since m = 2 * i, and there exists x : i < n such that m = 2 * i, i < n by simplification."]
   says "theorem t (α : Type) (p : Nat → Prop) (r : Prop) (hp : p 3) (e : ∃ (n : Nat) (_ : α), p n) (g : p 3 → (∃ (n : Nat) (_ : α), p n) → r) : r := by exact g hp e" ["Since p 3, and there exists a natural number n such that there exists x : α such that p n, and if p 3, then if there exists a natural number n such that there exists x : α such that p n, then r, r."]
   -- Nobody can look up a private theorem, and without it the reason would be incomplete.
   says "private theorem hidden (a b : Prop) (h : a) (k : a → b) : b := k h

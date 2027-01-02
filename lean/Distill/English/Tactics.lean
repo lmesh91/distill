@@ -133,6 +133,8 @@ private def inClosedPart (sentence body : Syntax) (run : TacticM Unit) : TacticM
     modifyGoalTracking fun gt => { gt with isPartOver := true }
     return .ok false
   if gt.isPartOver then return .ok false
+  -- "In both cases" is not about the last one alone.
+  if gt.isAboutAllCases then return ← leave
   let env ← getEnv
   let goals ← getGoals
   -- What was supposed for a contradiction is not true.
@@ -190,10 +192,6 @@ private def inClosedPart (sentence body : Syntax) (run : TacticM Unit) : TacticM
     -- Or the writer has begun the step without a word, and this is about it.
     if isStepAhead then return ← leave
     return .error e
-where
-  startsLine (source : String) (sentence : Syntax) : Bool := match sentence.getPos? with
-    | some p => ((String.Pos.Raw.extract source 0 p).splitOn "\n").getLast?.any (·.trimAscii.isEmpty)
-    | none => false
 
 /-- Remember the claims of a sentence that does nothing else: see `OnlyClaims`. -/
 private def noteClaims (body : Syntax) : TacticM Unit := do
@@ -207,6 +205,7 @@ private partial def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHe
     inOwnTime (withRef refStx (elabSentBody body))
     noteNewObjects before
   if there matches .ok true then return
+  let read := aboutItsCases (elabSentBody body)
   let untouched ← saveState
   let goalBefore? := (← getGoals).head?
   introduceForSentence body
@@ -220,7 +219,7 @@ private partial def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHe
   let ahead? ← next?.bindM stepNotBegun?
   -- Each sentence has its own time limit, so a long proof is not cut off part way.
   try
-    inOwnTime (withRef refStx (elabSentBody body))
+    inOwnTime (withRef refStx read)
     if ← (match ahead?, next? with
         | some step, some next => missesStep step next
         | _, _ => onlyRepeats next?) then
@@ -239,11 +238,11 @@ private partial def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHe
       try
         introduceOnlyForGranted body
         modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
-        inOwnTime (withRef refStx (elabSentBody body))
+        inOwnTime (withRef refStx read)
         noteNewObjects before
         return
       catch _ => failed.restore (restoreInfo := true)
-    let some e ← if e matches .error .. then withRef refStx (againForGranted body (elabSentBody body) e) else pure (some e) | return
+    let some e ← if e matches .error .. then withRef refStx (againForGranted body read e) else pure (some e) | return
     let e := if let .error there := there then there else e
     let isAfterEnd := (← e.toMessageData.toString).toLower.startsWith "no goals"
     let e := if isAfterEnd then .error refStx "the proof is complete before this sentence" else e
@@ -670,8 +669,11 @@ private def settleReading (env : Environment) (stx : Syntax) : Syntax :=
   let stx := settleReading (← getEnv) stx
   around (fun a => { a with isInProof := true, kindsInGoal := kinds.toArray, knownBefore := known }) do
   beginSentence
+  noteAbove (isAboutAllCases := saysAllCases stx[0])
   if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then
     modifyGoalTracking fun gt => { gt with isPartOver := true }
+    if (← openLastCase?).isSome then
+      logStepErrorAt stx[0] "only the last case is open here, so these steps show nothing for the others. Show it in each case"
     return ← inBlock (elabSentenceWithSteps stx[0] stx[1].getArgs)
   let sent := stx[0]
   let body := if sent.isOfKind ``dsSentence then sent[0] else sent

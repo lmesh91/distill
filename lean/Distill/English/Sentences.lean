@@ -246,8 +246,7 @@ private def isAboutCase (clause : Syntax) : TacticM Bool := do
 /-- Whether a sentence begins with "In both cases". -/
 private def saysInAllCases (body : Syntax) : Bool :=
   let b := unwrapChoice body (some ``dsbPrefixed)
-  b.isOfKind ``dsbPrefixed && b[0].getArgs.any fun d => (unwrapChoice d).isOfKind ``ddAdverb &&
-    hasWord d ["case", "cases", "way"]
+  b.isOfKind ``dsbPrefixed && saysAllCases b[0]
 
 /-- "In both cases, P" finishes every case that is still open. -/
 private def finishCases (clause : Syntax) (reason : ResolvedReason) : TacticM Bool := do

@@ -317,8 +317,7 @@ private def elabCaseHolds (headerRef propStx : Syntax) (childTacs : Array Syntax
     let (hPos, gPos) ← mPos.mvarId!.intro1P
     let (hNeg, gNeg) ← mNeg.mvarId!.intro1P
     let (focused, sibling, other) := if negFirst then (gNeg, gPos, hPos) else (gPos, gNeg, hNeg)
-    modifyGoalTracking fun st =>
-      { st with caseBranchGoals := st.caseBranchGoals.insert sibling }
+    divideGoal g0 [sibling]
     runCaseBranch headerRef focused childTacs
     setGoals (sibling :: rest)
     ruleOut headerRef other pTy
@@ -404,7 +403,7 @@ private def elabCaseWithParts (headerRef : Syntax) (facts : Array Syntax) (objec
       g.assign (← mkAppM ``Classical.byCases #[yes, no])
       return (← yes.mvarId!.intro1P, ← no.mvarId!.intro1P)
     setGoals (yes :: no :: goals)
-    modifyGoalTracking fun gt => { gt with caseBranchGoals := (gt.caseBranchGoals.insert yes).insert no }
+    divideGoal g [yes, no]
     recordLeanTactic s!"by_cases {h} : {said}"
     ruleOut (← getRef) (if isNegative then hYes else hNo) P
     if isNegative then goToGoal 1
