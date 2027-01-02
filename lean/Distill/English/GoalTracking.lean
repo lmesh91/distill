@@ -40,8 +40,9 @@ def syncGoalTrackingDecl : TacticM Bool := do
     let first? := (← getGoals).head?
     setGoalTracking { declName? := curDecl?, rootGoal? := if isSame then st.rootGoal? else first?
                       smallest := if isSame then st.smallest else [], refuting := if isSame then st.refuting else #[]
-                      block := if isSame then st.block else 0, blocks := if isSame then st.blocks else 0
-                      closedGoals := if isSame then st.closedGoals else #[], closedBefore := if isSame then st.closedBefore else 0 }
+                      -- These are about the sentence that is being read, and it may be the first one.
+                      above := st.above, blocks := st.blocks, blockCount := st.blockCount, blockOf := st.blockOf, lastCase := st.lastCase, ahead? := st.ahead?
+                      casesOver := st.casesOver, isAboutAllCases := st.isAboutAllCases }
     return true
   return false
 
@@ -119,34 +120,37 @@ def recordGoalClosed (g : MVarId) : TacticM Unit := do
   setGoalTracking {
     st with
     lastClosedGoal? := some g
-    closedIn := st.block
-    closedGoals := st.closedGoals.push (g, st.above)
+    aboveClosed := if st.above.contains g then st.above else st.above.push g
+    blockOf := st.blockOf.insertIfNew g (st.blocks.back?.getD 0)
+    hasClosed := true
     afterClosed? := none
     isPartOver := false
     pendingSubgoals := stillPending
     closedSubgoalTypes := closed
   }
 
+/-- Whether `g` is one of several cases or parts. -/
+private def isPart (gt : GoalTrackingState) (g : MVarId) : Bool :=
+  gt.awaitedCases.contains g || gt.caseBranchGoals.contains g || gt.pendingSubgoals.any (·.1 == g)
+
+private def numberOf? (g : MVarId) : MetaM (Option Nat) := return ((← getMCtx).findDecl? g).map (·.index)
+
 /-- What is read here stands in an indented block. What the block supposes is gone after it. -/
 def inBlock (run : TacticM Unit) : TacticM Unit := do
-  let _ ← syncGoalTrackingDecl
   let outer ← getGoalTracking
-  modifyGoalTracking fun gt => { gt with block := gt.blocks + 1, blocks := gt.blocks + 1, closedBefore := gt.closedGoals.size }
-  try run finally modifyGoalTracking fun gt => { gt with block := outer.block, closedBefore := outer.closedBefore }
-
-/-- Remember which goals this sentence is a part of the proof of. -/
-def noteAbove : TacticM Unit := do
-  let some next := (← getUnsolvedGoals).head? | return ()
-  -- What the proof is about is only noted after its first objects are introduced, so there may be nothing yet.
-  let gt ← getGoalTracking
-  if gt.declName? != (← Term.getDeclName?) then return ()
-  let above ← (gt.rootGoal?.toArray ++ gt.generalGoals).filterM fun g => do
-    if ((← getMCtx).findDecl? g).isNone || !(← g.isAssigned) then return g == next
-    return (← getMVars (← instantiateMVars (.mvar g))).contains next
-  modifyGoalTracking fun gt => { gt with above }
+  let goal? := (← getUnsolvedGoals).head?
+  let isCase := goal?.any (isPart outer)
+  modifyGoalTracking fun gt => { gt with blocks := gt.blocks.push (gt.blockCount + 1), blockCount := gt.blockCount + 1 }
+  try run finally
+    -- "Case 1: P" can be what divides the goal into cases. Then something of it is left, and it is no case itself.
+    let over ← match goal? with
+      | some g => pure (if isCase && (← getMVars (← instantiateMVars (.mvar g))).isEmpty then #[g] else #[])
+      | none => pure #[]
+    modifyGoalTracking fun gt => { gt with blocks := outer.blocks, casesOver := gt.casesOver ++ over }
 
 /-- Whether everything that `g` supposes is known at `place`. -/
 private def isKnownAt (g place : MVarId) : TacticM Bool := do
+  if g == place then return true
   let (some supposed, some known) := ((← getMCtx).findDecl? g, (← getMCtx).findDecl? place) | return false
   let types ← known.lctx.foldlM (init := #[]) fun types d => return types.push (← instantiateMVars d.type)
   supposed.lctx.allM fun d => do
@@ -154,48 +158,70 @@ private def isKnownAt (g place : MVarId) : TacticM Bool := do
     unless ← g.withContext (try isProp d.type catch _ => return true) do return true
     return types.contains (← instantiateMVars d.type)
 
-/-- Whether all that `g` supposes is known where the writer is now. Every sentence that is accepted because something has been shown before, and not with a proof of its
-own, has to ask this: what one case has shown is not known in the next one, and not after all of them.
-
-In a part of the proof that goes on, its goal says what is known. Where nothing is left to show, it is what the part that was just finished knew, as long as the writer is in its block, and
-after the blocks it is what each of them knew. -/
-def isKnownHere (g : MVarId) : TacticM Bool := do
+/-- Remember which goals this sentence is a part of the proof of, before anything is done with it. -/
+def noteAbove (isAboutAllCases : Bool) : TacticM Unit := do
+  let decl? ← Term.getDeclName?
+  -- The first sentence of a proof
+  modifyGoalTracking fun gt => if gt.declName? == decl? || !gt.blocks.isEmpty then { gt with isAboutAllCases } else
+    { gt with isAboutAllCases, above := #[], aboveClosed := #[], blockOf := {}, lastCase := 0, ahead? := none, casesOver := #[], hasClosed := false }
+  let some next := (← getUnsolvedGoals).head? | return ()
   let gt ← getGoalTracking
-  let isInside := gt.closedIn == gt.block
-  let isKnownIn (part : MVarId × Array MVarId) : TacticM Bool := do if part.2.contains g then return true else isKnownAt g part.1
-  let wasJustFinished : TacticM Bool := do if let some last := gt.closedGoals.back? then isKnownIn last else return false
-  match (← getUnsolvedGoals).head? with
-  | some next =>
-    if ← isKnownAt g next then return true
-    -- Nobody has begun the next part, so this is still about the last one.
-    let isAhead := gt.awaitedCases.contains next || gt.pendingSubgoals.any (·.1 == next)
-    return isAhead && isInside && !gt.isPartOver && (← wasJustFinished)
-  | none =>
-    if isInside then wasJustFinished else
-      -- What was closed on trial is not there any more.
-      let mctx ← getMCtx
-      let inIt := (gt.closedGoals.extract gt.closedBefore gt.closedGoals.size).filter fun (g, _) => (mctx.findDecl? g).isSome
-      return !inIt.isEmpty && (← inIt.allM isKnownIn)
+  -- What the proof is about is only noted after its first objects are introduced, so there may be nothing yet.
+  let isSame := gt.declName? == decl?
+  let mut above := #[]
+  if isSame then for g in gt.rootGoal?.toArray ++ gt.above ++ gt.generalGoals do
+    if above.contains g || g == next || ((← getMCtx).findDecl? g).isNone || !(← g.isAssigned) then continue
+    if (← getMVars (← instantiateMVars (.mvar g))).contains next then above := above.push g
+  let number? ← numberOf? next
+  -- What is left after a part was closed was there before that part, and what a claim is added to is made anew.
+  let before? ← match gt.above.back? with | some g => numberOf? g | none => pure none
+  let isNext := gt.hasClosed && (number?.bind fun n => before?.map fun (m : Nat) => decide (n < m)) == some true
+  -- One of several parts supposes nothing new, and a case does.
+  let isCase ← pure (isPart gt next || isNext) <&&> match above.back? with | some whole => not <$> isKnownAt next whole | none => pure true
+  modifyGoalTracking fun gt => { gt with
+    above := above.push next, lastCase := if isCase then number?.getD gt.lastCase else gt.lastCase
+    blockOf := gt.blockOf.insertIfNew next (gt.blocks.back?.getD 0)
+    hasClosed := false, ahead? := if gt.hasClosed then some (next, gt.awaitedCases.contains next) else gt.ahead? }
 
-/-- Whether a goal that says `claim` was shown, and all that it supposes is known here. This goes through the whole proof, and is asked where a sentence would be refused. -/
+/-- The goals that the writer is still inside of, if the last part is finished: those that it was a part of, without those of a block that is over. "In both cases"
+is only about what was there before the cases. -/
+private def goalsAround : TacticM (Array MVarId) := do
+  let gt ← getGoalTracking
+  gt.aboveClosed.filterM fun g => do
+    let some n ← numberOf? g | return false
+    if gt.isAboutAllCases && n ≥ gt.lastCase && gt.lastCase > 0 then return false
+    let block := gt.blockOf.getD g 0
+    return (block == 0 || gt.blocks.contains block) && !gt.casesOver.contains g
+
+/-- Whether all that `g` supposes is known where the writer is now. Every sentence that is accepted because something has been shown before, and not with a proof of its
+own, has to ask this: what one case has shown is not known in the next one, and not after all of them. In a part of the proof that goes on, its goal says what is known, and
+otherwise the goals do that the finished part belongs to. -/
+def isKnownHere (g : MVarId) : TacticM Bool := do
+  if let some next := (← getUnsolvedGoals).head? then
+    if ← isKnownAt g next then return true
+    -- Before anybody has begun the next part, a sentence can still be about the last one.
+    let gt ← getGoalTracking
+    unless gt.ahead?.any fun (g, wasAwaited) => g == next && gt.awaitedCases.contains g == wasAwaited do return false
+  (← goalsAround).anyM (isKnownAt g)
+
+/-- Whether a goal that says `claim` was shown, and all that it supposes is known here -/
 def wasShown (claim : Expr) : TacticM Bool := do
-  let mut left := (← getGoalTracking).rootGoal?.toArray
-  let mut seen : Std.HashSet MVarId := {}
-  while !left.isEmpty do
-    let some g := left.back? | break
-    left := left.pop
-    if seen.contains g then continue
-    seen := seen.insert g
-    let mctx ← getMCtx
-    if let some later := mctx.getDelayedMVarAssignmentCore? g then left := left.push later.mvarIdPending; continue
-    let (some d, some value) := (mctx.findDecl? g, mctx.getExprAssignmentCore? g) | continue
-    left := left ++ (Expr.collectMVars {} value).result
-    unless (collectFVars {} claim).fvarIds.all d.lctx.contains do continue
+  let gt ← getGoalTracking
+  for g in gt.aboveClosed ++ gt.generalGoals ++ gt.closedSubgoalTypes.map (·.1) do
+    let some d := (← getMCtx).findDecl? g | continue
+    unless (← g.isAssigned) && (collectFVars {} claim).fvarIds.all d.lctx.contains do continue
     let isIt ← g.withContext <| withoutModifyingState do try withReducible (isDefEq claim d.type) catch _ => return false
     if isIt && (← isKnownHere g) then
       let shown ← instantiateMVars (.mvar g)
       if !shown.hasExprMVar && !shown.hasSorry then return true
   return false
+
+/-- "In both cases, P" in the last case, which is not finished yet: P has to be what all cases are for, since nothing else is known of the others. -/
+def isOfAllCases (claim : Expr) : TacticM Bool := do
+  let gt ← getGoalTracking
+  let some next := (← getUnsolvedGoals).head? | return true
+  unless gt.isAboutAllCases && gt.lastCase > 0 && (← numberOf? next).any (gt.lastCase ≤ ·) do return true
+  gt.above.anyM fun g => g.withContext <| withoutModifyingState do try isDefEq claim (← g.getType) catch _ => return false
 
 def matchesClosedSubgoal (claimType : Expr) : TacticM Bool := do
   let _ ← syncGoalTrackingDecl

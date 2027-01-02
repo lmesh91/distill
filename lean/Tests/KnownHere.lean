@@ -9,6 +9,11 @@ false sentence was verified (found in the review of #279). `isKnownHere` answers
 
 namespace Distill.Tests.WaysThroughAProof
 
+/-- There can be a note that a sentence only says something again. -/
+private def isRight (name proof : String) : Proofs Unit := do
+  let found ← (← read).messagesOf proof
+  if found.any fun m => (m.splitOn "error:").length > 1 then throwError "[{name}] {found}"
+
 run_cmd below header do
   rejects "a part of another case" "distill example
   Let n be an integer. Suppose n = 1 or n = 2. Then n > 0.
@@ -78,6 +83,31 @@ proof
   Case 2: B ⊆ A.
     Hence A ⊆ B.
     Then A ∩ B ⊆ A." "error"
+  rejects "flat cases" "distill example
+  Let n be an integer. Suppose n = 2 or n = 1. Then n > 0.
+proof
+  Suppose first that n = 2. Then n > 0.
+  Suppose now that n = 1. It suffices to show that n < 2 and n > 0 and n = 1.
+  Then n < 2. Then n > 0. Then n = 1.
+  Therefore, in both cases, n < 2 and n > 0 and n = 1." "error"
+  rejects "a contradiction of one case" "distill example
+  Let n be an integer. Suppose n = 2 or n = 1. Then n > 0.
+proof
+  Case 1: n = 2.
+    Then n > 0.
+  Case 2: n = 1.
+    Suppose, for contradiction, that n ≤ 0.
+    Then 1 ≤ 0. This is a contradiction.
+  This is a contradiction." "complete before"
+  rejects "no contradiction in both cases" "distill example
+  Let n be an integer. Suppose n = 2 or n = 1. Then n > 0.
+proof
+  Case 1: n = 2.
+    Then n > 0.
+  Case 2: n = 1.
+    Suppose, for contradiction, that n ≤ 0.
+    Then 1 ≤ 0. This is a contradiction.
+  In both cases, we have a contradiction." "complete before"
   -- Said again where it is known
   accepts "inside of its part" "distill example
   Let n be an integer. Then if n = 1, then n > 0.
@@ -103,5 +133,61 @@ proof
   Next, we show that B ∩ A ⊆ A ∩ B.
     Let x ∈ B ∩ A. Then x ∈ B and x ∈ A. So x ∈ A ∩ B.
   Therefore, A ∩ B = B ∩ A."
+  -- These are right, too.
+  isRight "both cases inside of a part" "distill example
+  Let A and B be sets. Then A ∪ B ⊆ B ∪ A and A ⊆ A.
+proof
+  We show that A ∪ B ⊆ B ∪ A.
+    Let x ∈ A ∪ B.
+    Case 1: x ∈ A.
+      Then x ∈ B ∪ A.
+    Case 2: x ∈ B.
+      Then x ∈ B ∪ A.
+    In both cases, x ∈ B ∪ A.
+  We show that A ⊆ A.
+    Then A ⊆ A."
+  isRight "both cases, without a new object" "distill example
+  Let n be an integer. Then n * n ≥ 0 and n = n.
+proof
+  We show that n * n ≥ 0.
+    Case 1: n ≥ 0.
+      Then n * n ≥ 0.
+    Case 2: n < 0.
+      Then n * n ≥ 0.
+    In both cases, n * n ≥ 0.
+  We show that n = n.
+    Then n = n."
+  isRight "after a part that has nothing to do with it" "distill example
+  Then for every integer n, if n = 1 or n = 2, then n > 0.
+proof
+  We show that 0 < 1.
+    Then 0 < 1.
+  Let n be an integer. Suppose n = 1 or n = 2.
+  Case 1: n = 1.
+    Then n > 0.
+  Case 2: n = 2.
+    Then n > 0.
+  Therefore, n > 0."
+  isRight "cases inside of a case" "distill example
+  Let A, B, and C be sets. Then (A ∪ B) ∪ C ⊆ A ∪ (B ∪ C).
+proof
+  Let x ∈ (A ∪ B) ∪ C. Then x ∈ A ∪ B or x ∈ C.
+  Case 1: x ∈ A ∪ B.
+    Case 1: x ∈ A.
+      Then x ∈ A ∪ (B ∪ C).
+    Case 2: x ∈ B.
+      Then x ∈ A ∪ (B ∪ C).
+    So x ∈ A ∪ (B ∪ C).
+  Case 2: x ∈ C.
+    Then x ∈ A ∪ (B ∪ C).
+  Therefore, in all cases, x ∈ A ∪ (B ∪ C)."
+  isRight "said again after a contradiction" "distill example
+  Let A, B, and C be sets. Suppose A ⊆ B. Then C \\ B ⊆ C \\ A.
+proof
+  Let x ∈ C \\ B. Then x ∈ C and x ∉ B.
+  We show that x ∉ A.
+    Suppose, for contradiction, that x ∈ A. Then x ∈ B. This is a contradiction.
+  Then x ∈ C \\ A.
+  Therefore, x ∈ C \\ A."
 
 end Distill.Tests.WaysThroughAProof

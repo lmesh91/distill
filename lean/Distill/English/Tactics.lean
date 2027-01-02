@@ -133,6 +133,8 @@ private def inClosedPart (sentence body : Syntax) (run : TacticM Unit) : TacticM
     modifyGoalTracking fun gt => { gt with isPartOver := true }
     return .ok false
   if gt.isPartOver then return .ok false
+  -- "In both cases" is not about the last one alone.
+  if gt.isAboutAllCases then return ← leave
   let env ← getEnv
   let goals ← getGoals
   -- What was supposed for a contradiction is not true.
@@ -202,7 +204,6 @@ private def noteClaims (body : Syntax) : TacticM Unit := do
 
 private partial def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHeartbeats <| forAuthor do
   modifyGoalTracking fun gt => { gt with claims := #[], cited := #[] }
-  noteAbove
   let there ← inClosedPart refStx body do
     let before ← getObjects
     inOwnTime (withRef refStx (elabSentBody body))
@@ -660,6 +661,11 @@ private def settleReading (env : Environment) (stx : Syntax) : Syntax :=
       | _ => body.setArgs others
   if stx[0].isOfKind ``dsSentence then stx.setArg 0 (stx[0].setArg 0 (choose stx[0][0])) else stx.setArg 0 (choose stx[0])
 
+/-- "In both cases, n > 0." -/
+private def saysAllCases (sentence : Syntax) : Bool :=
+  let text := " ".intercalate (((sentence.reprint.getD "").toLower.split Char.isWhitespace).toStringList.filter (!·.isEmpty))
+  ["in both cases", "in either case", "in all cases", "in each case", "in every case", "in any case", "in all three cases"].any fun words => (text.splitOn words).length > 1
+
 /-- Tactic elaborator for a single English sentence (or any registered indented section). -/
 @[tactic dtSentence] def elabDtSentence : Tactic := fun stx => withoutNewVariables <| withOwnTime do
   let kinds ← match ← getGoals with
@@ -671,6 +677,7 @@ private def settleReading (env : Environment) (stx : Syntax) : Syntax :=
   let stx := settleReading (← getEnv) stx
   around (fun a => { a with isInProof := true, kindsInGoal := kinds.toArray, knownBefore := known }) do
   beginSentence
+  noteAbove (isAboutAllCases := saysAllCases stx[0])
   if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then
     modifyGoalTracking fun gt => { gt with isPartOver := true }
     return ← inBlock (elabSentenceWithSteps stx[0] stx[1].getArgs)
