@@ -247,7 +247,7 @@ def elabSplit : ClauseElab := onMove fun c move _ => do
         throwError "'{← ppExpr (← instantiateMVars (← g.getType))}' has no parts to show one by one"
       let after ← getGoals
       let count := if after.head? == some g then before else after.length + 1 - before
-      if count != 2 && (c.find? fun s => s.isToken "both").isSome then throwErrorAt c "There are {count} parts to show, and not two"
+      if count != 2 && ((c.reprint.getD "").splitOn "both").length != 1 then throwErrorAt c m!"There are {count} parts to show, and not two"
     let first ← getMainGoal
     modifyGoalTracking fun gt => { gt with firstPart? := some first }
 
