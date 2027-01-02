@@ -39,13 +39,12 @@ register_option distill.usesAllCited : Bool := {
 private partial def conjuncts (e : Expr) : Array Expr :=
   match e.consumeMData.and? with | some (p, q) => conjuncts p ++ conjuncts q | none => #[e.consumeMData]
 
-/-- Whether an equation is the sum or the difference of one or two of `facts`, which are equations, too. Then it follows
+/-- Whether an equation is the sum or the difference of up to three of `facts`, which are equations, too. Then it follows
 from them whatever else does: from n = 2 * a and n = 2 * b + 1, which cannot both be, 2 * a = 2 * b + 1 follows as
 it does for any two sides. `close` is only asked for identities, without any fact. -/
 private def isSumOf (claim : Expr) (facts : Array Expr) (close : MVarId → TacticM Bool) : TacticM Bool := do
   let some (type, l, r) := claim.eq? | return false
-  let sides := facts.filterMap fun f => f.eq?.bind fun (t, u, v) => if t == type then some (u, v) else none
-  let both := sides ++ sides.map fun (u, v) => (v, u)
+  let sides := (facts.flatMap conjuncts).filterMap fun f => f.eq?.bind fun (t, u, v) => if t == type then some (u, v) else none
   let holds (u v : Expr) : TacticM Bool := do
     let saved ← saveState
     -- l = r follows from u = v and l + v = r + u.
@@ -56,10 +55,16 @@ private def isSumOf (claim : Expr) (facts : Array Expr) (close : MVarId → Tact
       catch _ => pure false
     saved.restore
     return isIdentity
-  for (u, v) in sides ++ sides.map fun (u, v) => (v, u) do if ← holds u v then return true
-  for (u, v) in both, i in [0:both.size] do
-    for (u', v') in both.extract (i + 1) both.size do
-      if ← (try holds (← mkAdd u u') (← mkAdd v v') catch _ => pure false) then return true
+  let turned (sides : Array (Expr × Expr)) := sides ++ sides.map fun (u, v) => (v, u)
+  -- Each sum with the number of the last fact in it, so that none is there twice
+  let mut sums := (sides.zipIdx.flatMap fun (side, i) => (turned #[side]).map (·, i))
+  for size in [1:4] do
+    for ((u, v), _) in sums do if ← holds u v then return true
+    if size == 3 then return false
+    sums := (← sums.mapM fun ((u, v), i) => do
+      (turned (sides.extract (i + 1) sides.size)).zipIdx.filterMapM fun ((u', v'), j) => do
+        let rest := sides.size - (i + 1)
+        try return some ((← mkAdd u u', ← mkAdd v v'), i + 1 + j % rest) catch _ => return none).flatten
   return false
 
 /-- How often a proof has been refused since it would prove anything. Going back to an earlier state does not make it less, so whoever has looked for a
@@ -88,7 +93,7 @@ def closesDirectly (g : MVarId) (close : MVarId → TacticM Bool) : TacticM Bool
   -- The last equations, also if the proof has used something else: with "n is even and odd" before it, "n = 2 * a" is not needed.
   let equations := (← g.withContext do facts.filterMapM fun f => do
     let type ← instantiateMVars (← f.getType)
-    return if type.consumeMData.isEq then some type else none).reverse.extract 0 4
+    return if (conjuncts type).any (·.isEq) then some type else none).reverse.extract 0 4
   -- "a - b = 2 * x + 1" can be put into the claim, and then no fact is needed any more.
   let mut rules : SimpTheorems := {}
   for fact in facts do

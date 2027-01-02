@@ -89,6 +89,16 @@ proof
     Since a ∈ Y and b = f a, b ∈ Image f Y.
   Therefore, b ∈ Image f X and b ∈ Image f Y.
 
+-- The facts contradict each other, and the sum still follows from them: it is the sum of three parts of one fact.
+#guard_msgs in
+distill theorem the sum of three
+  Let a, b, and c be integers. Then a - b is even or a + c is even or b - c is even.
+proof
+  Suppose, for contradiction, that a - b is odd and a + c is odd and b - c is odd.
+  Since a - b is odd, a + c is odd, and b - c is odd, we can choose x, y, and z such that a - b = 2 * x + 1, a + c = 2 * y + 1, and b - c = 2 * z + 1.
+  We have that a - b + (a + c) + (b - c) = 2 * (x + y + z + 1) + 1 by arithmetic.
+  This is a contradiction by arithmetic.
+
 /-! ## What comes back -/
 
 set_option Elab.async false in
@@ -111,8 +121,11 @@ set_option Elab.async false in
   obtain ⟨x, y⟩ := p
   have h1 : x ∈ A ∧ y ∈ C := hp
   exact ⟨h x h1.left, h1.right⟩" ["Let (x, y) ∈ Product A C.",
+    "  By the definition of subset, it suffices to show that for every p ∈ Product A C, p ∈ Product B C.",
     "Because (x, y) ∈ Product A C, we have that x ∈ A and y ∈ C by the definition of Cartesian product.",
-    "Since A ⊆ B, x ∈ A, and y ∈ C, (x, y) ∈ Product B C by the definition of Cartesian product."]
+    "We show that (x, y) ∈ Product B C.",
+    "  Because A ⊆ B and x ∈ A, we have that x ∈ B by the definition of subset.",
+    "  Since y ∈ C and x ∈ B, (x, y) ∈ Product B C by the definition of Cartesian product."]
   -- Lean says the two parts as the sentence does.
   let doc ← Reasons.inspect "open Distill Distill.Set Distill.English
 distill theorem t

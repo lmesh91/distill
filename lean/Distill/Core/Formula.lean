@@ -59,10 +59,19 @@ private def withMembership (e : Expr) : MetaM Expr := do
       return if ← withNewMCtxDepth <| withReducibleAndInstances <| isDefEq said e then .done said else .continue
     catch _ => return .continue)
 
+/-- `(x, y).1 ∈ A` as `x ∈ A`. That is how it is read, and how everybody else writes it. -/
+private partial def withoutProjections (env : Environment) (e : Expr) : Expr :=
+  e.replace fun e => do
+    let info ← e.getAppFn.constName?.bind env.getProjectionFnInfo?
+    guard (!info.fromClass && e.getAppNumArgs ≥ info.numParams + 1)
+    let made := (e.getArg! info.numParams).consumeMData
+    guard (made.isAppOf info.ctorName && made.getAppNumArgs > info.numParams + info.i)
+    return withoutProjections env (mkAppN (made.getArg! (info.numParams + info.i)) (e.getAppArgs.extract (info.numParams + 1) e.getAppNumArgs))
+
 /-- The formula `e`, where we are now. -/
 def Formula.of (e : Expr) (inWords : Bool := false) : MetaM Formula := do
   let e ← withMembership (← instantiateMVars e)
-  return { expr := withoutDefaults e, lctx := ← getLCtx, mctx := ← getMCtx, inWords }
+  return { expr := withoutDefaults (withoutProjections (← getEnv) e), lctx := ← getLCtx, mctx := ← getMCtx, inWords }
 
 /-- Two formulas of one proof are the same if they are the same expression. -/
 def Formula.same (a b : Formula) : Bool := a.expr == b.expr

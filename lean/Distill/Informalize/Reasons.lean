@@ -629,6 +629,8 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
     let type ← instantiateMVars type
     return if out.contains type then out else out.push type
   let cited ← inParts lctxBefore (← instantiateMVars claim) cited (← claims.mapM (instantiateMVars ·))
+  -- "Since x is odd and y is odd, and x is odd"
+  let cited := cited.filter fun part => !cited.any fun whole => whole != part && (conjunctsOf whole).contains part.consumeMData
   let definition? ← if !theorems.isEmpty then pure none else
     if method?.any (!·.unfolds) || (isRewriting && !cited.isEmpty) then pure none else
     unfoldedConcept? val claim (support.filterMap (·.getAppFn.constName?)) cited
