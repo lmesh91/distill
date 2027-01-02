@@ -339,7 +339,8 @@ private def givenValues (objects values : Array Formula) : MetaM (List Phrase) :
     -- If the name is taken, it means something else to the reader.
     return if x.source == v.source || isRenamed x' x.source then both.shownAs v else both
 
-/-- The objects and `m`, if this says that m is as small as possible: "for all a' and b', if they are a solution, then a + b ≤ a' + b'" -/
+/-- The objects and `m`, if this says that m is as small as possible: "for all a' and b', if they are a solution, then a + b ≤ a' + b'". A solution is what the objects
+themselves are known to be: "a ≤ x for every x ∈ S" says so only if a ∈ S, and if that is all that is said of a. -/
 private def smallest? (fact : Formula) : MetaM (Option (List Name × Formula)) := withLCtx fact.lctx #[] do
   forallTelescope fact.expr fun xs body => do
     let (``LE.le, #[_, _, least, other]) := body.consumeMData.getAppFnArgs | return none
@@ -354,6 +355,20 @@ private def smallest? (fact : Formula) : MetaM (Option (List Name × Formula)) :
         | a, b => if a == b then some found else none
     let some pairs := go least other [] | return none
     if pairs.isEmpty then return none
+    let isSolution ← withoutModifyingState do
+      let values ← ys.mapM fun y => do match pairs.lookup y with
+        | some x => return x
+        | none => mkFreshExprMVar (← inferType y)
+      let conditions ← (xs.filter (!ys.contains ·)).flatMapM fun h => do return conjunctsOf ((← inferType h).replaceFVars ys values)
+      let mut known := #[]
+      for d in fact.lctx do
+        let type ← instantiateMVars d.type
+        if !d.isImplementationDetail && type != fact.expr && (← isProp type) then known := known ++ conjunctsOf type
+      let isMet ← conditions.allM fun p => known.anyM fun q => withReducible (isDefEq p q)
+      let conditions ← conditions.mapM (instantiateMVars ·)
+      let objects := pairs.map (·.2)
+      return isMet && known.all fun q => conditions.contains q || !objects.any fun x => (q.find? (· == x)).isSome
+    unless isSolution do return none
     let objects ← ys.toList.filterMapM fun y => (pairs.lookup y).mapM fun x => x.fvarId!.getUserName
     return some (if objects.length == ys.size then objects else [], { fact with expr := least })
 

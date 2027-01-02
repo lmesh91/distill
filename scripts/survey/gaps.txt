@@ -283,15 +283,29 @@ sets: document with (A B C : Set α) (h : A ⊆ B) : A \ C ⊆ B \ C
 sets: proof of (A : Set α) : (∅ : Set α) ⊆ A
 sets: statement of (A : Set α) : (∅ : Set α) ⊆ A
 sets: statement of (A B C : Set α) (h : A ⊆ B) : A \ C ⊆ B \ C
+theorem Array.all_flatten'
 theorem Array.anyM_loop_cons
 theorem Array.anyM_loop_iff_exists
+theorem Array.any_flatten'
+theorem Array.eq_iff_flatten_eq
+theorem Array.flatten_reverse
+theorem Array.foldlM_start_stop
+theorem Array.foldl_flatten
+theorem Array.foldl_flatten'
 theorem Array.foldl_induction
+theorem Array.foldrM_start_stop
+theorem Array.foldr_flatten
+theorem Array.foldr_flatten'
 theorem Array.foldr_induction
 theorem Array.getD_getElem?_setIfInBounds
+theorem Array.getElem?_push
 theorem Array.getElem_extract_loop_lt
+theorem Array.getElem_ofFn
 theorem Array.mapM_eq_foldlM
 theorem Array.replace_singleton
 theorem Array.replicate_beq_replicate
+theorem Array.reverse_flatten
+theorem Array.size_flatten
 theorem Array.size_reverse
 theorem Array.toList_filter'
 theorem Array.toList_filterMap'
@@ -328,6 +342,7 @@ theorem Nat.sub_succ_lt_self
 theorem Nat.succ.inj
 theorem Nat.succ.injEq
 theorem Nat.zero_lt_of_lt
+theorem Option.SomeLtNone.wellFounded_lt
 theorem Option.left_le_of_merge_le
 theorem Option.left_lt_of_merge_lt
 theorem Option.merge_le

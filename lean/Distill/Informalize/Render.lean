@@ -532,7 +532,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   let firstBranch? := pstep.details.findIdx? (isBranch ·.action)
   let details ← pstep.details.mapIdxM fun i d => renderPlannedStep declName ctx d (path ++ [97]) (isFirstBranch := firstBranch? == some i)
   -- A sentence with formulas of logic in it has no words for something, and then the author's own sentence says more.
-  let details := if details.any isHalfInWords then #[] else details
+  -- The author's own steps stay: nothing else would show them.
+  let details := if details.any isHalfInWords && !pstep.details.any (·.primaryStep?.isSome) then #[] else details
   -- A detail that only says the sentence again gives way to them. One that names the facts has them inside.
   let words (text : String) := (onlyWordsOf text).mergeSort
   let facts ← withoutSame <$> pstep.theorems.mapM fun c => ctx.runMetaM {} (theoremAsDetail stepId c)
@@ -542,7 +543,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       else #[{ one with children := one.children ++ details, hasExpansion := true }]
     | others, details => others ++ details
   let allChildren := baseChildren ++ explained.map ({ · with isCovering := pstep.isCovered })
-  let hasDetailsOnDemand := pstep.primaryStep?.any (·.detailsOnDemand?.isSome)
+  -- What is there already is shown. The tactic in it has its own details on demand.
+  let hasDetailsOnDemand := details.isEmpty && pstep.primaryStep?.any (·.detailsOnDemand?.isSome)
   let goalFp :=
     match pstep.primaryStep? with
     | some st => s!"{st.goalsBefore.length}->{st.goalsAfter.length}"
@@ -628,10 +630,10 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       [("goal", goal)]
     return mkStep .branch phrase (originRelation := "1:N") (nodeIds := #[pstep.idx])
   | .move m =>
-    -- The steps inside a claim explain it, so it does not also need a reason.
+    -- The steps inside a claim explain it, so it does not also need a reason. Details are not on the page until somebody asks.
     let m := match m with
       | .claim claims facts _ manner false =>
-        if allChildren.isEmpty then m else .claim claims facts {} manner false
+        if allChildren.isEmpty || (baseChildren.isEmpty && !details.isEmpty) then m else .claim claims facts {} manner false
       | m => m
     let phrase ← ctx.runMetaM {} m.say
     match m with
