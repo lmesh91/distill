@@ -586,7 +586,8 @@ private def closingSearch? (declName : Name) (steps : Array ExtractedStep) (i : 
   let rest := steps.extract i
   let (some first, some last) := (rest[0]?, rest.back?) | return none
   let getsReady (s : ExtractedStep) : Bool := s.sourceMode == .lean && s.goalsAfter.length == s.goalsBefore.length &&
-    (["simp only", "dsimp only", "exfalso"].any (s.rawSource.startsWith ·) || isForAutomation s)
+    -- An object without a name is there for the tactic, and not for a reader.
+    (["simp only", "dsimp only", "exfalso", "obtain ⟨_, "].any (s.rawSource.startsWith ·) || isForAutomation s)
   unless rest.size ≥ 2 && rest.pop.all getsReady && last.sourceMode == .lean && last.goalsAfter.length + 1 == last.goalsBefore.length do return none
   unless rest.all (!·.hasSorry) && (methodExplaining? last.ctx.env last.stxKind).isSome do return none
   let some g := first.goalsBefore.head? | return none

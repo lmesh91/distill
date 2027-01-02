@@ -1358,10 +1358,17 @@ def statedInLibrary? (prop : Expr) : MetaM (Option Expr) := do
   saved.restore
   return none
 
+/-- Whether `claim` says `p` or something else. -/
+private partial def isOneOf (p claim : Expr) : Bool :=
+  let sides := if claim.consumeMData.isAppOfArity ``Or 2 then claim.consumeMData.getAppArgs else #[]
+  sides.any fun side => side == p || isOneOf p side
+
 /-- Whether a cited fact is a right reason, although the proof does not use it. "Since b is even" is one where the proof has used that 4 divides b, and "since n ≥ 2"
 where it has used that n > 2: what is used says the same or more. So that is taken away, and the step has to fail without the cited fact and to work with it. This
 can take as long as the step itself, and is only asked before somebody is told that a reason is wrong. -/
 private partial def isRightReason (claim : Expr) (reason : ResolvedReason) (cited : Expr) (used : Array FVarId) : TacticM Bool := do
+  -- "Since n is even, n is even or n is odd": this is why, also where Lean knows already that one of them holds.
+  if isOneOf (← instantiateMVars cited) (← instantiateMVars claim) then return true
   let start ← saveState
   let goals ← getGoals
   let attempt {α} (act : TacticM (Option α)) : TacticM (Option α) := do
@@ -1466,7 +1473,15 @@ private def proveReading (claimType : Expr) (facts : Array ResolvedFact) (reason
       let known ← usedInner.toArray.filterMapM fun fv => do return (← (← getLCtx).find? fv |>.mapM fun d => instantiateMVars d.type)
       let parts ← parts.mapM instantiateMVars
       pure <| parts.all known.contains
-    let isUsed := usedInner.contains fid || usedOrig || usedInConjunction || usedInParts
+    -- "Since x ∈ A and y ∈ B, x ∈ A" says where that is from, if "x ∈ A and y ∈ B" is one fact.
+    let saysWhereFrom ← do
+      let claim ← instantiateMVars claimType
+      let cited ← facts.mapM fun g => instantiateMVars g.prop
+      let isFrom (d : LocalDecl) : TacticM Bool := do
+        let whole := (← Formula.of (← instantiateMVars d.type)).conjuncts
+        return whole.size > 1 && whole.contains claim && whole.contains (← instantiateMVars f.prop) && whole.all cited.contains
+      (← getLCtx).anyM fun d => if d.isImplementationDetail then return false else isFrom d
+    let isUsed := usedInner.contains fid || usedOrig || usedInConjunction || usedInParts || saysWhereFrom
     -- What a library says is no claim of the writer, and Lean may know it in another way.
     if isUsed then continue
     -- "Since 3b^n = 4c^n - 2a^n is even" is one reason, and the step can use either part of it.

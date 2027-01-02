@@ -111,6 +111,24 @@ private def isByContrapositive (goal enough why : Expr) : MetaM Bool := do
   let usesFact := (collectFVars {} why).fvarIds.anyM fun x => do isProp (← x.getType)
   return why.getUsedConstants.all isLogic && !(← usesFact)
 
+/-- What `type` needs to be enough for the goal, if that is one step: `body` proves the goal from it, with the variable for it loose, and supposes at most what the
+goal supposes. Anything else that it shows on the way, or takes apart, is for steps of their own. -/
+private def enoughInOneStep? (input : HoleInput) (goal type body : Expr) : MetaM (Option (Array Formula × Reason)) := do
+  let stands ← mkFreshExprMVar type
+  let why := (body.instantiate1 stands).consumeMData
+  let isLong (e : Expr) := (e.find? fun | .letE .. => true | .app (.lam ..) _ => true | .lam .. => true | _ => false).isSome
+  lambdaTelescope why fun xs inner => do
+    let inner := inner.consumeMData
+    -- Only where the claim is what is applied: `fun h => this (h _)`. Anything else that uses it is planned as an argument is.
+    if inner.getAppFn.consumeMData != stands || !inner.isApp then return none
+    if isLong inner || isUnsupportedTerm (← getEnv) inner || !(← xs.allM isProof) then return none
+    let (cited, reason) ← analyzeProofTerm input.declName (← getLCtx) goal inner
+    if reason.theorems.size > maxTheorems then return none
+    let supposed ← xs.mapM inferType
+    let facts := cited.filter fun fact => fact != type && !supposed.contains fact
+    if facts.any (·.hasAnyFVar fun x => xs.contains (.fvar x)) then return none
+    return some (← facts.mapM (Formula.of ·), reason)
+
 private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Option HolePlan) := do
   let proof := proof.consumeMData
   if let some (type, value, body) := named? proof then
@@ -120,6 +138,12 @@ private partial def planHole (input : HoleInput) (goal proof : Expr) : MetaM (Op
       if ← isByContrapositive goal type (body.instantiate1 (mkConst ``True.intro)) then
         let some rest ← planHole input type value | return none
         return some { rest with steps := #[input.move (.contrapose (some (← Formula.of type)))] ++ rest.steps }
+      -- "It suffices to show that 0 ∉ Range f", if f is not surjective for that reason
+      -- Without this, the proof would seem to go on in the middle of why that is enough.
+      if let some (facts, reason) ← enoughInOneStep? input goal type body then
+        let some rest ← planHole input type value | return none
+        let (start, more) := joinReduce (← Formula.of type) facts reason rest.steps
+        return some { rest with steps := start.map input.move ++ more }
       if let some plan ← planHole input goal rest then return some plan
       -- Why it is enough takes a proof of its own.
       let why ← showKnown input (.forallE `this type goal .default) (.lam `this type body .default)

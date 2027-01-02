@@ -86,6 +86,18 @@ private def withChosen (steps : Array PlannedStep) : Array PlannedStep :=
       if inner.expr.consumeMData.isAppOfArity ``Exists 2 && r.isNone && !properties.isEmpty && before.sourceMode == .lean && step.sourceMode == .lean &&
           before.children.isEmpty && step.children.isEmpty then
         return out.pop.push { before.mergedWith step (.obtain (xs ++ ys) properties sources reason) with details := before.details ++ step.details }
+    -- "Let p ∈ A × B. Let x and y be such that p = (x, y)." is "Let (x, y) ∈ A × B."
+    if let .move (.introduce items) := before.action then if let .move (.obtain _ #[property] #[] r) := step.action then
+      let last? := match items.back?, items.pop.back? with
+        | some (.member fact), _ => some (fact, items.pop)
+        | some (.fact fact), some (.object x _) => if fact.expr.isAppOfArity ``Membership.mem 5 && fact.expr.appArg! == x.expr then some (fact, items.pop.pop) else none
+        | _, _ => none
+      if let (some (fact, items), some (_, p, value), true) := (last?, property.expr.consumeMData.eq?, r.isNone) then
+        let isPair := p.consumeMData.isFVar && fact.expr.isAppOfArity ``Membership.mem 5 && fact.expr.appArg! == p.consumeMData && value.consumeMData.getAppFn.isConst
+        let pair := fact.expr.replaceFVar p value
+        if isPair && !pair.containsFVar p.consumeMData.fvarId! && (collectFVars {} pair).fvarIds.all property.lctx.contains &&
+            before.sourceMode == .lean && step.sourceMode == .lean && before.children.isEmpty && step.children.isEmpty then
+          return out.pop.push { before.mergedWith step (.introduce (items.push (.member { property with expr := pair }))) with details := before.details ++ step.details }
     let .move (.claim #[claim] facts reason .plain false) := before.action | return out.push step
     let .move (.obtain objects properties #[] r) := step.action | return out.push step
     unless claim.expr.consumeMData.isAppOfArity ``Exists 2 && r.isNone && !properties.isEmpty && !(facts.isEmpty && reason.isNone) do return out.push step

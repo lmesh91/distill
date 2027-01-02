@@ -564,6 +564,8 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
       englishSource? := some phrase.source, sourceText? := phrase.sourceText? : InteractiveStep }
   -- Nothing that a reader would see has changed.
   let traced := traced.filter (!·.text.isEmpty)
+  -- `h.choose` is an object that nobody has named. Without the bounds on it the others do not follow.
+  let traced := if traced.any isHalfInWords then #[] else traced
   let mkStep (kind : StepKind) (phrase : Phrase) (leanSource? : Option String := some lean)
       (englishSource? : Option String := some phrase.source)
       (sourceMode : StepSourceMode := .lean)

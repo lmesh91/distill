@@ -1785,6 +1785,9 @@ private partial def proposition (p : String.Pos.Raw) : ReadM (Array Reading) := 
   if let some known := (← get).propositions[key]? then return known
   let opened ← prefixed p
   let claims ← several (← related p)
+  let facts ← severalFacts (opened ++ claims)
+  -- There, what comes after a comma and "and" is a fact of its own, and no part of "if and only if".
+  let claims := facts ++ claims.filter fun r => !(isRelated r.stx && isList r.stx[2] && facts.any (·.stop == r.stop))
   let trailing ← flat <$> claims.mapM (forObjects (claims.map (·.stop)))
   let result := trim (opened ++ trailing ++ (← butNotBoth trailing) ++ claims)
   modify fun m => { m with propositions := m.propositions.insert key result }
@@ -1919,6 +1922,28 @@ where
             longer := longer.push (parts ++ #[separator, n.stx], { n with cost := last.cost + n.cost })
       lists := trimBy (·.2) longer
       found := found ++ lists.map fun (parts, r) => { r with stx := mkList dpAnd parts }
+    return found
+
+  /-- "since Q, and P if and only if Q, P": in a list of facts, a comma and "and" end what belongs to "if and only if" and "implies", whatever the other facts say. What is
+  said of a claim stays as it is: "Then Q, and P if and only if Q" can be read in two ways. -/
+  severalFacts (first : Array Reading) : ReadM (Array Reading) := do
+    unless (← read).areFacts && (← read).start? == some p do return #[]
+    let mut found := #[]
+    let mut lists := (first.filter fun r => r.cost < unknownCost).map fun r => (#[r.stx], r)
+    while !lists.isEmpty do
+      let mut longer := #[]
+      for (parts, last) in lists do
+        let some comma ← sign? last.stop "," | continue
+        let and? ← words? comma.stop ["and"]
+        let next := and?.elim comma.stop (·.stop)
+        for n in (← prefixed next) ++ (← related next) do
+          if isList n.stx || (isRelated n.stx && isList n.stx[2]) || n.cost ≥ unknownCost then continue
+          let separator := joined (#[comma.stx] ++ and?.toArray.map (·.stx))
+          let next := (parts ++ #[separator, n.stx], { n with cost := last.cost + n.cost })
+          -- Only the last one has "and" before it.
+          if and?.isNone then longer := longer.push next
+          else if next.1.any isRelated then found := found.push { next.2 with stx := mkList dpAnd next.1 }
+      lists := trimBy (·.2) longer
     return found
 
 /-- "P implies Q", "P if Q", or only "P". -/

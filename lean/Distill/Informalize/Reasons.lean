@@ -269,7 +269,14 @@ def isTidying (claim e : Expr) : Bool :=
   mentions e && !mentions claim
 
 /-- Lemmas that say nothing to a reader: equal things can take each other's place. -/
-def congruences : Array Name := #[``congrArg, ``congrFun, ``congr, ``ne_eq, ``eq_of_heq, ``heq_of_eq]
+def congruences : Array Name := #[``congrArg, ``congrFun, ``congr, ``ne_eq, ``eq_of_heq, ``heq_of_eq, ``Trans.trans]
+
+/-- Whether a theorem only says how "and", "or", "not" and "there is" go together. Rewriting uses such laws by names that nobody knows, such as `exists_or`. -/
+def isLawOfLogic (env : Environment) (c : Name) : Bool :=
+  let words : List Name := [``And, ``Or, ``Not, ``Iff, ``Exists, ``Eq, ``Ne, ``True, ``False]
+  match env.find? c with
+  | some (.thmInfo info) => isOfLibrary env c && info.type.getUsedConstants.all words.contains
+  | _ => false
 
 /-- Which arguments Lean found by instance resolution. One that is a variable was given to it. -/
 def foundByLean (fn : Expr) (args : Array Expr) : MetaM (Array Bool) := do
@@ -328,6 +335,63 @@ private partial def withoutIdleObjects (env : Environment) (proof : Expr) : Expr
         | _ => none
     | _ => none
 
+/-- A part of a fact that says "P and Q" in so many words, or such parts together. A reader sees it there. What a definition says is not visible, so
+taking a part of that is a step. -/
+partial def isVisiblePart (e : Expr) : MetaM Bool := do
+  if let (``And.intro, #[_, _, a, b]) := e.consumeMData.getAppFnArgs then return (← isVisiblePart a) && (← isVisiblePart b)
+  let inner? := match e.consumeMData with
+    | .proj ``And _ inner => some inner
+    | e => if e.isAppOfArity ``And.left 3 || e.isAppOfArity ``And.right 3 then some e.appArg! else none
+  let some inner := inner? | return e.consumeMData.isFVar
+  return (← instantiateMVars (← inferType inner)).consumeMData.isAppOf ``And && (← isVisiblePart inner)
+
+/-- Which of its hypotheses `omega` needs for the statement `type`. Its proof has everything that it came across on the way, and a reader takes each of them for a reason. So
+it is asked again without one after the other, the first one first. -/
+private def neededByOmega (type : Expr) : MetaM (Array Bool) :=
+  forallTelescope type fun xs claim => withoutModifyingState do
+    let isFact ← xs.mapM fun x => do isProp (← inferType x)
+    let shows (facts : Array Expr) : MetaM Bool := withoutModifyingState do
+      let g ← mkFreshExprSyntheticOpaqueMVar claim
+      tryCatchRuntimeEx (withTimeLimit 3000 do
+        let some g ← g.mvarId!.falseOrByContra | return true
+        g.withContext do
+          -- What was supposed for the contradiction is there, too.
+          let others ← (← getLocalHyps).filterM fun h => return !xs.contains h
+          Lean.Elab.Tactic.Omega.omega (facts ++ others).toList g {}
+        return true) fun _ => return false
+    let all := (xs.zip isFact).filterMap fun (x, isFact) => if isFact then some x else none
+    if all.isEmpty || all.size > 12 then return xs.map fun _ => true
+    unless ← shows all do return xs.map fun _ => true
+    let mut needed := all
+    for h in all do
+      let rest := needed.filter (· != h)
+      if ← shows rest then needed := rest
+    return (xs.zip isFact).map fun (x, isFact) => !isFact || needed.contains x
+
+/-- `omega` puts its proof into a theorem of its own. This keeps of each use of one only the facts that it needs. The result is no proof. -/
+private def onlyNeeded (proof : Expr) : MetaM Expr := do
+  let env ← getEnv
+  Core.transform proof fun e => do
+    let .const c us := e.getAppFn | return .continue
+    unless c.isInternalDetail && e.isApp do return .continue
+    let some (.thmInfo info) := env.find? c | return .continue
+    unless info.value.getUsedConstants.any ((`Lean.Omega).isPrefixOf ·) do return .continue
+    let args := e.getAppArgs
+    let needed ← neededByOmega (info.type.instantiateLevelParams info.levelParams us)
+    unless needed.size ≥ args.size do return .continue
+    return .visit (mkAppN (mkConst ``True) ((args.zip needed).filterMap fun (a, isNeeded) => if isNeeded then some a else none))
+
+/-- A proof that takes "P and Q" apart, with `h.1` and `h.2` for the names that it gives to the parts -/
+private def throughParts? (e : Expr) : Option Expr := do
+  let args := e.getAppArgs
+  let (whole, body) ← match e.getAppFn.constName? with
+    | some ``And.casesOn => if args.size ≥ 5 then some (args[3]!, args[4]!) else none
+    | some ``And.rec => if args.size ≥ 5 then some (args[4]!, args[3]!) else none
+    | _ => none
+  guard (body.getNumHeadLambdas ≥ 2)
+  let part (side : Name) := mkApp3 (.const side []) args[0]! args[1]! whole
+  return body.beta (#[part ``And.left, part ``And.right] ++ args.extract 5)
+
 /-- What a proof rests on: the facts and theorems in it, each theorem with the arguments that it is
 used with. What Lean found by instance resolution is left out, unless it was given. Of a condition that
 a tactic can fill in, such as that a limit superior is bounded, only the facts are kept. -/
@@ -348,16 +412,26 @@ where
     for e in inside.found do if e.isFVar || (← isRecursiveCall e) then add e
   /-- What `omega` does inside can be long, and only the facts that it starts from are of interest. -/
   visitMethod (inner : Expr) : StateRefT Support MetaM Unit := do
-    let facts := (collectFVars {} (withoutIdleObjects (← getEnv) (← instantiateMVars inner))).fvarIds
+    let facts := (collectFVars {} (withoutIdleObjects (← getEnv) (← onlyNeeded (← instantiateMVars inner)))).fvarIds
     if ← facts.anyM fun x => return (← x.getDecl).isAuxDecl then onlyFacts (visit inner) else facts.forM (add ∘ .fvar)
   look (e : Expr) : StateRefT Support MetaM Unit := do
     match e with
     | .mdata _ inner =>
       if (methodOfProof? (← getEnv) e).isNone then return ← visit inner
       visitMethod inner
+    | .proj ``And i inner =>
+      if ← isVisiblePart e then add (← mkAppM (if i == 0 then ``And.left else ``And.right) #[inner]) else visit inner
     | .proj _ _ e => visit e
     | .fvar _ | .mvar _ => add e
     | .const .. | .app .. =>
+      -- From "x ∈ A and y ∈ B", a step can need only one.
+      if e.getAppNumArgs ≥ 3 && (e.getAppFn.isConstOf ``And.left || e.getAppFn.isConstOf ``And.right) then
+        let part := mkAppN e.getAppFn (e.getAppArgs.extract 0 3)
+        if ← isVisiblePart part then
+          add part
+          return ← (e.getAppArgs.extract 3).forM visit
+      -- `obtain ⟨_, h⟩ := k`: what it goes on with are the parts of `k`.
+      if let some whole := throughParts? e then return ← visit whole
       -- `(fun congr => congr … h) lemma`, where Lean made up the lemma.
       if e.isHeadBetaTarget && e.getAppArgs.any (isMadeUpCongruence (← getEnv)) then return ← visit e.headBeta
       let original ← withoutSimpCopy e
@@ -509,15 +583,21 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
   let val := (extractHaveProof? val).getD val
   let isByMethod := method?.any (!·.unfolds) && !val.hasMVar && !isTacticProof val
   let method? := method? <|> methodUnderBinders? (← getEnv) val
-  let support ← supportOf val isByMethod
+  -- "Since x ∈ A and x ∈ B, x ∈ A" says where it is from.
+  let isPart := !val.consumeMData.isFVar && (← isVisiblePart val)
+  let env ← getEnv
+  let support ← if isPart then pure ((collectFVars {} val).fvarIds.map .fvar) else supportOf val isByMethod
   -- Nobody writes these, so `simp` did, also if its proof is inside of something else, such as a case.
   let isSimp := support.any fun e => e.getAppFn.constName?.any [``of_eq_true, ``of_eq_false, ``congrFun', ``eq_self].contains
   let isRewriting := inRewriting || isSimp || isRewriting val
   let mut facts : Array LocalDecl := #[]
   let mut claims : Array Expr := #[]
   let mut theorems : Array Citation := #[]
+  let mut parts : Array Expr := #[]
   for used in support do
-    if ← isRecursiveCall used then claims := claims.push (← instantiateMVars (← inferType used)).headBeta
+    if (used.isAppOfArity ``And.left 3 || used.isAppOfArity ``And.right 3) && (← isVisiblePart used) then
+      if (collectFVars {} used).fvarIds.all lctxBefore.contains then parts := parts.push (← instantiateMVars (← inferType used))
+    else if ← isRecursiveCall used then claims := claims.push (← instantiateMVars (← inferType used)).headBeta
     else if let some d := used.fvarId?.bind lctxBefore.find? then
       -- "Let R be a ring" is no fact that somebody has to be reminded of.
       if !d.isImplementationDetail && (← isProp d.type) && (← conceptOf? d.type [.ofType]).isNone then facts := facts.push d
@@ -525,10 +605,11 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
       if withOpen && (← isProof used) then claims := claims.push (← inferType used)
     else if method?.isSome then continue
     else if isRewriting && used.getAppFn.constName?.any rewritingLemmas.contains then continue
+    else if isRewriting && used.getAppFn.constName?.any fun c => isLawOfLogic env c && (citedFact? env c).isNone && (findByDecl? env c).isNone then continue
     else if let some citation ← cite? declName used claim then
       let isNews := !isRewriting || !isTidying claim (← instantiateMVars (← inferType used))
       if isNews && !theorems.any (·.declName == citation.declName) then theorems := theorems.push citation
-  let types := (facts.qsort (·.index < ·.index)).map (·.type) ++ claims
+  let types := (facts.qsort (·.index < ·.index)).map (·.type) ++ parts ++ claims
   let cited ← types.foldlM (init := #[]) fun out type => do
     let type ← instantiateMVars type
     return if out.contains type then out else out.push type
@@ -570,16 +651,6 @@ def hidesTheorems (declName : Name) (claim proof : Expr) (reason : Reason) : Met
     if isTacticProof e && (methodOfProof? env e).isNone then some (mkConst ``True.intro) else none
   let (_, named) ← analyzeProofTerm declName (← getLCtx) claim written
   return reason.theorems.size > named.theorems.size + 3
-
-/-- A part of a fact that says "P and Q" in so many words, or such parts together. A reader sees it there. What a definition says is not visible, so
-taking a part of that is a step. -/
-partial def isVisiblePart (e : Expr) : MetaM Bool := do
-  if let (``And.intro, #[_, _, a, b]) := e.consumeMData.getAppFnArgs then return (← isVisiblePart a) && (← isVisiblePart b)
-  let inner? := match e.consumeMData with
-    | .proj ``And _ inner => some inner
-    | e => if e.isAppOfArity ``And.left 3 || e.isAppOfArity ``And.right 3 then some e.appArg! else none
-  let some inner := inner? | return e.consumeMData.isFVar
-  return (← instantiateMVars (← inferType inner)).consumeMData.isAppOf ``And && (← isVisiblePart inner)
 
 /-- Whether a proof needs no step of its own: a fact, or a theorem that is used without any. Neither
 does a comparison of numbers, such as `0 < 1`, that a tactic checked. -/
