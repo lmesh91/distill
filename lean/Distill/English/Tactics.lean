@@ -205,6 +205,7 @@ private partial def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHe
     inOwnTime (withRef refStx (elabSentBody body))
     noteNewObjects before
   if there matches .ok true then return
+  let read : TacticM Unit := do unless ← isAboutItsCases (elabSentBody body) do throwError onlyLastCase
   let untouched ← saveState
   let goalBefore? := (← getGoals).head?
   introduceForSentence body
@@ -218,7 +219,7 @@ private partial def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHe
   let ahead? ← next?.bindM stepNotBegun?
   -- Each sentence has its own time limit, so a long proof is not cut off part way.
   try
-    inOwnTime (withRef refStx (elabSentBody body))
+    inOwnTime (withRef refStx read)
     if ← (match ahead?, next? with
         | some step, some next => missesStep step next
         | _, _ => onlyRepeats next?) then
@@ -237,11 +238,11 @@ private partial def carryOut (refStx body : Syntax) : TacticM Unit := withCurrHe
       try
         introduceOnlyForGranted body
         modifyGoalTracking fun gt => { gt with currentStepIdx := gt.currentStepIdx + 1 }
-        inOwnTime (withRef refStx (elabSentBody body))
+        inOwnTime (withRef refStx read)
         noteNewObjects before
         return
       catch _ => failed.restore (restoreInfo := true)
-    let some e ← if e matches .error .. then withRef refStx (againForGranted body (elabSentBody body) e) else pure (some e) | return
+    let some e ← if e matches .error .. then withRef refStx (againForGranted body read e) else pure (some e) | return
     let e := if let .error there := there then there else e
     let isAfterEnd := (← e.toMessageData.toString).toLower.startsWith "no goals"
     let e := if isAfterEnd then .error refStx "the proof is complete before this sentence" else e
@@ -671,7 +672,8 @@ private def settleReading (env : Environment) (stx : Syntax) : Syntax :=
   noteAbove (isAboutAllCases := saysAllCases stx[0])
   if stx.getNumArgs == 2 && stx[0].isOfKind ``dsSentence then
     modifyGoalTracking fun gt => { gt with isPartOver := true }
-    return ← inBlock (elabSentenceWithSteps stx[0] stx[1].getArgs)
+    unless ← isAboutItsCases (inBlock (elabSentenceWithSteps stx[0] stx[1].getArgs)) do logStepErrorAt stx[0] onlyLastCase
+    return
   let sent := stx[0]
   let body := if sent.isOfKind ``dsSentence then sent[0] else sent
   -- A block header with nothing under it yet (`Case P holds.`) is an unfinished block, unless the

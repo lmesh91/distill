@@ -182,7 +182,9 @@ def noteAbove (isAboutAllCases : Bool) : TacticM Unit := do
   let before? ← match gt.above.back? with | some g => numberOf? g | none => pure none
   let isNext := gt.hasClosed && (number?.bind fun n => before?.map fun (m : Nat) => decide (n < m)) == some true
   -- One of several parts supposes nothing new, and a case does.
-  let isCase ← pure (isPart gt next || isNext) <&&> match above.back? with | some whole => not <$> isKnownAt next whole | none => pure true
+  -- The base case and the step of an induction are not what "both cases" are.
+  let isInductive := gt.inductionGoals.any (·.1 == next)
+  let isCase ← pure ((isPart gt next || isNext) && !isInductive) <&&> match above.back? with | some whole => not <$> isKnownAt next whole | none => pure true
   modifyGoalTracking fun gt => { gt with
     above := above.push next, lastCase := if isCase then number?.getD gt.lastCase else gt.lastCase
     blockOf := gt.blockOf.insertIfNew next (gt.blocks.back?.getD 0)
@@ -221,12 +223,46 @@ def wasShown (claim : Expr) : TacticM Bool := do
       if !shown.hasExprMVar && !shown.hasSorry then return true
   return false
 
+/-- The goal that is left in the last case, and the goals from before the cases, if this sentence is about all cases and the last one is not finished yet. After "n = 1 or
+n = 2", if neither follows from what is known here, "both cases" are these two. -/
+def openLastCase? : TacticM (Option (MVarId × Array MVarId)) := do
+  let gt ← getGoalTracking
+  unless gt.isAboutAllCases && gt.lastCase > 0 do return none
+  let some next := (← getUnsolvedGoals).head? | return none
+  unless (← numberOf? next).any (gt.lastCase ≤ ·) do return none
+  let isDivided ← next.withContext do
+    let some d ← (← getLCtx).findDeclRevM? fun d => do return if d.isImplementationDetail || !(← isProp d.type) then none else some d | return true
+    let sides := (ConnTree.ofVisible ``Or (← whnfR (← instantiateMVars d.type))).leaves
+    -- "Suppose now that n = 1. Recall that 1 = n or n = 2.": the writer is in one of the two already, in whatever words.
+    let isKnown (side : Expr) : TacticM Bool := withoutModifyingState do
+      setGoals [(← mkFreshExprSyntheticOpaqueMVar side).mvarId!]
+      try
+        withCurrHeartbeats <| evalTactic (← `(tactic| first | assumption | omega | (simp_all <;> done)))
+        return (← getGoals).isEmpty
+      catch _ => return false
+    return sides.size < 2 || (← sides.anyM isKnown)
+  unless isDivided do return none
+  -- "It suffices to show that Q" in the last case makes a goal, too, and that one is only for this case.
+  return some (next, ← gt.above.filterM fun g => return (← numberOf? g).any (· < gt.lastCase))
+
+private def isOneOfGoals (claim : Expr) (goals : Array MVarId) : TacticM Bool :=
+  goals.anyM fun g => g.withContext <| withoutModifyingState do try isDefEq claim (← g.getType) catch _ => return false
+
 /-- "In both cases, P" in the last case, which is not finished yet: P has to be what all cases are for, since nothing else is known of the others. -/
 def isOfAllCases (claim : Expr) : TacticM Bool := do
-  let gt ← getGoalTracking
-  let some next := (← getUnsolvedGoals).head? | return true
-  unless gt.isAboutAllCases && gt.lastCase > 0 && (← numberOf? next).any (gt.lastCase ≤ ·) do return true
-  gt.above.anyM fun g => g.withContext <| withoutModifyingState do try isDefEq claim (← g.getType) catch _ => return false
+  let some (_, goals) ← openLastCase? | return true
+  isOneOfGoals claim goals
+
+/-- Read a sentence, with the steps under it. In the last case, one about all cases can only say that what all of them are for is shown, in whatever way it says that: an
+object that is chosen "in both cases", or a contradiction, is there in this case alone. Every such sentence goes through here, and returns whether that is so. -/
+def isAboutItsCases (run : TacticM Unit) : TacticM Bool := do
+  let last? ← openLastCase?
+  run
+  let some (g, goals) := last? | return true
+  let isShown ← g.isAssigned <&&> do return (← getMVars (← instantiateMVars (.mvar g))).isEmpty
+  return isShown && (← isOneOfGoals (← instantiateMVars (← g.getType)) goals)
+
+def onlyLastCase : MessageData := "only the last case is open here, so this says nothing about the others. Say it in each case, or say what all cases are for"
 
 def matchesClosedSubgoal (claimType : Expr) : TacticM Bool := do
   let _ ← syncGoalTrackingDecl
