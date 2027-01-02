@@ -529,9 +529,15 @@ private def isComputation (step : PlannedStep) : Bool :=
 private def isForAutomation (step : ExtractedStep) : Bool :=
   (step.haveDecl?.any fun decl => decl.isOfKind ``Parser.Term.letIdDecl && !decl[0][0].isIdent) && step.usedConstants.any (isFromDistill step.ctx.env)
 
+/-- A proof with what `let c := a + b` and `have c := a + b` stand for in the place of `c` -/
+private partial def withoutNames (proof : Expr) : Expr :=
+  proof.replace fun
+    | .letE _ _ value body _ => some (withoutNames (body.instantiate1 value))
+    | e => if e.isHeadBetaTarget then some (withoutNames e.headBeta) else none
+
 /-- Whether a proof has an idea in it: a new object, which the claim does not determine -/
 private def hasIdea (env : Environment) (proof : Expr) : Bool :=
-  (proof.find? fun e => e.isAppOfArity ``Exists.intro 4 && !isDetermined env (e.getArg! 1) (e.getArg! 2)).isSome
+  ((withoutNames proof).find? fun e => e.isAppOfArity ``Exists.intro 4 && !isDetermined env (e.getArg! 1) (e.getArg! 2)).isSome
 
 /-- Whether these steps only say in other words what is known: they take facts apart, unfold definitions, look at the cases of a fact, and put the parts together,
 and there is no idea in them, which is a claim of the author or a new object. This is what a sentence such as "Then x ∈ B" leaves out, and what Distill looks for when it reads
