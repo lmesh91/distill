@@ -11,13 +11,13 @@ A proof on the page is the text that its author wrote, in paragraphs, with small
 
 ## What is in the tree
 
-| Node                  | What it is                                                                                 | Closed                                            | Open                                                |
-| --------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------- | --------------------------------------------------- |
-| Proof                 | All of its main parts                                                                      | "We show both directions.", and the parts, closed | The parts as they were                              |
-| Part                  | What the author wrote for a direction, a case, or a claim with its proof indented under it | The author's heading, if any, and a grey sentence | The author's text                                   |
-| Explanation           | What **one whole sentence** leaves to the reader                                           | Only the +                                        | An indented grey passage after the sentence         |
-| Sentence between two  | What the cases below it rest on: "Either n = 2 or n ≥ 3."                                  | The sentence, in grey                             | Why that is so                                      |
-| Sentence in a passage | A detail that Lean recorded or that was made from the proof that it found                  | The sentence                                      | More sentences below it, if there are any           |
+| Node                  | What it is                                                                                 | Closed                                            | Open                                        |
+| --------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------- | ------------------------------------------- |
+| Proof                 | All of its main parts                                                                      | "We show both directions.", and the parts, closed | The parts as they were                      |
+| Part                  | What the author wrote for a direction, a case, or a claim with its proof indented under it | The author's heading, if any, and a grey sentence | The author's text                           |
+| Explanation           | What **one whole sentence** leaves to the reader                                           | Only the +                                        | An indented grey passage after the sentence |
+| Sentence between two  | What the cases below it rest on: "Either n = 2 or n ≥ 3."                                  | The sentence, in grey                             | Why that is so                              |
+| Sentence in a passage | A detail that Lean recorded or that was made from the proof that it found                  | The sentence                                      | More sentences below it, if there are any   |
 
 - **At first, everything that the author wrote is there and nothing more.** There are two exceptions. What cases rest on is above them, if the author has not said it. And a Lean step that only announces something ("We show that P.") has its passage open, since the proof would seem to stop there.
 - **Every word that is not in the source is grey.** This is not found out by comparing text. What the author wrote is the text of the editor. What Distill writes is a widget between it, and there is no third kind.
