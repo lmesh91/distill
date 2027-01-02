@@ -142,7 +142,11 @@ private def inClosedPart (sentence body : Syntax) (run : TacticM Unit) : TacticM
   if !isAlone && (!canStay env body || (goals.isEmpty && startsLine (← getFileMap).source sentence)) then return ← leave
   -- The base case is finished, and the step of the induction begins with what is supposed in it, or with its name. A claim before that still belongs to the base case.
   let isStepAhead := goals.head?.any fun next => gt.inductionGoals.any fun (g, isStep, objects) => g == next && isStep && !objects.isEmpty
-  if gt.afterClosed?.isNone && isStepAhead then
+  -- That is so after any number of claims, also if they have shown the base case again.
+  let isOver ← match gt.afterClosed? with
+    | none => pure true
+    | some g => pure ((← getMCtx).findDecl? g).isNone <||> g.isAssigned
+  if isOver && isStepAhead then
     let type ← closed.getType
     let next ← closed.withContext do mkFreshExprSyntheticOpaqueMVar type
     let (_, next) ← (← next.mvarId!.assert (← closed.withContext <| mkPropHypName type) type (.mvar closed)).intro1P

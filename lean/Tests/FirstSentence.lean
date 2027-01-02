@@ -157,6 +157,16 @@ proof
   Base case: m = 3. So m + 0 = 4.
   Inductive step: Suppose that m + k = k + 3. Then m + (k + 1) = (m + k) + 1. Hence m + (k + 1) = (k + 1) + 3.
 
+-- However often the base case is said: without the step, this is no proof.
+/-- warning: This proof is not finished: it is left to show that '4 ∣ 5 ^ (k + 1) - 1'. -/
+#guard_msgs in
+distill theorem only a base case
+  Let n be a natural number. Then 4 divides 5^n - 1.
+proof
+  We use induction on n.
+  Base case: 5^0 - 1 = 0, so 4 divides 5^0 - 1. Hence 4 divides 5^0 - 1.
+  Therefore the claim holds. Therefore the claim holds.
+
 -- Any letter can be the one of the induction.
 #guard_msgs in
 distill theorem a Greek letter below the base case
