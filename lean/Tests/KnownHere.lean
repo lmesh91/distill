@@ -164,6 +164,19 @@ proof
   Suppose now that n = 1. It suffices to show that n < 2 and n > 0 and n = 1.
   Then n < 2. Then n > 0. Then n = 1.
   Therefore, in both cases, n < 2 and n > 0 and n = 1." "error"
+  rejects "what is enough in the last case" "distill example
+  Let n be an integer. Suppose n = 2 or n = 1. Then n * n * n > 0.
+proof
+  Suppose first that n = 2. Then n * n * n > 0.
+  Suppose now that n = 1. It suffices to show that n * n * n = 1.
+  We have 1 = 1.
+  In both cases, n * n * n = 1." "nothing has shown"
+  rejects "the same right after it" "distill example
+  Let n be an integer. Suppose n = 2 or n = 1. Then n * n * n > 0.
+proof
+  Case 1: n = 2. Then n * n * n > 0.
+  Case 2: n = 1. It suffices to show that n * n * n = 1.
+  In both cases, n * n * n = 1." "nothing has shown"
   rejects "a contradiction of one case" "distill example
   Let n be an integer. Suppose n = 2 or n = 1. Then n > 0.
 proof

@@ -226,7 +226,9 @@ def isOfAllCases (claim : Expr) : TacticM Bool := do
   let gt ← getGoalTracking
   let some next := (← getUnsolvedGoals).head? | return true
   unless gt.isAboutAllCases && gt.lastCase > 0 && (← numberOf? next).any (gt.lastCase ≤ ·) do return true
-  gt.above.anyM fun g => g.withContext <| withoutModifyingState do try isDefEq claim (← g.getType) catch _ => return false
+  -- "It suffices to show that Q" in the last case makes a goal, too, and that one is only for this case.
+  let before ← gt.above.filterM fun g => return (← numberOf? g).any (· < gt.lastCase)
+  before.anyM fun g => g.withContext <| withoutModifyingState do try isDefEq claim (← g.getType) catch _ => return false
 
 def matchesClosedSubgoal (claimType : Expr) : TacticM Bool := do
   let _ ← syncGoalTrackingDecl
