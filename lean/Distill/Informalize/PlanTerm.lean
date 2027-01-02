@@ -41,6 +41,9 @@ partial def findOrElimInfo? (e : Expr) :
 /-- Whether `proof` shows y = x from x = y. Nobody says that as a step. -/
 private def isTurnedAround (claim proof : Expr) : MetaM Bool := do
   let some (_, x, y) := claim.eq? | return false
+  -- The tactics in it can have more to say.
+  let env ← getEnv
+  if isOpaqueProof env proof && (methodOfProof? env proof).isNone then return false
   let #[fact] ← (← supportOf proof true).filterM fun e => pure !e.isMVar <&&> isProof e | return false
   unless fact.isFVar do return false
   let some (_, a, b) := (← instantiateMVars (← inferType fact)).eq? | return false

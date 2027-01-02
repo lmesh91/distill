@@ -599,7 +599,7 @@ def analyzeProofTerm (declName : Name) (lctxBefore : LocalContext) (claim val : 
   let isByMethod := method?.any (!·.unfolds) && !val.hasMVar && !isTacticProof val
   let method? := method? <|> methodUnderBinders? (← getEnv) val
   -- "Since x ∈ A and x ∈ B, x ∈ A" says where it is from.
-  let isPart := !val.consumeMData.isFVar && (← isVisiblePart val) && (← withReducible (isDefEq (← inferType val) claim))
+  let isPart ← pure !val.consumeMData.isFVar <&&> isVisiblePart val <&&> withReducible do isDefEq (← inferType val) claim
   let env ← getEnv
   let support ← if isPart then pure ((collectFVars {} val).fvarIds.map .fvar) else supportOf val isByMethod
   -- Nobody writes these, so `simp` did, also if its proof is inside of something else, such as a case.
