@@ -447,7 +447,9 @@ function explained(
 				const why = s.isChanged ? [] : own.filter((d) => d !== all);
 				// What is indented under a sentence is the proof of what it says, and needs it.
 				const canWrite = why.every((d) => d.isCovering) && !isBefore(at.to, at.end);
-				const isMissing = Boolean(s.canExpand) && !s.isChanged;
+				// Cases that came from Lean since are shown, too, though in their own place.
+				const isMissing =
+					Boolean(s.canExpand) && !s.isChanged && !own.some((d) => d.loaded === 'now');
 				const sentence = explain(at.from, at.to, why, isMissing, s.leanStepId, canWrite);
 				if (!all) return sentence;
 				const indent = leadingWhitespace(proj.lines[at.from.line]);

@@ -155,8 +155,13 @@ const answer = (app: ElectronApplication, path: string, button = 1) =>
 	app.evaluate(
 		({ dialog }, [filePath, response]) => {
 			const asked: string[] = [];
-			(globalThis as { asked?: string[] }).asked = asked;
-			dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
+			const told = globalThis as { asked?: string[]; isChosen?: boolean };
+			told.asked = asked;
+			told.isChosen = false;
+			dialog.showOpenDialog = async () => {
+				told.isChosen = true;
+				return { canceled: false, filePaths: [filePath] };
+			};
 			dialog.showSaveDialog = async () => ({ canceled: false, filePath });
 			// With a window before the options, or without.
 			dialog.showMessageBox = (async (...values: { message: string }[]) => {
@@ -296,6 +301,10 @@ const protectionOf = (page: Page, title: string) =>
 async function openFile(app: ElectronApplication, page: Page, path: string, button = 0) {
 	await answer(app, path, button);
 	await choose(app, 'Open…');
+	// Otherwise the next answer could be taken for this question.
+	await until('a file is chosen', () =>
+		app.evaluate(() => (globalThis as { isChosen?: boolean }).isChosen === true)
+	);
 	const text = await readFile(path, 'utf8');
 	await until('the file is open', async () => (await sourceOf(page)) === text);
 }

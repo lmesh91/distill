@@ -27,6 +27,7 @@ import {
 	withDetails,
 	type BlockDocument
 } from './hybridDocument.ts';
+import type { StepNode } from './types.ts';
 
 /* ── A proof whose parts are indented ── */
 
@@ -559,21 +560,28 @@ test('Explanations that Lean has not sent are asked for when they are open, and 
 		['s0.0']
 	);
 	assert.equal(treeOf(empty).explanations.length, 1);
-	const sent = withDetails(open, second.stepId, second.leanId, [
-		{
-			id: 'd',
-			origin: 'generated',
-			kind: 'justification',
-			language: 'english',
-			status: 'verified',
-			rawLines: [],
-			indent: '  ',
-			nestingDepth: 1,
-			englishLines: ['Because.'],
-			leanLines: null,
-			children: []
-		}
+	const because: StepNode = {
+		id: 'd',
+		origin: 'generated',
+		kind: 'justification',
+		language: 'english',
+		status: 'verified',
+		rawLines: [],
+		indent: '  ',
+		nestingDepth: 1,
+		englishLines: ['Because.'],
+		leanLines: null,
+		children: []
+	};
+	const sent = withDetails(open, second.stepId, second.leanId, [because]);
+	// That there are no other cases is shown in a place of its own. It is there, so nobody asks for it once more.
+	const onlyCases = withDetails(open, second.stepId, second.leanId, [
+		{ ...because, kind: 'cases' }
 	]);
+	assert.deepEqual(
+		toLoad([treeOf(onlyCases)]).map((a) => a.leanId),
+		['s0.0']
+	);
 	assert.deepEqual(
 		toLoad([treeOf(sent)]).map((a) => a.leanId),
 		['s0.0']
