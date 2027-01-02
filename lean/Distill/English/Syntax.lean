@@ -587,11 +587,12 @@ private def isClosingMark (input : String) (pos endPos : String.Pos.Raw) : Bool 
 
 /-- Frame a single logical proof unit starting at `unitStart` (already past whitespace/comments),
 returning `unitEnd` (byte offset right after the unit's last non-newline character). -/
-private def frameOneUnit (c : ParserContext) (unitStart : String.Pos.Raw) (inlineMode : Bool) :
+private def frameOneUnit (c : ParserContext) (unitStart : String.Pos.Raw) (inlineMode : Bool) (unitCol? : Option Nat := none) :
     String.Pos.Raw × Bool := Id.run do
   let input := c.inputString
   let endPos := c.endPos
-  let unitCol := (c.fileMap.toPosition unitStart).column
+  -- A unit can begin in the middle of a line, after what the heading above it has taken.
+  let unitCol := unitCol?.getD (c.fileMap.toPosition unitStart).column
   let (lineEnd0, depth0, hitStop) := scanLine input unitStart endPos 0 inlineMode
   if hitStop || isRemarkLine input unitStart lineEnd0 then
     return (lineEnd0, hitStop)
@@ -758,6 +759,25 @@ private def tryParseColonHeader (c : ParserContext) (s : ParserState)
 private def isOneSentence (units : Array Syntax) (input : String) (next : String.Pos.Raw) : Bool :=
   units.size == 1 && units[0]!.isOfKind ``dtSentence && (String.Pos.Raw.get input next).isLower
 
+/-- "Case 1:" and "Base case:" alone on their line, when the first sentence below says which case it is, as in "n is even.", "Suppose that n is even." or "n = 0.". That sentence belongs to
+the heading, as it does on the same line. Returns both as one sentence, and where the steps below begin. -/
+private def tryParseHeadingAbove (c : ParserContext) (s : ParserState) (header : Syntax) (start next : String.Pos.Raw) :
+    Option (Syntax × String.Pos.Raw) := do
+  let input := c.inputString
+  let (lineEnd, _, _) := scanLine input next c.endPos 0 false
+  let dot := findSentenceDotPos input next lineEnd
+  guard (dot < lineEnd)
+  let stop := String.Pos.Raw.next input dot
+  let isNumbered := (header.find? (·.isOfKind ``dcCaseNumber)).isSome
+  let isBase := ((header.reprint.getD "").toLower.splitOn "base case").length > 1
+  let isValue := match (String.Pos.Raw.extract input next dot).splitOn " " with
+    | [_, "=", _] => true
+    | _ => false
+  guard (isNumbered || (isBase && isValue))
+  let #[joined] ← tryParseEnglishSentences c s start stop | none
+  guard (joined.isOfKind ``dtSentence)
+  return (joined[0], skipWsAndComments input stop c.endPos)
+
 /-- Build a `Lean.Parser.Tactic.tacticSeq` node from an array of tactic/proof-step syntax nodes. -/
 private def mkTacticSeqNode (tacs : Array Syntax) (after : Array Syntax := #[]) : Syntax := Id.run do
   let mut sepArgs : Array Syntax := #[]
@@ -770,7 +790,7 @@ private def mkTacticSeqNode (tacs : Array Syntax) (after : Array Syntax := #[]) 
 
 /-- Recursively frame and dispatch all proof units in `[startPos, c.endPos)` with offside column `baseCol`. -/
 private partial def frameProofUnits (c : ParserContext) (s : ParserState)
-    (startPos : String.Pos.Raw) (baseCol : Nat) (inlineMode : Bool) (isUnderHeading := false) :
+    (startPos : String.Pos.Raw) (baseCol : Nat) (inlineMode : Bool) (isUnderHeading := false) (firstCol? : Option Nat := none) :
     Array Syntax × String.Pos.Raw := Id.run do
   let input := c.inputString
   let endPos := c.endPos
@@ -785,8 +805,8 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
     let pos := c.fileMap.toPosition cur
     if pos.column < baseCol then break
     if pos.column == 0 && isTopLevelCommandStart input cur endPos then break
-    let unitCol := pos.column
-    let (unitEnd, hitInlineStop) := frameOneUnit c cur (inlineMode && isFirst)
+    let unitCol := (if isFirst then firstCol? else none).getD pos.column
+    let (unitEnd, hitInlineStop) := frameOneUnit c cur (inlineMode && isFirst) unitCol
     isFirst := false
     if unitEnd ≤ cur then break
     let nextCur := skipWsAndComments input unitEnd endPos
@@ -846,9 +866,20 @@ private partial def frameProofUnits (c : ParserContext) (s : ParserState)
       if !(sentences?.any (isOneSentence · input next)) then
         if let some header := tryParseColonHeader c s cur colon next then
           let nextCol := (c.fileMap.toPosition next).column
+          let isAbove := next < endPos && nextCol > unitCol
+          let above? := if isAbove then tryParseHeadingAbove c s header cur next else none
           let (steps, afterSteps) :=
-            if next < endPos && nextCol > unitCol then frameProofUnits c s next nextCol false (isUnderHeading := true)
+            if let some (_, first) := above? then
+              if first < endPos && (c.fileMap.toPosition first).column ≥ nextCol then frameProofUnits c s first nextCol false (firstCol? := some nextCol) else (#[], first)
+            else if isAbove then frameProofUnits c s next nextCol false (isUnderHeading := true)
             else (#[], next)
+          let isNumbered := (header.find? (·.isOfKind ``dcCaseNumber)).isSome
+          let header := (above?.map (·.1)).getD header
+          -- "Base case: m = 3. So …" on one line can begin with a claim, and what comes after that is no proof of it. Nor is it here.
+          if above?.isSome && !isNumbered then
+            tacs := tacs.push (Syntax.node .none ``dtSentence #[header]) ++ steps
+            cur := afterSteps
+            continue
           let steps := if steps.isEmpty then #[] else #[Syntax.node .none `null steps]
           tacs := tacs.push (Syntax.node .none ``dtSentence (#[header] ++ steps))
           cur := afterSteps
