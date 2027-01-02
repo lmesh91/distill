@@ -111,14 +111,36 @@ set_option Elab.async false in
   saysAmongOthers "theorem t (a b : Int) (h1 : a ≤ b ∧ b ≤ a) (h2 : b ≤ a ∧ a ≤ b) : a = b := by
   have h := Int.le_antisymm h1.1 h2.1
   exact h" ["Because b ≤ a and a ≤ b, we have that a = b by Int.le_antisymm."]
-  -- A theorem that the proof cites is in the sentence.
+  -- A proof that cites a theorem is told, and not put into one sentence.
   saysAmongOthers "theorem big (a b : Int) (h : 0 < a) (k : 0 < b) : 0 < a + b := by omega
 
 theorem t (a b : Int) (h : 0 < a) (k : 0 < b) (p : Prop) (hp : p) : 0 < a + b ∧ p := by
   have h1 : 0 < a + b := by
     have h2 := big a b h k
     exact h2
-  exact ⟨h1, hp⟩" ["Because 0 < a and 0 < b, we have that 0 < a + b by big."]
+  exact ⟨h1, hp⟩" ["By big, since 0 < a and 0 < b, 0 < a + b."]
+  -- So nobody reads "because a = b" before that is known, and "by big" is not said of the case that it is not about.
+  saysAmongOthers "theorem t (a b c : Int) (h : a ≤ b) (k : b ≤ a) (f : Int → Int) (e : a = b → f a = c) (p : Prop) (hp : p) : p ∧ f a = c := by
+  have m : f a = c := by
+    have n := Int.le_antisymm h k
+    exact e n
+  exact ⟨hp, m⟩" ["We show that f a = c."] ["Because a = b"]
+  saysAmongOthers "theorem big (a b : Int) (h : 0 < a) (k : 0 < b) : 0 < a + b := by omega
+
+theorem t (a b : Int) (h : 0 < a ∨ a = 0) (k : 0 < b) (q : Prop) (hq : q) : q ∧ 0 < a + b := by
+  have l : 0 < a + b := by
+    rcases h with h | h
+    · exact big a b h k
+    · rw [h]; omega
+  exact ⟨hq, l⟩" ["We show that 0 < a + b.", "  In the case where 0 < a:"]
+  -- What the author has only stated is named, whatever it is about.
+  saysAmongOthers "axiom magic (p : Prop) : p
+
+theorem t (a : Int) (q : Prop) (hq : q) : q ∧ a = 17 := by
+  have h : a = 17 := by
+    have k := magic (a = 17)
+    exact k
+  exact ⟨hq, h⟩" [] ["We have that a = 17."]
   -- The details say what each case supposes.
   saysAmongOthers "theorem t {α : Type} (A B C : Set α) (x : α) (h : x ∈ A ∨ x ∈ B) (hA : A ⊆ C) (hB : B ⊆ C) (p : Prop) (hp : p) : p ∧ x ∈ C := by
   have h1 : x ∈ C := by
@@ -140,6 +162,10 @@ theorem t (a b : Int) (h : 0 < a) (k : 0 < b) (p : Prop) (hp : p) : 0 < a + b �
   have h : ∃ n : Nat, n * n = 1764 := by
     exact ⟨42, rfl⟩
   exact g h" ["  We claim that n = 42 works."]
+  saysAmongOthers "theorem t (a b : Rat) (h : a < b) (r : Prop) (g : (∃ c, a < c ∧ c < b) → r) : r := by
+  have h1 : ∃ c, a < c ∧ c < b := by
+    exact ⟨(a + b) / 2, by grind, by grind⟩
+  exact g h1" [] ["Because a < b, we have that there exists"]
 
 /-! ## Without loss of generality
 
@@ -183,6 +209,22 @@ set_option Elab.async false in
   omega" [
     "Suppose, for contradiction, that a ^ 2 = 2 * b ^ 2.",
     "Without loss of generality, suppose that a and b are coprime.",
+    "  Suppose that for all integers y and z, if 0 < y, then if 0 < z, then if y ^ 2 = 2 * z ^ 2, then y and z are not coprime.",
+    "  Suppose, for contradiction, that a and b are not coprime.",
+    "  Since 0 < a, we can choose d, a', and b' such that 0 < d, a' and b' are coprime, a = d * a', and b = d * b'.",
+    "  We prove all parts.",
+    "  First, we show that 0 < a'.",
+    "    Since 0 < d and 0 < d * a', 0 < a'.",
+    "  Next, we show that 0 < b'.",
+    "    Since 0 < d and 0 < d * b', 0 < b'.",
+    "  Next, we show that a' ^ 2 = 2 * b' ^ 2.",
+    "    We show that d ^ 2 ≠ 0.",
+    "      Because 0 < d, we have that 0 < d ^ 2 by Int.pow_pos.",
+    "      Since 0 < d ^ 2, d ^ 2 ≠ 0 by Int.ne_of_gt.",
+    "    We show that d ^ 2 * a' ^ 2 = d ^ 2 * (2 * b' ^ 2).",
+    "      We have that (d * a') ^ 2 = 2 * (d * b') ^ 2 ↔ d ^ 2 * a' ^ 2 = 2 * (d * b') ^ 2 (by Int.mul_pow) ↔ d ^ 2 * a' ^ 2 = 2 * (d ^ 2 * b' ^ 2) (by Int.mul_pow).",
+    "      Since d ^ 2 * a' ^ 2 = 2 * (d ^ 2 * b' ^ 2), d ^ 2 * a' ^ 2 = d ^ 2 * (2 * b' ^ 2).",
+    "    By Int.eq_of_mul_eq_mul_left, since d ^ 2 ≠ 0 and d ^ 2 * a' ^ 2 = d ^ 2 * (2 * b' ^ 2), a' ^ 2 = 2 * b' ^ 2.",
     "Because a ^ 2 = 2 * b ^ 2, we have that a ^ 2 is even by the definition of even.",
     "Because a ^ 2 is even, we have that a is even by divisibility of powers.",
     "Since a is even, we can choose k such that a = 2 * k.",
@@ -280,7 +322,15 @@ set_option Elab.async false in
   refine other ?_
   clear other a h
   intro a h m
-  exact g a h m" ["Without loss of generality, suppose that for every x, if s x then a ≤ x."] ["Choose a solution"]
+  exact g a h m" [] ["loss of generality", "Choose a solution"]
+  saysAmongOthers "theorem t (q s : Nat → Prop) (k : ∀ n, (∀ m, m < n → q m → s m) → q n → s n) (n : Nat) : q n → s n := by
+  have other : (∀ n, (∀ m, m < n → q m → s m) → q n → s n) → q n → s n := by
+    intro h
+    exact Nat.strongRecOn n h
+  refine other ?_
+  clear other n
+  intro n ih
+  exact k n ih" [] ["loss of generality"]
   saysAmongOthers "theorem t (c : Nat) (p : Nat → Prop) (q : Prop) (a : Nat) (h : p a) (k : ∀ x, p x → c ≤ x) (g : ∀ a, p a → (∀ x, p x → c ≤ x) → q) : q := by
   have other : (∀ a, p a → (∀ x, p x → c ≤ x) → q) → q := by
     intro general

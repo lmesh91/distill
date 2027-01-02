@@ -462,13 +462,13 @@ private def sayUnexplained (tactic : String) (goal? : Option Formula) (branches 
 
 /-- `h.choose` or `S.carrier`: a dot between two letters, and not after a sentence -/
 private def hasDottedName (env : Environment) (sentence : String) : Bool :=
-  let isAuthors (c : Name) := env.contains c && !isOfLibrary env c
+  -- `Int.le_antisymm` is a theorem, and where there are no words for it, its name is what there is. `A.mem` and `h.choose` are names of nothing.
+  let isKnown (c : Name) := env.contains c && !(`Distill).isPrefixOf c
   let isInName (c : Char) := c.isAlphanum || c == '_' || c == '\'' || c == '.'
   (sentence.split (!isInName ·)).toList.any fun word =>
     let word := (word.dropSuffix ".").toString
     let parts := word.splitOn "."
-    -- `W.zig` is what the author calls it.
-    parts.length > 1 && parts.all (·.front.isAlpha) && !isAuthors word.toName
+    parts.length > 1 && parts.all (·.front.isAlpha) && !isKnown word.toName
 
 /-- Whether something inside is said with a formula of logic or with a name from Lean, since there are no words for it. -/
 private partial def isHalfInWords (env : Environment) (step : InteractiveStep) : Bool :=
