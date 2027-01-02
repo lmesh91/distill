@@ -491,15 +491,20 @@ private def partsSaidBy? (fact : Expr) (known about : Array Expr) : MetaM (Optio
         parts := rest
     return none
 
-/-- These facts, with the parts that the proof has names for in place of each that says no more than they do. What is `open_` is still to be shown, and stays as it is. -/
+/-- These facts, with the parts that the proof has names for in place of each that says no more than they do. What is `open_` is still to be shown, and stays as it is.
+They are looked at one after the other, and what has been replaced stands for nothing any more: of two facts that say the same, one stays. -/
 private def inParts (known : LocalContext) (claim : Expr) (cited open_ : Array Expr) : MetaM (Array Expr) := do
   let mut named := #[]
   for d in known do if !d.isImplementationDetail then if ← isProp d.type then named := named.push (← instantiateMVars d.type)
-  cited.foldlM (init := #[]) fun out fact => do
+  let mut facts := cited
+  let mut gone := #[]
+  for fact in cited do
+    if open_.contains fact then continue
     -- What is cited anyway comes first.
-    let parts? ← if open_.contains fact then pure none else partsSaidBy? fact (cited ++ named) (cited.push claim)
-    let parts := parts?.getD #[fact]
-    return parts.foldl (init := out) fun out e => if out.contains e || (e != fact && cited.contains e) then out else out.push e
+    let some parts ← partsSaidBy? fact ((facts ++ named).filter (!gone.contains ·)) (cited.push claim) | continue
+    gone := gone.push fact
+    facts := facts.flatMap fun e => if e == fact then parts.foldl (fun new p => if new.contains p || facts.contains p then new else new.push p) #[] else #[e]
+  return facts
 
 /-- Read from a proof of `claim` which facts it uses and the reason to give: the method that made it,
 the theorems in it, or else the definition that it unfolds. -/

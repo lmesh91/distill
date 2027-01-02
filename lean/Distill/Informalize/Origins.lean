@@ -78,7 +78,7 @@ partial def withOrigins (known : Known) (steps : Array PlannedStep) : Array Plan
       | a => a
     known := learn known action
     last? := justSaid? action
-    out := out.push { step with action, children := withOrigins known step.children }
+    out := out.push { step with action, children := withOrigins known step.children, details := withOrigins known step.details }
   return out
 
 /-- Mark the facts in a whole proof, which starts by knowing the hypotheses of its theorem. -/

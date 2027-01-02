@@ -87,6 +87,60 @@ set_option Elab.async false in
     "Because n = 2 * q + r and 0 ≤ r and r < 2, we have that r = 0 or r = 1.", "  Let w and w' be such that n = 2 * w + w' and 0 ≤ w' and w' < 2.",
     "  Since n = 2 * q + r, 0 ≤ r and r < 2, and n = 2 * w + w', r = 0 or r = 1 by arithmetic.", "Therefore, True."] (readsBack := false)
 
+/-! ## What the sentence has to say
+
+Found in the review of #281: a claim became one step, and the sentence said something else, or less than the proof. -/
+
+/-- These lines are among the steps of the last theorem, in this order, and nothing that contains one of `without`. -/
+def saysAmongOthers (lean : String) (lines : List String) (without : List String := []) : CommandElabM Unit := do
+  let doc ← Reasons.inspect ("open Distill Distill.Set\n" ++ lean)
+  let some d := doc.declarations.back? | throwError "nothing to explain in {lean}"
+  let found := withChildren "" d.steps
+  unless lines.Sublist found && !without.any fun part => found.any fun line => (line.splitOn part).length > 1 do throwError "{lean}\n\n{"\n".intercalate found}"
+
+set_option Elab.async false in
+#eval show CommandElabM Unit from do
+  -- What is chosen comes from the fact that says it exists, and not from the last one.
+  saysAmongOthers "theorem t (m n : Int) (hm : Even m) (hn : Odd n) (r : Prop) (g : ∀ a b, m = 2 * a → n = 2 * b + 1 → r) : r := by
+  have h1 : ∃ a, m = 2 * a := hm
+  have h2 : ∃ b, n = 2 * b + 1 := hn
+  obtain ⟨a, ha⟩ := h1
+  obtain ⟨b, hb⟩ := h2
+  exact g a b ha hb" ["Let a be such that m = 2 * a."]
+  -- Of two facts that say the same, one stays.
+  saysAmongOthers "theorem t (a b : Int) (h1 : a ≤ b ∧ b ≤ a) (h2 : b ≤ a ∧ a ≤ b) : a = b := by
+  have h := Int.le_antisymm h1.1 h2.1
+  exact h" ["Because b ≤ a and a ≤ b, we have that a = b by Int.le_antisymm."]
+  -- A theorem that the proof cites is in the sentence.
+  saysAmongOthers "theorem big (a b : Int) (h : 0 < a) (k : 0 < b) : 0 < a + b := by omega
+
+theorem t (a b : Int) (h : 0 < a) (k : 0 < b) (p : Prop) (hp : p) : 0 < a + b ∧ p := by
+  have h1 : 0 < a + b := by
+    have h2 := big a b h k
+    exact h2
+  exact ⟨h1, hp⟩" ["Because 0 < a and 0 < b, we have that 0 < a + b by big."]
+  -- The details say what each case supposes.
+  saysAmongOthers "theorem t {α : Type} (A B C : Set α) (x : α) (h : x ∈ A ∨ x ∈ B) (hA : A ⊆ C) (hB : B ⊆ C) (p : Prop) (hp : p) : p ∧ x ∈ C := by
+  have h1 : x ∈ C := by
+    rcases h with a | b
+    · exact hA x a
+    · exact hB x b
+  exact ⟨hp, h1⟩" ["  In the case where x ∈ A:", "  In the case where x ∈ B:"]
+  -- Cases that are the whole proof are told.
+  saysAmongOthers "theorem t {α : Type} (A B C : Set α) : A ∩ (B ∪ C) ⊆ (A ∩ B) ∪ (A ∩ C) := by
+  intro x hx
+  have h : x ∈ (A ∩ B) ∪ (A ∩ C) := by
+    obtain ⟨hA, hBC⟩ := hx
+    rcases hBC with hB | hC
+    · exact Or.inl ⟨hA, hB⟩
+    · exact Or.inr ⟨hA, hC⟩
+  exact h" ["We show that x ∈ A ∩ B ∪ A ∩ C."]
+  -- That it is 42 is the idea.
+  saysAmongOthers "theorem t (r : Prop) (g : (∃ n : Nat, n * n = 1764) → r) : r := by
+  have h : ∃ n : Nat, n * n = 1764 := by
+    exact ⟨42, rfl⟩
+  exact g h" ["Take n = 42."]
+
 /-! ## Without loss of generality
 
 What the steps do decides, and not how they are written: afterwards one fact more is known of objects with the same names. This is the Lean that Distill writes for the
@@ -205,5 +259,35 @@ set_option Elab.async false in
     "  Since 0 < b and b = 2 * y, 0 < y by arithmetic.",
     "  Since 0 < a, 0 < b, a = 2 * x, and b = 2 * y, x + y < a + b by arithmetic.",
     "Since x ^ 3 = 2 * y ^ 3, a = 2 * x, and b = 2 * y, and for every a' and b', if 0 < a', then if 0 < b', then if a' ^ 3 = 2 * b' ^ 3 then a + b ≤ a' + b', we have a contradiction by arithmetic."] (readsBack := false)
+
+/-! An induction, and a number that is the smallest of others, are something else. -/
+
+set_option Elab.async false in
+#eval show CommandElabM Unit from do
+  saysAmongOthers "theorem t (p : Nat → Prop) (k : ∀ n, (∀ m, m < n → p m) → p n) (n : Nat) : p n := by
+  have other : (∀ n, (∀ m, m < n → p m) → p n) → p n := by
+    intro h
+    exact Nat.strongRecOn n h
+  refine other ?_
+  clear other n
+  intro n ih
+  exact k n ih" [] ["loss of generality", "Choose a solution"]
+  saysAmongOthers "theorem t (p s : Nat → Prop) (q : Prop) (a : Nat) (h : p a) (g : ∀ a, p a → (∀ x, s x → a ≤ x) → q) (k : ∃ b, p b ∧ ∀ x, s x → b ≤ x) : q := by
+  have other : (∀ a, p a → (∀ x, s x → a ≤ x) → q) → q := by
+    intro general
+    obtain ⟨b, h1, h2⟩ := k
+    exact general b h1 h2
+  refine other ?_
+  clear other a h
+  intro a h m
+  exact g a h m" ["Without loss of generality, suppose that for every x, if s x then a ≤ x."] ["Choose a solution"]
+  saysAmongOthers "theorem t (c : Nat) (p : Nat → Prop) (q : Prop) (a : Nat) (h : p a) (k : ∀ x, p x → c ≤ x) (g : ∀ a, p a → (∀ x, p x → c ≤ x) → q) : q := by
+  have other : (∀ a, p a → (∀ x, p x → c ≤ x) → q) → q := by
+    intro general
+    exact general a h k
+  refine other ?_
+  clear other a h k
+  intro a h k
+  exact g a h k" [] ["Choose a solution"]
 
 end Distill.Tests.OneStep

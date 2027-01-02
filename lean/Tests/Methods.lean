@@ -11,7 +11,7 @@ open Lean Elab Command Distill.Core
 
 namespace Distill.Tests.Methods
 
-private partial def withChildren (indent : String) (steps : Array InteractiveStep) : List String :=
+partial def withChildren (indent : String) (steps : Array InteractiveStep) : List String :=
   -- What the tactic did inside is tested in `Tests.Traces`.
   (steps.filter (·.kind != .detail)).toList.flatMap fun s =>
     (indent ++ s.englishSource?.getD "") :: withChildren (indent ++ "  ") s.children

@@ -77,18 +77,32 @@ private def withoutDetour (steps : Array PlannedStep) : Array PlannedStep := Id.
   unless steps.size > 1 && r.isNone && r'.isNone && isSame goal claim && !isSame goal whole do return steps
   return steps.pop.pop.push (before.mergedWith last (.claim #[whole] #[claim] {} .plain true))
 
+/-- Whether `fact` says that there are `objects` with these `properties`, and nothing else. -/
+private def saysExactly (fact : Formula) (objects properties : Array Formula) : Bool :=
+  let rec body? (e : Expr) : List Formula → Option Expr
+    | [] => some e
+    | x :: xs => match e.consumeMData.getAppFnArgs with
+      | (``Exists, #[_, p]) => body? (p.beta #[x.expr.consumeMData]) xs
+      | _ => none
+  match body? fact.expr objects.toList with
+  | none => false
+  | some body =>
+    let known := ({ fact with expr := body } : Formula).conjuncts.map (·.consumeMData)
+    let said := properties.flatMap fun p => p.conjuncts.map (·.consumeMData)
+    known.all said.contains && said.all known.contains
+
 /-- "Since a is even, there is an integer k with a = 2k. Let k be such an integer." is "Since a is even, we can choose k such that a = 2k." -/
 private def withChosen (steps : Array PlannedStep) : Array PlannedStep :=
   steps.foldl (init := #[]) fun out step => Id.run do
     let some before := out.back? | return out.push step
     -- "Let a be such that there is a b with a = 2b. Let b be such that a = 2b."
     if let .move (.obtain xs #[inner] sources reason) := before.action then if let .move (.obtain ys properties #[] r) := step.action then
-      if inner.expr.consumeMData.isAppOfArity ``Exists 2 && r.isNone && !properties.isEmpty && before.sourceMode == .lean && step.sourceMode == .lean &&
+      if saysExactly inner ys properties && r.isNone && !properties.isEmpty && before.sourceMode == .lean && step.sourceMode == .lean &&
           before.children.isEmpty && step.children.isEmpty then
         return out.pop.push { before.mergedWith step (.obtain (xs ++ ys) properties sources reason) with details := before.details ++ step.details }
     let .move (.claim #[claim] facts reason .plain false) := before.action | return out.push step
     let .move (.obtain objects properties #[] r) := step.action | return out.push step
-    unless claim.expr.consumeMData.isAppOfArity ``Exists 2 && r.isNone && !properties.isEmpty && !(facts.isEmpty && reason.isNone) do return out.push step
+    unless saysExactly claim objects properties && r.isNone && !properties.isEmpty && !(facts.isEmpty && reason.isNone) do return out.push step
     unless before.sourceMode == .lean && step.sourceMode == .lean && before.children.isEmpty && step.children.isEmpty do return out.push step
     return out.pop.push { before.mergedWith step (.obtain objects properties facts reason) with details := before.details ++ step.details, trace := before.trace ++ step.trace }
 
@@ -123,7 +137,7 @@ partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : 
       let inner? := match action with
         | .branch goal? => goal?
         | _ => none
-      let step := { step with action, children := tidy step.children inner? }
+      let step := { step with action, children := tidy step.children inner?, details := tidy step.details }
       out := out.push step
       said := .after step
   return out

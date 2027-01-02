@@ -502,11 +502,13 @@ private def namedAs : List Name → Expr → Expr
   | x :: xs, .forallE _ d b bi => .forallE x d (namedAs xs b) bi
   | _, e => e
 
-/-- Whether `value` is only what the claim itself determines: in "there is a c with n + 1 = 2c", that is a name that is there already, a number, or the quotient
+/-- Whether `value` is only what the claim itself determines: in "there is a c with n + 1 = 2c", that is a name that is there already, 0 or 1, or the quotient
 `(n + 1) / 2`. A sum such as `k + m` is an idea, and a reader has to be told. -/
 private def isDetermined (value : Expr) : Bool :=
   let e := value.consumeMData
-  e.isFVar || e.isBVar || e.isMVar || e.isLit || e.isAppOfArity ``OfNat.ofNat 3 || e.isConst || e.isAppOfArity ``HDiv.hDiv 6
+  -- That it is 42 is something to find out.
+  let isSmall := e.nat?.any (· ≤ 1) || e.int?.any fun n => n.natAbs ≤ 1
+  e.isFVar || e.isBVar || e.isMVar || isSmall || e.isConst || e.isAppOfArity ``HDiv.hDiv 6
 
 /-- Whether a step is that `0 < 2`, or something else that is only about numbers and that Lean computes -/
 private def isComputation (step : PlannedStep) : Bool :=
@@ -565,12 +567,30 @@ private partial def methodsOf (steps : Array PlannedStep) : Array Method :=
       | _ => #[]
     (own ++ methodsOf step.children).foldl (init := out) fun out m => if out.any (·.name == m.name) then out else out.push m
 
+/-- The theorems that these steps name -/
+private partial def theoremsNamedIn (steps : Array PlannedStep) : Array Name :=
+  steps.flatMap fun step =>
+    (match step.action with | .move m => m.reasons.flatMap (·.theorems.map (·.declName)) | _ => #[]) ++ theoremsNamedIn step.children ++ theoremsNamedIn step.groupedChildren
+
+/-- Whether a sentence with this `reason` names every theorem that `steps` name, so that they can be its details. What a proof rests on is never only in the details. -/
+private def namesAllOf (reason : Reason) (steps : Array PlannedStep) : MetaM Bool :=
+  (theoremsNamedIn steps).allM fun c => pure (reason.theorems.any (·.declName == c)) <||> isAboutReasoning c
+
+/-- Whether these steps look at the cases of something -/
+private partial def hasCases (steps : Array PlannedStep) : Bool :=
+  steps.any fun step => step.action matches .move (.cases ..) | .move (.case ..) || hasCases step.children
+
+/-- Whether these steps take an object from a fact, or name one -/
+private partial def findsObjects (steps : Array PlannedStep) : Bool :=
+  steps.any fun step => step.action matches .move (.obtain ..) | .move (.witness ..) || findsObjects step.children
+
 /-- Why a claim holds whose proof only rearranges what is known. That logic is used for it says nothing, and neither do Distill's own lemmas. -/
 private def reasonForAll (reason : Reason) (steps : Array PlannedStep) : MetaM Reason := do
   let theorems ← reason.theorems.filterM fun c => return !(← isAboutReasoning c.declName)
   -- "By simplification" is about how the facts are written. Somebody who reads that looks for a `simp` that does all of it.
   let isNews (m : Method) := m.name != "simplification"
-  let method? := reason.method?.filter isNews <|> match (methodsOf steps).filter isNews with
+  -- Arithmetic finds no object: "by arithmetic, we can choose a such that x = 2a" would send the reader looking for something else.
+  let method? := if findsObjects steps then none else reason.method?.filter isNews <|> match (methodsOf steps).filter isNews with
     | #[one] => if theorems.isEmpty && reason.definition?.isNone then some one else none
     | _ => none
   return { reason with theorems, method? }
@@ -597,7 +617,9 @@ private def closingSearch? (declName : Name) (steps : Array ExtractedStep) (i : 
     if proof.hasExprMVar then return none
     let claim ← instantiateMVars goal.type
     let (facts, reason) ← analyzeProofTerm declName goal.lctx claim proof
-    return some (closingMove (← Formula.of claim) (← facts.mapM (Formula.of ·)) (← reasonForAll reason details), claim)
+    let reason ← reasonForAll reason details
+    unless ← namesAllOf reason details do return none
+    return some (closingMove (← Formula.of claim) (← facts.mapM (Formula.of ·)) reason, claim)
   let some (move, claim) := action? | return none
   return some {
     idx := first.idx, action := .move move, sourceMode := .lean, spans := rest.map (·.span)
@@ -623,6 +645,10 @@ private def newFact? (first last : ExtractedStep) : IO (Option Formula) := do
       ys := ys.push d.toExpr
     -- It is about objects that have been exchanged, or this is only a fact.
     unless xs != ys && (← withReducible (isDefEq after.type ((← instantiateMVars before.type).replaceFVars xs ys))) do return none
+    -- "For every m < n, P m" says the goal for others. That is an induction, and its idea is another one.
+    let others ← ys.mapM fun y => do mkFreshExprMVar (← inferType y)
+    let (_, _, said) ← forallMetaTelescope (← instantiateMVars new.type)
+    if ← withReducible (isDefEq said ((← instantiateMVars after.type).replaceFVars ys others)) then return none
     return some (← Formula.of new.type)
 
 /-- "Without loss of generality, suppose that a ≤ b", if the steps from the `i`th one do that. Also returns how many steps these are. -/
@@ -1119,9 +1145,13 @@ private partial def planKnownStep (declName : Name) (step : ExtractedStep) : IO 
     if links.size ≥ 2 && kids.all fun k => k.children.isEmpty && k.action matches .move (.claim ..) then
       if let some chain ← ciAfter.runMetaM lctxBefore (calcChain declName links) then
         return #[{ mkStep (.move chain) (concludes? := primary.expr) with details := asDetails kids }]
-    if let (#[_], true) := (claims, !kids.isEmpty && onlyRearrange kids && !haveVal?.any hasIdea) then
-      let reason ← ciAfter.runMetaM lctxBefore (reasonForAll reason kids)
-      return #[{ mkStep (.move (.claim claims cited reason .plain (closes := false))) (concludes? := primary.expr) with details := asDetails kids }]
+    -- If the cases are all that the whole proof is about, they are told.
+    let isWholeProof := hasCases kids && goalBefore?.any (·.type.consumeMData == primary.expr.consumeMData)
+    if let (#[_], true) := (claims, !kids.isEmpty && onlyRearrange kids && !haveVal?.any hasIdea && !isWholeProof) then
+      let (reason, namesAll) ← ciAfter.runMetaM lctxBefore do
+        let reason ← reasonForAll reason kids
+        return (reason, ← namesAllOf reason kids)
+      if namesAll then return #[{ mkStep (.move (.claim claims cited reason .plain (closes := false))) (concludes? := primary.expr) with details := asDetails kids }]
     -- A proof of several steps is announced. The steps give the reason.
     if let (#[claim], true) := (claims, kids.size ≥ 2 && kids.all (·.sourceMode == .lean)) then
       return #[mkStep (.move (.prove claim {})) (children := kids) (concludes? := primary.expr)]
@@ -1155,7 +1185,7 @@ private partial def groupPlannedSteps (steps : Array PlannedStep) : Array Planne
   let mut out : Array PlannedStep := #[]
   let mut i := 0
   while h : i < steps.size do
-    let cur := { steps[i] with children := groupPlannedSteps steps[i].children }
+    let cur := { steps[i] with children := groupPlannedSteps steps[i].children, details := groupPlannedSteps steps[i].details }
     if h2 : i + 1 < steps.size then
       let nxt := steps[i + 1]
       match cur.action, nxt.action with
@@ -1265,6 +1295,8 @@ private partial def pairBranchGoals
   let mut pending := initPending
   let steps := blocksForCases initPending steps
   for ps in steps do
+    -- The details of a sentence are a proof of their own, with cases of their own.
+    let ps := { ps with details := (pairBranchGoals ps.details).1 }
     let mut matched? : Option Branch := none
     -- A goal without a block of its own starts here, unless the step only names or reorders goals.
     if !(ps.action matches .branch _) then
@@ -1294,12 +1326,12 @@ private partial def pairBranchGoals
           { idx := 0, action := .move m, sourceMode := .lean, spans := #[b.introSpan], source := .written "" : PlannedStep }
         out := out.push { ps with action := .move (.inductionCase isStep false), children := start ++ kids }
       else if !b.gives.facts.isEmpty then
-        let restates := match (kids[0]?.map (·.action) : Option PlannedAction) with
+        let restates : Bool := match (kids[0]?.map (·.action) : Option PlannedAction) with
           | some (.move (.introduce #[.fact f])) => b.gives.facts.any f.same
           | _ => false
         out := out.push { ps with
           action := .move (.case b.gives.facts b.gives.objects)
-          children := if restates then kids.extract 1 kids.size else kids }
+          children := bif restates then kids.extract 1 kids.size else kids }
       else
         out := out.push { ps with action := .branch b.goal, children := opening b ++ kids }
     | .branch goal?, none =>
@@ -1352,6 +1384,10 @@ where
     (if b.intro.isEmpty then #[] else #[step (.introduce b.intro) (.intro b.introNames)]) ++
       b.moves.map (step · (.written ""))
 
+/-- Everything inside of a detail is one. The passes above make new steps, which do not know where they are. -/
+private partial def withFoldedDetails (steps : Array PlannedStep) : Array PlannedStep :=
+  steps.map fun step => { step with children := withFoldedDetails step.children, details := asDetails (withFoldedDetails step.details) }
+
 /-- Plan all steps of an `ExtractedDecl` (tactic-mode or term-mode). Without `check`, there can be explanations that are not about
 their steps: that is for someone who works on Distill. -/
 def planDecl (d : ExtractedDecl) (check := true) : IO (Array PlannedStep) := do
@@ -1360,7 +1396,7 @@ def planDecl (d : ExtractedDecl) (check := true) : IO (Array PlannedStep) := do
     let (rawPlanned, _) := pairBranchGoals flatPlanned
     let start? := d.steps[0]?.bind fun s => s.goalsBefore.head?.bind s.mctxBefore.findDecl?
     let hypotheses := start?.elim #[] fun g => g.lctx.foldl (init := #[]) fun out x => out.push x.type
-    let planned := (annotateAdmittedSteps (groupPlannedSteps (findOrigins hypotheses (tidy rawPlanned))) {}).1
+    let planned := (annotateAdmittedSteps (withFoldedDetails (groupPlannedSteps (findOrigins hypotheses (tidy rawPlanned)))) {}).1
     let atEnd := (d.steps.back?.map (·.mctxAfter)).getD d.ctx.mctx
     if check then checkedSteps planned atEnd else return planned
   else if d.endsUnfinished then return #[]

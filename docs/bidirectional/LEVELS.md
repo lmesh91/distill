@@ -84,12 +84,15 @@ got three times as long with each round. So the same rules decide for every proo
 
 - **A claim whose proof only rearranges what is known is one sentence** (`onlyRearrange`), and its proof is the detail of that sentence. Rearranging is to take facts apart, to use a
   definition, to look at the cases of a fact and to put the parts together. A claim of the author (`have h : P`) or a new object that the claim does not determine, such as
-  `k + m`, is an idea, and then the proof is told.
+  `k + m` or 42, is an idea, and then the proof is told. So are cases that are all that a proof consists of.
+- **The sentence names every theorem that its details name** (`namesAllOf`). If it cannot, the proof is told: what a proof rests on is never only in the details.
 - **A conclusion is one sentence if it only puts facts together** (`onlyPutTogether`). That x ∈ A, from C ⊆ A and x ∈ C, is a step.
 - **A search at the end of a proof is one sentence** (`closingSearch?`): a tactic such as `omega`, and what is rewritten before it so that it finds the proof.
 - **"Without loss of generality" is known by what it does** (`newFact?`): after some steps everything is the same, about objects with the same names, and one fact more is known. This
-  does not depend on how the steps do it. If that fact says that a number is as small as possible, the sentence chooses a smallest solution.
-- **A fact gives way to its parts** (`partsSaidBy?`): beside "n = 2q + r", "0 ≤ r" and "r < 2" nobody is told that such q and r exist.
+  does not depend on how the steps do it. If the fact says the goal for other objects, that is an induction and not this. If it says that a number is as small as possible among
+  all objects of which the same is known, the sentence chooses a smallest solution.
+- **A fact gives way to its parts** (`partsSaidBy?`): beside "n = 2q + r", "0 ≤ r" and "r < 2" nobody is told that such q and r exist. Facts
+  are replaced one after the other, and only by what stays.
 
 The details are checked as every step is (`checkedSteps`), and nothing is left out: whoever opens the sentence finds them. `scripts/round-trip.ts` measures whole files: what comes back after English →
 Lean → English has to be as good, and not the same.
