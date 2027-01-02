@@ -527,7 +527,7 @@ private def isComputation (step : PlannedStep) : Bool :=
 
 /-- `have : P := …` by one of Distill's own theorems, which is there so that the next tactic finds it -/
 private def isForAutomation (step : ExtractedStep) : Bool :=
-  step.rawSource.startsWith "have :" && step.usedConstants.any (isFromDistill step.ctx.env)
+  (step.states?.any fun (_, isNamed) => !isNamed) && step.stx.isOfKind ``Parser.Tactic.tacticHave__ && step.usedConstants.any (isFromDistill step.ctx.env)
 
 /-- Whether a proof has an idea in it: a new object, which the claim does not determine -/
 private def hasIdea (env : Environment) (proof : Expr) : Bool :=
@@ -553,13 +553,7 @@ where
       count? step.groupedChildren (← count? step.children fuel)
   /-- `have h : P := …` is a claim that somebody wants to be read. `have : P`, which has no name, is often there for `omega`, and it is no claim if it holds by one of
   the lemmas that Distill has for that. -/
-  saysClaim (step : PlannedStep) : Bool :=
-    match step.primaryStep? with
-    | none => false
-    | some written =>
-      let text := written.rawSource.trimAscii.toString
-      let isClaim := ["have", "haveI", "show", "suffices", "calc", "obtain"].any (text.startsWith <| · ++ " ") && ((text.splitOn ":=").headD "").any (· == ':')
-      isClaim && !isForAutomation written
+  saysClaim (step : PlannedStep) : Bool := step.primaryStep?.any fun written => written.states?.isSome && !isForAutomation written
 
 /-- Whether these steps only name the parts that the last one puts together, as `⟨hxA, hxB⟩` does for x ∈ A ∩ B. A part by arithmetic is a step, and so is one that
 takes two facts, such as x ∈ A from C ⊆ A and x ∈ C. -/
@@ -613,6 +607,10 @@ private partial def asDetails (steps : Array PlannedStep) : Array PlannedStep :=
   steps.map fun step => { step with
     origin := .generated, folded := true, children := asDetails step.children, groupedChildren := asDetails step.groupedChildren }
 
+/-- `simp only` or `dsimp only` -/
+private def isSimpOnly (stx : Syntax) : Bool :=
+  (stx.isOfKind ``Parser.Tactic.simp || stx.isOfKind ``Parser.Tactic.dsimp) && !stx[3].isNone
+
 /-- The steps from the `i`th one on, if they are the search for one claim: facts and the goal are written in another way, and then a tactic closes the goal. That is one
 sentence. What a tactic does to get ready is a detail of it. -/
 private def closingSearch? (declName : Name) (steps : Array ExtractedStep) (i : Nat) (plan : ExtractedStep → IO (Array PlannedStep)) : IO (Option PlannedStep) := do
@@ -620,7 +618,8 @@ private def closingSearch? (declName : Name) (steps : Array ExtractedStep) (i : 
   let (some first, some last) := (rest[0]?, rest.back?) | return none
   let getsReady (s : ExtractedStep) : Bool := s.sourceMode == .lean && s.goalsAfter.length == s.goalsBefore.length &&
     -- An object without a name is there for the tactic, and not for a reader.
-    (["simp only", "dsimp only", "exfalso", "obtain ⟨_, "].any (s.rawSource.startsWith ·) || isForAutomation s)
+    let hasNameless := s.stx.isOfKind ``Parser.Tactic.obtain && (s.stx[1].find? (·.isOfKind ``Parser.Tactic.rcasesPat.ignore)).isSome
+    (isSimpOnly s.stx || s.stx.isOfKind ``Parser.Tactic.tacticExfalso || hasNameless || isForAutomation s)
   unless rest.size ≥ 2 && rest.pop.all getsReady && last.sourceMode == .lean && last.goalsAfter.length + 1 == last.goalsBefore.length do return none
   unless rest.all (!·.hasSorry) && (methodExplaining? last.ctx.env last.stxKind).isSome do return none
   let some g := first.goalsBefore.head? | return none
@@ -639,7 +638,7 @@ private def closingSearch? (declName : Name) (steps : Array ExtractedStep) (i : 
   let some (move, claim) := action? | return none
   -- That something is written out for the tactic, by a definition or a lemma that is named in full, is how Distill writes a step. That tells a reader nothing. That a fact of
   -- the author's is used does.
-  let isNews := rest.pop.any fun s => (s.rawSource.splitOn "Distill.").length == 1
+  let isNews := rest.pop.any fun s => (s.stx.find? fun part => part.isIdent && (`Distill).isPrefixOf part.getId).isNone
   return some {
     idx := first.idx, action := .move move, sourceMode := .lean, spans := rest.map (·.span)
     source := .written ("\n".intercalate (rest.toList.map (·.rawSource))), primaryStep? := some (first.andThen last)
@@ -681,10 +680,10 @@ private def newFact? (first last : ExtractedStep) : IO (Option Formula) := do
 private def withoutLoss? (steps : Array ExtractedStep) (i : Nat) (plan : ExtractedStep → IO (Array PlannedStep)) : IO (Option (PlannedStep × Nat)) := do
   let some first := steps[i]? | return none
   -- It begins with why the other case follows.
-  unless first.sourceMode == .lean && first.rawSource.startsWith "have " && first.goalsAfter.length == first.goalsBefore.length do return none
+  unless first.sourceMode == .lean && first.stx.isOfKind ``Parser.Tactic.tacticHave__ && first.goalsAfter.length == first.goalsBefore.length do return none
   for n in [2:7] do
     let some last := steps[i + n - 1]? | return none
-    unless last.sourceMode == .lean && last.rawSource.startsWith "intro " do continue
+    unless last.sourceMode == .lean && last.stx.isOfKind ``Parser.Tactic.intro do continue
     let some fact ← (try newFact? first last catch _ => pure none) | return none
     let all := steps.extract i (i + n)
     let why := (← plan first).flatMap fun step => if step.children.isEmpty then step.details else step.children
@@ -712,7 +711,8 @@ private def planInOrder (declName : Name) (steps : Array ExtractedStep) (plan : 
         skip := steps.size
         pure #[closing]
       else plan step
-    if planned.isEmpty && step.sourceMode == .lean then silent := silent.push step
+    -- A tactic that fails leaves the goals as they were, and is a part of no sentence.
+    if planned.isEmpty && step.sourceMode == .lean && step.goalsAfter != step.goalsBefore then silent := silent.push step
     if let some first := planned[0]? then
       let whole := if first.sourceMode != .lean then first else silent.foldr (init := first) fun before first =>
         { first with spans := #[before.span] ++ first.spans, source := .both (.written before.rawSource) first.source }

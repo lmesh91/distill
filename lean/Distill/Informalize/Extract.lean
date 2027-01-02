@@ -35,6 +35,8 @@ structure ExtractedStep where
   /-- An English step as it was written, with its formulas marked. -/
   written : RichText := #[]
   stxKind : Name
+  /-- The tactic, or the sentence, as Lean has parsed it -/
+  stx : Syntax := .missing
   span : RpcSpan
   sourceMode : StepSourceMode
   ctx : ContextInfo
@@ -79,6 +81,20 @@ structure ExtractedStep where
   hasNestedTactic : Bool := false
   /-- `cases … with`: `goalsAfter` are the goals of the alternatives, which are the next steps. -/
   hasAlternatives : Bool := false
+
+/-- What a tactic states before its proof, as in `have h : P := …`, `show P` and `calc a = b`, and whether it gives that a name -/
+def ExtractedStep.states? (step : ExtractedStep) : Option (Syntax × Bool) :=
+  let stx := step.stx
+  if stx.isOfKind ``Parser.Tactic.show then some (stx[1], false)
+  else if stx.isOfKind ``Parser.Tactic.tacticSuffices_ then some (stx[1][1], !(stx[1][0].isOfKind hygieneInfoKind))
+  else if stx.isOfKind ``Lean.calcTactic then some (stx[1], false)
+  else if stx.isOfKind ``Parser.Tactic.obtain then if stx[2].isNone then none else some (stx[2][1], true)
+  else if #[``Parser.Tactic.tacticHave__, ``Parser.Tactic.tacticHaveI__].contains stx.getKind then
+    let decl := stx[2][0]
+    let type? := if decl.isOfKind ``Parser.Term.letIdDecl then decl[2][0]? else if decl.isOfKind ``Parser.Term.letPatDecl then decl[2][0]? else none
+    let isNamed := !(decl.isOfKind ``Parser.Term.letIdDecl) || decl[0][0].isIdent
+    type?.map fun type => (type[1], isNamed)
+  else none
 
 /-- The steps of the `by` in this step that proves `goal`. -/
 def ExtractedStep.stepsFor (step : ExtractedStep) (goal : MVarId) : Array ExtractedStep := Id.run do
@@ -673,6 +689,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
                   idx := cur.size
                   rawSource := raw
                   stxKind := if isAltBranch then ``Lean.Parser.Tactic.case else k
+                  stx := ti.stx
                   span
                   sourceMode := .lean
                   ctx
@@ -812,6 +829,7 @@ partial def extractAtomicSteps (tree : InfoTree) (fm : FileMap) (unconfirmed? : 
                 rawSource := raw
                 written := if mode == .english then writtenText ctx.env fm ti.stx raw else #[]
                 stxKind := k
+                stx := ti.stx
                 span
                 sourceMode := mode
                 ctx

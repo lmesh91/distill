@@ -677,7 +677,9 @@ def isTrivialProofArg (e : Expr) : MetaM Bool := do
   let e := e.consumeMData
   if e.isFVar || e.isConst || (← isRecursiveCall e) then return true
   -- What holds by definition says which example `⟨0, rfl⟩` is about.
-  if e.getAppFn.constName?.all reflProofs.contains then return false
+  if e.getAppFn.constName?.any reflProofs.contains then return false
+  -- `h a b` is the fact h about a and b.
+  unless e.isApp && (e.getAppFn.isConst || e.getAppFn.isFVar) do return false
   return !(← e.getAppArgs.anyM fun a => return !a.hasLooseBVars && (← isProof a))
 
 def collectDirectProofArgs (e : Expr) : MetaM (Array (Expr × Expr)) := do
@@ -692,9 +694,14 @@ def collectDirectProofArgs (e : Expr) : MetaM (Array (Expr × Expr)) := do
   if fn.isConstOf ``Or.inr && args.size == 3 then
     return #[(args[2]!, ← instantiateMVars args[1]!)]
   let mut out : Array (Expr × Expr) := #[]
-  for a in args, isFound in ← saysNothing fn args, isFilled in ← filledByTactic fn args do
+  for a in args, i in [0:args.size], isFound in ← saysNothing fn args, isFilled in ← filledByTactic fn args do
     if isFound || isFilled then continue
     let aTy ← try instantiateMVars (← inferType a) catch _ => continue
+    -- `⟨k, h⟩` is written for what is asked for, which is that a is even, and not that there is a k.
+    let aTy ← if !a.consumeMData.isAppOf ``Exists.intro then pure aTy else
+      try let .forallE _ asked _ _ ← whnf (← inferType (mkAppN fn (args.extract 0 i))) | pure aTy
+          pure (← instantiateMVars asked).headBeta
+      catch _ => pure aTy
     if ← try isProp aTy catch _ => pure false then
       out := out.push (a, aTy)
   return out
