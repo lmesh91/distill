@@ -45,8 +45,8 @@
 	import { reportAbout, type Report } from '$lib/report';
 	import { createShownTexts } from '$lib/editor/viewText';
 	import { deduplicateDiagnostics, mapDiagnosticsToView } from '$lib/editor/diagnosticsInView';
-	import { proofTrees, toLoad, withFold, type Fold } from '$lib/document/levels';
-	import { detailNode } from '$lib/document/reconcile';
+	import { proofTrees, withFold, type Fold } from '$lib/document/levels';
+	import { createDetailLoader } from '$lib/document/detailLoader';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
 	import {
 		getPlatform,
@@ -349,10 +349,16 @@
 		return () => editor.editSeq === asked;
 	}
 
-	/** The details that Lean was asked for, by the version of the text. */
-	const asked: Record<string, true> = {};
-	/** How often Lean did not answer that. A session can end while the computer sleeps, and the next one is there a moment later. */
-	let unanswered = $state(0);
+	const details = createDetailLoader({
+		ask: (declName, leanId) => leanEditor?.expandStep(declName, leanId) ?? Promise.resolve(null),
+		version: () => editor.editSeq,
+		onload: (stepId, leanId, found) =>
+			dispatch({
+				type: 'docMutatedLocally',
+				nextDoc: withDetails(editor.history.present, stepId, leanId, found)
+			})
+	});
+	onDestroy(() => details.dispose());
 
 	/** The reader opens or closes something. The text stays the same. */
 	function handleFold(fold: Fold) {
@@ -360,32 +366,6 @@
 		const folds = withFold(present.folds, trees, fold);
 		dispatch({ type: 'docMutatedLocally', nextDoc: { ...present, folds } });
 	}
-
-	/** What is open and was not in Lean's answer about this text is asked for. */
-	$effect(() => {
-		if (!leanEditor || !isAnswered) return;
-		const tries = unanswered;
-		const missing = toLoad(trees);
-		const isStillThis = untrack(sameText);
-		for (const { declName, stepId, leanId } of missing) {
-			const key = `${untrack(() => editor.editSeq)}:${leanId}`;
-			if (asked[key]) continue;
-			asked[key] = true;
-			void leanEditor.expandStep(declName, leanId).then((steps) => {
-				if (!steps) {
-					delete asked[key];
-					if (isStillThis() && tries < 5)
-						setTimeout(() => (unanswered = Math.max(unanswered, tries + 1)), 500 * 2 ** tries);
-					return;
-				}
-				unanswered = 0;
-				const details = steps.flatMap((s, i) => detailNode(s, `${leanId}_${i}`) ?? []);
-				if (!isStillThis()) return;
-				const nextDoc = withDetails(editor.history.present, stepId, leanId, details);
-				dispatch({ type: 'docMutatedLocally', nextDoc });
-			});
-		}
-	});
 
 	async function handleResolveAtom(atom: AtomInfo): Promise<AtomInfo | null> {
 		if (!leanEditor || !atom.leanName) return null;
@@ -1176,6 +1156,7 @@
 						diagnostics={mappedEnglishDiagnostics}
 						{trees}
 						onfold={handleFold}
+						details={isAnswered ? details : undefined}
 						{suggestionsFor}
 						onuseredit={handleEnglishUserEdit}
 						onlocked={() => (isLockedShown = true)}

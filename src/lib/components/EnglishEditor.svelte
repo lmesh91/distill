@@ -32,7 +32,8 @@
 	import type { Verdict } from '$lib/document/status';
 	import { indentAfter, keywordFor, settledIndent } from '$lib/editor/englishIndent';
 	import { levels, setTrees, shownAgain } from '$lib/editor/levels';
-	import type { Fold, ProofTree } from '$lib/document/levels';
+	import { toLoad, type Fold, type ProofTree } from '$lib/document/levels';
+	import type { DetailLoader } from '$lib/document/detailLoader';
 	import { insertMenu } from '$lib/editor/insertMenu';
 	import { cursorRow } from '$lib/editor/cursorRow';
 	import { atomHover } from '$lib/editor/atomHover';
@@ -45,6 +46,7 @@
 		highlightedLines = [],
 		diagnostics = [],
 		trees = [],
+		details,
 		placeholderText = 'Write a theorem and proof in English (e.g. "distill theorem ...")…',
 		suggestionsFor,
 		onuseredit,
@@ -63,22 +65,30 @@
 		previewMeta?: LivePreviewMeta;
 		highlightedLines?: number[];
 		diagnostics?: Diagnostic[];
-		/** The levels of detail of each proof. */
-		trees?: ProofTree[];
 		placeholderText?: string;
 		/** What the author can write instead, with places in this view. */
 		suggestionsFor?: (diagnostic: Diagnostic) => Promise<Suggestion[]>;
 		onuseredit?: (nextCode: string, change: ViewChange) => void;
 		/** The author tried to change a statement that can only be changed in Lean. */
 		onlocked?: () => void;
-		/** The reader opens or closes something. */
-		onfold?: (fold: Fold) => void;
 		oncursor?: (pos: { line: number; character: number }) => void;
 		onhoverline?: (line: number | null) => void;
 		onscrollline?: (line: number) => void;
 		onundo?: () => void;
 		onredo?: () => void;
-	} = $props();
+	} & (
+		| {
+				/** The levels of detail of each proof. */
+				trees: ProofTree[];
+				/** The reader opens or closes something. */
+				onfold: (fold: Fold) => void;
+				/** Gets what is open and was not in Lean's answer. Nothing, as long as that answer is not about this text. */
+				details: DetailLoader | undefined;
+		  }
+		| { trees?: undefined; onfold?: undefined; details?: undefined }
+	) = $props();
+
+	$effect(() => details?.load(toLoad(trees)));
 
 	let host = $state<HTMLDivElement>();
 	let view: EditorView | undefined;

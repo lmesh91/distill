@@ -20,9 +20,11 @@
 		mapViewChangeToOp,
 		projectView,
 		reconcileInspection,
+		withDetails,
 		type BlockDocument
 	} from '$lib/document/hybridDocument';
 	import { proofTrees, withFold, type Fold } from '$lib/document/levels';
+	import { createDetailLoader } from '$lib/document/detailLoader';
 	import { computeDocumentStatus } from '$lib/document/status';
 	import { buildPreviewMeta, type LivePreviewMeta } from '$lib/editor/livePreview';
 	import { createProofChecker, type ProofCheckState } from '$lib/levels/proofCheck';
@@ -85,6 +87,13 @@
 	const trees = $derived(proofTrees(hybrid, englishProj));
 	const handleFold = (fold: Fold) =>
 		(hybrid = { ...hybrid, folds: withFold(hybrid.folds, trees, fold) });
+	/** Counts the edits. */
+	let codeVersion = 0;
+	const details = createDetailLoader({
+		ask: (declName, leanId) => leanEditor?.expandStep(declName, leanId) ?? Promise.resolve(null),
+		version: () => codeVersion,
+		onload: (stepId, leanId, found) => (hybrid = withDetails(hybrid, stepId, leanId, found))
+	});
 
 	const previewMeta = $derived.by((): LivePreviewMeta => buildPreviewMeta(hybrid, englishProj));
 
@@ -139,8 +148,8 @@
 		},
 		delayMs: 120
 	});
-	let codeVersion = 0;
-	$effect(() => {
+	// Before the editors hear of the new text, and ask about it
+	$effect.pre(() => {
 		void code;
 		untrack(() => {
 			codeVersion++;
@@ -184,6 +193,7 @@
 
 	onDestroy(() => {
 		goalTracker.dispose();
+		details.dispose();
 		checker.cancel();
 	});
 
@@ -442,6 +452,7 @@
 			{previewMeta}
 			{trees}
 			onfold={handleFold}
+			details={inspectedCode === code && !inspection?.isDraft ? details : undefined}
 			highlightedLines={highlightedEnglishLines}
 			placeholderText="Your proof will appear here in English as you write Lean."
 			oncursor={handleEnglishCursor}

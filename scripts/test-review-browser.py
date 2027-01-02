@@ -171,6 +171,31 @@ def check_there_and_back(page):
     print("[PASS] from a proof to sorry and back")
 
 
+def check_level(page):
+    """A level shows the same explanations as the editor. They come from Lean when they are opened."""
+    page.goto(f"{URL}?level", wait_until="networkidle")
+    passage = page.locator(".english-editor .cm-distill-passage .cm-distill-generated")
+    mark = page.locator('.english-editor .cm-distill-mark[aria-expanded="false"]:not([aria-label$="the Lean"])').last
+    mark.wait_for(timeout=60000)
+    because = page.locator(".english-editor .cm-distill-passage", has_text="Because").first
+
+    def is_explained():
+        if not because.is_visible():
+            mark.click()
+        because.wait_for(timeout=10000)
+        assert "…" not in passage.all_inner_texts(), passage.all_inner_texts()
+
+    is_explained()
+    # An edit takes it away. If it is undone before Lean has seen it, Lean has nothing new to say.
+    page.locator(".english-editor .cm-line", has_text="So").last.click()
+    page.keyboard.press("End")
+    page.keyboard.type(" ")
+    page.keyboard.press("Backspace")
+    time.sleep(3)
+    is_explained()
+    print("[PASS] a level explains its steps")
+
+
 def check_prose(page):
     before, expected = [(CASES / "prose" / f"{n}.lean").read_text() for n in ("before", "expected")]
     at = before.split("\n").index("/-! First draft -/")
@@ -1330,6 +1355,7 @@ CHECKS = {
     "context": check_context,
     "context of tactics": check_context_of_tactics,
     "details": check_details,
+    "level": check_level,
     "prose": check_prose,
     "comments": check_comments,
     "unknown command": check_unknown_command,
