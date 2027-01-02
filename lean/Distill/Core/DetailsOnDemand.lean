@@ -11,7 +11,7 @@ asked for, once.
 | What                                     | What needs it                                                                        | When            |
 | ---------------------------------------- | ------------------------------------------------------------------------------------ | --------------- |
 | Whether a claim follows, and from what   | The verdict, and the warnings about reasons                                          | In the check    |
-| The Lean of a step                       | Code view and the verdict: a step that cannot be said in Lean counts as not verified | In the check    |
+| The Lean of a step                       | Code view, and whoever exports it                                                    | After the check |
 | The same Lean without what it can spare  | Who reads it                                                                         | In `shownLean?` |
 | A detail, if `distill.stepSize` is large | The reader who opens the step                                                        | `expandStep`    |
 | A detail otherwise                       | The warning that the step is too large, which says what it could say instead         | In the check    |

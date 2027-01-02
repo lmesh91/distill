@@ -1,5 +1,6 @@
 import Distill
 import Distill.Course
+import Tests.Reasons
 
 /-!
 # What is only checked has the same verdict
@@ -38,7 +39,7 @@ private def sameVerdict (name text : String) : CommandElabM Bool := do
   unless same (← draft.confirm (first? := state.env)) whole do throwError "[{name}] is confirmed as something else"
   unless same (← draft.update commands (first? := state.env)) whole do throwError "[{name}] is translated in another way after a draft"
   -- The verdict comes first. It is the final one, and the Lean that comes after it changes nothing in it.
-  let judged ← draft.judge (first? := state.env)
+  let judged ← draft.judge (base? := state.env)
   unless verdicts judged.inspection == verdicts whole.inspection do throwError "[{name}] {verdicts judged.inspection}\n\nbut in the end: {verdicts whole.inspection}"
   unless same (← judged.confirm (first? := state.env)) whole do throwError "[{name}] is confirmed as something else after its verdict"
   unless same (← judged.update commands (first? := state.env)) whole do throwError "[{name}] is translated in another way after a verdict"
@@ -80,16 +81,23 @@ private def gaps : List String := [
   "open Distill Distill.English\ndistill lemma X\n  Let n be an integer. If n is even, then n^2 is even.\nproof\n  Suppose n is even. Then n = 2k for some integer k.\n  sorry",
   "open Distill Distill.English\ndistill lemma X\n  Let n be an integer. If n is even, then n^2 is even.\nproof\n  Suppose n is even. Then n = 2k for some integer k. So n^2 = 2(2k^2). Hence n^2 is even."]
 
-/-- Steps that cannot be said in Lean: a notation of the author's has the name that a step has for a fact. The proofs are right, and not verified, and the verdict that comes
-before the Lean has to say so, too. Found in the review of #280. -/
+/-- Steps that cannot be written as Lean: a notation of the author's has the name that a step has for a fact, or an option changes how Lean prints. The proofs are right, and so they are
+verified, before the Lean is there and after it. The Lean says at that step that it is missing. -/
 private def unsaid : List String := [
   "notation \"h1\" => (5 : Int)\ndistill theorem t\n  Let n be an integer. Then n(n + 1) is even.\nproof\n  Case 1: n is even. Hence n(n + 1) is even.\n  Case 2: n is odd. Then n + 1 is even. Hence n(n + 1) is even.",
   "notation \"h1\" => (5 : Int)\ndistill theorem t\n  Let n be an integer. Suppose that n + n = 0. Then n = 0.\nproof\n  Suppose for contradiction that n ≠ 0. Then n + n ≠ 0. This is a contradiction.",
-  "notation \"hm\" => (5 : Int)\ndistill theorem t\n  Let n be an integer. Suppose n is even. Then n^2 is even.\nproof\n  Since n is even, n = 2k for some integer k. Let m = 2k^2. Then n^2 = 2m. Hence n^2 is even."]
+  "notation \"hm\" => (5 : Int)\ndistill theorem t\n  Let n be an integer. Suppose n is even. Then n^2 is even.\nproof\n  Since n is even, n = 2k for some integer k. Let m = 2k^2. Then n^2 = 2m. Hence n^2 is even.",
+  "set_option pp.coercions false\ndistill theorem t\n  Let n be an integer. Suppose n is even. Then n^2 is even.\nproof\n  Since n is even, n = 2k for some integer k. Let m = 2k^2. Then n^2 = 2m. Hence n^2 is even."]
+
+private partial def leanOf (s : InteractiveStep) : List String := s.leanSource?.toList ++ s.children.toList.flatMap leanOf
 
 run_cmd
   for text in unsaid, i in [0:unsaid.length] do
-    if ← sameVerdict s!"unsaid {i}" ("open Distill Distill.Set Distill.English\n" ++ text) then throwError "a step that cannot be said in Lean is verified:\n{text}"
+    let text := "open Distill Distill.Set Distill.English\n" ++ text
+    unless ← sameVerdict s!"unsaid {i}" text do throwError "what is proved is not verified, because a step cannot be written as Lean:\n{text}"
+    let inspection ← Reasons.inspect text
+    let lean := inspection.declarations.toList.flatMap fun d => d.steps.toList.flatMap leanOf
+    unless lean.any (·.startsWith Distill.Informalize.unsaidStep) do throwError "the Lean does not say that a step is missing:\n{lean}"
 
 run_cmd
   let mut proved : Nat := 0

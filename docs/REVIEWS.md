@@ -74,7 +74,7 @@ See "Review before a merge" in `AGENTS.md`. "Missed" is filled in when somebody 
 - Whether "n/2 is an integer" says something is the same question as whether n/2 is rounded, and one function answers both, with what is known at that place.
 - Every notation for sets decided by itself which letters it introduces. There is one rule now (`checkLetters`), in statements, steps and definitions: a letter is one letter, is introduced once, and something is said about it.
 - New notation for sentences comes after the author's own: a formula is read without it first, and with it only if that reads more.
-- A step that Code view cannot say in Lean is never verified, whatever the reason (`cannotBeSaid`). Before, each such step was found by a reviewer.
+- "Verified" says that Lean has proved the theorem and every step of it (Logan, 1 January 2027). Before, a step that could not be written as Lean (`unsaidStep`) took the verdict away, so the verdict had to wait for the Lean. Now Code view and the exported file say at that step that it is missing, and the export has a warning.
 - That a set says something about its letter is seen in what Lean has read, and not in the text.
 - What one letter is, is decided in `Core/Letters.lean`: products, sets, sentences, textbook definitions and the page ask there. An index belongs to the letter before it.
 - An object can be introduced in the middle of a sentence only by the claim itself, never by a part of it. `withObjectsOfClaim` decides that, for statements and for steps.

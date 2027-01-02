@@ -145,7 +145,7 @@ structure ConfirmResult where
   document : WithRpcRef TranslatedDocument
   deriving RpcEncodable
 
-/-- Whether everything in a draft is proved. Until this has answered, nothing is verified. It does not wait for the Lean, unless the verdict can depend on that: see `judge`. -/
+/-- Whether everything in a draft is proved. Until this has answered, nothing is verified. It does not wait for the Lean. -/
 @[server_rpc_method]
 def confirm (params : ConfirmParams) : RequestM (RequestTask ConfirmResult) :=
   RequestM.asTask do
@@ -159,8 +159,7 @@ def confirm (params : ConfirmParams) : RequestM (RequestTask ConfirmResult) :=
     return { accounting := inspection.accounting, isVerified := inspection.isVerified, document := ← WithRpcRef.mk document
              isLeanOpen := draft.commands.any (·.isDraft) }
 
-/-- The same document with Lean that does what each step does, and has nothing in it that it does not need. Whoever reads and writes English does not wait for this.
-If a step cannot be said in Lean, this takes the verdict back. -/
+/-- The same document with Lean that does what each step does, and has nothing in it that it does not need. Whoever reads and writes English does not wait for this. -/
 @[server_rpc_method]
 def writeLean (params : ConfirmParams) : RequestM (RequestTask InspectResult) :=
   RequestM.asTask do

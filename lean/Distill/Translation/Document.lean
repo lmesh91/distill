@@ -359,15 +359,9 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
 def TranslatedDocument.confirm (draft : TranslatedDocument) (first? : Option Environment := none) (base? : Option Environment := first?) : IO TranslatedDocument :=
   draft.update (draft.commands.map (·.toCheckedCommand)) draft.isFinished none first? base? draft.isOnlyChecked draft.isOnDemand
 
-/-- Whether the document has made syntax of its own before the end of this command. Then Lean can read the text of a step in another way than it was written. -/
-private def hasOwnSyntax (c : TranslatedCommand) : Bool :=
-  !(Lean.Parser.parserExtension.ext.getState c.state.env).newEntries.isEmpty
-
-/-- The verdict on a draft: the kernel checks everything once more. What there is to read stays a draft, and `confirm` does the rest.
-A step that cannot be said in Lean is never verified, and only `confirm` knows that. The one known way to such a step is syntax of the author's: a notation `h1` takes the name
-away that a step has for a fact. So a document with syntax of its own waits for `confirm`. In any other, `confirm` can still take the verdict back. -/
-def TranslatedDocument.judge (draft : TranslatedDocument) (first? : Option Environment := none) (base? : Option Environment := first?) : IO TranslatedDocument := do
-  if draft.commands.any fun c => c.isDraft && hasOwnSyntax c then return ← draft.confirm first? base?
+/-- The verdict on a draft: the kernel checks everything once more. What there is to read stays a draft, and `confirm` does the rest, which changes nothing in the verdict:
+"verified" says that the theorem and every step of it are proved, and not that every step can be written as Lean. -/
+def TranslatedDocument.judge (draft : TranslatedDocument) (base? : Option Environment := none) : IO TranslatedDocument := do
   let toCount := draft.commands.map fun c => { state := c.state, stx := c.stx, line := c.line, hasErrors := c.hasErrors }
   let facts ← draft.facts.update draft.facts.commands.size toCount base?
   let (accounting, facts) := facts.account toCount.back? draft.isFinished
