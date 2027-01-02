@@ -27,7 +27,9 @@ set_option Elab.async false in
 run_cmd do
   let start := "distill theorem t\n  Let n be an integer with n ≥ 2. Then n ^ 2 > 3.\nproof\n"
   says (start ++ "  Case 1: n = 2. Then n ^ 2 = 4. So n ^ 2 > 3.\n  Case 2: n ≥ 3. Then n * n ≥ 3 * 3. So n ^ 2 > 3.")
-    ["Case 2: n ≥ 3.", "  Either n = 2 or n ≥ 3.", "    Since n ≥ 2 and n ≠ 2, n ≥ 3."]
+    ["Case 2: n ≥ 3.", "  Either n = 2 or n ≥ 3.", "    Suppose that n ≠ 2.", "    Since n ≥ 2 and n ≠ 2, n ≥ 3."]
+  says (start ++ "  Case 1: n = 2. Then n ^ 2 = 4. So n ^ 2 > 3.\n  Case 2: n = 3. Then n ^ 2 = 9. So n ^ 2 > 3.\n  Case 3: n ≥ 4. Then n * n ≥ 4 * 4. So n ^ 2 > 3.")
+    ["Case 3: n ≥ 4.", "  Either n = 2, n = 3, or n ≥ 4.", "    Suppose that n ≠ 2 and n ≠ 3.", "    Since n ≥ 2, n ≠ 2, and n ≠ 3, n ≥ 4."]
   says "distill theorem t
   Let a and b be positive integers. Then a^2 ≠ 2b^2.
 proof
@@ -38,5 +40,22 @@ proof
       "  Since a, b, and d are positive, so are a' and b'.",
       "  Dividing both sides of (d * a') ^ 2 = 2 * (d * b') ^ 2 by d ^ 2, we have that a' ^ 2 = 2 * b' ^ 2.",
       "  So a' and b' can take the place of a and b."]
+  -- Only of what is positive does it say so, also if one thing is said twice.
+  says "distill theorem t
+  Let a and b be integers with 0 < a. Then a^2 ≠ 2b^2.
+proof
+  Suppose for contradiction that a^2 = 2b^2.
+  We may assume that gcd(a, b) = 1.
+  Since a^2 is even, a is even. Write a = 2k. Then 4k^2 = 2b^2, so b^2 is even and b is even. This contradicts gcd(a, b) = 1."
+    ["  Then a' and b' are coprime.", "  Since 0 < d, we also have that 0 < a'."]
+  -- Each equation is divided by the power that it has.
+  says "distill theorem t
+  Let a and b be positive integers with a = 3b. Then a^2 ≠ 2b^2.
+proof
+  Suppose for contradiction that a^2 = 2b^2.
+  We may assume that gcd(a, b) = 1.
+  Then 9b^2 = 2b^2. So 7b^2 = 0. This contradicts b^2 > 0."
+    ["  Since a, b, and d are positive, so are a' and b'.", "  Dividing both sides of d * a' = 3 * (d * b') by d, we have that a' = 3 * b'.",
+      "  Dividing both sides of (d * a') ^ 2 = 2 * (d * b') ^ 2 by d ^ 2, we have that a' ^ 2 = 2 * b' ^ 2."]
 
 end Distill.Tests.WhyInItsPlace

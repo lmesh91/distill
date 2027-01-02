@@ -211,18 +211,25 @@ private def ruleOut (heading : Syntax) (fact : FVarId) (supposed : Expr) : Tacti
 reads it without what the cases before have ruled out. It is about the first of the cases, and `why`, the details that say why `P` is left, are below it. -/
 private def recordAllCases (P : Expr) (why : Array (InteractiveStep ⊕ DetailsOnDemand)) : TacticM Unit := withMainContext do
   let isSaid ← say?
-  let below (detail : InteractiveStep) := { detail with nestingDepth := detail.nestingDepth + if isSaid then 1 else 0 }
-  for detail in why do
-    let value ← match detail with
-      | .inl detail => pure (Dynamic.mk (below detail))
-      -- Those that are found when somebody asks go to the same place.
-      | .inr later => Dynamic.mk <$> DetailsOnDemand.of (do let found ← later.find; return { found with steps := found.steps.map below }) later.about?
-    pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value })
+  let below (details : Array InteractiveStep) := details.map fun d => { d with nestingDepth := d.nestingDepth + if isSaid then 1 else 0 }
+  -- It is shown for who is in none of the cases before, and says so first: "Suppose that n ≠ 2. Since n ≥ 2 and n ≠ 2, n ≥ 3."
+  let others ← if isSaid then (← before).mapM fun case => do (← Formula.of (← instantiateMVars (← case.fact.getType))).asClaim else pure #[]
+  let said := say "Suppose that {others}." [("others", listPhrases others.toList)]
+  let supposed : Array InteractiveStep := if others.isEmpty then #[] else #[{
+    id := "", kind := .detail, text := said.text, leanSpans := #[], tactic? := none, sourceMode := .english, origin := .generated, folded := true,
+    englishSource? := some said.source }]
+  let all (details : Array InteractiveStep) := below (if details.isEmpty then #[] else supposed ++ details)
+  let record (value : Dynamic) : TacticM Unit := do pushInfoLeaf (.ofCustomInfo { stx := ← getRef, value })
+  for detail in all (why.filterMap (·.getLeft?)) do record (Dynamic.mk detail)
+  -- Those that are found when somebody asks go to the same place.
+  for later in why.filterMap (·.getRight?) do
+    record (Dynamic.mk (← DetailsOnDemand.of (do let found ← later.find; return { found with steps := all found.steps }) later.about?))
 where
+  before := do
+    let (gt, known) := (← getGoalTracking, ← getLCtx)
+    return gt.ruledOut.filter fun case => known.contains case.fact && case.level == gt.caseNumbers.length
   say? : TacticM Bool := withMainContext do
-  let gt ← getGoalTracking
-  let known ← getLCtx
-  let before := gt.ruledOut.filter fun case => known.contains case.fact && case.level == gt.caseNumbers.length
+  let before ← before
   if before.isEmpty then return false
   let cases ← (before.map (·.supposed) |>.push P).mapM fun c => do (← Formula.of c).asClaim
   let listed := match cases.toList.reverse with

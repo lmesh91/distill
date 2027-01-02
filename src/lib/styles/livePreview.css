@@ -411,7 +411,8 @@
 	z-index: 1;
 	display: inline-flex;
 	gap: 14px;
-	margin-left: 14px;
+	/* The line stays as high as it is without them. */
+	margin: -4px 0 -4px 14px;
 	white-space: nowrap;
 }
 

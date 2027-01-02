@@ -355,7 +355,10 @@ function passageOf(
 	{ isAnnounced = false, isWhole = false } = {}
 ): Said[] {
 	const taken = new Set<string>();
-	return details.map((detail): Said => {
+	// What has no words itself can have words below it, and then these are the explanation.
+	const inWords = (all: StepNode[]): StepNode[] =>
+		all.flatMap((d) => (isOnlyLean(d) && d.children.length > 0 ? inWords(d.children) : [d]));
+	return inWords(details).map((detail): Said => {
 		const words = detail.englishLines?.[0] ?? '';
 		const id = keyOf(around, words, taken);
 		// "We show that P." in a passage that is open at first leaves as much open as in the proof.

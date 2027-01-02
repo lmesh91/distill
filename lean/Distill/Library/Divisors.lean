@@ -166,6 +166,16 @@ theorem exists_coprime_three_nat (a b c : Nat) (h : a ≠ 0 ∨ b ≠ 0 ∨ c �
 theorem eq_of_mul_eq_nat (d : Nat) {m k : Nat} (hd : 0 < d) (h : d * m = d * k) : m = k := Nat.eq_of_mul_eq_mul_left hd h
 theorem pos_of_mul_pos_nat {d a : Nat} (h : 0 < d * a) : 0 < a := Nat.pos_of_mul_pos_left h
 
+/-- How a fact about the numbers goes over to those that are left when the common divisor is taken out -/
+private inductive GoesOver where
+  /-- It does not change. -/
+  | same
+  /-- It is the sign of one of them, and the divisor is positive. -/
+  | sign
+  /-- Both sides have this power of the divisor, or the divisor itself. -/
+  | divided (exponent? : Option Nat)
+  | other
+
 open Lean Meta Elab Tactic Core in
 /-- From a statement about all numbers with `gcd(a, b, c) = 1` to one about all numbers, for equations with the same power of the common divisor on both sides -/
 @[distill_reduction] partial def divideByCommonDivisor : Reduction := fun general => withMainContext do
@@ -230,10 +240,15 @@ open Lean Meta Elab Tactic Core in
     let positive := if isNat then "Nat.pow_pos" else "Int.pow_pos"
     let cancel (factor isPositive why : String) := if isNat then s!"exact Distill.eq_of_mul_eq_nat ({factor}) {isPositive} {why}"
       else s!"exact Int.eq_of_mul_eq_mul_left (a := {factor}) (Int.ne_of_gt {isPositive}) {why}"
-    let ways := ["assumption", if isNat then "exact Distill.pos_of_mul_pos_nat (by assumption)" else s!"exact Distill.pos_of_mul_pos {hd} (by assumption)"] ++
-      exponents.toList.map (fun n => cancel s!"{d} ^ ({n})" s!"({positive} {hd})" s!"(by simp only [{if isNat then "Nat" else "Int"}.mul_pow] at *; grobner)") ++
-      [cancel (toString d) (toString hd) "(by grobner)", "grind"]
-    let some way ← ways.findM? fun way => goal.withContext do
+    -- The lowest power comes first: with a higher one, the goal can be shown as well, and then the sentence would name the wrong factor.
+    let order := (Array.range exponents.size).qsort fun i j => (powers[i]!.nat?.getD 1000) < (powers[j]!.nat?.getD 1000)
+    let ways : List (String × GoesOver) := [("assumption", .same),
+        (if isNat then "exact Distill.pos_of_mul_pos_nat (by assumption)" else s!"exact Distill.pos_of_mul_pos {hd} (by assumption)", .sign),
+        (cancel (toString d) (toString hd) "(by grobner)", .divided none)] ++
+      order.toList.map (fun i =>
+        (cancel s!"{d} ^ ({exponents[i]!})" s!"({positive} {hd})" s!"(by simp only [{if isNat then "Nat" else "Int"}.mul_pow] at *; grobner)", .divided (some i))) ++
+      [("grind", .other)]
+    let some (way, how) ← ways.findM? fun (way, _) => goal.withContext do
         let before ← Tactic.saveState
         try if (← run goal way).isEmpty then return true catch _ => pure ()
         restoreState before
@@ -241,11 +256,11 @@ open Lean Meta Elab Tactic Core in
       | throwError "not every fact is kept"
     lean := lean.push s!"· {way}"
     let type ← goal.withContext do instantiateMVars (← goal.getType)
-    if way == "grind" then others := others.push (type, way)
-    else if let some n := exponents.findIdx? fun n => way == cancel s!"{d} ^ ({n})" s!"({positive} {hd})" s!"(by simp only [{if isNat then "Nat" else "Int"}.mul_pow] at *; grobner)" then
-      divided := divided.push (type, some n, way)
-    else if way == cancel (toString d) (toString hd) "(by grobner)" then divided := divided.push (type, none, way)
-    else if way != "assumption" then positives := positives.push (type, way)
+    match how with
+    | .same => pure ()
+    | .sign => positives := positives.push (type, way)
+    | .divided n? => divided := divided.push (type, n?, way)
+    | .other => others := others.push (type, way)
   setGoals []
   let said ← g.withContext do
     let lctx ← getLCtx
@@ -254,6 +269,10 @@ open Lean Meta Elab Tactic Core in
     let some isCoprime := lctx.findFromUserName? coprime | throwError "not coprime"
     let times (x : LocalDecl) : MetaM Expr := mkMul divisor.toExpr x.toExpr
     let claim (e : Expr) : MetaM Phrase := do (← Formula.of e).asClaim
+    -- `x` in "0 < x" and "x > 0"
+    let positive? (fact : Expr) : Option Expr := match fact.consumeMData.getAppFnArgs with
+      | (``LT.lt, #[_, _, zero, x]) | (``GT.gt, #[_, _, x, zero]) => if zero.nat? == some 0 || zero.int? == some 0 then some x else none
+      | _ => none
     let list (ps : Array Phrase) := listPhrases ps.toList
     -- What the numbers were, for the sentence that introduces the others. In this context, they are products already.
     withLocalDeclsDND (← original.mapM fun x => return (x.userName, x.type)) fun before => do
@@ -265,7 +284,7 @@ open Lean Meta Elab Tactic Core in
         (say "Let {d} be {gcd}, and write {products}." [("d", ← (← Formula.of divisor.toExpr).phrase), ("gcd", ← (← Formula.of gcd).phrase), ("products", list products)], some first),
         (say "Then {coprime}." [("coprime", ← claim isCoprime.type)], some first)]
       unless positives.isEmpty do
-        let words ← if positives.size == xs.size then
+        let words ← if quotients.all fun x => positives.any fun (fact, _) => positive? fact == some x.toExpr then
             pure (say "Since {numbers} are positive, so are {others}." [("numbers", ← names (before.push divisor.toExpr)), ("others", ← names (quotients.map (·.toExpr)))])
           else pure (say "Since {d}, we also have that {facts}." [("d", ← claim (← mkLt (← mkNumeral divisor.type 0) divisor.toExpr)), ("facts", list (← positives.mapM (claim ·.1)))])
         said := said.push (words,
@@ -278,7 +297,7 @@ open Lean Meta Elab Tactic Core in
         said := said.push (say "Dividing both sides of {whole} by {factor}, we have that {claim}."
           [("whole", ← claim whole), ("factor", ← (← Formula.of factor).phrase), ("claim", ← claim type)], some way)
       for (type, way) in others do
-        said := said.push (say "From what is known of {before}, we also have that {claim}." [("before", ← names before), ("claim", ← claim type)], some way)
+        said := said.push (say "From what is known, we also have that {claim}." [("claim", ← claim type)], some way)
       return said.push (say "So {after} can take the place of {before}." [("after", ← names (quotients.map (·.toExpr))), ("before", ← names before)], some last)
   return ("\n".intercalate lean.toList, { sentences := said })
 

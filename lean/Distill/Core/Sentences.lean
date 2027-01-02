@@ -37,6 +37,17 @@ def SaidConcept.many (c : SaidConcept) : Phrase := followedBy c.plural c.tail
 def SaidConcept.named (c : SaidConcept) (names : List Phrase) : Phrase :=
   followedBy ((if names.length > 1 then c.plural else c.singular) ++ " " ++ listPhrases names) c.tail
 
+/-- "`x` is positive if `0 < x`", for a word that is about no definition and that nobody has explained -/
+private def Concept.meaningInWords (c : Concept) : MetaM String :=
+  lambdaTelescope c.value fun _ meaning => do
+    let words := " ".intercalate (c.singular.toList.map fun | .word w => w | .slot x => s!"`{x}`")
+    let says := s!"`{← ppExprClean meaning}`"
+    return match c.wordClass, c.subjects with
+      | .adjective, #[x] => s!"`{x}` is {words} if {says}."
+      | .noun, #[x] => s!"`{x}` is {if "aeiou".contains (words.front) then "an" else "a"} {words} if {says}."
+      | .verb, #[x] => s!"`{x}` {words} if {says}."
+      | _, _ => s!"This is {says}."
+
 /-- What the reader sees when pointing at `label`, which are words for `c`. -/
 def Concept.hoverInfo (c : Concept) (label : String) : MetaM AtomInfo :=
   match c.decl? with
@@ -44,7 +55,9 @@ def Concept.hoverInfo (c : Concept) (label : String) : MetaM AtomInfo :=
     let info ← constHoverInfo .definition label decl
     -- What a library says about its word is for readers. What Lean says about `Int` is for programmers.
     return if c.doc?.isSome then { info with doc? := c.doc?, summary? := c.doc? } else info
-  | none => return { kind := .definition, title := label, leanName? := some (toString c.id), doc? := c.doc? }
+  | none => return { kind := .definition, title := label, leanName? := some (toString c.id), doc? := c.doc?, summary? := ← match c.doc? with
+      | some says => pure says
+      | none => c.meaningInWords }
 
 mutual
 
@@ -472,6 +485,9 @@ where
       if body.getAppFn.isFVar then
         let body ← formulaPhrase body
         return if isPart then "not " ++ body else body ++ " is false"
+      -- There is `≠`, `∉` and `≥` for `¬ a < b`. A sign without an opposite needs its words: "a is not congruent to 1 modulo 3", and not "¬a ≡ 1 (mod 3)".
+      if !body.isAppOf ``Eq && !body.isAppOf ``Membership.mem && (← opposite? e).isNone then
+        if let some said ← conceptOf? body [.property, .ofType] (fun _ => true) then return ← said.claim true
     formula e
   isSimple (e : Expr) : MetaM Bool := return (← shapeOf? e).isNone
   /-- `P ∧ Q ∧ R` is `[P, Q, R]`. -/

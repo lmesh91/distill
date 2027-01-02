@@ -247,6 +247,31 @@ private def marksHold (proof : Expr) : MetaM Bool := do
     return .done e)
   holds.get
 
+/-- Quotients, remainders and the like, by which a search writes down what it has found -/
+private def isMachineTerm (e : Expr) : Bool :=
+  [``HDiv.hDiv, ``HMod.hMod, ``Int.ediv, ``Int.emod, ``Int.tdiv, ``Int.tmod, ``Nat.div, ``Nat.mod, ``Int.natAbs, ``Int.toNat, ``Int.sign].any e.isAppOf
+
+/-- Whether these steps speak of something that is neither in the claim nor in what is known. A search can show that b^n is even by b^n = 2 * (b^n / 2). That is true only
+because b^n is even, so it is no reason, and the quotient is nothing that anybody else has mentioned. -/
+private def inventsTerms (claim : Expr) (steps : Array PlannedStep) : MetaM Bool := do
+  let mut known := #[← instantiateMVars claim]
+  for d in ← getLCtx do unless d.isImplementationDetail do known := known.push (← instantiateMVars d.type) ++ (← d.value?.toArray.mapM instantiateMVars)
+  let isKnown (t : Expr) := known.any fun k => (k.find? (· == t)).isSome
+  let rec go (steps : Array PlannedStep) (fuel : Nat) : MetaM Bool := match fuel with
+    | 0 => return false
+    | fuel + 1 => steps.anyM fun step => do
+      let formulas : Array Formula := match step.action with | .move m => m.formulas | _ => #[]
+      let own ← formulas.anyM fun f => do
+        let e ← instantiateMVars f.expr
+        let rec visit (e : Expr) : Bool := (isMachineTerm e && !e.hasLooseBVars && !isKnown e) || match e with
+          | .app f a => visit f || visit a
+          | .lam _ t b _ | .forallE _ t b _ => visit t || visit b
+          | .mdata _ e | .proj _ _ e => visit e
+          | _ => false
+        return visit e
+      return own || (← go step.children fuel)
+  go steps 20
+
 /-- The steps of a proof that Distill has found, if they are worth reading -/
 private def proofInWords (declName : Name) (span : RpcSpan) (claim proof : Expr) : MetaM (Array PlannedStep) := do
   let proof := readableProof (← getEnv) (withoutHints (← Core.betaReduce proof))
@@ -260,6 +285,7 @@ private def proofInWords (declName : Name) (span : RpcSpan) (claim proof : Expr)
     | #[whole] => whole.children
     | _ => steps
   if inside.size < 2 || !inside.all (·.isExplained) then return #[]
+  if ← inventsTerms claim inside then return #[]
   -- "Since 3 ∣ a ^ 2, 3 ∣ a. Therefore, 3 ∣ a." is what the sentence has said.
   let says (s : PlannedStep) := match s.action with
     | .move (.claim claims ..) => claims.all (·.expr.consumeMData == claim.consumeMData)

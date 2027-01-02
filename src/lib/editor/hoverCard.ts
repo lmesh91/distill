@@ -88,42 +88,53 @@ function cardOf(sections: HoverSection[]): HTMLElement {
 	return dom;
 }
 
+/** The card for what is under the pointer, or under a finger */
+function tooltipOf(sections: HoverSection[], pos: number): Tooltip {
+	const from = Math.max(...sections.map((s) => s.from));
+	const to = Math.min(...sections.map((s) => s.to));
+	const anchor = sections.find((s) => s.anchor)?.anchor;
+	return {
+		pos: Math.min(from, pos),
+		end: Math.max(to, pos),
+		above: false,
+		create() {
+			const dom = cardOf(sections);
+			return anchor ? { dom, getCoords: () => anchor.getBoundingClientRect() } : { dom };
+		}
+	};
+}
+
 const cardTooltip = hoverTooltip(
 	(view, pos): Tooltip | null => {
 		const tracker = view.plugin(pointerTracker);
 		const sections = sectionsAt(view, pos, tracker?.target ?? null);
-		if (sections.length === 0) return null;
+		// After a tap, a browser also says that the pointer was there. One card is enough.
+		if (sections.length === 0 || view.state.field(pinnedCard)) return null;
 		if (tracker) tracker.shown = cardKey(sections);
-		const from = Math.max(...sections.map((s) => s.from));
-		const to = Math.min(...sections.map((s) => s.to));
-		const anchor = sections.find((s) => s.anchor)?.anchor;
-		return {
-			pos: Math.min(from, pos),
-			end: Math.max(to, pos),
-			above: false,
-			create() {
-				const dom = cardOf(sections);
-				return anchor ? { dom, getCoords: () => anchor.getBoundingClientRect() } : { dom };
-			}
-		};
+		return tooltipOf(sections, pos);
 	},
 	// What it explains is another text after an edit, or none.
 	{ hoverTime: 180, hideOnChange: true }
 );
 
-const pinCard = StateEffect.define<number | null>();
+/** A card that stays until something else is done: at the cursor, or what a finger has tapped */
+type Pinned = { pos: number; tapped?: HoverSection[] };
+const pinCard = StateEffect.define<Pinned | null>();
 
-/** Where the card is open that was asked for with the keyboard. */
-const pinnedCard = StateField.define<number | null>({
+/** The card that was asked for with the keyboard or with a tap */
+const pinnedCard = StateField.define<Pinned | null>({
 	create: () => null,
-	update(pos, tr) {
+	update(pinned, tr) {
 		for (const e of tr.effects) if (e.is(pinCard)) return e.value;
-		return tr.docChanged || tr.selection ? null : pos;
+		// The tap also moves the cursor, and the editor can hear of that later.
+		return tr.docChanged || (tr.selection && !pinned?.tapped) ? null : pinned;
 	},
 	provide: (field) =>
 		showTooltip.compute([field], (state): Tooltip | null => {
-			const pos = state.field(field);
-			if (pos === null) return null;
+			const pinned = state.field(field);
+			if (!pinned) return null;
+			const { pos, tapped } = pinned;
+			if (tapped) return tooltipOf(tapped, pos);
 			return {
 				pos,
 				create(view) {
@@ -148,9 +159,25 @@ const pinnedCard = StateField.define<number | null>({
 function openCard(view: EditorView): boolean {
 	const pos = view.state.selection.main.head;
 	if (sectionsAt(view, pos, null).length === 0) return false;
-	view.dispatch({ effects: [closeHoverTooltips, pinCard.of(pos)] });
+	view.dispatch({ effects: [closeHoverTooltips, pinCard.of({ pos })] });
 	return true;
 }
+
+/** With a finger there is no pointing, so a tap on what can be explained opens its card, and a tap anywhere else closes it. */
+const cardOnTap = EditorView.domEventHandlers({
+	click(event, view) {
+		if (!(event instanceof PointerEvent) || event.pointerType !== 'touch') return false;
+		const target = event.target instanceof Element ? event.target : null;
+		const pos = target?.closest('button')
+			? null
+			: view.posAtCoords({ x: event.clientX, y: event.clientY });
+		const tapped = pos === null ? [] : sectionsAt(view, pos, target);
+		const pinned = pos === null || tapped.length === 0 ? null : { pos, tapped };
+		if (pinned || view.state.field(pinnedCard))
+			view.dispatch({ effects: [closeHoverTooltips, pinCard.of(pinned)] });
+		return false;
+	}
+});
 
 /** Close the card, however it was opened. */
 export function closeCard(view: EditorView): void {
@@ -177,5 +204,6 @@ export const hoverCard: Extension = [
 	pointerTracker,
 	cardTooltip,
 	pinnedCard,
+	cardOnTap,
 	keymap.of([{ key: 'Mod-.', run: openCard }])
 ];

@@ -133,9 +133,9 @@ abstract class TreeWidget extends WidgetType {
 	eq(other: TreeWidget): boolean {
 		return other.constructor === this.constructor && other.key === this.key;
 	}
-	/** The cards of `hoverCard.ts` have to know where the pointer is. A click is not for the editor. */
+	/** The cards of `hoverCard.ts` have to know where the pointer is, and what a finger taps. Everything else is not for the editor. */
 	ignoreEvent(event: Event): boolean {
-		return event.type !== 'mousemove';
+		return event.type !== 'mousemove' && event.type !== 'click';
 	}
 }
 
