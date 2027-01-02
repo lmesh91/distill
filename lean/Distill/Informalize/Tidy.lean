@@ -63,7 +63,9 @@ private def withoutSecondList (steps : Array PlannedStep) : Array PlannedStep :=
   let (.move (.claim claims facts reason manner false), .move (.claim #[goal] _ r _ true)) := (before.action, last.action) | return steps
   let said := claims.flatMap fun c => c.conjuncts.map (·.consumeMData)
   unless steps.size > 1 && claims.size > 1 && r.isNone && before.children.isEmpty && last.children.isEmpty && before.sourceMode == .lean && last.sourceMode == .lean do return steps
-  unless goal.conjuncts.all (said.contains ·.consumeMData) do return steps
+  -- What is not in the goal is news.
+  let goals := goal.conjuncts.map (·.consumeMData)
+  unless goals.all said.contains && said.all goals.contains do return steps
   return steps.pop.pop.push { before.mergedWith last (.claim #[goal] facts reason manner true) with details := before.details ++ last.details, trace := before.trace }
 
 /-- "We show that P" does not end with a step that says "We show that P", but with the parts of it. -/
@@ -153,12 +155,14 @@ partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : 
     let telling := children.filter (!saysNothing ·)
     let children := if telling.size == 1 then telling else children
     let step := inOneConditional { step with children }
+    -- `show P` with a block under it is how the author has put it.
+    let isShown := step.primaryStep?.any (·.stx.isOfKind ``Parser.Tactic.show)
     let mut new := #[step]
     match step.action with
     | .move (.prove goal _) =>
       -- A contradiction is not something to announce.
       -- Neither is what a single step shows, if that is all there is.
-      if goal.expr.consumeMData.isFalse || said.goal?.any (isSame goal) || closesAlone goal children then
+      if goal.expr.consumeMData.isFalse || said.goal?.any (isSame goal) || closesAlone goal children && !isShown then
         if !step.children.isEmpty then new := inPlaceOf step
     | .move (.obtain #[x] #[property] #[] r) =>
       let isValue := property.expr.eq?.any fun (_, y, value) => y.consumeMData == x.expr && !value.containsFVar x.expr.fvarId!
