@@ -1,6 +1,9 @@
 import { spawn } from 'node:child_process';
 import { StreamMessageReader, StreamMessageWriter } from 'vscode-jsonrpc/node';
 
+/** Lean waits this long after an edit before it says anything about the text, 200 ms if nobody says it. Most sentences are checked in less than that. */
+export const SERVER_OPTIONS = ['-Dserver.reportDelayMs=20'];
+
 export interface LeanCommand {
 	command: string;
 	args: string[];
