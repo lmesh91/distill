@@ -529,11 +529,21 @@ private def isComputation (step : PlannedStep) : Bool :=
 private def isForAutomation (step : ExtractedStep) : Bool :=
   (step.haveDecl?.any fun decl => decl.isOfKind ``Parser.Term.letIdDecl && !decl[0][0].isIdent) && step.usedConstants.any (isFromDistill step.ctx.env)
 
-/-- A proof with what `let c := a + b` and `have c := a + b` stand for in the place of `c` -/
-private partial def withoutNames (proof : Expr) : Expr :=
-  proof.replace fun
-    | .letE _ _ value body _ => some (withoutNames (body.instantiate1 value))
-    | e => if e.isHeadBetaTarget then some (withoutNames e.headBeta) else none
+/-- A proof with what `let c := a + b` and `have c := a + b` stand for in the place of `c`. Each part is gone through once, also if it occurs in many places. -/
+private partial def withoutNames (proof : Expr) : Expr := (go proof).run' {}
+where
+  go (e : Expr) : StateM (Std.HashMap Expr Expr) Expr := do
+    if let some known := (← get)[e]? then return known
+    let r ← match e with
+      | .letE _ _ value body _ => go (body.instantiate1 value)
+      | .app f a => if e.isHeadBetaTarget then go e.headBeta else pure (e.updateApp! (← go f) (← go a))
+      | .lam _ t b _ => pure (e.updateLambdaE! (← go t) (← go b))
+      | .forallE _ t b _ => pure (e.updateForallE! (← go t) (← go b))
+      | .mdata _ b => pure (e.updateMData! (← go b))
+      | .proj _ _ b => pure (e.updateProj! (← go b))
+      | _ => pure e
+    modify (·.insert e r)
+    return r
 
 /-- Whether a proof has an idea in it: a new object, which the claim does not determine -/
 private def hasIdea (env : Environment) (proof : Expr) : Bool :=
@@ -1415,7 +1425,7 @@ private partial def pairBranchGoals
             | some g1, some g2 => g1 == g2
             | _, _ => false
           if isShow && goalMatches && !kids.isEmpty then
-            some { prev.mergedWith ps (.prove (goal?.getD default) {}) with children := kids }
+            some { prev.mergedWith ps (.prove (goal?.getD default) {}) with children := kids, isAnnounced := true }
           else none
       match merged? with
       | some merged => out := out.set! (out.size - 1) merged

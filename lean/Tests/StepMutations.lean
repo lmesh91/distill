@@ -48,6 +48,7 @@ private unsafe def testUnsafe : IO Unit := do
             content.supposed.toList.zipIdx.flatMap (fun (f, i) => (changesOf f).map fun (w, f) => (w, { content with supposed := content.supposed.set! i f })) ++
             content.goals.toList.zipIdx.flatMap (fun (f, i) => (changesOf f).map fun (w, f) => (w, { content with goals := content.goals.set! i f })) ++
             content.facts.toList.zipIdx.flatMap (fun (f, i) => (changesOf f).map fun (w, f) => (w, { content with facts := content.facts.set! i f })) ++
+            content.sources.toList.zipIdx.flatMap (fun (f, i) => (changesOf f).map fun (w, f) => (w, { content with sources := content.sources.set! i f })) ++
             [("theorem", { content with theorems := content.theorems.push ``Nat.add_right_cancel_iff })]
           for (what, changed) in changed do
             let isNoticed := !(← problems changed).isEmpty

@@ -156,7 +156,11 @@ partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : 
     let children := if telling.size == 1 then telling else children
     let step := inOneConditional { step with children }
     -- `show P` with a block under it is how the author has put it.
+<<<<<<< HEAD
     let isShown := step.primaryStep?.any (·.stx.isOfKind ``Parser.Tactic.show)
+=======
+    let isShown := step.isAnnounced || step.primaryStep?.any (·.stx.isOfKind ``Parser.Tactic.show)
+>>>>>>> feat/needed-facts
     let mut new := #[step]
     match step.action with
     | .move (.prove goal _) =>

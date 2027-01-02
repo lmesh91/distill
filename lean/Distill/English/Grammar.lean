@@ -1162,7 +1162,7 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
     -- "the statement is true" is what is to be shown.
     if let some it ← oneOf? p (["statement", "claim", "result", "formula"].map (["the", ·])) then
       if let some holds ← oneOf? it.stop [["holds"], ["is", "true"], ["is", "clear"], ["is", "trivial"], ["is", "immediate"]] then
-        found := found.push { holds with stx := mkNode dpTerm #[mkNode `Distill.English.goalWordTerm #[mkIdentFrom it.stx theGoal], noWords] }
+        found := found.push { holds with stx := mkNode dpTerm #[mkNode `Distill.English.goalWordTerm #[mkIdentFrom (canonical := true) it.stx theGoal], noWords] }
   | "either" | "both" =>
     if first.decapitalize == "both" then
       if let some both ← oneOf? p [["both", "of", "them"], ["both", "numbers"], ["both", "sets"], ["both"]] then
@@ -1206,7 +1206,7 @@ private partial def simple (p : String.Pos.Raw) : ReadM (Array Reading) := do
     if let some it ← words? p ["it"] then
       for v in ← predicate it.stop (isPlural := false) do
         if v.cost < unknownCost then
-          found := found.push { v with stx := mkNode dpSays #[mkNullNode #[mkIdentFrom it.stx[0] theIt], v.stx] }
+          found := found.push { v with stx := mkNode dpSays #[mkNullNode #[mkIdentFrom (canonical := true) it.stx[0] theIt], v.stx] }
   | "any" => problem p "'any' can mean 'every' or 'some'. Say which one"
   | "every" | "each" | "no" | "some" | "all" =>
     if let some quantifier ← oneOf? p [["every"], ["each"], ["no"], ["some"], ["all"]] then
@@ -1334,7 +1334,7 @@ where
     let equation (words left right : Syntax) : Syntax :=
       mkNode dpTerm #[mkNode ``«term_=_» #[left, mkAtomFrom words "=", right], noWords]
     -- The words are at the start of a sentence, so they say where it is.
-    let word (words : Syntax) (x : Name) : Syntax := mkNode `Distill.English.goalWordTerm #[mkIdentFrom words x]
+    let word (words : Syntax) (x : Name) : Syntax := mkNode `Distill.English.goalWordTerm #[mkIdentFrom (canonical := true) words x]
     if let some both ← oneOf? p [["both", "sides"], ["the", "two", "sides"], ["the", "two", "sets"]] then
       let (left, right) := (word both.stx leftSide, word both.stx rightSide)
       let mut found := #[]
