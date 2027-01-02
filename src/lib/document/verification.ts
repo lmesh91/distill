@@ -47,7 +47,7 @@ export const UNSAID_STEP = '-- Distill cannot say this step in Lean: ';
 export function exportNote(found: Disagreements | null, lean: string): string | null {
 	const missing = lean.split(UNSAID_STEP).length - 1;
 	if (missing > 0)
-		return `Distill could not write ${missing === 1 ? 'one step' : `${missing} steps`} of your proof as Lean. A comment in the file says where, and Lean does not accept that proof as it is there. Your document is not affected.`;
+		return `Distill could not write ${missing === 1 ? 'one step' : `${missing} steps`} of your proof as Lean. A comment in the file says where, and Lean may not accept that proof as it is there. Your document is not affected.`;
 	if (!found) return 'Distill has not compared the exported Lean with your document.';
 	if (found.different.length > 0)
 		return `The exported Lean does not say the same as your document in ${found.different.join(', ')}. Please report this as a problem in the File menu.`;
