@@ -114,6 +114,26 @@ proof
   Inductive step:
     Suppose that 4 divides 5^k - 1. Then 5^(k+1) - 1 = 5 * (5^k - 1) + 4. Hence 4 divides 5^(k+1) - 1.
 
+-- Another letter does not say which case it is, so this is the first claim of the base case.
+distill theorem a claim below the base case
+  Let n be a natural number. Let m be a natural number. Suppose m = 3. Then 4 divides 5^n - 1.
+proof
+  We use induction on n.
+  Base case:
+    m = 3. Then 5^0 - 1 = 0, so 4 divides 5^0 - 1.
+  Inductive step:
+    Suppose that 4 divides 5^k - 1. Then 5^(k+1) - 1 = 5 * (5^k - 1) + 4. Hence 4 divides 5^(k+1) - 1.
+
+-- The sentence after the condition goes on in the next line.
+distill theorem a wrapped sentence below the heading
+  Let n be an integer. Then n(n + 1) is even.
+proof
+  Case 1:
+    n is even. Hence n(n + 1)
+      is even.
+  Case 2:
+    n is odd. Then n + 1 is even. Hence n(n + 1) is even.
+
 -- What is supposed in a case has to be right for the steps in it.
 /-- error -/
 #guard_msgs (substring := true) in
