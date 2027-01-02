@@ -32,6 +32,16 @@ set_option Elab.async false in
   exact h" ["We show that there exists an integer c such that m + n = 2 * c.", "  Since m is even, we can choose a such that m = 2 * a.",
     "  Since n is even, we can choose b such that n = 2 * b.", "  Take c = a + b.", "  Since m = 2 * a and n = 2 * b, m + n = 2 * (a + b) by arithmetic.",
     "Therefore, m + n is even."]
+  -- It is one under a name, too.
+  explains "theorem t (m n : Int) (hm : Even m) (hn : Even n) : Even (m + n) := by
+  have h : ∃ c, m + n = 2 * c := by
+    obtain ⟨a, ha⟩ := hm
+    obtain ⟨b, hb⟩ := hn
+    let c := a + b
+    exact ⟨c, by omega⟩
+  exact h" ["We show that there exists an integer c such that m + n = 2 * c.", "  Since m is even, we can choose a such that m = 2 * a.",
+    "  Since n is even, we can choose b such that n = 2 * b.", "  Let c = a + b.", "  Take c = c.",
+    "  Since m = 2 * a and n = 2 * b, m + n = 2 * c by arithmetic.", "Therefore, m + n is even."]
   -- The same with a claim of the author inside
   explains "theorem t (a b c : Int) (h : a = b) (k : b = c) (p : Prop) (hp : p) : p ∧ a = c := by
   have h1 : p ∧ a = c := by
