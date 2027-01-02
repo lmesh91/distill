@@ -95,7 +95,7 @@ set_option Elab.async false in
   have h1 : r := by
     have k := h.2
     exact g k
-  exact ⟨hs, h1⟩" ["Because p and q, and if q then r, we have that r.", "  Since q, and if q then r, r.", "Therefore, s and r."] (readsBack := false)
+  exact ⟨hs, h1⟩" ["Because q, and if q then r, we have that r.", "  Since q, and if q then r, r.", "Therefore, s and r."] (readsBack := false)
   -- A calculation says what it shows.
   explains "theorem t (x y z a b : Int) (h5 : x - y = 3 * a) (h6 : y - z = 3 * b) : 3 ∣ x - z := by
   have h7 : x - z = 3 * (a + b) := calc
@@ -150,7 +150,7 @@ set_option Elab.async false in
   -- Of two facts that say the same, one stays.
   saysAmongOthers "theorem t (a b : Int) (h1 : a ≤ b ∧ b ≤ a) (h2 : b ≤ a ∧ a ≤ b) : a = b := by
   have h := Int.le_antisymm h1.1 h2.1
-  exact h" ["Because b ≤ a and a ≤ b, we have that a = b by Int.le_antisymm."]
+  exact h" ["Because a ≤ b and b ≤ a, we have that a = b by Int.le_antisymm."]
   -- A proof that cites a theorem is told, and not put into one sentence.
   saysAmongOthers "theorem big (a b : Int) (h : 0 < a) (k : 0 < b) : 0 < a + b := by omega
 
@@ -283,7 +283,7 @@ set_option Elab.async false in
     "Since a is even, we can choose k such that a = 2 * k.",
     "Because a ^ 2 = 2 * b ^ 2 and a = 2 * k, we have that 4 * k ^ 2 = 2 * b ^ 2 by algebra.",
     "Because 4 * k ^ 2 = 2 * b ^ 2, we have that b ^ 2 = 2 * k ^ 2 by arithmetic.",
-    "Because a ^ 2 = 2 * b ^ 2, a ^ 2 is even, and 4 * k ^ 2 = 2 * b ^ 2, we have that b ^ 2 is even and b is even by divisibility of powers.",
+    "Because 4 * k ^ 2 = 2 * b ^ 2, we have that b ^ 2 is even and b is even by divisibility of powers.",
     "  We prove both parts.",
     "  First, we show that b ^ 2 is even.",
     "    Since a ^ 2 = 2 * b ^ 2, a ^ 2 and a are even, and 4 * k ^ 2 = 2 * b ^ 2, b ^ 2 is even by arithmetic.",
