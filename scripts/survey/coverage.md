@@ -69,23 +69,23 @@ Of the theorems in these files of Lean's own library, **2993 of 3068 (97%)** hav
 
 | File | Theorems explained | Other declarations stated | Lean (ms) | Distill (ms) |
 | --- | --- | --- | --- | --- |
-| `Init/Core.lean` | 187 of 191 (97%) | 86 of 178 (48%) | 1807 | 10428 |
-| `Init/PropLemmas.lean` | 258 of 258 (100%) | 1 of 10 (10%) | 1127 | 8083 |
-| `Init/Classical.lean` | 31 of 31 (100%) | 0 of 13 (0%) | 198 | 959 |
-| `Init/Data/Function.lean` | 23 of 23 (100%) | 8 of 8 (100%) | 182 | 1035 |
-| `Init/Data/Prod.lean` | 13 of 13 (100%) | 3 of 3 (100%) | 147 | 905 |
-| `Init/Data/Nat/Basic.lean` | 288 of 299 (96%) | 11 of 32 (34%) | 1421 | 8749 |
-| `Init/Data/Nat/Dvd.lean` | 37 of 37 (100%) | 0 of 1 (0%) | 264 | 1413 |
-| `Init/Data/Nat/Gcd.lean` | 103 of 104 (99%) | 5 of 6 (83%) | 602 | 4579 |
-| `Init/Data/Int/Lemmas.lean` | 141 of 144 (97%) | 1 of 7 (14%) | 988 | 7699 |
-| `Init/Data/Int/Order.lean` | 370 of 372 (99%) | 8 of 13 (61%) | 2690 | 17519 |
-| `Init/Data/Option/Lemmas.lean` | 406 of 414 (98%) | 9 of 10 (90%) | 3525 | 58757 |
-| `Init/Data/List/Sublist.lean` | 219 of 231 (94%) | 0 of 10 (0%) | 3360 | 27723 |
-| `Init/Data/List/Pairwise.lean` | 63 of 66 (95%) | 0 of 0 (0%) | 1268 | 18926 |
-| `Init/Data/Array/Lemmas.lean` | 794 of 823 (96%) | 0 of 5 (0%) | 12322 | 251011 |
-| `Init/Data/Order/Lemmas.lean` | 60 of 62 (96%) | 23 of 43 (53%) | 827 | 6980 |
+| `Init/Core.lean` | 187 of 191 (97%) | 86 of 178 (48%) | 1916 | 10480 |
+| `Init/PropLemmas.lean` | 258 of 258 (100%) | 1 of 10 (10%) | 1122 | 10568 |
+| `Init/Classical.lean` | 31 of 31 (100%) | 0 of 13 (0%) | 219 | 1131 |
+| `Init/Data/Function.lean` | 23 of 23 (100%) | 8 of 8 (100%) | 180 | 1136 |
+| `Init/Data/Prod.lean` | 13 of 13 (100%) | 3 of 3 (100%) | 154 | 1109 |
+| `Init/Data/Nat/Basic.lean` | 288 of 299 (96%) | 11 of 32 (34%) | 1471 | 9622 |
+| `Init/Data/Nat/Dvd.lean` | 37 of 37 (100%) | 0 of 1 (0%) | 275 | 1638 |
+| `Init/Data/Nat/Gcd.lean` | 103 of 104 (99%) | 5 of 6 (83%) | 564 | 4224 |
+| `Init/Data/Int/Lemmas.lean` | 141 of 144 (97%) | 1 of 7 (14%) | 1016 | 7737 |
+| `Init/Data/Int/Order.lean` | 370 of 372 (99%) | 8 of 13 (61%) | 2569 | 17971 |
+| `Init/Data/Option/Lemmas.lean` | 406 of 414 (98%) | 9 of 10 (90%) | 3505 | 48331 |
+| `Init/Data/List/Sublist.lean` | 219 of 231 (94%) | 0 of 10 (0%) | 2448 | 25468 |
+| `Init/Data/List/Pairwise.lean` | 63 of 66 (95%) | 0 of 0 (0%) | 900 | 18105 |
+| `Init/Data/Array/Lemmas.lean` | 794 of 823 (96%) | 0 of 5 (0%) | 11042 | 248236 |
+| `Init/Data/Order/Lemmas.lean` | 60 of 62 (96%) | 23 of 43 (53%) | 845 | 7495 |
 
-The 77 steps that are shown as Lean:
+The 78 steps that are shown as Lean:
 
 | Kind | Steps | Example |
 | --- | --- | --- |
@@ -102,6 +102,7 @@ The 77 steps that are shown as Lean:
 | `repeat'` | 1 | `(repeat' split) <;> first \| rfl \| omega` |
 | `suffices` | 1 | `suffices (some a == some a) = true by simpa only [some_beq_some]` |
 | `term` | 1 | `Acc.rec (fun x h h_ih => Acc.intro (some x) fun x'' hlt' => SomeLtNone.wellFounded_lt.match_2 x (fun x'' hlt' …` |
+| `simp` | 1 | `simp only [aux (i + 1), map_eq_pure_bind, List.foldlM_cons, bind_assoc, pure_bind]` |
 | `if` | 1 | `if h_eq : hd₁ = hd₂ then simp [h_eq, cons_sublist_cons, isSublist_iff_sublist] else simp only [beq_iff_eq, h_e…` |
 | `split` | 1 | `split <;> simp [go]` |
 | `rintro` | 1 | `rintro (_ \| i) (_ \| j) hi hj hij <;> try contradiction` |
