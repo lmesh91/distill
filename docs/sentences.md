@@ -147,6 +147,23 @@ An instance gives a type an operation or a relation that it does not have yet: "
 A definition can also say "We define the square of n to be n * n.", "We define Big n to mean that n > 100.", "A subset of B is a set A such that
 A ⊆ B." and "We define a function f from ℕ to ℕ by f 0 = 1 and f (n + 1) = (n + 1) * f n."
 
+The notation and other words for the same thing belong to the definition:
+
+```
+distill def proper subset
+  Let A and B be sets.
+  We say that A is a proper subset of B, and write A ⊊ B, if A ⊆ B and A ≠ B.
+  We may also say that A is a strict subset of B, or that A is strictly contained in B.
+
+distill def common part
+  Let A and B be sets.
+  We define the common part of A and B, written A ⊓ B, to be {x | x ∈ A and x ∈ B}.
+  We may also call it the meeting of A and B.
+```
+
+"We write A ⊏ B if …" and "We write A ⊓ B for …" give only a notation. A sign that Lean knows, such as ∪, gets its meaning for these objects. In a file of Lean, a definition
+is shown in this way if its `notation`, its instance and its `distill noun`, `adjective`, `phrase` or `operation` stand right below it, without a comment in between.
+
 ## Sentences of a proof
 
 In a form, `(a|b)` is one of the two, and `[a]` can be left out. A sentence can also begin with a small letter after another

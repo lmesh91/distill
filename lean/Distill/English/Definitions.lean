@@ -91,7 +91,7 @@ private def elabNotationClauses
     if cl.isOfKind ``dncInfix then
       let sym := (⟨cl[1]⟩ : TSyntax `str).getString.trimAscii.toString
       let defaultPrec :=
-        if ["∈", "∉", "⊆", "⊂", "⊊", "≤", "≥", "∣"].contains sym then 50
+        if ["∈", "∉", "⊆", "⊂", "⊊", "⊏", "⊑", "≺", "≼", "≤", "≥", "∣"].contains sym then 50
         else if ["∩", "*", "×", "\\"].contains sym then 70
         else 65
       let prec :=
@@ -462,7 +462,7 @@ private def elabWritten (stx : Syntax) (shortName name : Name) (binders : Array 
     for c in commands do command c
     return commands.map inLean
   let level (sign : String) : Nat :=
-    if ["∈", "∉", "⊆", "⊂", "⊊", "≤", "≥", "∣", "<", ">", "~", "≈", "≡", "∼"].contains sign then 50 else if ["∩", "*", "×", "\\", "∘"].contains sign then 70 else 65
+    if ["∈", "∉", "⊆", "⊂", "⊊", "⊏", "⊑", "≺", "≼", "≤", "≥", "∣", "<", ">", "~", "≈", "≡", "∼"].contains sign then 50 else if ["∩", "*", "×", "\\", "∘"].contains sign then 70 else 65
   let quoted (x : String) := s!"\"{x.replace "\\" "\\\\"}\""
   let (pattern, strength, fixity) := match parts with
     | [.object a, .signs sign, .object b] =>
@@ -558,6 +558,7 @@ def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onP
   if title != shortName.toString || (findByDecl? (← getEnv) fullName).isNone then
     liftCoreM (registerName fullName title (some .definition))
   let notLines ← elabNotationClauses shortName fullName notationClauses
+  let alone ← getEnv
   let notLines := notLines ++ (← written?.elim (pure #[]) (elabWritten · shortName fullName binders))
   if let some fullSpan := mkRpcSpan? (← getFileMap) (preface.start?.getD stx) stx then
     let names := if title == shortName.toString && defined.form?.isSome then [] else [s!"distill_name {title}"]
@@ -573,7 +574,11 @@ def elabDefinition (stx : Syntax) (preface : Preface) : CommandElabM Unit := onP
         else if body.isOfKind ``ddbMatch then s!"\n  {text body}" else s!" {text body}")
     let ways := (if english?.isSome then [] else [return whole (← textOfKept (← written))]) ++
       ([(fun o => o)] ++ moreTypes ++ [allArguments]).map fun options => return whole (← leanText shortName { defined with binders } options)
-    let leanText ← if (← get).messages.hasErrors then pure ⟨.pure none⟩ else Faithful.later? before fullName preface.modifiers ways
+    let leanText ← if (← get).messages.hasErrors then pure ⟨.pure none⟩ else
+      -- "We write A ∪ B for …" makes an instance, too.
+      let now ← getEnv
+      let others := if written?.isNone then #[] else (addedTo alone now).filter (!·.isInternal)
+      Faithful.later? before fullName preface.modifiers ways others
     let metaVal : DistillDeclMeta := {
       declName := fullName, headerOrigin := .english, headerSpan := fullSpan, role? := some "definition", leanText }
     pushInfoLeaf (.ofCustomInfo { stx, value := Dynamic.mk metaVal })

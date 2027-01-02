@@ -51,3 +51,26 @@ distill theorem right after it
   Let x and y be integers. Suppose that x is the follower of y. Then x comes right after y.
 proof
   Then x = y + 1. So x comes right after y.
+
+/-! ## The Lean for it has all of it -/
+
+open Lean Elab Command in
+private def leanOf (source : String) : CommandElabM String := do
+  let state := { Command.mkState (← getEnv) {} {} with infoState := { enabled := true } }
+  let s ← liftIO <| IO.processCommands (Parser.mkInputContext source "one.lean") {} state
+  let doc ← liftIO <| Distill.inspectTreesWithMessages s.commandState.infoState.trees.toArray s.commandState.messages
+  let some lean := doc.declarations.back?.bind (·.leanHeader?) | throwError "no Lean"
+  return lean.source
+
+/--
+info: @[distill_name near]
+def near (a : Int) (b : Int) : Prop :=
+  a - b ≤ 1 ∧ b - a ≤ 1
+instance : HasEquiv Int := ⟨near⟩
+attribute [distill_unfold HasEquiv.Equiv] near
+-/
+#guard_msgs in
+open Lean in
+run_cmd logInfo (← leanOf "distill def near
+  Let a and b be integers.
+  We write a ≈ b if a - b ≤ 1 and b - a ≤ 1.")
