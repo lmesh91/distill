@@ -775,3 +775,80 @@ test('Lean that ends a section is no gap unless it is `sorry`', () => {
 	assert.equal(ending('exact .inl h'), 'shown');
 	assert.equal(ending('sorry'), 'open');
 });
+
+/** A sentence that Lean has sent when an explanation was opened, and that could stand in its place */
+const sentBecause = (words: string, ...children: StepNode[]): StepNode => ({
+	id: words,
+	origin: 'generated',
+	kind: 'justification',
+	language: 'english',
+	status: 'verified',
+	rawLines: [],
+	indent: '  ',
+	nestingDepth: 1,
+	englishLines: [words],
+	leanLines: null,
+	isRead: true,
+	isCovering: true,
+	children
+});
+
+test('An explanation can only be written into the text that Lean has given it for', () => {
+	const unsent = (s: InteractiveStep[]) => s.map((x) => ({ ...x, children: [] }));
+	const open = all(directions([['Then P.'], ['So Q.']], [], checked, undefined, unsent), 'open');
+	const load = (doc: BlockDocument, words: string) =>
+		toLoad([treeOf(doc)])
+			.filter((m) => m.leanId === 's1.0')
+			.reduce((d, m) => withDetails(d, m.stepId, m.leanId, [sentBecause(words)]), doc);
+	const written = (doc: BlockDocument) => treeOf(doc).explanations.flatMap((e) => e.written ?? []);
+	const loaded = load(open, 'Because P.');
+	assert.deepEqual(written(loaded), ['Because P.']);
+	// What comes before the sentence changes, and the sentence does not.
+	const { lines } = projectView(loaded, 'english');
+	const n = lines.findIndex((l) => l.includes('Then P.'));
+	const after = lines.map((l, i) => (i === n ? l.replace('Then P.', 'Then R.') : l));
+	const change = {
+		fromLine: n,
+		toLineExclusive: n + 1,
+		replacementLines: [after[n]],
+		fullText: after.join('\n')
+	};
+	const edited = applyBlockOp(
+		loaded,
+		mapViewChangeToOp(loaded, 'english', projectView(loaded, 'english'), change)!
+	);
+	const inside = (d: BlockDocument) => treeOf(d).explanations.map((e) => e.passage.length);
+	assert.equal(inside(edited).at(-1), 1, 'it stays on the page');
+	assert.deepEqual(written(edited), [], 'before Lean has answered');
+	const answered = directions([['Then R.'], ['So Q.']], [], checked, edited, unsent);
+	assert.equal(inside(answered).at(-1), 1, 'it still stays on the page');
+	assert.deepEqual(written(answered), [], 'before Lean has sent the new one');
+	assert.deepEqual(written(load(answered, 'Because R.')), ['Because R.']);
+});
+
+test('What comes after "open all" is open, too, and what the reader has closed stays closed', () => {
+	const unsent = (s: InteractiveStep[]) => s.map((x) => ({ ...x, children: [] }));
+	const nested = () => [
+		sentBecause('Because.', sentBecause('For this reason.', sentBecause('And that one.')))
+	];
+	const load = (doc: BlockDocument) =>
+		toLoad([treeOf(doc)]).reduce((d, m) => withDetails(d, m.stepId, m.leanId, nested()), doc);
+	const isOpen = (doc: BlockDocument) => {
+		const first = treeOf(doc).explanations[0].passage[0];
+		return [first.isOpen, first.below[0].isOpen];
+	};
+	const doc = directions([['Then P.']], [], checked, undefined, unsent);
+	const opened = load(all(doc, 'open'));
+	assert.deepEqual(isOpen(opened), [true, true]);
+	const { id } = treeOf(opened).explanations[0].passage[0];
+	const closed = folded(opened, { kind: 'explanation', id, isOpen: false });
+	assert.deepEqual(isOpen(closed), [false, true]);
+	assert.deepEqual(isOpen(all(closed, 'closed')), [false, false]);
+	// Only one explanation was opened, and what is in it is for the next click.
+	const top = treeOf(doc).explanations[0].id;
+	assert.deepEqual(isOpen(load(folded(doc, { kind: 'explanation', id: top, isOpen: true }))), [
+		false,
+		false
+	]);
+	assert.ok(treeOf(all(opened, 'written')).isAsWritten);
+});

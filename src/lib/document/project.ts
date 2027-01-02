@@ -602,6 +602,7 @@ export function applyBlockOp(doc: BlockDocument, op: BlockOp): BlockDocument {
 	const next = withChangedAt(applyOp(doc, op), op);
 	return settlePieces({
 		...next,
+		isAhead: true,
 		blocks: settleWords(next.blocks, (b) => doc.blocks.includes(b))
 	});
 }

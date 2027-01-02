@@ -171,6 +171,44 @@ def check_there_and_back(page):
     print("[PASS] from a proof to sorry and back")
 
 
+def check_stale_details(page):
+    """An explanation is only for the text that Lean has given it for. It stays on the page after an edit, and nobody can add it until it is confirmed."""
+    load(page, """import Distill
+open Distill Distill.Set Distill.English
+
+distill theorem t
+  Let A, B, and C be sets. Suppose A ⊆ B and B ⊆ C. Then A ⊆ C.
+proof
+  Let x ∈ A. We know that A ⊆ A.
+
+  So x ∈ C.
+""")
+    show(page, "document")
+    page.locator(".cm-line:has(.cm-distill-all)").first.hover()
+    page.locator(".cm-distill-all-btn", has_text="Open all").first.click()
+    add = page.locator(".english-editor .cm-distill-write")
+    add.last.wait_for(state="attached", timeout=10000)
+    time.sleep(1)
+    counts = "() => ['.cm-distill-write', '.cm-distill-passage'].map((c) => document.querySelectorAll('.english-editor ' + c).length)"
+    before = page.evaluate(counts)
+    ty.put_cursor(page, "document", 6)
+    page.keyboard.press("End")
+    # In the page itself, since Lean can answer before a second question would get there
+    page.evaluate("""(read) => {
+      const counts = eval(read);
+      window.__seen = [];
+      const look = () => { if (!window.__distill.isCurrent()) window.__seen.push(counts()); requestAnimationFrame(look); };
+      requestAnimationFrame(look);
+    }""", counts)
+    ty.type_text(page, " We know that B ⊆ B.")
+    settle(page)
+    page.wait_for_function("([read, n]) => eval(read)()[0] === n", arg=[counts, before[0]], timeout=10000)
+    seen = page.evaluate("() => window.__seen")
+    assert seen and all(n == 0 for n, _ in seen), f"an explanation of an older text can be added: {seen}"
+    assert all(n == before[1] for _, n in seen), f"an explanation leaves the page while Lean is working: {before}, {seen}"
+    print("[PASS] only what Lean has said about this text can be added to it")
+
+
 def check_level(page):
     """A level shows the same explanations as the editor. They come from Lean when they are opened."""
     page.goto(f"{URL}?level", wait_until="networkidle")
@@ -1362,6 +1400,7 @@ CHECKS = {
     "context of tactics": check_context_of_tactics,
     "details": check_details,
     "level": check_level,
+    "stale details": check_stale_details,
     "prose": check_prose,
     "comments": check_comments,
     "unknown command": check_unknown_command,
