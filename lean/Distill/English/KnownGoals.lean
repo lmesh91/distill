@@ -107,7 +107,7 @@ the goal that P and Q. With `asSaid`, one fact has to say the goal by itself, an
 partial def finishKnownGoal (byParts := false) (asSaid := false) : TacticM Unit := do
   let g ← getMainGoal
   -- "Thus the claim holds for every n" is known then, and is not the step that is missing.
-  if ← isStepNotBegun g then return ()
+  if ← isStepNotBegun then return ()
   if asSaid then
     let next ← g.withContext do mkFreshExprSyntheticOpaqueMVar (← g.getType)
     let some lean ← fact? g | return ()

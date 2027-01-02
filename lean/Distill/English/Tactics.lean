@@ -416,7 +416,7 @@ where
       admitLeftCases
     settleOpenCases headerRef
     if (← getGoals).isEmpty then return true
-    unless ← isStepNotBegun (← getMainGoal) do
+    unless ← isStepNotBegun do
       finishFromParts headerRef before
       if ← endsWithClaim then withRef headerRef finishKnownGoal
       if (← getGoals).isEmpty then return true
@@ -503,7 +503,7 @@ English on its last step instead of leaking `unsolved goals` onto the theorem he
         left := left ++ [g]
     setGoals left
   -- What is known does not finish the step of an induction, if no sentence is about it.
-  unless ← isStepNotBegun (← getMainGoal) do
+  unless ← isStepNotBegun do
     if ← endsWithClaim then withRef stx finishKnownGoal
     if (← getGoals).isEmpty then return ()
     settleOwed stx

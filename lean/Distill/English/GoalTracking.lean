@@ -101,7 +101,10 @@ def stepNotBegun? (g : MVarId) : TacticM (Option MVarId) := do
       if objects.any type.containsFVar && !known.contains type then return none
     return some step
 
-def isStepNotBegun (g : MVarId) : TacticM Bool := return (← stepNotBegun? g).isSome
+/-- Whether nobody has begun what is to be shown now. If nothing is left to show, there is no step to begin. -/
+def isStepNotBegun : TacticM Bool := do
+  let some g := (← getUnsolvedGoals).head? | return false
+  return (← stepNotBegun? g).isSome
 
 def recordGoalClosed (g : MVarId) : TacticM Unit := do
   let _ ← syncGoalTrackingDecl
