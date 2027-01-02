@@ -104,7 +104,7 @@ structure TranslatedCommand extends CheckedCommand where
   notations : Array (Name × NotationEntry)
   /-- Notation that the file gives to each of `declared`. -/
   extraNotations : Array (Array NotationEntry)
-  /-- Words that each of `declared` has at the end of the file -/
+  /-- What each of `declared` is given by the commands below it: see `givenBelow` -/
   words : Array (Array String) := #[]
   /-- The constants that are used or named, with everything that they are a part of (`foo` for
   `foo._proof_1`). `none` if that is not known. -/
@@ -268,8 +268,12 @@ private def writtenAbove (done : Array TranslatedCommand) : Array String :=
   | some n => (done.extract (done.size - n) done.size).map (·.source)
   | none => #[]
 
+/-- What the end of a file gives to a definition: the words for it, and the instances that can make it an operation, such as `{a}` for `Set.Singleton a`. -/
+private def givenBelow (atEnd? : Option Environment) (instances : Array String) (name : Name) : Array String :=
+  atEnd?.elim #[] fun env => wordsGivenTo env name ++ if (getUnfoldAliases env name).isEmpty then #[] else instances
+
 private def translateChecked (cache : RenderCache) (c : CheckedCommand)
-    (fileNotations : Array (Name × NotationEntry)) (done : Array TranslatedCommand) (first? atEnd? : Option Environment) (isOnlyChecked isOnDemand isDraft : Bool) : IO TranslatedCommand := do
+    (fileNotations : Array (Name × NotationEntry)) (done : Array TranslatedCommand) (first? atEnd? : Option Environment) (instances : Array String) (isOnlyChecked isOnDemand isDraft : Bool) : IO TranslatedCommand := do
   let before? := done.back?.map (·.state.env) <|> first?
   let hadErrors := c.hasErrors
   let some tree := c.tree? |
@@ -287,7 +291,7 @@ private def translateChecked (cache : RenderCache) (c : CheckedCommand)
     notations := result.notations
     above := writtenAbove done
     extraNotations := names.map (notationsFor fileNotations)
-    words := names.map fun name => atEnd?.elim #[] (wordsGivenTo · name)
+    words := names.map (givenBelow atEnd? instances)
     mentions? := if c.isExample then none
       else some <| (used ++ namesShown result.translation).foldl withParts {} }
 
@@ -317,15 +321,16 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
   -- What an earlier version did not wait for
   let isDone (old : TranslatedCommand) : Bool := isDraft || !old.isDraft
   let atEnd? := commands.back?.map (·.state.env)
+  let instances := commands.filterMap fun c => if c.stx[1].isOfKind ``Parser.Command.instance then c.stx.reprint else none
   -- What the commands below a definition say of it: see `Informalize.Below`.
   let sameNotations (old : TranslatedCommand) : Bool :=
-    old.declared.map (notationsFor fileNotations ·.1) == old.extraNotations && old.declared.map (fun (name, _) => atEnd?.elim #[] (wordsGivenTo · name)) == old.words
+    old.declared.map (notationsFor fileNotations ·.1) == old.extraNotations && old.declared.map (givenBelow atEnd? instances ·.1) == old.words
   let mut done := #[]
   for (old, c) in base.commands.zip commands |>.take unchanged do
     done := done.push <| ←
       -- What comes after the command is in its syntax, and can be new: `c` says where the next one has to begin.
       if sameNotations old && isDone old && old.hadErrors == c.hasErrors then pure { old with toCheckedCommand := c, isNew := false }
-      else translateChecked cache c fileNotations done first? atEnd? isOnlyChecked isOnDemand isDraft
+      else translateChecked cache c fileNotations done first? atEnd? instances isOnlyChecked isOnDemand isDraft
   -- The old commands that have not been compared yet.
   let mut rest := (base.commands.drop unchanged).toList
   let mut changes := Changes.nothing
@@ -347,7 +352,7 @@ def TranslatedDocument.update (base : TranslatedDocument) (commands : Array Chec
           done := done.push { old with toCheckedCommand := c, isNew := false }
           rest := below
           continue
-    let new ← translateChecked cache c fileNotations done first? atEnd? isOnlyChecked isOnDemand isDraft
+    let new ← translateChecked cache c fileNotations done first? atEnd? instances isOnlyChecked isOnDemand isDraft
     done := done.push new
     match rest with
     | old :: below =>

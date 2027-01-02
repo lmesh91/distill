@@ -183,8 +183,12 @@ private def sayStructure (title : String) (info : InductiveVal) : MetaM Phrase :
           pure (say "We say that {it} if {facts}." [("it", words), ("facts", listPhrases (if facts.length > 1 then numbered else facts))])
         else
           let such : Phrase := if facts.isEmpty then "" else " such that " ++ listPhrases facts
-          pure (say "The structure {title} consists of {objects}{such}."
-            [("title", (title : Phrase)), ("objects", listPhrases objects), ("such", such)])
+          let noun? := (conceptsFor (← getEnv) info.name).find? (·.sense == .type)
+          let it := match noun? with
+            | some noun => s!"{(indefiniteArticle noun.words).capitalize} {noun.words}"
+            | none => s!"The structure {title}"
+          pure (say "{title} consists of {objects}{such}."
+            [("title", (it : Phrase)), ("objects", listPhrases objects), ("such", such)])
       return joinSentences (introductions.push sentence).toList
 
 /-- "The type Tree is defined inductively. Its elements are leaf, and …" -/
@@ -254,6 +258,11 @@ private def formatLeanNotationLines
       out := out.push s!"attribute [distill_latex \"{escLatex}\"] {declName}"
   return out
 
+/-- Whether this is a program that works with Lean's own syntax, such as a tactic. It is no mathematics, so no sentence says it. -/
+private def isProgram (type value : Expr) : Bool :=
+  (type.getUsedConstants ++ value.getUsedConstants).any fun c =>
+    [`Lean.Expr, `Lean.Syntax, `Lean.TSyntax, `Lean.Meta, `Lean.Elab, `Lean.Parser, `Lean.PrettyPrinter, `Lean.Macro, `Lean.MacroM, `Lean.Name].any (·.isPrefixOf c)
+
 /-- Render a non-proof declaration (`def`, `structure`, `inductive`, `axiom`, `opaque`) into UI
 `RichText`, canonical `Distill.English` source, and Lean 4 source. -/
 def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
@@ -263,6 +272,7 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
   let env ← getEnv
   let localStr := (declName.replacePrefix currNs .anonymous).toString
   let shortTitle := title?.getD localStr
+  let asProgram : RichText := #[.text s!"{shortTitle} is a program for Lean, and no part of the mathematics."]
   let syms := attachedNotations.filterMap fun n =>
     if n.symbol.isEmpty then none else some n.symbol
   let notUi : RichText :=
@@ -301,6 +311,7 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
         eng ++ engAttr,
         leanText?
       )
+    if below?.isSome && isProgram di.type di.value then return (asProgram, shown.2)
     let isWritten := below?.isSome && !attachedNotations.isEmpty
     let some (sentences, saysName, isRead) ← try sayDefinition? declName localStr di.value below? isWritten catch _ => pure none | return shown
     let notUi := if isWritten then #[] else notUi
@@ -378,6 +389,7 @@ def renderNonProofDecl (declName : Name) (role : String) (declType : Expr)
     let stated? ← if role == "axiom" && (← isProp declType) then
         (try pure (some (← renderStatement declName declType).1.text) catch _ => pure none)
       else pure none
+    if below?.isSome && role == "opaque" && isProgram declType declType then return (asProgram, engHead ++ engAttr, leanText?)
     return (
       stated?.getD #[.text s!"{role.capitalize} {shortTitle}: ", .math tyStr] ++ notUi,
       engHead ++ engAttr,

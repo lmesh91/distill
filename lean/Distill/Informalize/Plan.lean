@@ -1467,7 +1467,9 @@ def planDecl (d : ExtractedDecl) (check := true) : IO (Array PlannedStep) := do
     let (rawPlanned, _) := pairBranchGoals flatPlanned
     let start? := d.steps[0]?.bind fun s => s.goalsBefore.head?.bind s.mctxBefore.findDecl?
     let hypotheses := start?.elim #[] fun g => g.lctx.foldl (init := #[]) fun out x => out.push x.type
-    let planned := (annotateAdmittedSteps (withFoldedDetails (groupPlannedSteps (findOrigins hypotheses (tidy rawPlanned)))) {}).1
+    -- The theorem has just said what is to be shown.
+    let goal? := d.steps[0]?.bind fun s => s.goalsBefore.head?.bind (goalFormula? s.mctxBefore)
+    let planned := (annotateAdmittedSteps (withFoldedDetails (groupPlannedSteps (findOrigins hypotheses (tidy rawPlanned goal?)))) {}).1
     let atEnd := (d.steps.back?.map (·.mctxAfter)).getD d.ctx.mctx
     if check then checkedSteps planned atEnd else return planned
   else if d.endsUnfinished then return #[]
@@ -1487,7 +1489,7 @@ def planDecl (d : ExtractedDecl) (check := true) : IO (Array PlannedStep) := do
             let body := (peel val fvars.size).instantiateRev fvars
             let proof := if body.hasLooseBVars then reduced else body
             let steps ← planExprProof d.ctx.env d.declName d.span bodyTy proof 0
-            return findOrigins (← fvars.mapM fun x => do instantiateMVars (← inferType x)) (tidy steps)
+            return findOrigins (← fvars.mapM fun x => do instantiateMVars (← inferType x)) (tidy steps (some (← Formula.of bodyTy)))
       catch _ => pure #[]
     -- The proof of the other theorem is on the page, in the words of its author.
     if let some original := d.madeFrom? then if !planned.all (·.isExplained) then

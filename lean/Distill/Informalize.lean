@@ -216,7 +216,7 @@ def informalizeDecl (d : ExtractedDecl) (hasErrors : Bool := false) (isOnlyCheck
         d.ctx.runMetaM {} do
           renderNonProofDecl d.declName d.role d.declType d.title? attached
             d.leanText? d.declBodyText? d.ctx.currNamespace
-            (below?.map fun env => { env, operation? := attached.findSome? fun n => n.headConst?.bind fun c => if c == toString d.declName then none else some c.toName })
+            (below?.map fun env => { env, operation? := (Core.getUnfoldAliases env d.declName)[0]? <|> attached.findSome? fun n => n.headConst?.bind fun c => if c == toString d.declName then none else some c.toName })
       catch _ =>
         pure (
           #[.text (toString d.declName)],

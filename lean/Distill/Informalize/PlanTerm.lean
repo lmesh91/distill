@@ -104,7 +104,11 @@ partial def planCompoundClose (env : Environment) (declName : Name)
       | _ => false
     return if c == ``And.intro || isSame then inside else #[(a, aTy)]
   let proofArgs ← collectDirectProofArgs valClean
-  let proofArgs ← if valClean.isAppOf ``And.intro then pure proofArgs else
+  -- "P, Q, and R" has three parts, however Lean pairs them.
+  let rec conjuncts (a aTy : Expr) : MetaM (Array (Expr × Expr)) := do
+    if !a.consumeMData.isAppOfArity ``And.intro 4 then return #[(a, aTy)]
+    (← collectDirectProofArgs a.consumeMData).flatMapM fun (a, aTy) => conjuncts a aTy
+  let proofArgs ← if valClean.isAppOf ``And.intro then proofArgs.flatMapM fun (a, aTy) => conjuncts a aTy else
     proofArgs.flatMapM fun (a, aTy) => partsOf a aTy
   -- "f x = f x" goes without saying, unless it is a part of what we show.
   let proofArgs := if valClean.isAppOf ``And.intro then proofArgs else proofArgs.filter fun (_, aTy) =>
