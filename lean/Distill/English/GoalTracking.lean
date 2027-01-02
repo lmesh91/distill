@@ -193,22 +193,6 @@ def matchesClosedSubgoal (claimType : Expr) : TacticM Bool := do
       if (← try isDefEq claimType ty catch _ => pure false) && (← isKnownHere sg) then return true
   return false
 
-/-- Whether all that `g` supposes is known where the writer is now. What was shown in one case is not known in the next one. Before anybody has begun that, the writer
-is still in the part that is finished. -/
-private def isKnownHere (g : MVarId) : TacticM Bool := do
-  let gt ← getGoalTracking
-  let goals ← getUnsolvedGoals
-  let some supposed := (← getMCtx).findDecl? g | return false
-  let isFresh := goals.head?.all fun next => gt.awaitedCases.contains next || gt.pendingSubgoals.any (·.1 == next)
-  let places := goals.head?.toArray ++ if goals.isEmpty || (isFresh && !gt.isPartOver) then gt.lastClosedGoal?.toArray else #[]
-  places.anyM fun place => do
-    let some known := (← getMCtx).findDecl? place | return false
-    let types ← known.lctx.foldlM (init := #[]) fun types d => return types.push (← instantiateMVars d.type)
-    supposed.lctx.allM fun d => do
-      if d.isImplementationDetail || known.lctx.contains d.fvarId then return true
-      unless ← g.withContext (isProp d.type) do return true
-      return types.contains (← instantiateMVars d.type)
-
 /-- Whether `propStx` says what a goal said before its objects were introduced, and that goal is proved. -/
 def restatesGeneralGoal (propStx : Syntax) : TacticM Bool := do
   for g in (← getGoalTracking).generalGoals.reverse do
