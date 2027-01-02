@@ -579,9 +579,11 @@ partial def renderPlannedStep (declName : Name) (ctx : ContextInfo) (pstep : Pla
   let traced := traced.filter (!·.text.isEmpty)
   -- `h.choose` is an object that nobody has named. Without the bounds on it the others do not follow.
   let traced := if traced.any isAboutNameless then #[] else traced
-  -- "Therefore, P by arithmetic" does not explain the same words. What explains them is inside.
+  -- "Therefore, P by arithmetic" does not explain the same words. What explains them is inside. "Because P, we have that Q" is how the proof goes on, and "Since P, Q" how
+  -- it ends, and both say the same.
+  let inOneForm (text : RichText) := ((joinedLatex text).replace "Because " "Since ").replace ", we have that " ", "
   let telling (children : Array InteractiveStep) (phrase : Phrase) := children.flatMap fun c =>
-    if c.origin == .generated && !c.admitted && c.hasExpansion == !c.children.isEmpty && joinedLatex c.text == joinedLatex phrase.text then c.children else #[c]
+    if c.origin == .generated && !c.admitted && c.hasExpansion == !c.children.isEmpty && inOneForm c.text == inOneForm phrase.text then c.children else #[c]
   let mkStep (kind : StepKind) (phrase : Phrase) (leanSource? : Option String := some lean)
       (englishSource? : Option String := some phrase.source)
       (sourceMode : StepSourceMode := .lean)

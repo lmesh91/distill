@@ -175,7 +175,9 @@ partial def tidy (steps : Array PlannedStep) (goal? : Option Formula := none) : 
     for step in new do
       let action := match step.action with
         | .move (.contradiction facts reason) =>
-          .move (.contradiction (facts.filter fun f => !said.facts.any (isSame f)) reason)
+          -- Neither are the parts of what was just said, if all of it is meant.
+          let just := (facts.filter fun f => said.facts.any (isSame f)).flatMap fun f => f.conjuncts.map (·.consumeMData)
+          .move (.contradiction (facts.filter fun f => !f.conjuncts.all fun p => just.contains p.consumeMData) reason)
         | a => a
       let inner? := match action with
         | .branch goal? => goal?

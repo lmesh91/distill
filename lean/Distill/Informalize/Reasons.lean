@@ -347,7 +347,7 @@ partial def isVisiblePart (e : Expr) : MetaM Bool := do
 
 /-- Which of its hypotheses `omega` needs for the statement `type`. Its proof has everything that it came across on the way, and a reader takes each of them for a reason. So
 it is asked again without one after the other, the first one first. -/
-private def neededByOmega (type : Expr) : MetaM (Array Bool) := do
+private def findNeeded (type : Expr) : MetaM (Array Bool) := do
   let around ← getLCtx
   forallTelescope type fun xs claim => withoutModifyingState do
     let isFact ← xs.mapM fun x => do isProp (← inferType x)
@@ -368,6 +368,17 @@ private def neededByOmega (type : Expr) : MetaM (Array Bool) := do
       let rest := needed.filter (· != h)
       if ← shows rest then needed := rest
     return (xs.zip isFact).map fun (x, isFact) => !isFact || needed.contains x
+
+/-- What `findNeeded` has found, by the statement. The same proof is looked at with each step that it is a part of. -/
+private initialize neededRef : IO.Ref (Std.HashMap Expr (Array Bool)) ← IO.mkRef {}
+
+@[inherit_doc findNeeded]
+private def neededByOmega (type : Expr) : MetaM (Array Bool) := do
+  let canKeep := !type.hasFVar && !type.hasMVar
+  if canKeep then if let some known := (← neededRef.get)[type]? then return known
+  let needed ← findNeeded type
+  if canKeep then neededRef.modify fun known => (if known.size < 2000 then known else {}).insert type needed
+  return needed
 
 /-- `omega` puts its proof into a theorem of its own. This keeps of each use of one only the facts that it needs. The result is no proof. -/
 private def onlyNeeded (proof : Expr) : MetaM Expr := do
@@ -394,6 +405,18 @@ private def onlyNeeded (proof : Expr) : MetaM Expr := do
     unless needed.size ≥ args.size do return .continue
     return .visit (mkAppN (mkConst ``True) ((args.zip needed).filterMap fun (a, isNeeded) => if isNeeded then some a else none))
 
+/-- A fact is taken apart, and then nothing that it says is used: only what comes after that is left. This is for a proof that has lost what it does not need, so the result
+is no proof either. An object that stands in it somewhere is no fact. -/
+private partial def withoutIdleParts (proof : Expr) : Expr :=
+  proof.replace fun e => do
+    let body ← match e.getAppFnArgs with
+      | (``Exists.casesOn, #[_, _, _, _, body]) | (``And.casesOn, #[_, _, _, _, body]) => some body.consumeMData
+      | _ => none
+    let .lam _ _ (.lam _ _ inner _) _ := body | none
+    let inner := withoutIdleParts inner
+    guard (!inner.hasLooseBVar 0 && (e.isAppOf ``Exists.casesOn || !inner.hasLooseBVar 1))
+    return inner.instantiate #[mkConst ``True, mkConst ``True]
+
 /-- A proof that takes "P and Q" apart, with `h.1` and `h.2` for the names that it gives to the parts -/
 private def throughParts? (e : Expr) : Option Expr := do
   let args := e.getAppArgs
@@ -411,7 +434,7 @@ private def throughParts? (e : Expr) : Option Expr := do
 used with. What Lean found by instance resolution is left out, unless it was given. Of a condition that
 a tactic can fill in, such as that a limit superior is bounded, only the facts are kept. -/
 partial def supportOf (e : Expr) (isByMethod := false) : MetaM (Array Expr) :=
-  return (← (if isByMethod then visitMethod e else visit e).run {}).2.found
+  return (← (if isByMethod then visitMethod e else do visit (← onlyNeeded e)).run {}).2.found
 where
   /-- Look at `e` only once, since a proof uses many parts again and again. -/
   visit (e : Expr) : StateRefT Support MetaM Unit := do
@@ -428,7 +451,7 @@ where
   /-- What `omega` does inside can be long, and only the facts that it starts from are of interest. -/
   visitMethod (inner : Expr) : StateRefT Support MetaM Unit := do
     let parts ← IO.mkRef (#[] : Array Expr)
-    let inner ← Meta.transform (withoutIdleObjects (← getEnv) (← onlyNeeded (← instantiateMVars inner))) fun e => do
+    let inner ← Meta.transform (withoutIdleParts (withoutIdleObjects (← getEnv) (← onlyNeeded (← instantiateMVars inner)))) fun e => do
       unless (e.isAppOfArity ``And.left 3 || e.isAppOfArity ``And.right 3) && (← isVisiblePart e) do return .continue
       parts.modify (·.push e)
       return .done (mkConst ``True)
@@ -451,6 +474,13 @@ where
         if ← isVisiblePart part then
           add part
           return ← (e.getAppArgs.extract 3).forM visit
+      -- An object that is taken out of a fact, and nothing that is said of it is used: then neither is the fact.
+      if let (``Exists.casesOn, #[_, _, _, _, body]) := e.getAppFnArgs then
+        let idle? ← lambdaTelescope body fun xs inner => do
+          let (_, inside) ← (visit inner).run { visited := (← get).visited }
+          let isAboutIt ← inside.found.anyM fun e => pure (e.hasAnyFVar (xs.contains <| .fvar ·)) <&&> isProof e
+          return if isAboutIt then none else some (inside.found.filter (!·.hasAnyFVar (xs.contains <| .fvar ·)))
+        if let some found := idle? then return ← found.forM add
       -- `obtain ⟨_, h⟩ := k`: what it goes on with are the parts of `k`.
       if let some whole := throughParts? e then return ← visit whole
       -- `(fun congr => congr … h) lemma`, where Lean made up the lemma.
@@ -461,6 +491,8 @@ where
       if original != e then return ← visit original
       let fn := e.getAppFn
       let args := e.getAppArgs
+      -- What `onlyNeeded` has left of a proof by `omega`
+      if fn.isConstOf ``True then return ← onlyFacts (args.forM visit)
       -- What a proof by recursion says about something smaller.
       if ← isRecursiveCall e then return ← add e
       -- What a method has a name for, such as "divisibility of powers", is one reason, however it is applied.

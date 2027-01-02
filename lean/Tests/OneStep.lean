@@ -89,7 +89,7 @@ set_option Elab.async false in
     have a := f h
     exact g a
   exact ⟨hs, h1⟩" ["Because p, and if p then q, and if q then r, we have that r.", "  Because p, and if p then q, we have that q.",
-    "  Since q, and if q then r, r.", "Therefore, s and r."]
+    "Therefore, s and r."]
   -- A name for a part of what the reader has just seen is no detail. (That only q is needed is #279.)
   explains "theorem t (p q r s : Prop) (h : p ∧ q) (g : q → r) (hs : s) : s ∧ r := by
   have h1 : r := by
@@ -124,8 +124,8 @@ set_option Elab.async false in
     omega
   trivial" [
     "Since there exist integers y and z such that n = 2 * y + z and 0 ≤ z and z < 2, we can choose q and r such that n = 2 * q + r and 0 ≤ r and r < 2.",
-    "Because n = 2 * q + r and 0 ≤ r and r < 2, we have that r = 0 or r = 1.", "  Let w and w' be such that n = 2 * w + w' and 0 ≤ w' and w' < 2.",
-    "  Since n = 2 * q + r, 0 ≤ r and r < 2, and n = 2 * w + w', r = 0 or r = 1 by arithmetic.", "Therefore, True."] (readsBack := false)
+    "Because 0 ≤ r and r < 2, we have that r = 0 or r = 1.", "  Let w and w' be such that n = 2 * w + w' and 0 ≤ w' and w' < 2.",
+    "  Since 0 ≤ r and r < 2, r = 0 or r = 1 by arithmetic.", "Therefore, True."] (readsBack := false)
 
 /-! ## What the sentence has to say
 
@@ -286,10 +286,10 @@ set_option Elab.async false in
     "Because 4 * k ^ 2 = 2 * b ^ 2, we have that b ^ 2 is even and b is even by divisibility of powers.",
     "  We prove both parts.",
     "  First, we show that b ^ 2 is even.",
-    "    Since a ^ 2 = 2 * b ^ 2, a ^ 2 and a are even, and 4 * k ^ 2 = 2 * b ^ 2, b ^ 2 is even by arithmetic.",
+    "    Since 4 * k ^ 2 = 2 * b ^ 2, b ^ 2 is even by arithmetic.",
     "  Next, we show that b is even.",
-    "    Since a ^ 2 = 2 * b ^ 2, a ^ 2 and a are even, and 4 * k ^ 2 = 2 * b ^ 2, b is even by divisibility of powers.",
-    "Since a and b are coprime, a ^ 2 and a are even, and a = 2 * k, we have a contradiction by divisibility of powers."] (readsBack := false)
+    "    Since 4 * k ^ 2 = 2 * b ^ 2, b is even by divisibility of powers.",
+    "Since a and b are coprime and a is even, we have a contradiction by divisibility of powers."] (readsBack := false)
 
 set_option Elab.async false in
 #eval show CommandElabM Unit from do
@@ -354,7 +354,7 @@ set_option Elab.async false in
     "  Since 0 < a and a = 2 * x, 0 < x by arithmetic.",
     "  Since 0 < b and b = 2 * y, 0 < y by arithmetic.",
     "  Since 0 < a, 0 < b, a = 2 * x, and b = 2 * y, x + y < a + b by arithmetic.",
-    "Since x ^ 3 = 2 * y ^ 3, a = 2 * x, and b = 2 * y, and for every a' and b', if 0 < a', then if 0 < b', then if a' ^ 3 = 2 * b' ^ 3 then a + b ≤ a' + b', we have a contradiction by arithmetic."] (readsBack := false)
+    "This contradicts the fact that for every a' and b', if 0 < a', then if 0 < b', then if a' ^ 3 = 2 * b' ^ 3 then a + b ≤ a' + b' by arithmetic."] (readsBack := false)
 
 /-! An induction, and a number that is the smallest of others, are something else. -/
 
