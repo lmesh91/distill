@@ -239,7 +239,8 @@
 	const isWaiting = $derived(
 		!isHeld &&
 			(/^(Connecting|Checking)/.test(leanStatus) ||
-				(/^(Done|Ready)$/.test(leanStatus) && Boolean(editor.inspection?.isDraft)))
+				(/^(Done|Ready)$/.test(leanStatus) &&
+					Boolean(editor.inspection?.isDraft || editor.inspection?.isLeanOpen)))
 	);
 	$effect(() => {
 		void editor.editSeq;

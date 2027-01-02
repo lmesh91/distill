@@ -352,7 +352,7 @@ test('a draft is shown at once, and only its confirmation can verify the documen
 	assert.equal(told.at(-1)!.isVerified, true);
 	assert.equal(told.at(-1)!.isLeanOpen, undefined);
 
-	// If the Lean does not come, what is proved is still proved.
+	// If the Lean does not come, nobody knows whether each step can be said in it, and nothing is verified any more.
 	client.update('import Distill\n\n\n\n\n');
 	check(3);
 	assert.deepEqual(
@@ -369,15 +369,26 @@ test('a draft is shown at once, and only its confirmation can verify the documen
 	assert.equal(told.at(-1)!.isLeanOpen, true, 'it is asked once more');
 	answer('Distill.writeLean', { error: { code: -32603, message: 'no' } });
 	assert.equal(told.at(-1)!.isLeanOpen, undefined);
+	assert.equal(told.at(-1)!.isVerified, false);
+
+	// The Lean can take the verdict back: a step that cannot be said in Lean is not verified.
+	client.update('import Distill\n\n\n\n\n\n-- unsaid');
+	check(4);
+	answer('Distill.inspect', { result: { ...draft, document: { p: 40 } } });
+	answer('Distill.confirm', { result: { ...verdict, isLeanOpen: true, document: { p: 41 } } });
 	assert.equal(told.at(-1)!.isVerified, true);
+	answer('Distill.writeLean', {
+		result: { ...draft, ...verdict, isVerified: false, document: { p: 42 } }
+	});
+	assert.equal(told.at(-1)!.isVerified, false);
 
 	// The next edit stops the Lean for the text before it.
 	client.update('import Distill\n\n\n\n\n\n');
-	check(4);
+	check(5);
 	answer('Distill.inspect', { result: { ...draft, document: { p: 33 } } });
 	answer('Distill.confirm', { result: { ...verdict, isLeanOpen: true, document: { p: 34 } } });
 	client.update('import Distill\n\n\n\n\n\n\n');
-	check(5);
+	check(6);
 	const late = written().at(-1)!.id;
 	assert.equal(sent.findLast((m) => m.method === '$/cancelRequest')!.params.id, late);
 	const toldBefore = told.length;
@@ -386,7 +397,7 @@ test('a draft is shown at once, and only its confirmation can verify the documen
 
 	// A confirmation of a text that is gone says nothing.
 	client.update('import Distill\n\n');
-	check(6);
+	check(7);
 	answer('Distill.inspect', { result: { ...draft, document: { p: 5 } } });
 	client.update('import Distill\n\n\n');
 	const before = told.length;
@@ -394,7 +405,7 @@ test('a draft is shown at once, and only its confirmation can verify the documen
 	assert.equal(told.length, before);
 
 	// Without an answer, nothing more comes, and nothing is verified.
-	check(7);
+	check(8);
 	answer('Distill.inspect', { result: { ...draft, document: { p: 7 } } });
 	answer('Distill.confirm', { error: { code: -32603, message: 'no' } });
 	assert.equal(told.at(-1)!.isDraft, true, 'it is asked once more');
@@ -405,12 +416,12 @@ test('a draft is shown at once, and only its confirmation can verify the documen
 
 	// The same text is checked twice, such as when its document is opened again. The first confirmation is stopped, and says nothing.
 	client.update('import Distill -- again');
-	check(8);
+	check(9);
 	answer('Distill.inspect', { result: { ...draft, document: { p: 20 } } });
 	const first = sent.findLast((m) => m.params?.method === 'Distill.confirm')!.id;
 	receive({
 		method: '$/lean/fileProgress',
-		params: { textDocument: { uri: 'file:///Scratch.lean', version: 8 }, processing: [{ kind: 1 }] }
+		params: { textDocument: { uri: 'file:///Scratch.lean', version: 9 }, processing: [{ kind: 1 }] }
 	});
 	const inspections = () => sent.filter((m) => m.params?.method === 'Distill.inspect').length;
 	const askedBefore = inspections();
@@ -424,7 +435,7 @@ test('a draft is shown at once, and only its confirmation can verify the documen
 	assert.equal(told.at(-1)!.isVerified, true);
 
 	// While somebody types, one confirmation is open at most, and nothing old is kept.
-	for (let version = 9; version < 13; version++) {
+	for (let version = 10; version < 14; version++) {
 		client.update('import Distill\n'.padEnd(20 + version, '\n'));
 		check(version);
 		answer('Distill.inspect', { result: { ...draft, document: { p: version } } });
@@ -437,7 +448,7 @@ test('a draft is shown at once, and only its confirmation can verify the documen
 	const released = sent
 		.filter((m) => m.method === '$/lean/rpc/release')
 		.flatMap((m) => m.params.refs);
-	assert.deepEqual(released.slice(-3), [{ p: 9 }, { p: 10 }, { p: 11 }]);
+	assert.deepEqual(released.slice(-3), [{ p: 10 }, { p: 11 }, { p: 12 }]);
 	client.dispose();
 });
 

@@ -258,7 +258,7 @@ export type DocumentInspection = {
 	isVerified?: boolean;
 	/** What is to read is there, and Lean still confirms it: nothing can be said about what is checked. */
 	isDraft?: boolean;
-	/** The Lean for some steps can still become another text. What is proved does not depend on it. */
+	/** The Lean for some steps can still become another text. If a step cannot be said in Lean at all, that takes the verdict back. */
 	isLeanOpen?: boolean;
 };
 
@@ -768,11 +768,16 @@ export function connectLean(
 						connectRpc();
 						return;
 					}
-					// Without an answer, the Lean stays as it is, and Code view checks it by itself.
+					// Without an answer, nobody knows whether each step can be said in Lean. So nothing is verified, as without an answer to the other question.
 					tell(
 						result
 							? stripOptionKeys<DocumentInspection>(result)
-							: { ...confirmed, isLeanOpen: undefined }
+							: {
+									...confirmed,
+									accounting: UNANSWERED,
+									isVerified: false,
+									isLeanOpen: undefined
+								}
 					);
 				}
 			);
